@@ -3,6 +3,8 @@
 Vehicle models prepared for the games by `paris/tools/vehicles/*` of the `anbow1/fps` repository
 (split into hull, turret, gun, rotors and control surfaces; textures re-encoded to KTX2 where noted
 in that repository's `shared/vehicles/CREDITS.md`). The sources and authors are credited below.
+`heli_hind.glb`, `jet_frogfoot.glb`, and `jet_viper.glb` were added straight from the Sketchfab
+downloads in `tools/blender/external/downloads`.
 
 | File | Source | Author | Licence |
 | --- | --- | --- | --- |
@@ -12,9 +14,10 @@ in that repository's `shared/vehicles/CREDITS.md`). The sources and authors are 
 | ifv_east.glb | [BMP-2](https://sketchfab.com/3d-models/bmp-2-a843e922897c499ca53e718235b3875a) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | heli_warden.glb | [AH-64D attack helicopter](https://sketchfab.com/3d-models/boeing-ah-64d-apache-combat-helicopter-c3b58008c46b45048fdd7dd283a3c8c8) | [Muhamad Mirza Arrafi](https://sketchfab.com/nazidefenseforceofficial) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | heli_bulat.glb | [Mi-28N Havoc](https://sketchfab.com/3d-models/mi-28n-havoc-3e80c95bbadf46abbafba9d9a08afc68) (its turned gun mount straightened) | [Rukh3D](https://sketchfab.com/rukh3d) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| heli_hind.glb | [Russian Mil Mi-35M](https://sketchfab.com/3d-models/russian-mil-mi-35m-cf353814ef14488599336f752b85d5d4) (rotors split into separate nodes) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | cargo_truck.glb | [M939 utility truck](https://sketchfab.com/3d-models/m939-utility-truck-7613cbde1857466ab4dd49b44fbfb959) (door chevron painted out) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
-| jet_wraith.glb | [F-35B Lightning II](https://sketchfab.com/3d-models/f-35b-lightning-ii-raf-617-squadron-1161f64164ce481189ce67d39502c068) (squadron badges and landing gear removed) | [mgg8](https://sketchfab.com/mgg8) | [CC0 1.0](http://creativecommons.org/publicdomain/zero/1.0/) |
-| jet_talon.glb | [Sukhoi Su-57 3D Model](https://sketchfab.com/3d-models/sukhoi-su-57-3d-model-0626205c69204081b3fe416616ad8cf0) (stars, bort numbers and emblem painted out; lowered gear left out) | [thomas333](https://sketchfab.com/thomas333) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| jet_frogfoot.glb | [Russian Su-25](https://sketchfab.com/3d-models/russian-su-25-947ef770b49742c3aa439177daabcf51) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| jet_viper.glb | [General Dynamics F-16 - Falcon](https://sketchfab.com/3d-models/general-dynamics-f-16-falcon-b04a44ae7e804129ae5f0eb95f9cdf83) | [karelkiers](https://sketchfab.com/karelkiers) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 
 The `*.json` files beside the models are the pivot data written by the same tools.
 
@@ -25,5 +28,5 @@ Credit lines (CC BY requires them):
 > This work is based on "M2 Bradley IFV", "BMP-2" and "M939 utility truck" by 42manako, licensed under CC BY 4.0.
 > This work is based on "Boeing AH-64D Apache Combat Helicopter" by Muhamad Mirza Arrafi, licensed under CC BY 4.0.
 > This work is based on "Mi-28N Havoc" by Rukh3D, licensed under CC BY 4.0.
-> This work is based on "Sukhoi Su-57 3D Model" by thomas333, licensed under CC BY 4.0.
-> "F-35B Lightning II RAF 617 Squadron" by mgg8 is released under CC0 1.0.
+> This work is based on "Russian Mil Mi-35M" and "Russian Su-25" by 42manako, licensed under CC BY 4.0.
+> This work is based on "General Dynamics F-16 - Falcon" by karelkiers, licensed under CC BY 4.0.

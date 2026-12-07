@@ -65,9 +65,9 @@
   "scale": 1
  },
  "hind": {
-  "file": "heli_bulat.glb",
+  "file": "heli_hind.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 0.835
  },
  "fmtv": {
   "file": "cargo_truck.glb",
@@ -110,13 +110,13 @@
   "scale": 1
  },
  "jet_west": {
-  "file": "jet_wraith.glb",
-  "rotY": 180,
-  "length": 16
+  "file": "jet_viper.glb",
+  "rotY": -90,
+  "length": 15.1
  },
  "jet_east": {
-  "file": "jet_talon.glb",
-  "rotY": 180,
-  "length": 20
+  "file": "jet_frogfoot.glb",
+  "rotY": 90,
+  "length": 15.5
  }
 }
