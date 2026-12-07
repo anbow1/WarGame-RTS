@@ -1,6 +1,11 @@
 // Żelazna Kurtyna — modern RTS. Boot: menu → battlefield generation → renderer and scenery →
 // opening forces → fixed-step simulation (SIM_HZ, ×1–×4 speed) with interpolated rendering.
 
+import { CAMPAIGN_LAYOUT } from './campaign/campaignMap';
+import { setupMission } from './campaign/mission';
+import { describeMissionForces, formatClock, objectiveStatusMark } from './campaign/missionUi';
+import { missionById, MISSIONS } from './campaign/missions';
+import type { MissionDef } from './campaign/types';
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
@@ -13,7 +18,7 @@ import { UnitView } from './render/unitView';
 import { unitModel } from './render/unitModels';
 import { WorldView } from './render/worldView';
 import { AiCommander } from './sim/ai';
-import { loadGame, readSave, type SaveData, saveGame, storeSave } from './sim/save';
+import { loadGame, mapForSave, readSave, type SaveData, saveGame, storeSave } from './sim/save';
 import { Sim } from './sim/sim';
 import { RtsCamera } from './ui/camera';
 import { Controls } from './ui/controls';
@@ -30,10 +35,26 @@ const $ = <T extends HTMLElement>(id: string) => {
 const SPEEDS = [1, 2, 3, 4];
 
 const status = $('status');
+const briefingStatus = $('briefing-status');
 const startBtn = $<HTMLButtonElement>('btn-start');
 const loadBtn = $<HTMLButtonElement>('btn-load-start');
+const briefingStartBtn = $<HTMLButtonElement>('btn-briefing-start');
+const briefingBackBtn = $<HTMLButtonElement>('btn-briefing-back');
 /** set before a reload that should open the saved game */
 const LOAD_FLAG = 'zelazna-kurtyna-load';
+/** set before a reload that should immediately restart the same campaign mission */
+const RETRY_FLAG = 'zelazna-kurtyna-retry';
+
+const setStatus = (msg: string) => {
+  status.textContent = msg;
+  briefingStatus.textContent = msg;
+};
+const setLaunchDisabled = (disabled: boolean) => {
+  startBtn.disabled = disabled;
+  loadBtn.disabled = disabled;
+  briefingStartBtn.disabled = disabled;
+  briefingBackBtn.disabled = disabled;
+};
 
 // audio may only start inside a click: the start button, or the first click after a reload
 const sound = new BattleSound();
@@ -42,28 +63,97 @@ window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
 const factionSel = $<HTMLSelectElement>('set-faction');
 const enemyFactionSel = $<HTMLSelectElement>('set-enemy-faction');
 const enemyFactionWrap = $('wrap-enemy-faction');
+const campFactionSel = $<HTMLSelectElement>('camp-faction');
 const syncFactionMenu = () => {
   enemyFactionWrap.style.display = factionSel.value === 'ru' ? '' : 'none';
+  campFactionSel.value = factionSel.value === 'nato' ? 'nato' : 'pl';
 };
 factionSel.onchange = syncFactionMenu;
 syncFactionMenu();
+
+function openBriefing(def: MissionDef, faction: 'pl' | 'nato'): void {
+  $('briefing-title').textContent = def.title;
+  $('briefing-faction').textContent = `Frakcja: ${FACTION_NAME[faction]}`;
+
+  const textBox = $('briefing-text');
+  textBox.replaceChildren();
+  for (const para of def.briefing) {
+    const p = document.createElement('p');
+    p.textContent = para;
+    textBox.append(p);
+  }
+
+  const primaryList = $('briefing-primary');
+  const secondaryList = $('briefing-secondary');
+  primaryList.replaceChildren();
+  secondaryList.replaceChildren();
+  for (const obj of def.objectives) {
+    const li = document.createElement('li');
+    li.textContent = obj.label;
+    (obj.primary ? primaryList : secondaryList).append(li);
+  }
+  $('briefing-secondary-wrap').style.display = secondaryList.childElementCount > 0 ? '' : 'none';
+
+  const forcesList = $('briefing-forces');
+  forcesList.replaceChildren();
+  for (const line of describeMissionForces(def, faction)) {
+    const li = document.createElement('li');
+    li.textContent = line;
+    forcesList.append(li);
+  }
+
+  $('briefing-time').textContent = def.fail.timeLimit !== undefined
+    ? `Limit czasu: ${Math.round(def.fail.timeLimit / 60)} min`
+    : '';
+  briefingStatus.textContent = '';
+
+  briefingStartBtn.onclick = () => launch(null, { id: def.id, faction });
+  briefingBackBtn.onclick = () => {
+    $('briefing').style.display = 'none';
+    $('menu').style.display = '';
+  };
+
+  $('menu').style.display = 'none';
+  $('briefing').style.display = '';
+}
+
+const campaignList = $('campaign-list');
+for (const def of MISSIONS) {
+  const btn = document.createElement('button');
+  btn.className = 'camp-btn';
+  const idx = document.createElement('small');
+  idx.textContent = `Misja ${def.index}`;
+  const title = document.createElement('span');
+  title.textContent = def.title;
+  btn.append(idx, title);
+  btn.onclick = () => openBriefing(def, campFactionSel.value === 'nato' ? 'nato' : 'pl');
+  campaignList.append(btn);
+}
 
 function describeSave(d: SaveData): string {
   const t = Math.floor(Number(d.sim.time));
   const when = new Date(d.meta.savedAt).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' });
   const playerFaction = d.meta.factions[d.meta.side];
+  if (d.meta.mission) {
+    const def = missionById(d.meta.mission.id);
+    const title = def ? def.title : d.meta.mission.id;
+    return `${title} (${FACTION_NAME[playerFaction]}), ${Math.floor(t / 60)} min — zapisano ${when}`;
+  }
   return `${FACTION_NAME[playerFaction]}, ${Math.floor(t / 60)} min bitwy — zapisano ${when}`;
 }
 
-function launch(saved: SaveData | null): void {
-  startBtn.disabled = true;
-  loadBtn.disabled = true;
+interface MissionLaunch {
+  id: string;
+  faction: 'pl' | 'nato';
+}
+
+function launch(saved: SaveData | null, missionOpt?: MissionLaunch): void {
+  setLaunchDisabled(true);
   sound.unlock();
-  start(saved).catch((e: unknown) => {
+  start(saved, missionOpt).catch((e: unknown) => {
     console.error(e);
-    status.textContent = `Błąd: ${e instanceof Error ? e.message : String(e)}`;
-    startBtn.disabled = false;
-    loadBtn.disabled = false;
+    setStatus(`Błąd: ${e instanceof Error ? e.message : String(e)}`);
+    setLaunchDisabled(false);
   });
 }
 
@@ -79,14 +169,37 @@ if (sessionStorage.getItem(LOAD_FLAG)) {
   sessionStorage.removeItem(LOAD_FLAG);
   const save = readSave();
   if (save) launch(save);
+} else if (sessionStorage.getItem(RETRY_FLAG)) {
+  const raw = sessionStorage.getItem(RETRY_FLAG);
+  sessionStorage.removeItem(RETRY_FLAG);
+  try {
+    const parsed = JSON.parse(raw ?? '') as { missionId?: string; faction?: string };
+    if (parsed.missionId && missionById(parsed.missionId) && (parsed.faction === 'pl' || parsed.faction === 'nato')) {
+      launch(null, { id: parsed.missionId, faction: parsed.faction });
+    }
+  } catch {
+    // ignore malformed retry flag
+  }
 }
 
-async function start(saved: SaveData | null): Promise<void> {
+async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promise<void> {
+  const missionDef = saved?.meta.mission
+    ? missionById(saved.meta.mission.id)
+    : missionOpt
+      ? missionById(missionOpt.id)
+      : undefined;
+  if ((saved?.meta.mission || missionOpt) && !missionDef) {
+    throw new Error(`Nieznana misja: ${saved?.meta.mission?.id ?? missionOpt?.id}`);
+  }
+
   let side: Side;
   let factions: [Faction, Faction];
   if (saved) {
     side = saved.meta.side;
     factions = saved.meta.factions;
+  } else if (missionOpt && missionDef) {
+    side = missionDef.playerSide;
+    factions = side === 0 ? [missionOpt.faction, missionDef.enemy.faction] : [missionDef.enemy.faction, missionOpt.faction];
   } else {
     const playerFaction = factionSel.value as Faction;
     side = factionSide(playerFaction);
@@ -96,17 +209,25 @@ async function start(saved: SaveData | null): Promise<void> {
   }
   const difficulty = saved ? saved.meta.difficulty : Number($<HTMLSelectElement>('set-diff').value);
   const quality = RTS_QUALITY[$<HTMLSelectElement>('set-quality').value === 'low' ? 'low' : 'high'];
-  const seed = saved ? saved.meta.seed : Math.max(1, Math.floor(Number($<HTMLInputElement>('set-seed').value) || 2025));
+  const seed = saved
+    ? saved.meta.seed
+    : missionOpt
+      ? CAMPAIGN_LAYOUT.seed
+      : Math.max(1, Math.floor(Number($<HTMLInputElement>('set-seed').value) || 2025));
 
-  status.textContent = 'Generowanie pola walki…';
+  setStatus('Generowanie pola walki…');
   await nextFrame();
-  const map = new GameMap(seed);
-  status.textContent = 'Malowanie terenu…';
+  const map = saved
+    ? mapForSave(saved.meta)
+    : missionOpt
+      ? new GameMap(CAMPAIGN_LAYOUT.seed, CAMPAIGN_LAYOUT)
+      : new GameMap(seed);
+  setStatus('Malowanie terenu…');
   await nextFrame();
   const ground = makeGroundCanvas(map);
-  status.textContent = 'Sadzenie lasów, budowa wsi…';
+  setStatus('Sadzenie lasów, budowa wsi…');
   await nextFrame();
-  status.textContent = 'Wczytywanie modeli…';
+  setStatus('Wczytywanie modeli…');
   await nextFrame();
   const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
   // glTF models from public/models/rts, fitted to the length of the box models; the renderer
@@ -128,22 +249,42 @@ async function start(saved: SaveData | null): Promise<void> {
   let sim: Sim;
   let ai: AiCommander;
   if (saved) {
-    status.textContent = 'Wczytywanie zapisu…';
+    setStatus('Wczytywanie zapisu…');
     await nextFrame();
     ({ sim, ai } = loadGame(saved, map));
+  } else if (missionOpt && missionDef) {
+    sim = new Sim(map, CAMPAIGN_LAYOUT.seed * 31 + 7, factions, missionDef);
+    setupMission(sim, missionDef, missionOpt.faction);
+    ai = new AiCommander(enemy, difficulty, {
+      posture: missionDef.enemy.posture,
+      buy: missionDef.enemy.buy,
+      defendSites: missionDef.enemy.defendSites,
+    });
   } else {
     sim = new Sim(map, seed * 31 + 7, factions);
     for (const s of [0, 1] as Side[]) START_FORCE[factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
     ai = new AiCommander(enemy, difficulty);
   }
 
-  const cam = new RtsCamera(map);
+  const cam = new RtsCamera(map, sim.area);
   if (saved) {
     const c = saved.meta.camera;
     cam.lookAt(c.tx, c.tz);
     cam.dist = c.dist;
     cam.yaw = c.yaw;
     cam.tilt = c.tilt;
+  } else if (missionOpt) {
+    const ownUnits = sim.unitList.filter((u) => u.side === side && u.onMap);
+    if (ownUnits.length > 0) {
+      // open on the first force (the columns may come in on roads far apart)
+      cam.lookAt(ownUnits[0]!.x, ownUnits[0]!.z);
+    } else {
+      const firstEntry = map.entries.filter((e) => e.side === side)[0]!;
+      const opening = map.alongEntryRoad(firstEntry, 450);
+      cam.lookAt(opening.x, opening.z);
+    }
+    cam.yaw = side === 0 ? Math.PI / 2 : -Math.PI / 2;
+    cam.dist = 900;
   } else {
     // open on the player's first column, on its entry road
     const firstEntry = map.entries.filter((e) => e.side === side)[0]!;
@@ -179,6 +320,7 @@ async function start(saved: SaveData | null): Promise<void> {
     const data = saveGame(sim, ai, {
       seed, side, factions, difficulty, savedAt: Date.now(),
       camera: { tx: cam.tx, tz: cam.tz, dist: cam.dist, yaw: cam.yaw, tilt: cam.tilt },
+      ...(sim.mission ? { mission: { id: sim.mission.defId, faction: sim.mission.playerFaction } } : {}),
     });
     igStatus.textContent = storeSave(data) ? 'Zapisano' : 'Przeglądarka nie przyjęła zapisu';
     const save = readSave();
@@ -203,8 +345,13 @@ async function start(saved: SaveData | null): Promise<void> {
   cam.apply(view.camera);
   view.renderer.compile(view.scene, view.camera);
   $('menu').style.display = 'none';
+  $('briefing').style.display = 'none';
   $('hud').style.display = '';
-  hud.log(`Dowodzisz siłami: ${FACTION_NAME[factions[side]]}. Zdobądź i utrzymaj punkty kontrolne.`);
+  if (missionDef) {
+    hud.log(`${missionDef.title}. Wykonaj cele misji.`);
+  } else {
+    hud.log(`Dowodzisz siłami: ${FACTION_NAME[factions[side]]}. Zdobądź i utrzymaj punkty kontrolne.`);
+  }
 
   let last = performance.now();
   let acc = 0;
@@ -246,11 +393,48 @@ async function start(saved: SaveData | null): Promise<void> {
 
     if (sim.winner >= 0 && !ended) {
       ended = true;
-      const won = sim.winner === side;
-      $('end-title').textContent = won ? 'Zwycięstwo' : 'Porażka';
       const me = sim.sides[side];
-      const them = sim.sides[enemy];
-      $('end-stats').innerHTML = `Czas bitwy: ${Math.floor(sim.time / 60)} min<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b><br>Punkty zwycięstwa: ${Math.floor(me.victory)} : ${Math.floor(them.victory)}`;
+      if (sim.mission) {
+        const mState = sim.mission;
+        const def = missionById(mState.defId);
+        const won = mState.result === 1;
+        $('end-title').textContent = won ? 'Misja wykonana' : 'Misja nieudana';
+        const endText = $('end-text');
+        endText.style.display = '';
+        if (won) {
+          endText.textContent = def?.debriefWin ?? '';
+        } else {
+          const reason = mState.failReason ? `${mState.failReason} ` : '';
+          endText.textContent = `${reason}${def?.debriefLose ?? ''}`;
+        }
+        const endObjs = $('end-objectives');
+        endObjs.style.display = '';
+        endObjs.replaceChildren();
+        if (def) {
+          for (const objDef of def.objectives) {
+            const prog = mState.objectives.find((o) => o.id === objDef.id);
+            const st = prog?.status ?? 'active';
+            const li = document.createElement('li');
+            li.className = `${st}${objDef.primary ? '' : ' secondary'}`;
+            li.textContent = `${objectiveStatusMark(st)} ${objDef.label}`;
+            endObjs.append(li);
+          }
+        }
+        $('end-stats').innerHTML = `Czas misji: ${formatClock(sim.time)}<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b>`;
+        $('btn-end-new').style.display = 'none';
+        const retryBtn = $<HTMLButtonElement>('btn-end-retry');
+        retryBtn.style.display = '';
+        retryBtn.onclick = () => {
+          sessionStorage.setItem(RETRY_FLAG, JSON.stringify({ missionId: mState.defId, faction: mState.playerFaction }));
+          location.reload();
+        };
+        $('btn-end-menu').style.display = '';
+      } else {
+        const won = sim.winner === side;
+        $('end-title').textContent = won ? 'Zwycięstwo' : 'Porażka';
+        const them = sim.sides[enemy];
+        $('end-stats').innerHTML = `Czas bitwy: ${Math.floor(sim.time / 60)} min<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b><br>Punkty zwycięstwa: ${Math.floor(me.victory)} : ${Math.floor(them.victory)}`;
+      }
       setTimeout(() => ($('end').style.display = ''), 2500);
     }
   };

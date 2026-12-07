@@ -3,6 +3,8 @@
 // orders.ts. Events (shots, impacts, deaths) are queued for the renderer and the HUD.
 
 import { Rng } from '../../core/rng';
+import type { MissionState } from '../campaign/mission';
+import type { Area, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
 import type { GameMap } from '../map/gameMap';
 import type { Settlement } from '../map/mapgen';
@@ -74,6 +76,8 @@ export class Sim {
   readonly pads: [{ x: number; z: number }, { x: number; z: number }];
   events: SimEvent[] = [];
   winner = -1;
+  mission: MissionState | null = null;
+  area: Area | null = null;
   /** battle.ts clocks: whole seconds and the 10 s income period */
   secondAcc = 0;
   incomeAcc = 0;
@@ -83,11 +87,25 @@ export class Sim {
     readonly map: GameMap,
     seed: number,
     readonly factions: [Faction, Faction] = ['nato', 'ru'],
+    mission?: MissionDef,
   ) {
     this.rng = new Rng(seed);
     const side = (): SideState => ({ points: ECONOMY.startPoints, victory: 0, airReadyAt: 60, reconMissions: DRONE.missionCount, queue: [], groupsMade: 0, platoons: 0, losses: 0, kills: 0, rally: null });
     this.sides = [side(), side()];
-    this.objectives = map.settlements.filter((s) => s.objective).map((site) => ({ site, owner: -1, control: 0, contested: false }));
+    if (mission) {
+      const seen = new Set<string>();
+      this.objectives = [];
+      for (const obj of mission.objectives) {
+        if (obj.kind !== 'capture' && obj.kind !== 'clear') continue;
+        if (seen.has(obj.site)) continue;
+        seen.add(obj.site);
+        const site = map.settlements.find((s) => s.name === obj.site);
+        if (!site) throw new Error(`mission ${mission.id}: unknown site ${obj.site}`);
+        this.objectives.push({ site, owner: -1, control: 0, contested: false });
+      }
+    } else {
+      this.objectives = map.settlements.filter((s) => s.objective).map((site) => ({ site, owner: -1, control: 0, contested: false }));
+    }
     const padFor = (s: Side) => {
       const e = map.entries.filter((en) => en.side === s);
       const z = (e[0]!.z + e[1]!.z) / 2;

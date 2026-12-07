@@ -2,7 +2,10 @@
 // support panel, the selection panel with unit cards and command buttons, the message log and
 // the minimap (click to look, right-click to send the selection).
 
-import { AIRSTRIKE, ECONOMY, FACTION_SHORT, MAP_HALF_M, MAP_SIZE_M, type Package, packagesFor, type Side } from '../config';
+import { missionPackages } from '../campaign/mission';
+import { buildMissionPanel } from '../campaign/missionUi';
+import { missionById } from '../campaign/missions';
+import { AIRSTRIKE, ECONOMY, FACTION_SHORT, MAP_HALF_M, MAP_SIZE_M, type Package, type Side } from '../config';
 import { airstrikeReadyIn } from '../sim/air';
 import { buyPackage } from '../sim/battle';
 import { composition, FORMATION_LABEL, type Formation } from '../sim/groups';
@@ -24,7 +27,7 @@ interface Msg {
 }
 
 export function shopPackages(sim: Sim, side: Side): Package[] {
-  return packagesFor(sim.factions[side]);
+  return missionPackages(sim, side);
 }
 
 export class Hud {
@@ -34,6 +37,7 @@ export class Hud {
   private readonly mmBase: HTMLCanvasElement;
   private lastSelectionKey = '';
   private lastShopKey = '';
+  private lastMissionKey = '';
 
   constructor(
     private readonly sim: Sim,
@@ -48,9 +52,16 @@ export class Hud {
     this.mmBase.width = this.minimap.width;
     this.mmBase.height = this.minimap.height;
     this.mmBase.getContext('2d')!.drawImage(groundCanvas, 0, 0, this.minimap.width, this.minimap.height);
+    const isMission = Boolean(this.sim.mission);
+    $('hud').classList.toggle('mission', isMission);
+    document.querySelectorAll<HTMLElement>('#topbar .vp').forEach((el) => {
+      el.style.display = isMission ? 'none' : '';
+    });
+    $('mission-panel').style.display = isMission ? '' : 'none';
     this.bindMinimap();
     this.bindButtons();
     this.buildShop();
+    if (isMission) this.updateMissionPanel();
   }
 
   log(text: string): void {
@@ -62,14 +73,21 @@ export class Hud {
     const sim = this.sim;
     const me = sim.sides[this.side];
     const them = sim.sides[(1 - this.side) as Side];
-    const vpMax = ECONOMY.victoryPoints;
-    $('vp-own').style.width = `${(me.victory / vpMax) * 100}%`;
-    $('vp-enemy').style.width = `${(them.victory / vpMax) * 100}%`;
-    const enemySide = (1 - this.side) as Side;
-    $('vp-own-txt').textContent = `${FACTION_SHORT[sim.factions[this.side]]} ${Math.floor(me.victory)}`;
-    $('vp-enemy-txt').textContent = `${Math.floor(them.victory)} ${FACTION_SHORT[sim.factions[enemySide]]}`;
-    const held = sim.objectives.filter((o) => o.owner === this.side).length;
-    $('points').textContent = `${Math.floor(me.points)} PD  (+${ECONOMY.baseIncome + ECONOMY.perObjective * held}/10 s)`;
+    if (sim.mission) {
+      const def = missionById(sim.mission.defId);
+      const inc = def?.player.income ? ECONOMY.baseIncome : 0;
+      $('points').textContent = inc > 0 ? `${Math.floor(me.points)} PD  (+${inc}/10 s)` : `${Math.floor(me.points)} PD`;
+      this.updateMissionPanel();
+    } else {
+      const vpMax = ECONOMY.victoryPoints;
+      $('vp-own').style.width = `${(me.victory / vpMax) * 100}%`;
+      $('vp-enemy').style.width = `${(them.victory / vpMax) * 100}%`;
+      const enemySide = (1 - this.side) as Side;
+      $('vp-own-txt').textContent = `${FACTION_SHORT[sim.factions[this.side]]} ${Math.floor(me.victory)}`;
+      $('vp-enemy-txt').textContent = `${Math.floor(them.victory)} ${FACTION_SHORT[sim.factions[enemySide]]}`;
+      const held = sim.objectives.filter((o) => o.owner === this.side).length;
+      $('points').textContent = `${Math.floor(me.points)} PD  (+${ECONOMY.baseIncome + ECONOMY.perObjective * held}/10 s)`;
+    }
     const t = Math.floor(sim.time);
     $('clock').textContent = `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}  ${paused ? '⏸ PAUZA' : `×${speed}`}`;
 
@@ -105,6 +123,39 @@ export class Hud {
     const paceText = this.controls.run ? 'Bieg' : 'Marsz';
     if (pace.firstChild?.textContent !== paceText + ' ') pace.innerHTML = `${paceText} <kbd>B</kbd>`;
     pace.classList.toggle('active', this.controls.run);
+  }
+
+  private updateMissionPanel(): void {
+    const model = buildMissionPanel(this.sim);
+    if (!model || model.key === this.lastMissionKey) return;
+    this.lastMissionKey = model.key;
+    const panel = $('mission-panel');
+    panel.replaceChildren();
+    const title = document.createElement('div');
+    title.className = 'mp-title';
+    title.textContent = model.title;
+    panel.append(title);
+    for (const obj of model.objectives) {
+      const row = document.createElement('div');
+      row.className = `mp-obj${obj.secondary ? ' secondary' : ''} ${obj.status}`;
+      row.textContent = obj.text;
+      panel.append(row);
+    }
+    if (model.timeLeft || model.losses) {
+      const meta = document.createElement('div');
+      meta.className = 'mp-meta';
+      if (model.timeLeft) {
+        const t = document.createElement('div');
+        t.textContent = model.timeLeft;
+        meta.append(t);
+      }
+      if (model.losses) {
+        const l = document.createElement('div');
+        l.textContent = model.losses;
+        meta.append(l);
+      }
+      panel.append(meta);
+    }
   }
 
   private buildShop(): void {

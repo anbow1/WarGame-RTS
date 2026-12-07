@@ -20,7 +20,10 @@
       </div>
       <div id="points"></div>
       <button id="btn-menu" title="Menu gry [Esc]">☰</button>
-      <div id="log"></div>
+      <div id="topleft">
+        <div id="mission-panel" class="panel" style="display: none"></div>
+        <div id="log"></div>
+      </div>
 
       <div id="shop" class="panel">
         <h3>Posiłki</h3>
@@ -61,42 +64,56 @@
     </div>
 
     <div id="menu">
-      <div class="box">
+      <div class="box menu-box">
         <h1>Żelazna Kurtyna</h1>
-        <p class="sub">Starcie spotkaniowe, 2025. Pole walki 8 × 8 km.</p>
-        <div class="row">
-          <label>Frakcja
-            <select id="set-faction">
-              <option value="nato">NATO (USA)</option>
-              <option value="pl">Polska</option>
-              <option value="ru">Rosja</option>
-            </select>
-          </label>
-          <label id="wrap-enemy-faction" style="display: none">Przeciwnik
-            <select id="set-enemy-faction">
-              <option value="nato">NATO (USA)</option>
-              <option value="pl" selected>Polska</option>
-            </select>
-          </label>
-          <label>Poziom trudności
-            <select id="set-diff">
-              <option value="0.75">łatwy</option>
-              <option value="1" selected>normalny</option>
-              <option value="1.35">trudny</option>
-            </select>
-          </label>
-          <label>Grafika
-            <select id="set-quality">
-              <option value="high">wysoka (cienie)</option>
-              <option value="low">niska</option>
-            </select>
-          </label>
-          <label>Mapa (ziarno)
-            <input id="set-seed" type="number" value="2025" min="1" max="999999" />
-          </label>
+        <div class="menu-cols">
+          <div class="menu-skirmish">
+            <p class="sub">Starcie spotkaniowe, 2025. Pole walki 8 × 8 km.</p>
+            <div class="row">
+              <label>Frakcja
+                <select id="set-faction">
+                  <option value="nato">NATO (USA)</option>
+                  <option value="pl">Polska</option>
+                  <option value="ru">Rosja</option>
+                </select>
+              </label>
+              <label id="wrap-enemy-faction" style="display: none">Przeciwnik
+                <select id="set-enemy-faction">
+                  <option value="nato">NATO (USA)</option>
+                  <option value="pl" selected>Polska</option>
+                </select>
+              </label>
+              <label>Poziom trudności
+                <select id="set-diff">
+                  <option value="0.75">łatwy</option>
+                  <option value="1" selected>normalny</option>
+                  <option value="1.35">trudny</option>
+                </select>
+              </label>
+              <label>Grafika
+                <select id="set-quality">
+                  <option value="high">wysoka (cienie)</option>
+                  <option value="low">niska</option>
+                </select>
+              </label>
+              <label>Mapa (ziarno)
+                <input id="set-seed" type="number" value="2025" min="1" max="999999" />
+              </label>
+            </div>
+            <button id="btn-start">Rozpocznij</button>
+            <button id="btn-load-start" style="display: none">Wczytaj grę</button>
+          </div>
+          <div class="menu-campaign">
+            <h2>Kampania</h2>
+            <label>Frakcja w kampanii
+              <select id="camp-faction">
+                <option value="pl" selected>Polska</option>
+                <option value="nato">NATO (USA)</option>
+              </select>
+            </label>
+            <div id="campaign-list"></div>
+          </div>
         </div>
-        <button id="btn-start">Rozpocznij</button>
-        <button id="btn-load-start" style="display: none">Wczytaj grę</button>
         <div id="status"></div>
         <details>
           <summary>Autorzy modeli</summary>
@@ -166,11 +183,45 @@
       </div>
     </div>
 
+    <div id="briefing" style="display: none">
+      <div class="box">
+        <h1 id="briefing-title"></h1>
+        <p class="sub" id="briefing-faction"></p>
+        <div id="briefing-text"></div>
+        <div class="briefing-grid">
+          <div>
+            <h3>Cele główne</h3>
+            <ul id="briefing-primary"></ul>
+            <div id="briefing-secondary-wrap">
+              <h3>Cele dodatkowe</h3>
+              <ul id="briefing-secondary"></ul>
+            </div>
+          </div>
+          <div>
+            <h3>Siły własne</h3>
+            <ul id="briefing-forces"></ul>
+            <p id="briefing-time" class="briefing-meta"></p>
+          </div>
+        </div>
+        <div class="briefing-actions">
+          <button id="btn-briefing-start">Do boju</button>
+          <button id="btn-briefing-back">Wróć</button>
+        </div>
+        <div id="briefing-status"></div>
+      </div>
+    </div>
+
     <div id="end" style="display: none">
       <div class="box">
         <h1 id="end-title"></h1>
+        <p id="end-text" style="display: none"></p>
+        <ul id="end-objectives" style="display: none"></ul>
         <p id="end-stats"></p>
-        <button onclick="location.reload()">Nowa bitwa</button>
+        <div id="end-actions">
+          <button id="btn-end-new" onclick="location.reload()">Nowa bitwa</button>
+          <button id="btn-end-retry" style="display: none">Powtórz misję</button>
+          <button id="btn-end-menu" style="display: none" onclick="location.reload()">Menu główne</button>
+        </div>
       </div>
     </div>
 

@@ -3,11 +3,26 @@
 // rotates with Q/E or the middle mouse button.
 
 import * as THREE from 'three';
+import type { Area } from '../campaign/types';
 import { MAP_HALF_M } from '../config';
 import type { GameMap } from '../map/gameMap';
 
 const MIN_DIST = 60;
 const MAX_DIST = 9500;
+const AREA_MARGIN_M = 150;
+
+/** Clamps the camera look-at target to the map (and to `bounds` + 150 m margin when set). */
+export function clampCameraTarget(tx: number, tz: number, bounds?: Area | null): [number, number] {
+  const lim = MAP_HALF_M - 50;
+  const minX = bounds ? Math.max(-lim, bounds.x0 - AREA_MARGIN_M) : -lim;
+  const maxX = bounds ? Math.min(lim, bounds.x1 + AREA_MARGIN_M) : lim;
+  const minZ = bounds ? Math.max(-lim, bounds.z0 - AREA_MARGIN_M) : -lim;
+  const maxZ = bounds ? Math.min(lim, bounds.z1 + AREA_MARGIN_M) : lim;
+  return [
+    Math.max(minX, Math.min(maxX, tx)),
+    Math.max(minZ, Math.min(maxZ, tz)),
+  ];
+}
 
 export class RtsCamera {
   tx = 0;
@@ -18,7 +33,10 @@ export class RtsCamera {
   /** player's tilt offset from the automatic pitch (rad) */
   tilt = 0;
 
-  constructor(private readonly map: GameMap) {}
+  constructor(
+    private readonly map: GameMap,
+    private readonly bounds: Area | null = null,
+  ) {}
 
   /** Pitch above the horizon: ~38° close in, ~72° when zoomed far out. */
   get pitch(): number {
@@ -80,8 +98,6 @@ export class RtsCamera {
   }
 
   private clamp(): void {
-    const lim = MAP_HALF_M - 50;
-    this.tx = Math.max(-lim, Math.min(lim, this.tx));
-    this.tz = Math.max(-lim, Math.min(lim, this.tz));
+    [this.tx, this.tz] = clampCameraTarget(this.tx, this.tz, this.bounds);
   }
 }

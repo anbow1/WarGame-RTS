@@ -1,6 +1,8 @@
 // The battle's rules: capturing objectives, victory points, command-point income, the
 // reinforcement queue and the end of the battle.
 
+import { updateMission } from '../campaign/mission';
+import { missionById } from '../campaign/missions';
 import { ECONOMY, type Package, packagesFor, type Side } from '../config';
 import { orderMove } from './orders';
 import type { Sim } from './sim';
@@ -12,6 +14,16 @@ export function updateBattle(sim: Sim, dt: number): void {
   if (sim.secondAcc < 1) return;
   sim.secondAcc -= 1;
   updateObjectives(sim);
+  if (sim.mission) {
+    const def = missionById(sim.mission.defId);
+    sim.incomeAcc += 1;
+    if (sim.incomeAcc >= 10) {
+      sim.incomeAcc = 0;
+      if (def?.player.income) sim.sides[def.playerSide].points += ECONOMY.baseIncome;
+    }
+    updateMission(sim);
+    return;
+  }
   for (const s of [0, 1] as const) sim.sides[s].victory += sim.objectives.filter((o) => o.owner === s).length;
   sim.incomeAcc += 1;
   if (sim.incomeAcc >= 10) {

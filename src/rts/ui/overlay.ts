@@ -3,6 +3,8 @@
 // last known enemy positions, objectives with their capture state, the drag box and markers.
 
 import * as THREE from 'three';
+import { clipPolygonNearZ, clipSegmentNearZ, sampleAreaPerimeter, type Vec3Plain } from '../campaign/missionUi';
+import type { Area } from '../campaign/types';
 import { ECONOMY, type Side, type UnitClass } from '../config';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
@@ -67,6 +69,8 @@ const HOSTILE = { fill: 'rgba(255, 128, 128, 0.85)', line: '#4a0b0b' };
 export class Overlay {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly v = new THREE.Vector3();
+  private cachedArea: Area | null = null;
+  private areaPts3D: Vec3Plain[] = [];
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -87,6 +91,7 @@ export class Overlay {
   draw(sim: Sim, camera: THREE.Camera, controls: Controls, camDist: number): void {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    if (sim.area) this.drawArea(sim, sim.area, camera);
     this.drawObjectives(sim, camera);
     this.drawGhosts(sim, camera);
     const sel = new Set(controls.selection().map((u) => u.id));
@@ -170,6 +175,70 @@ export class Overlay {
     this.v.set(x, y, z).project(camera);
     if (this.v.z > 1) return null;
     return [(this.v.x * 0.5 + 0.5) * window.innerWidth, (-this.v.y * 0.5 + 0.5) * window.innerHeight];
+  }
+
+  private projectView(camera: THREE.Camera, p: Vec3Plain): [number, number] {
+    this.v.set(p.x, p.y, p.z).applyMatrix4(camera.projectionMatrix);
+    return [(this.v.x * 0.5 + 0.5) * window.innerWidth, (-this.v.y * 0.5 + 0.5) * window.innerHeight];
+  }
+
+  /** Darkens ground outside the mission area and draws the area border as a dashed line. */
+  private drawArea(sim: Sim, area: Area, camera: THREE.Camera): void {
+    if (this.cachedArea !== area) {
+      this.cachedArea = area;
+      this.areaPts3D = sampleAreaPerimeter(area, 100).map(([x, z]) => ({
+        x,
+        y: Math.max(0, sim.map.heightAt(x, z)) + 2,
+        z,
+      }));
+    }
+    if (this.areaPts3D.length < 3) return;
+
+    camera.updateMatrixWorld();
+    const inv = camera.matrixWorldInverse;
+    const viewPts: Vec3Plain[] = this.areaPts3D.map((p) => {
+      this.v.set(p.x, p.y, p.z).applyMatrix4(inv);
+      return { x: this.v.x, y: this.v.y, z: this.v.z };
+    });
+
+    const near = Math.max(0.5, (camera as THREE.PerspectiveCamera).near ?? 1);
+    const nearZ = -near;
+    const ctx = this.ctx;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    const poly = clipPolygonNearZ(viewPts, nearZ);
+    if (poly.length >= 3) {
+      for (let i = 0; i < poly.length; i++) {
+        const [sx, sy] = this.projectView(camera, poly[i]!);
+        if (i === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      }
+      ctx.closePath();
+    }
+    ctx.fill('evenodd');
+
+    ctx.strokeStyle = 'rgba(255, 195, 90, 0.8)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 7]);
+    ctx.beginPath();
+    for (let i = 0; i < viewPts.length; i++) {
+      const a = viewPts[i]!;
+      const b = viewPts[(i + 1) % viewPts.length]!;
+      const seg = clipSegmentNearZ(a, b, nearZ);
+      if (!seg) continue;
+      const [ax, ay] = this.projectView(camera, seg[0]);
+      const [bx, by] = this.projectView(camera, seg[1]);
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 
   private drawObjectives(sim: Sim, camera: THREE.Camera): void {

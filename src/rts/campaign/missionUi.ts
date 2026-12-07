@@ -1,0 +1,179 @@
+// Pure UI helpers for campaign briefing, mission HUD panel, and area overlay geometry.
+
+import { PACKAGES, SPEC, type UnitKey } from '../config';
+import type { Sim } from '../sim/sim';
+import { type ObjectiveStatus } from './mission';
+import { missionById } from './missions';
+import { PLAYER_PKG } from './roles';
+import type { Area, MissionDef } from './types';
+
+export interface MissionPanelLine {
+  text: string;
+  secondary: boolean;
+  status: ObjectiveStatus;
+}
+
+export interface MissionPanelModel {
+  title: string;
+  objectives: MissionPanelLine[];
+  timeLeft: string | null;
+  losses: string | null;
+  key: string;
+}
+
+export interface Vec3Plain {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Formats whole seconds as mm:ss. */
+export function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const mm = String(Math.floor(s / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
+}
+
+/** Status glyph used in the mission panel and debriefing list. */
+export function objectiveStatusMark(status: ObjectiveStatus): string {
+  if (status === 'done') return '☑';
+  if (status === 'failed') return '☒';
+  return '☐';
+}
+
+/** Lists the player's starting units in a mission for the briefing screen. */
+export function describeMissionForces(def: MissionDef, faction: 'pl' | 'nato'): string[] {
+  const counts = new Map<UnitKey, number>();
+  const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
+
+  for (const force of def.player.forces) {
+    const pkgId = force.role ? PLAYER_PKG[force.role][faction] : force.pkg;
+    if (pkgId) {
+      const pkg = PACKAGES.find((p) => p.id === pkgId);
+      if (pkg) {
+        for (const k of pkg.units) add(k);
+        for (const k of pkg.passengers) add(k);
+        continue;
+      }
+    }
+    if (force.units) {
+      for (const k of force.units) add(k);
+    }
+  }
+
+  const out: string[] = [];
+  for (const [key, count] of counts) {
+    const name = SPEC[key].name;
+    out.push(count > 1 ? `${count}× ${name}` : name);
+  }
+  return out;
+}
+
+/** Builds the mission HUD panel state and a cache key so the DOM only updates when text changes. */
+export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
+  const state = sim.mission;
+  if (!state) return null;
+  const def = missionById(state.defId);
+  if (!def) return null;
+
+  const objectives: MissionPanelLine[] = def.objectives.map((objDef) => {
+    const prog = state.objectives.find((o) => o.id === objDef.id);
+    const status: ObjectiveStatus = prog?.status ?? 'active';
+    const mark = objectiveStatusMark(status);
+    let suffix = '';
+    if (objDef.kind === 'clear' && status === 'active' && prog && prog.clearTimer > 0) {
+      suffix = ` (${prog.clearTimer}/${objDef.holdSeconds ?? 20} s)`;
+    }
+    return {
+      text: `${mark} ${objDef.label}${suffix}`,
+      secondary: !objDef.primary,
+      status,
+    };
+  });
+
+  let timeLeft: string | null = null;
+  if (def.fail.timeLimit !== undefined) {
+    const rem = Math.max(0, Math.ceil(def.fail.timeLimit - sim.time));
+    timeLeft = `Pozostały czas: ${formatClock(rem)}`;
+  }
+
+  let losses: string | null = null;
+  if (def.fail.maxLossFraction !== undefined) {
+    let deadStart = 0;
+    for (const id of state.startIds) {
+      const u = sim.units.get(id);
+      if (!u || !u.alive) deadStart++;
+    }
+    const maxLosses = Math.floor(state.startIds.length * def.fail.maxLossFraction);
+    losses = `Straty: ${deadStart} / ${maxLosses}`;
+  }
+
+  const key = [
+    def.title,
+    ...objectives.map((o) => `${o.secondary ? 's' : 'p'}:${o.text}`),
+    timeLeft ?? '',
+    losses ?? '',
+  ].join('|');
+
+  return { title: def.title, objectives, timeLeft, losses, key };
+}
+
+/** Samples the perimeter of `area` roughly every `stepM` metres in clockwise order. */
+export function sampleAreaPerimeter(area: Area, stepM = 100): [number, number][] {
+  const corners: [number, number][] = [
+    [area.x0, area.z0],
+    [area.x1, area.z0],
+    [area.x1, area.z1],
+    [area.x0, area.z1],
+  ];
+  const pts: [number, number][] = [];
+  for (let e = 0; e < 4; e++) {
+    const [ax, az] = corners[e]!;
+    const [bx, bz] = corners[(e + 1) % 4]!;
+    const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / stepM));
+    for (let i = 0; i < n; i++) {
+      const t = i / n;
+      pts.push([ax + (bx - ax) * t, az + (bz - az) * t]);
+    }
+  }
+  return pts;
+}
+
+/** Sutherland-Hodgman clip of a view-space polygon against the near plane `z <= nearZ`. */
+export function clipPolygonNearZ(pts: Vec3Plain[], nearZ: number): Vec3Plain[] {
+  if (pts.length < 3) return [];
+  const out: Vec3Plain[] = [];
+  let prev = pts[pts.length - 1]!;
+  let prevIn = prev.z <= nearZ;
+  for (const curr of pts) {
+    const currIn = curr.z <= nearZ;
+    if (currIn !== prevIn) {
+      const t = (nearZ - prev.z) / (curr.z - prev.z);
+      out.push({
+        x: prev.x + (curr.x - prev.x) * t,
+        y: prev.y + (curr.y - prev.y) * t,
+        z: nearZ,
+      });
+    }
+    if (currIn) out.push(curr);
+    prev = curr;
+    prevIn = currIn;
+  }
+  return out;
+}
+
+/** Clips a view-space line segment to `z <= nearZ`, or returns null if entirely behind. */
+export function clipSegmentNearZ(a: Vec3Plain, b: Vec3Plain, nearZ: number): [Vec3Plain, Vec3Plain] | null {
+  const aIn = a.z <= nearZ;
+  const bIn = b.z <= nearZ;
+  if (!aIn && !bIn) return null;
+  if (aIn && bIn) return [a, b];
+  const t = (nearZ - a.z) / (b.z - a.z);
+  const mid: Vec3Plain = {
+    x: a.x + (b.x - a.x) * t,
+    y: a.y + (b.y - a.y) * t,
+    z: nearZ,
+  };
+  return aIn ? [a, mid] : [mid, b];
+}

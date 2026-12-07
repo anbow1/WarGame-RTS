@@ -3,8 +3,12 @@
 // sides, objectives, shots, shells and smoke in the air, air strikes, the random generator and
 // the AI's plans. One save slot in the browser's local storage.
 
+import { CAMPAIGN_LAYOUT } from '../campaign/campaignMap';
+import { type MissionSaveData, MissionState } from '../campaign/mission';
+import { missionById } from '../campaign/missions';
+import type { Area } from '../campaign/types';
 import { type Faction, packagesFor, type Round, type Side, SPEC, type UnitKey } from '../config';
-import type { GameMap } from '../map/gameMap';
+import { GameMap } from '../map/gameMap';
 import { AiCommander } from './ai';
 import { BattleGroup } from './groups';
 import { Projectile } from './projectiles';
@@ -22,6 +26,12 @@ export interface SaveMeta {
   /** wall-clock time of the save (ms) */
   savedAt: number;
   camera: { tx: number; tz: number; dist: number; yaw: number; tilt: number };
+  mission?: { id: string; faction: 'pl' | 'nato' };
+}
+
+/** Builds the map matching a saved game (campaign layout for missions, else random seed). */
+export function mapForSave(meta: SaveMeta): GameMap {
+  return meta.mission ? new GameMap(CAMPAIGN_LAYOUT.seed, CAMPAIGN_LAYOUT) : new GameMap(meta.seed);
 }
 
 export interface SaveData {
@@ -82,6 +92,8 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
     shells: sim.shells.map((sh) => ({ ...sh, round: sh.round ? sh.round.label : null })),
     smokes: sim.smokes,
   };
+  if (sim.mission) s.mission = sim.mission.toPlain();
+  if (sim.area) s.area = sim.area;
   return { version: VERSION, meta, sim: JSON.parse(JSON.stringify(s)) as Plain, ai: ai.saveState() };
 }
 
@@ -91,7 +103,12 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   const factions = data.meta.factions;
   if (!Array.isArray(factions) || factions.length !== 2) throw new Error('zapis z innej wersji gry (brak frakcji)');
   const s = data.sim;
-  const sim = new Sim(map, 1, factions);
+  const missionId = data.meta.mission?.id ?? (s.mission as MissionSaveData | undefined)?.defId;
+  const missionDef = missionId ? missionById(missionId) : undefined;
+  if (missionId && !missionDef) throw new Error(`zapis: nieznana misja ${missionId}`);
+  const sim = new Sim(map, 1, factions, missionDef);
+  if (s.mission) sim.mission = MissionState.fromPlain(s.mission as MissionSaveData);
+  if (s.area) sim.area = s.area as Area;
   sim.rng.state = s.rng as number;
   sim.time = s.time as number;
   sim.tick = s.tick as number;

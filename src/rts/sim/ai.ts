@@ -25,27 +25,60 @@ interface TruckTask {
 /** Wanted shares of each kind of package in the AI's purchases. */
 const MIX: Record<string, number> = { tank: 0.28, ifv: 0.28, truck: 0.17, aa: 0.07, heli: 0.1, mortar: 0.06, supply: 0.04 };
 
+export interface AiOptions {
+  posture?: 'attack' | 'defend';
+  buy?: boolean;
+  defendSites?: string[];
+}
+
 export class AiCommander {
   private nextThink = 3;
   private nextReconMissionAt = 40;
   private readonly groupTasks = new Map<number, GroupTask>();
   private readonly truckTasks = new Map<number, TruckTask>();
+  private posture: 'attack' | 'defend';
+  private allowBuy: boolean;
+  private defendSites: string[];
 
   constructor(
     readonly side: Side,
     /** 0.7 easy … 1.4 hard: scales the AI's command-point income */
     readonly difficulty: number,
-  ) {}
+    opts?: AiOptions,
+  ) {
+    this.posture = opts?.posture ?? 'attack';
+    this.allowBuy = opts?.buy ?? true;
+    this.defendSites = opts?.defendSites ? [...opts.defendSites] : [];
+  }
 
   /** Plain state for a saved game. */
-  saveState(): { nextThink: number; nextReconMissionAt: number; groupTasks: [number, GroupTask][]; truckTasks: [number, TruckTask][] } {
-    return { nextThink: this.nextThink, nextReconMissionAt: this.nextReconMissionAt, groupTasks: [...this.groupTasks], truckTasks: [...this.truckTasks] };
+  saveState(): {
+    nextThink: number;
+    nextReconMissionAt: number;
+    groupTasks: [number, GroupTask][];
+    truckTasks: [number, TruckTask][];
+    posture?: 'attack' | 'defend';
+    buy?: boolean;
+    defendSites?: string[];
+  } {
+    return {
+      nextThink: this.nextThink,
+      nextReconMissionAt: this.nextReconMissionAt,
+      groupTasks: [...this.groupTasks],
+      truckTasks: [...this.truckTasks],
+      posture: this.posture,
+      buy: this.allowBuy,
+      defendSites: [...this.defendSites],
+    };
   }
 
   loadState(saved: ReturnType<AiCommander['saveState']>): void {
     const s = structuredClone(saved);
     this.nextThink = s.nextThink;
     this.nextReconMissionAt = s.nextReconMissionAt ?? 40;
+    this.posture = s.posture ?? 'attack';
+    this.allowBuy = s.buy ?? true;
+    this.defendSites = s.defendSites ? [...s.defendSites] : [];
     this.groupTasks.clear();
     for (const [k, v] of s.groupTasks) this.groupTasks.set(k, v);
     this.truckTasks.clear();
@@ -55,15 +88,54 @@ export class AiCommander {
   update(sim: Sim): void {
     if (sim.time < this.nextThink || sim.winner >= 0) return;
     this.nextThink = sim.time + 2.5;
-    sim.sides[this.side].points += (this.difficulty - 1) * 3;
-    this.buy(sim);
-    this.formGroups(sim);
-    this.runGroups(sim);
-    this.runTransports(sim);
+    if (this.allowBuy) {
+      sim.sides[this.side].points += (this.difficulty - 1) * 3;
+      this.buy(sim);
+    }
+    if (this.posture === 'defend') {
+      this.runDefence(sim);
+    } else {
+      this.formGroups(sim);
+      this.runGroups(sim);
+      this.runTransports(sim);
+    }
     this.runHelicopters(sim);
     this.runSupport(sim);
     this.runDrones(sim);
     this.callAir(sim);
+  }
+
+  /** Defend posture: hold sites, counter-attack into threatened sites with nearby mobile reserves. */
+  private runDefence(sim: Sim): void {
+    if (this.defendSites.length === 0) return;
+    for (const name of this.defendSites) {
+      const site = sim.map.settlements.find((s) => s.name === name);
+      if (!site) continue;
+      const ob = sim.objectives.find((o) => o.site.name === name);
+      const contested = ob ? ob.contested : false;
+      const notOwned = ob ? ob.owner !== this.side : false;
+      const enemyNear = sim.unitList.some(
+        (e) => e.onMap && e.side !== this.side && e.visibleTo[this.side] && Math.hypot(e.x - site.x, e.z - site.z) <= site.r + 300,
+      );
+      if (!contested && !notOwned && !enemyNear) continue;
+
+      const candidates = this.own(sim)
+        .filter((u) => {
+          if (!u.onMap || u.isAir || u.isInfantry) return false;
+          if (u.spec.cls === 'artillery' || u.spec.cls === 'mortar') return false;
+          if (u.orders.length > 0 || u.path || u.moving) return false;
+          const d = Math.hypot(u.x - site.x, u.z - site.z);
+          return d <= 900 && d > site.r * 0.6;
+        })
+        .sort((a, b) => Math.hypot(a.x - site.x, a.z - site.z) - Math.hypot(b.x - site.x, b.z - site.z))
+        .slice(0, 3);
+
+      for (const u of candidates) {
+        const ang = sim.rng.next() * Math.PI * 2;
+        const rad = Math.sqrt(sim.rng.next()) * site.r * 0.5;
+        orderMove(sim, [u], site.x + Math.cos(ang) * rad, site.z + Math.sin(ang) * rad, { aggressive: true });
+      }
+    }
   }
 
   private own(sim: Sim): Unit[] {
@@ -248,6 +320,7 @@ export class AiCommander {
         continue;
       }
       // nothing seen: loiter behind the most contested objective
+      if (sim.objectives.length === 0) continue;
       const o = sim.objectives.find((ob) => ob.contested) ?? sim.objectives[this.pickObjective(sim, h.x, h.z)]!;
       const back = this.side === 0 ? -900 : 900;
       if (Math.hypot(o.site.x + back - h.x, o.site.z - h.z) > 300) orderMove(sim, [h], o.site.x + back, o.site.z);
@@ -262,6 +335,7 @@ export class AiCommander {
     for (const u of this.own(sim)) {
       if (!u.onMap || u.orders.length > 0 || u.path) continue;
       if (u.spec.cls === 'mortar') {
+        if (this.posture === 'defend' || sim.objectives.length === 0) continue;
         const o = sim.objectives.find((ob) => ob.contested) ?? sim.objectives[this.pickObjective(sim, u.x, u.z)]!;
         const x = o.site.x + back * 1800;
         if (Math.hypot(x - u.x, o.site.z - u.z) > 500) orderMove(sim, [u], x + (sim.rng.next() - 0.5) * 300, o.site.z + (sim.rng.next() - 0.5) * 300);
@@ -276,6 +350,7 @@ export class AiCommander {
             continue;
           }
         }
+        if (this.posture === 'defend' || sim.objectives.length === 0) continue;
         const o = sim.objectives.find((ob) => ob.contested) ?? sim.objectives[this.pickObjective(sim, u.x, u.z)]!;
         const standoff = (w?.spec.minRange ?? 2000) + 1400;
         const lim = MAP_HALF_M - 350;

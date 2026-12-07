@@ -18,7 +18,23 @@ export interface MoveOptions {
  * individual destinations in ranks around the point (tanks in front, then IFVs, support, infantry),
  * facing the direction of travel.
  */
+const AREA_INSET_M = 30;
+
+function clampToArea(sim: Sim, x: number, z: number): [number, number] {
+  const a = sim.area;
+  if (!a) return [x, z];
+  const x0 = a.x0 + AREA_INSET_M;
+  const x1 = a.x1 - AREA_INSET_M;
+  const z0 = a.z0 + AREA_INSET_M;
+  const z1 = a.z1 - AREA_INSET_M;
+  return [
+    x0 <= x1 ? Math.max(x0, Math.min(x1, x)) : (a.x0 + a.x1) / 2,
+    z0 <= z1 ? Math.max(z0, Math.min(z1, z)) : (a.z0 + a.z1) / 2,
+  ];
+}
+
 export function orderMove(sim: Sim, units: Unit[], x: number, z: number, opts: MoveOptions = {}): void {
+  [x, z] = clampToArea(sim, x, z);
   const { groups, loose } = splitByGroup(sim, units);
   for (const g of groups) groupMove(sim, g, x, z, { aggressive: opts.aggressive, fast: opts.fast });
   if (loose.length === 0) return;
@@ -39,8 +55,7 @@ export function orderMove(sim: Sim, units: Unit[], x: number, z: number, opts: M
   const s = Math.sin(dir);
   const c = Math.cos(dir);
   for (const slot of rankSlots(ground, (u) => (u.x - cx) * c - (u.z - cz) * s)) {
-    const tx = x + slot.lateral * c - slot.depth * s;
-    const tz = z - slot.lateral * s - slot.depth * c;
+    const [tx, tz] = clampToArea(sim, x + slot.lateral * c - slot.depth * s, z - slot.lateral * s - slot.depth * c);
     giveMove(sim, slot.u, { kind: 'move', x: tx, z: tz, aggressive: opts.aggressive, fast: opts.fast }, opts.queue);
   }
 }
@@ -112,8 +127,7 @@ function moveBlock(sim: Sim, loose: Unit[], x: number, z: number, opts: MoveOpti
     const row = Math.floor(i / cols);
     const ox = (col - (Math.min(cols, sorted.length) - 1) / 2) * spacing;
     const oz = -row * spacing;
-    const tx = x + ox * Math.cos(dir) + oz * Math.sin(dir);
-    const tz = z - ox * Math.sin(dir) + oz * Math.cos(dir);
+    const [tx, tz] = clampToArea(sim, x + ox * Math.cos(dir) + oz * Math.sin(dir), z - ox * Math.sin(dir) + oz * Math.cos(dir));
     giveMove(sim, u, { kind: 'move', x: tx, z: tz, aggressive: opts.aggressive, fast: opts.fast }, opts.queue);
   });
 }
@@ -140,6 +154,8 @@ function frontWidth(u: Unit): number {
  * the line so their paths do not cross. A front shorter than the units need grows about its middle.
  */
 export function orderFront(sim: Sim, units: Unit[], ax: number, az: number, bx: number, bz: number, heading: number, opts: MoveOptions = {}): void {
+  [ax, az] = clampToArea(sim, ax, az);
+  [bx, bz] = clampToArea(sim, bx, bz);
   const { groups, loose } = splitByGroup(sim, units);
   type Part = { g?: BattleGroup; u?: Unit; width: number; n: number; x: number; z: number; rank: number };
   const parts: Part[] = [];
@@ -186,8 +202,7 @@ export function orderFront(sim: Sim, units: Unit[], ax: number, az: number, bx: 
       const share = (p.width / rneed) * rlen;
       const mid = at + share / 2;
       at += share;
-      const px = (r === 0 ? sx : rsx) + lx * mid - fx * back;
-      const pz = (r === 0 ? sz : rsz) + lz * mid - fz * back;
+      const [px, pz] = clampToArea(sim, (r === 0 ? sx : rsx) + lx * mid - fx * back, (r === 0 ? sz : rsz) + lz * mid - fz * back);
       if (p.g) {
         const spacing = p.n > 1 ? Math.min(90, Math.max(18, share / p.n)) : 45;
         groupMove(sim, p.g, px, pz, { aggressive: opts.aggressive, fast: opts.fast, front: { heading, spacing } });

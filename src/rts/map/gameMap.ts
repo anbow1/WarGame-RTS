@@ -3,6 +3,7 @@
 
 import { Simplex2 } from '../../core/noise';
 import { Rng } from '../../core/rng';
+import type { MapLayout } from '../campaign/types';
 import { CELL_M, FOREST_HEIGHT_M, GRID_N, MAP_HALF_M, type Mobility, NAV_CELL_M, NAV_N, WATER_LEVEL_M } from '../config';
 import {
   type Bridge, type Building, type EntryPoint, findBridges, placeBuildings, placeEntries, placeFords,
@@ -53,6 +54,7 @@ export function coverSpeedFactor(mobility: Mobility, amphibious: boolean, cover:
 
 export class GameMap {
   readonly seed: number;
+  readonly layout: MapLayout | null;
   readonly heights = new Float32Array(GRID_N * GRID_N);
   /** land cover per 8 m cell (COVER codes) */
   readonly cover = new Uint8Array(COVER_N * COVER_N);
@@ -69,14 +71,36 @@ export class GameMap {
   private readonly noise: Simplex2;
   private readonly noise2: Simplex2;
 
-  constructor(seed: number) {
+  constructor(seed: number, layout?: MapLayout) {
     this.seed = seed;
+    this.layout = layout ?? null;
     const rng = new Rng(seed);
     this.noise = new Simplex2(seed);
     this.noise2 = new Simplex2(seed * 13 + 7);
     this.river = new River(rng, this.noise2);
-    this.settlements = placeSettlements(rng, this.river);
-    this.entries = placeEntries(rng);
+    if (layout) {
+      this.settlements = layout.settlements.map((s) => {
+        let x = Math.max(-3150, Math.min(3150, this.river.x(s.z) + s.dxRiver));
+        if (s.name !== 'Mostki') {
+          const dir = s.dxRiver < 0 ? -1 : 1;
+          while (this.river.distance(x, s.z) < 320) {
+            const next = Math.max(-3150, Math.min(3150, x + dir * 20));
+            if (next === x) break;
+            x = next;
+          }
+        }
+        return { name: s.name, x, z: s.z, r: s.r, kind: s.kind, objective: false, h: 0 };
+      });
+      const edge = MAP_HALF_M - 40;
+      this.entries = layout.entries.map((en) => ({
+        side: en.side,
+        x: en.side === 0 ? -edge : edge,
+        z: en.z,
+      }));
+    } else {
+      this.settlements = placeSettlements(rng, this.river);
+      this.entries = placeEntries(rng);
+    }
     this.nav = new NavGrid(NAV_N, NAV_CELL_M);
 
     // Roads are routed on the bare hills (before fords and villages are cut in), then fords are
