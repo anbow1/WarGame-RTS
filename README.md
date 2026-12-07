@@ -12,6 +12,18 @@ npm test           # testy symulacji
 npm run build      # wersja do wdrożenia w dist/
 ```
 
+## Gra w przeglądarce
+
+Każdy push na `main` publikuje grę pod adresem **https://anbow1.github.io/WarGame-RTS/**
+(`.github/workflows/web.yml` buduje grę i wypycha `dist/` na gałąź `gh-pages`; jednorazowa
+konfiguracja na GitHubie: *Settings* → *Pages* → *Build and deployment* → *Deploy from a branch*
+→ `gh-pages` / `(root)`). Service worker (`src/rts/ui/offline.ts`, `tools/pwa/`) pobiera pliki
+gry przy pierwszej wizycie, dzięki czemu gra działa później bez internetu i sama dociąga
+aktualizacje.
+
+- **iPad / iPhone:** otwórz adres w Safari z internetem → **Udostępnij** → **Do ekranu początkowego**.
+  Uruchamiana z ikony działa na pełnym ekranie i offline.
+
 ## Gra
 
 **Pole walki** — generowane z ziarna: wzgórza i grzbiety, rzeka z mostami i brodami, wsie i

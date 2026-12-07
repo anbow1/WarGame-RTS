@@ -24,6 +24,7 @@ import { RtsCamera } from './ui/camera';
 import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
 import { Overlay, ScreenCache } from './ui/overlay';
+import { startOffline } from './ui/offline';
 import { TouchInput } from './ui/touch';
 
 const $ = <T extends HTMLElement>(id: string) => {
@@ -59,6 +60,10 @@ const setLaunchDisabled = (disabled: boolean) => {
 // audio may only start inside a click: the start button, or the first click after a reload
 const sound = new BattleSound();
 window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
+
+startOffline();
+const buildEl = document.getElementById('build-version');
+if (buildEl) buildEl.textContent = `wersja ${typeof __BUILD__ === 'string' ? __BUILD__ : 'dev'}`;
 
 const factionSel = $<HTMLSelectElement>('set-faction');
 const enemyFactionSel = $<HTMLSelectElement>('set-enemy-faction');
