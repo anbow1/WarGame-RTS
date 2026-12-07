@@ -11,7 +11,7 @@ import type { Unit } from '../sim/unit';
 import type { TankModel, TankStyle } from '../../game/tankModel';
 import { INFANTRY_DETAIL_RANGE, PosedInfantry } from './detailInfantry';
 import { DETAIL_TANK, poseTank, TANK_DETAIL_RANGE, TankDetailPool, wreckTank } from './detailTanks';
-import { burnGlb, type GlbInstance, glbInstance, turnNode } from './glbModels';
+import { burnGlb, type GlbInstance, glbInstance, glbJet, turnNode } from './glbModels';
 import { jetGeometry, soldierGeometry, unitModel } from './unitModels';
 
 interface View {
@@ -45,7 +45,7 @@ export class UnitView {
   private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.1 });
   private readonly wreckMaterial = new THREE.MeshStandardMaterial({ color: 0x1e1b18, roughness: 0.95 });
   private readonly soldiers: THREE.InstancedMesh;
-  private readonly jets: THREE.Mesh[] = [];
+  private readonly jets: THREE.Object3D[] = [];
   private readonly normal = { x: 0, y: 1, z: 0 };
   private readonly m4 = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
@@ -65,7 +65,7 @@ export class UnitView {
     this.group.add(this.posed.group);
     for (const side of [0, 1] as Side[]) {
       for (let k = 0; k < 3; k++) {
-        const jet = new THREE.Mesh(jetGeometry(side), this.material);
+        const jet = glbJet(side) ?? new THREE.Mesh(jetGeometry(side), this.material);
         jet.visible = false;
         jet.userData.side = side;
         this.jets.push(jet);
@@ -165,7 +165,7 @@ export class UnitView {
       view.root.quaternion.setFromEuler(new THREE.Euler(pitch, heading, 0, 'YXZ'));
       if (view.rotor) view.rotor.rotation.y = time * 28;
       if (view.glb?.rotor) turnNode(view.glb.rotor, 'y', time * 28);
-      if (view.glb?.tailRotor) turnNode(view.glb.tailRotor, 'x', time * 40);
+      if (view.glb?.tailRotor) turnNode(view.glb.tailRotor, view.glb.tailAxis, time * 40);
       return;
     }
     if (u.isAir && !u.alive) {

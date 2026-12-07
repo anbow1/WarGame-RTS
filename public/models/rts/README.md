@@ -15,7 +15,21 @@ mają z bliska szczegółowe modele z Tanks, ale plik GLB ma przed nimi pierwsze
 - `file`: nazwa pliku w tym folderze,
 - `scale`: opcjonalna skala; bez niej model jest skalowany do długości wbudowanego modelu,
 - `rotY`: opcjonalny obrót w stopniach, jeśli model nie jest skierowany przodem w +Z,
-- `y`: opcjonalne podniesienie w metrach.
+- `y`: opcjonalne podniesienie w metrach,
+- `length`: opcjonalna docelowa długość w metrach (zamiast długości wbudowanego modelu; `scale` ma pierwszeństwo),
+- `nodes`: opcjonalne nazwy węzłów zamiast szukania po nazwie: `{ "turret": "...", "gun": "...", "rotor": "...", "tailRotor": "...", "tailAxis": "x" }`
+  (`tailAxis` to oś wirnika ogonowego: `x`, `y` lub `z`, domyślnie `x`),
+- `pivots`: opcjonalne punkty obrotu `{ "turret": [x,y,z], "rotor": [...], "tailRotor": [...] }` w układzie pliku, dla modeli,
+  których części są na swoich miejscach, ale ich węzły nie leżą w osi obrotu.
+
+Obok pliku może leżeć `<nazwa>.json` (pivoty zapisane przez narzędzia do przygotowania modeli): `turretPivot`, `gunPivot`,
+`hub`, `tailHub`, `hinges`. Takie części mają wierzchołki wokół własnego punktu obrotu; loader ustawia je na miejscu
+i obraca wokół tego punktu (lufa jedzie razem z wieżą, wirniki kręcą się wokół piasty).
+
+Klucze, których gra nie zna (stare albo przyszłe), są pomijane po cichu. Dodatkowe klucze `jet_west` i `jet_east` zastępują
+model samolotu nalotu danej strony (`length`: domyślnie 16 m i 20 m); podwozie jest ukrywane.
+Tekstury mogą być w KTX2 (`KHR_texture_basisu`; dekoder w `public/basis/`), siatki w meshopt.
+Autorzy modeli: `CREDITS.md` (i sekcja „Autorzy modeli” w menu gry).
 
 Model ustawia się sam: środek na środku jednostki, spód na ziemi. Węzły o nazwach zawierających
 `turret` (lub `wieza`), `gun` / `barrel` (`lufa`), `rotor` (`wirnik`) i `tail_rotor` (`ogon`) są
@@ -41,3 +55,10 @@ Punkt obrotu wieży to początek układu jej węzła. Wraki dostają materiał s
 
 Piechota (`usInf`, `sovInf`) jest rysowana instancjami i nie bierze plików GLB.
 Pamiętaj o licencji modeli (np. CC-BY wymaga podania autora).
+
+## Dołączone modele
+
+`models.json` mapuje klucze jednostek (obecne i przyszłe, nowoczesne) na pliki: `mbt_west` (M1A2), `mbt_east` (T-90AM),
+`ifv_west` (M2 Bradley), `ifv_east` (BMP-2), `heli_warden` (AH-64D), `heli_bulat` (Mi-28N), `cargo_truck` (M939; także dla
+ciężarówek wschodnich — plik `staff_car` z repozytorium fps okazał się białym kombi, więc go nie dołączono),
+`jet_wraith` (F-35B) i `jet_talon` (Su-57). Wszystkie mają `rotY: 180` (modele patrzą w −Z) i `scale: 1` (są w metrach).

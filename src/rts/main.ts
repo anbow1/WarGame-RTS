@@ -88,15 +88,16 @@ async function start(saved: SaveData | null): Promise<void> {
   await nextFrame();
   status.textContent = 'Wczytywanie modeli…';
   await nextFrame();
-  // glTF models from public/models/rts, fitted to the length of the box models
-  const keys = Object.keys(SPEC) as UnitKey[];
-  const models = await loadUnitModels((k) => {
-    const g = unitModel(k, SPEC[k].side).hull;
+  const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
+  // glTF models from public/models/rts, fitted to the length of the box models; the renderer
+  // picks the KTX2 texture format, so this runs once the scene exists and before units are drawn
+  const keys = Object.keys(SPEC);
+  const models = await loadUnitModels(view.renderer, (k) => {
+    const g = unitModel(k as UnitKey, SPEC[k as UnitKey].side).hull;
     g.computeBoundingBox();
     return g.boundingBox!.max.z - g.boundingBox!.min.z;
   }, keys);
   if (models > 0) console.info(`modele glTF: ${models}`);
-  const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
   const terrain = new TerrainView(map, ground);
   const world = new WorldView(map);
   const units = new UnitView(side);

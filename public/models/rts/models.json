@@ -1,1 +1,122 @@
-{}
+{
+ "m1a2": {
+  "file": "mbt_west.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "m1": {
+  "file": "mbt_west.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "t90m": {
+  "file": "mbt_east.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "t72b3m": {
+  "file": "mbt_east.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "t72": {
+  "file": "mbt_east.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "m2a4": {
+  "file": "ifv_west.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "m3a3": {
+  "file": "ifv_west.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "bradley": {
+  "file": "ifv_west.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "bmp2m": {
+  "file": "ifv_east.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "bmp2": {
+  "file": "ifv_east.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "ah64": {
+  "file": "heli_warden.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "cobra": {
+  "file": "heli_warden.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "mi28": {
+  "file": "heli_bulat.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "hind": {
+  "file": "heli_bulat.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "fmtv": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "hemtt": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "m35": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "m35s": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "kamaz": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "kamazS": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "ural": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "urals": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "jet_west": {
+  "file": "jet_wraith.glb",
+  "rotY": 180,
+  "length": 16
+ },
+ "jet_east": {
+  "file": "jet_talon.glb",
+  "rotY": 180,
+  "length": 20
+ }
+}
