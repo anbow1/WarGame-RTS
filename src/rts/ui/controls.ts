@@ -228,8 +228,8 @@ export class Controls {
         this.front = this.frontFrom(r.start, this.groundAt(e.clientX, e.clientY));
       } else {
         // no selection: turn and tilt the camera
-        this.cam.yaw += (e.clientX - r.lx) * 0.005;
-        this.cam.tilt = Math.max(-0.5, Math.min(0.5, this.cam.tilt - (e.clientY - r.ly) * 0.003));
+        this.cam.yaw -= (e.clientX - r.lx) * 0.005;
+        this.cam.tilt = Math.max(-0.5, Math.min(0.5, this.cam.tilt + (e.clientY - r.ly) * 0.003));
       }
       r.lx = e.clientX;
       r.ly = e.clientY;
