@@ -15,12 +15,85 @@ export interface MoveOptions {
 
 /**
  * Move a selection. Units whose whole battle group is selected move as that group; the rest get
- * individual destinations in a block around the point, facing the direction of travel.
+ * individual destinations in ranks around the point (tanks in front, then IFVs, support, infantry),
+ * facing the direction of travel.
  */
 export function orderMove(sim: Sim, units: Unit[], x: number, z: number, opts: MoveOptions = {}): void {
   const { groups, loose } = splitByGroup(sim, units);
   for (const g of groups) groupMove(sim, g, x, z, { aggressive: opts.aggressive, fast: opts.fast });
   if (loose.length === 0) return;
+  // helicopters keep the plain block; ground units form ranks facing the direction of travel
+  const air = loose.filter((u) => u.isAir);
+  const ground = loose.filter((u) => !u.isAir && u.carrierId < 0);
+  if (air.length > 0) moveBlock(sim, air, x, z, opts);
+  if (ground.length === 0) return;
+  let cx = 0;
+  let cz = 0;
+  for (const u of ground) {
+    cx += u.x;
+    cz += u.z;
+  }
+  cx /= ground.length;
+  cz /= ground.length;
+  const dir = Math.atan2(x - cx, z - cz);
+  const s = Math.sin(dir);
+  const c = Math.cos(dir);
+  for (const slot of rankSlots(ground, (u) => (u.x - cx) * c - (u.z - cz) * s)) {
+    const tx = x + slot.lateral * c - slot.depth * s;
+    const tz = z - slot.lateral * s - slot.depth * c;
+    giveMove(sim, slot.u, { kind: 'move', x: tx, z: tz, aggressive: opts.aggressive, fast: opts.fast }, opts.queue);
+  }
+}
+
+/** Rank of a class in a formation: 0 tanks, 1 IFVs, 2 support (AA, mortars, trucks), 3 infantry. */
+function classRank(u: Unit): number {
+  switch (u.spec.cls) {
+    case 'tank':
+      return 0;
+    case 'ifv':
+      return 1;
+    case 'infantry':
+      return 3;
+    default:
+      return 2;
+  }
+}
+
+const RANK_GAP = 70;
+const ROW_GAP = 50;
+
+/**
+ * Slots for a mixed force: one rank per class present (heaviest first), each a line across the
+ * direction of travel centred on the point. `depth` is metres behind the first rank, `lateral`
+ * metres to the right. Within a rank units keep their left-to-right order (`right`) so paths
+ * do not cross; a rank that is too long is split into interleaved rows.
+ */
+function rankSlots(units: Unit[], right: (u: Unit) => number): { u: Unit; lateral: number; depth: number }[] {
+  const out: { u: Unit; lateral: number; depth: number }[] = [];
+  let depth = 0;
+  for (let r = 0; r <= 3; r++) {
+    const rank = units.filter((u) => classRank(u) === r).sort((a, b) => right(a) - right(b));
+    if (rank.length === 0) continue;
+    const spacing = r === 3 ? 55 : 45;
+    const cap = Math.max(4, Math.floor(700 / spacing));
+    const rows = Math.ceil(rank.length / cap);
+    rank.forEach((u, k) => {
+      const row = k % rows;
+      const col = Math.floor(k / rows);
+      out.push({ u, lateral: (col - (rowLen(rank.length, rows, row) - 1) / 2) * spacing, depth: depth + row * ROW_GAP });
+    });
+    depth += (rows - 1) * ROW_GAP + RANK_GAP;
+  }
+  return out;
+}
+
+/** Number of units in an interleaved row. */
+function rowLen(n: number, rows: number, row: number): number {
+  return Math.floor((n - row - 1) / rows) + 1;
+}
+
+/** Plain block around the point (helicopters). */
+function moveBlock(sim: Sim, loose: Unit[], x: number, z: number, opts: MoveOptions): void {
   let cx = 0;
   let cz = 0;
   for (const u of loose) {
@@ -31,9 +104,7 @@ export function orderMove(sim: Sim, units: Unit[], x: number, z: number, opts: M
   cz /= loose.length;
   const dir = Math.atan2(x - cx, z - cz);
   const cols = Math.ceil(Math.sqrt(loose.length * 2));
-  // vehicles further apart than squads
-  const spacing = loose.every((u) => u.isInfantry) ? 25 : 40;
-  // keep the selection's left-to-right order so paths do not cross
+  const spacing = 40;
   const right = (u: Unit) => (u.x - cx) * Math.cos(dir) - (u.z - cz) * Math.sin(dir);
   const sorted = [...loose].sort((a, b) => right(a) - right(b));
   sorted.forEach((u, i) => {
@@ -70,38 +141,59 @@ function frontWidth(u: Unit): number {
  */
 export function orderFront(sim: Sim, units: Unit[], ax: number, az: number, bx: number, bz: number, heading: number, opts: MoveOptions = {}): void {
   const { groups, loose } = splitByGroup(sim, units);
-  type Part = { g?: BattleGroup; u?: Unit; width: number; n: number; x: number; z: number };
+  type Part = { g?: BattleGroup; u?: Unit; width: number; n: number; x: number; z: number; rank: number };
   const parts: Part[] = [];
+  const looseGround = loose.filter((u) => !u.isAir && u.carrierId < 0);
+  // the first rank is the heaviest class present (battle groups stand in it too)
+  const ranks = [...new Set(looseGround.map(classRank))].sort((p, q) => p - q);
   for (const g of groups) {
     const us = g.units(sim);
     if (us.length === 0) continue;
-    parts.push({ g, width: us.reduce((a, u) => a + frontWidth(u), 0), n: us.length, x: g.ax, z: g.az });
+    parts.push({ g, width: us.reduce((a, u) => a + frontWidth(u), 0), n: us.length, x: g.ax, z: g.az, rank: 0 });
   }
-  for (const u of loose) parts.push({ u, width: frontWidth(u), n: 1, x: u.x, z: u.z });
+  for (const u of loose) {
+    if (u.isAir) parts.push({ u, width: frontWidth(u), n: 1, x: u.x, z: u.z, rank: 0 });
+    else if (u.carrierId < 0) parts.push({ u, width: frontWidth(u), n: 1, x: u.x, z: u.z, rank: ranks.indexOf(classRank(u)) });
+  }
   if (parts.length === 0) return;
   let len = Math.hypot(bx - ax, bz - az);
   const lx = len > 1 ? (bx - ax) / len : Math.cos(heading);
   const lz = len > 1 ? (bz - az) / len : -Math.sin(heading);
-  const need = parts.reduce((a, p) => a + p.width, 0);
   const cx = (ax + bx) / 2;
   const cz = (az + bz) / 2;
-  if (len < need) len = need;
+  // the longest rank sets the least length of the front
+  const need = (r: number) => parts.filter((p) => p.rank === r).reduce((a, p) => a + p.width, 0);
+  const maxRank = Math.max(...parts.map((p) => p.rank));
+  for (let r = 0; r <= maxRank; r++) len = Math.max(len, need(r));
   const sx = cx - (lx * len) / 2;
   const sz = cz - (lz * len) / 2;
-  // keep the units' order along the line
-  parts.sort((p, q) => (p.x - cx) * lx + (p.z - cz) * lz - ((q.x - cx) * lx + (q.z - cz) * lz));
-  let at = 0;
-  for (const p of parts) {
-    const share = (p.width / need) * len;
-    const mid = at + share / 2;
-    at += share;
-    const px = sx + lx * mid;
-    const pz = sz + lz * mid;
-    if (p.g) {
-      const spacing = p.n > 1 ? Math.min(90, Math.max(18, share / p.n)) : 45;
-      groupMove(sim, p.g, px, pz, { aggressive: opts.aggressive, fast: opts.fast, front: { heading, spacing } });
-    } else if (p.u) {
-      giveMove(sim, p.u, { kind: 'move', x: px, z: pz, aggressive: opts.aggressive, fast: opts.fast, facing: heading }, opts.queue);
+  // ranks stand behind the front line, opposite to the facing
+  const fx = Math.sin(heading);
+  const fz = Math.cos(heading);
+  for (let r = 0; r <= maxRank; r++) {
+    const rp = parts.filter((p) => p.rank === r);
+    if (rp.length === 0) continue;
+    const rneed = need(r);
+    // keep the units' order along the line
+    rp.sort((p, q) => (p.x - cx) * lx + (p.z - cz) * lz - ((q.x - cx) * lx + (q.z - cz) * lz));
+    // a rank shorter than the front is centred on it, not stretched
+    const rlen = r === 0 ? len : Math.min(len, rneed * 1.6);
+    const rsx = cx - (lx * rlen) / 2;
+    const rsz = cz - (lz * rlen) / 2;
+    const back = r * RANK_GAP;
+    let at = 0;
+    for (const p of rp) {
+      const share = (p.width / rneed) * rlen;
+      const mid = at + share / 2;
+      at += share;
+      const px = (r === 0 ? sx : rsx) + lx * mid - fx * back;
+      const pz = (r === 0 ? sz : rsz) + lz * mid - fz * back;
+      if (p.g) {
+        const spacing = p.n > 1 ? Math.min(90, Math.max(18, share / p.n)) : 45;
+        groupMove(sim, p.g, px, pz, { aggressive: opts.aggressive, fast: opts.fast, front: { heading, spacing } });
+      } else if (p.u) {
+        giveMove(sim, p.u, { kind: 'move', x: px, z: pz, aggressive: opts.aggressive, fast: opts.fast, facing: heading }, opts.queue);
+      }
     }
   }
 }

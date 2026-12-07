@@ -71,3 +71,39 @@ describe('front order (right-drag, as in Marchland)', () => {
     expect(far(false)).toBeLessThan(far(true) * 0.85);
   });
 });
+
+describe('default formation of a loose mixed force', () => {
+  const along = (u: { x: number; z: number }, dx: number, dz: number) => u.x * dx + u.z * dz;
+
+  it('a move order puts tanks in front, IFVs behind them, infantry last', () => {
+    const sim = new Sim(map, 4);
+    const [x, z] = openSpot();
+    const keys = ['bradley', 'usInf', 'm1', 'm1', 'bradley', 'usInf', 'm1', 'm35', 'usInf'] as const;
+    const us = keys.map((k, i) => sim.spawn(k, 0, x - 300 + (i % 3) * 40, z + (i % 5) * 25 - 50, Math.PI / 2));
+    orderMove(sim, us, x + 250, z);
+    const dir = Math.atan2(250, 0);
+    const dx = Math.sin(dir);
+    const dz = Math.cos(dir);
+    const tgt = (u: (typeof us)[number]) => ({ x: u.orders[0]!.x, z: u.orders[0]!.z });
+    const of = (k: string) => us.filter((u) => u.spec.key === k).map((u) => along(tgt(u), dx, dz));
+    expect(Math.min(...of('m1'))).toBeGreaterThan(Math.max(...of('bradley')));
+    expect(Math.min(...of('bradley'))).toBeGreaterThan(Math.max(...of('m35')));
+    expect(Math.min(...of('m35'))).toBeGreaterThan(Math.max(...of('usInf')));
+    // after driving there the ranks hold
+    run(sim, 90);
+    const pos = (k: string) => us.filter((u) => u.spec.key === k).map((u) => along(u, dx, dz));
+    expect(Math.min(...pos('m1'))).toBeGreaterThan(Math.max(...pos('usInf')));
+  });
+
+  it('a front order stacks the classes in ranks behind the front line', () => {
+    const sim = new Sim(map, 5);
+    const [x, z] = openSpot();
+    const us = ['usInf', 'm1', 'bradley', 'm1'].map((k, i) => sim.spawn(k as 'm1', 0, x - 200, z - 90 + i * 40, 0));
+    const heading = Math.PI / 2; // facing +x
+    orderFront(sim, us, x, z + 90, x, z - 90, heading);
+    const fx = us.map((u) => u.orders[0]!.x);
+    expect(fx[1]!).toBeGreaterThan(fx[2]!);
+    expect(fx[2]!).toBeGreaterThan(fx[0]!);
+    expect(Math.abs(fx[1]! - x)).toBeLessThan(1);
+  });
+});
