@@ -160,7 +160,7 @@ export class Effects {
   private fires: Fire[] = [];
   private time = 0;
 
-  constructor() {
+  constructor(private readonly highQuality = true) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.linePos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('color', new THREE.BufferAttribute(this.lineCol, 3).setUsage(THREE.DynamicDrawUsage));
@@ -172,6 +172,17 @@ export class Effects {
   /** Point-sprite scale: pixels per metre at 1 m distance. */
   setViewport(heightPx: number, fovDeg: number): void {
     this.scale.value = heightPx / (2 * Math.tan((fovDeg * Math.PI) / 360));
+  }
+
+  /** Kick up a low dust puff behind a moving ground vehicle on open ground. */
+  dustPuff(x: number, y: number, z: number, vx = 0, vz = 0): void {
+    if (!this.highQuality) return;
+    this.smoke.spawn(
+      x + rnd(0.8), y + 0.35, z + rnd(0.8),
+      vx + rnd(1.2), 0.6 + Math.random() * 0.8, vz + rnd(1.2),
+      1.4 + Math.random() * 0.6, 2.2, 2.4,
+      0.55, 0.5, 0.4, 0.26, 0.15,
+    );
   }
 
   handle(sim: Sim, events: SimEvent[]): void {
@@ -207,6 +218,17 @@ export class Effects {
     }
     for (const u of sim.unitList) {
       if (u.alive && u.burning > 0 && u.onMap && Math.random() < dt * 4) this.smoke.spawn(u.x, u.y + 2.5, u.z, rnd(0.4), 2.5, rnd(0.4), 6, 4, 2, 0.1, 0.1, 0.1, 0.5, 0.4);
+    }
+    // shot-down drones fall trailing fire and dark smoke
+    for (const d of sim.drones) {
+      if (!d.shotDown || d.done) continue;
+      const x = d.prevX + (d.x - d.prevX) * alpha;
+      const y = d.prevY + (d.y - d.prevY) * alpha;
+      const z = d.prevZ + (d.z - d.prevZ) * alpha;
+      if (Math.random() < dt * 26) {
+        this.fire.spawn(x, y, z, rnd(1.5), rnd(1.5), rnd(1.5), 0.3, 2.2, 1.5, 1.0, 0.5, 0.15, 0.9);
+        this.smoke.spawn(x, y, z, rnd(1.2), 1.0, rnd(1.2), 2.4, 2.0, 2.2, 0.2, 0.19, 0.18, 0.55, 0.4);
+      }
     }
     // smoke screens: keep each cloud filled with slow, dense puffs
     for (const c of sim.smokes) {
@@ -274,8 +296,21 @@ export class Effects {
       for (let i = 0; i < 6; i++) this.smoke.spawn(x + rnd(1), y + 2, z + rnd(1), rnd(2), 4 + Math.random() * 4, rnd(2), 2.5, 3, 3, 0.7, 0.68, 0.64, 0.4, 0.2);
       return;
     }
+    if (kind === 'howitzer') {
+      this.fire.spawn(x, y + 1.5, z, 0, 0, 0, 0.16, 11, 22, 1.0, 0.72, 0.35, 1);
+      for (let i = 0; i < 10; i++) this.smoke.spawn(x + rnd(1.5), y + 2, z + rnd(1.5), rnd(6), 3 + Math.random() * 4, rnd(6), 3.5, 5, 4, 0.65, 0.63, 0.58, 0.45, 0.3);
+      for (let i = 0; i < 8; i++) this.smoke.spawn(x + rnd(4), y - 0.5, z + rnd(4), rnd(10), 1, rnd(10), 2.5, 4, 5, 0.55, 0.5, 0.4, 0.35);
+      return;
+    }
+    if (kind === 'mlrs') {
+      this.fire.spawn(x, y + 2, z, 0, 0, 0, 0.22, 14, 26, 1.0, 0.78, 0.35, 1);
+      for (let i = 0; i < 6; i++) this.fire.spawn(x + rnd(0.4), y + 2.5 + i * 2.5, z + rnd(0.4), rnd(2), 18 + i * 5, rnd(2), 0.4, 4.5, 3, 1.0, 0.65, 0.25, 0.95);
+      for (let i = 0; i < 16; i++) this.smoke.spawn(x + rnd(1), y + 2 + i * 2.2, z + rnd(1), rnd(2.5), 10 + i * 1.8, rnd(2.5), 4.5 + Math.random() * 1.5, 4, 5, 0.78, 0.76, 0.72, 0.55, 0.4);
+      for (let i = 0; i < 8; i++) this.smoke.spawn(x + rnd(4), y - 0.5, z + rnd(4), rnd(10), 1.5, rnd(10), 3, 4.5, 5, 0.55, 0.5, 0.42, 0.4);
+      return;
+    }
     const big = kind === 'gun';
-    const missile = kind === 'atgm' || kind === 'rocket';
+    const missile = kind === 'atgm' || kind === 'rocket' || kind === 'sam';
     this.fire.spawn(x, y, z, 0, 0, 0, big ? 0.14 : 0.08, big ? 9 : missile ? 4 : 3, 20, 1.0, 0.7, 0.35, 1);
     const puffs = big ? 10 : missile ? 6 : 2;
     for (let i = 0; i < puffs; i++) {

@@ -4,3 +4,4 @@ dist/
 .DS_Store
 *.apk
 tools/blender/external/
+__pycache__/

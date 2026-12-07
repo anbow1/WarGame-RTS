@@ -14,6 +14,8 @@ export interface ScreenPos {
   /** map symbol centre */
   ix: number;
   iy: number;
+  /** projected body radius (px), for picking big hulls seen from close by */
+  r: number;
   visible: boolean;
 }
 
@@ -25,10 +27,11 @@ export class ScreenCache {
   update(sim: Sim, camera: THREE.Camera, alpha: number): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const fov = (camera as THREE.PerspectiveCamera).fov ?? 50;
     for (const u of sim.unitList) {
       let p = this.map.get(u.id);
       if (!p) {
-        p = { x: 0, y: 0, ix: 0, iy: 0, visible: false };
+        p = { x: 0, y: 0, ix: 0, iy: 0, r: 0, visible: false };
         this.map.set(u.id, p);
       }
       if (!u.onMap) {
@@ -44,6 +47,8 @@ export class ScreenCache {
       p.y = (-this.v.y * 0.5 + 0.5) * h;
       p.ix = p.x;
       p.iy = p.y - 26;
+      const depth = Math.max(1, camera.position.distanceTo(this.v.set(x, y, z)));
+      p.r = Math.min(150, ((0.5 * Math.max(u.spec.size.l, u.spec.size.w)) * h) / (2 * Math.tan((fov * Math.PI) / 360) * depth));
     }
   }
 
@@ -95,12 +100,13 @@ export class Overlay {
       if (!p || !p.visible) continue;
       this.drawSymbol(u, p, sel.has(u.id), scale, sim.time);
     }
+    this.drawDrones(sim, camera, scale);
     for (const m of controls.markers) {
       const s = this.project(camera, m.x, sim.map.heightAt(m.x, m.z), m.z);
       if (!s) continue;
       const age = performance.now() / 1000 - m.time;
       const a = 1 - age / 1.5;
-      ctx.strokeStyle = m.kind === 'attack' ? `rgba(255,90,70,${a})` : m.kind === 'strike' ? `rgba(255,180,40,${a})` : m.kind === 'run' ? `rgba(230,255,90,${a})` : m.kind === 'smoke' ? `rgba(235,235,235,${a})` : `rgba(120,255,140,${a})`;
+      ctx.strokeStyle = m.kind === 'attack' ? `rgba(255,90,70,${a})` : m.kind === 'strike' ? `rgba(255,180,40,${a})` : m.kind === 'drone' ? `rgba(90,230,255,${a})` : m.kind === 'run' ? `rgba(230,255,90,${a})` : m.kind === 'smoke' ? `rgba(235,235,235,${a})` : `rgba(120,255,140,${a})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(s[0], s[1], 6 + age * 14, 0, Math.PI * 2);
@@ -375,6 +381,13 @@ export class Overlay {
         ctx.moveTo(x + 2.5 * scale, y + ih * 0.7);
         ctx.arc(x, y + ih * 0.7, 2.5 * scale, 0, Math.PI * 2);
         break;
+      case 'artillery':
+        ctx.stroke();
+        ctx.fillStyle = c.line;
+        ctx.beginPath();
+        ctx.arc(x, y, Math.min(iw, ih) * 0.55, 0, Math.PI * 2);
+        ctx.fill();
+        return;
       case 'supply':
         // supply bar and an ammunition round
         ctx.moveTo(x - iw, y + ih * 0.55);
@@ -397,21 +410,103 @@ export class Overlay {
     ctx.stroke();
   }
 
+  private drawDrones(sim: Sim, camera: THREE.Camera, scale: number): void {
+    const ctx = this.ctx;
+    for (const d of sim.drones) {
+      if (d.done || d.shotDown) continue;
+      const friend = d.side === this.side;
+      if (!friend && !d.visibleTo[this.side]) continue;
+      const gy = Math.max(0, sim.map.heightAt(d.x, d.z));
+      // faint vision ring on the ground for friendly recon / mission drones
+      if (friend && d.visionRadius > 0) {
+        ctx.strokeStyle = 'rgba(110, 235, 255, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        let started = false;
+        for (let k = 0; k <= 36; k++) {
+          const a = (k / 36) * Math.PI * 2;
+          const rx = d.x + Math.cos(a) * d.visionRadius;
+          const rz = d.z + Math.sin(a) * d.visionRadius;
+          const rp = this.project(camera, rx, Math.max(0, sim.map.heightAt(rx, rz)) + 2, rz);
+          if (!rp) continue;
+          if (!started) {
+            ctx.moveTo(rp[0], rp[1]);
+            started = true;
+          } else {
+            ctx.lineTo(rp[0], rp[1]);
+          }
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const sp = this.project(camera, d.x, d.y, d.z);
+      if (!sp) continue;
+      const gp = this.project(camera, d.x, gy + 1, d.z);
+      if (gp) {
+        ctx.strokeStyle = friend ? 'rgba(120, 230, 255, 0.35)' : 'rgba(255, 130, 100, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(sp[0], sp[1]);
+        ctx.lineTo(gp[0], gp[1]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      const ix = sp[0];
+      const iy = sp[1] - 18 * scale;
+      const r = 9 * scale;
+      ctx.fillStyle = friend ? 'rgba(110, 225, 255, 0.85)' : 'rgba(255, 130, 100, 0.85)';
+      ctx.strokeStyle = friend ? '#0c2a44' : '#4a0b0b';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      // small UAV delta/wing silhouette inside a diamond
+      ctx.moveTo(ix, iy - r);
+      ctx.lineTo(ix + r * 1.15, iy);
+      ctx.lineTo(ix, iy + r);
+      ctx.lineTo(ix - r * 1.15, iy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      if (d.kind === 'mission') {
+        ctx.moveTo(ix - r * 0.65, iy + r * 0.15);
+        ctx.lineTo(ix, iy - r * 0.45);
+        ctx.lineTo(ix + r * 0.65, iy + r * 0.15);
+      } else {
+        ctx.moveTo(ix - r * 0.45, iy - r * 0.45);
+        ctx.lineTo(ix + r * 0.45, iy + r * 0.45);
+        ctx.moveTo(ix + r * 0.45, iy - r * 0.45);
+        ctx.lineTo(ix - r * 0.45, iy + r * 0.45);
+      }
+      ctx.stroke();
+      if (friend) {
+        ctx.fillStyle = '#d8f6ff';
+        ctx.font = `600 ${Math.round(9 * scale)}px system-ui`;
+        ctx.textAlign = 'center';
+        const tag = d.kind === 'fpv' ? 'FPV' : d.kind === 'mission' ? 'UAV' : 'DRON';
+        ctx.fillText(tag, ix, iy - r - 3);
+      }
+    }
+  }
+
   private drawModeCursor(controls: Controls): void {
     const ctx = this.ctx;
     const LABEL: Record<string, string> = {
-      attackMove: 'ATAK W RUCHU', unloadAt: 'WYSADŹ TUTAJ', airstrike: 'CEL NALOTU', rally: 'PUNKT ZBIÓRKI',
-      artillery: 'OSTRZAŁ ARTYLERII', artySmoke: 'ZASŁONA DYMNA (ARTYLERIA)', fireMission: 'OSTRZAŁ Z MOŹDZIERZY', fireSmoke: 'DYM Z MOŹDZIERZY',
+      attackMove: 'ATAK W RUCHU', unloadAt: 'WYSADŹ TUTAJ', airstrike: 'CEL NALOTU',
+      reconMission: 'ROZPOZNANIE DRONEM', droneRecon: 'DRON ROZPOZNAWCZY (3 km)', droneFpv: 'DRON FPV (5 km)',
+      rally: 'PUNKT ZBIÓRKI', fireMission: 'OSTRZAŁ POŚREDNI', fireSmoke: 'ZASŁONA DYMNA',
     };
     const label = LABEL[controls.mode] ?? '';
-    const support = controls.mode === 'airstrike' || controls.mode === 'artillery' || controls.mode === 'artySmoke';
-    const smoke = controls.mode === 'artySmoke' || controls.mode === 'fireSmoke';
-    ctx.strokeStyle = smoke ? '#e0e0e0' : support ? '#ffb030' : '#ff7a5a';
+    const support = controls.mode === 'airstrike';
+    const drone = controls.mode === 'reconMission' || controls.mode === 'droneRecon';
+    const smoke = controls.mode === 'fireSmoke';
+    ctx.strokeStyle = smoke ? '#e0e0e0' : drone ? '#70e8ff' : support ? '#ffb030' : '#ff7a5a';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.arc(controls.mouseX, controls.mouseY, support ? 26 : controls.mode.startsWith('fire') ? 18 : 12, 0, Math.PI * 2);
+    ctx.arc(controls.mouseX, controls.mouseY, support || drone ? 24 : controls.mode.startsWith('fire') ? 18 : 12, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = '#ffe0c0';
+    ctx.fillStyle = drone ? '#ccf6ff' : '#ffe0c0';
     ctx.font = '700 11px system-ui';
     ctx.textAlign = 'left';
     ctx.fillText(label, controls.mouseX + 16, controls.mouseY - 12);

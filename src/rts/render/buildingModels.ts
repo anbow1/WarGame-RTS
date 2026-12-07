@@ -1,0 +1,592 @@
+// Real glTF building models for towns and villages: loads rural/brown/down sets and their
+// JSON catalogs asynchronously, chooses a deterministic size-matched variant per building, and
+// renders each primitive with an InstancedMesh. Churches (kind 5) stay procedural.
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { hash2 } from '../../core/rng';
+import type { GameMap } from '../map/gameMap';
+import type { Building, Polyline } from '../map/mapgen';
+import { normaliseMaterials } from './glbModels';
+
+export type BuildingSetName = 'rural' | 'brown' | 'down';
+export type FacadeSide = 'px' | 'nx' | 'pz' | 'nz';
+
+export interface BuildingCatalogEntry {
+  name: string;
+  w: number;
+  d: number;
+  h: number;
+  tris: number;
+  guess: number;
+  set?: BuildingSetName;
+  sides?: Record<FacadeSide, number>;
+  front?: FacadeSide;
+  blank?: FacadeSide[];
+}
+
+export interface BuildingPlacementContext {
+  /** Unit vector in world XZ pointing from the building centre towards the nearest street. */
+  streetDir?: { x: number; z: number };
+  /** Whether another building stands within 3 m on each building-local OBB side (+X, -X, +Z, -Z in `building.rot` frame). */
+  neighbours?: Partial<Record<FacadeSide, boolean>>;
+}
+
+export interface BuildingChoice {
+  variant: BuildingCatalogEntry;
+  yaw: number;
+  rotated90: boolean;
+  score: number;
+}
+
+const SETS: readonly BuildingSetName[] = ['rural', 'brown', 'down'];
+const BASE = `${import.meta.env.BASE_URL}models/rts/buildings/`;
+const UP = new THREE.Vector3(0, 1, 0);
+const IDENTITY = new THREE.Matrix4();
+
+function setOf(v: BuildingCatalogEntry): BuildingSetName | undefined {
+  if (v.set) return v.set;
+  if (v.name.startsWith('rural_')) return 'rural';
+  if (v.name.startsWith('brown_')) return 'brown';
+  if (v.name.startsWith('down_')) return 'down';
+  return undefined;
+}
+
+function isSmallBrown(v: BuildingCatalogEntry): boolean {
+  return setOf(v) === 'brown' && v.h <= 14 && Math.max(v.w, v.d) <= 25;
+}
+
+function candidateVariants(kind: number, variants: readonly BuildingCatalogEntry[]): BuildingCatalogEntry[] {
+  if (kind === 5) return [];
+  switch (kind) {
+    case 0:
+      return variants.filter((v) => v.guess === 0 || isSmallBrown(v));
+    case 1:
+      return variants.filter((v) => {
+        const s = setOf(v);
+        return (s === 'rural' || s === undefined) && v.guess === 1;
+      });
+    case 2:
+    case 7: {
+      const brown = variants.filter((v) => setOf(v) === 'brown');
+      return brown.length > 0 ? brown : variants.filter((v) => v.guess === kind);
+    }
+    case 3:
+      return variants.filter((v) => {
+        const s = setOf(v);
+        return ((s === 'rural' || s === 'down' || s === undefined) && v.guess === 3) || (s === 'down' && v.h <= 22);
+      });
+    case 4:
+      return variants.filter((v) => {
+        const s = setOf(v);
+        return (s === 'rural' || s === undefined) && v.guess === 4;
+      });
+    case 6: {
+      const primary = variants.filter((v) => {
+        const s = setOf(v);
+        return (s === 'down' || s === undefined) && v.guess === 6;
+      });
+      if (primary.length > 0) return primary;
+      return variants.filter((v) => {
+        const s = setOf(v);
+        return (s === 'down' || s === undefined) && v.guess === 2;
+      });
+    }
+    default:
+      return variants.filter((v) => v.guess === kind);
+  }
+}
+
+const SIDE_LOCAL_XZ: Record<FacadeSide, readonly [number, number]> = {
+  px: [1, 0],
+  nx: [-1, 0],
+  pz: [0, 1],
+  nz: [0, -1],
+};
+
+// Camera's usual viewing side in world XZ (south = +Z, looking north).
+const CAMERA_VIEW_DIR = { x: 0, z: 1 } as const;
+
+// Maps a model-space side under k * 90-degree CCW yaw around +Y to the resulting building-local face.
+const TURN_SIDE_MAP: readonly Record<FacadeSide, FacadeSide>[] = [
+  { px: 'px', nx: 'nx', pz: 'pz', nz: 'nz' },
+  { px: 'nz', nx: 'pz', pz: 'px', nz: 'nx' },
+  { px: 'nx', nx: 'px', pz: 'nz', nz: 'pz' },
+  { px: 'pz', nx: 'nz', pz: 'nx', nz: 'px' },
+];
+
+/** Rotates a model-space horizontal side normal by `yaw` (radians around +Y) into world XZ. */
+export function rotateSideXZ(side: FacadeSide, yaw: number): { x: number; z: number } {
+  const [lx, lz] = SIDE_LOCAL_XZ[side];
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return { x: lx * c + lz * s, z: -lx * s + lz * c };
+}
+
+/** Computes the unit world-XZ vector from a building's centre towards the nearest point on `roads`. */
+export function nearestStreetDir(
+  building: Pick<Building, 'x' | 'z' | 'rot'>,
+  roads: readonly Polyline[],
+): { x: number; z: number } {
+  let bestDistSq = Infinity;
+  let bestX = building.x;
+  let bestZ = building.z;
+  for (const road of roads) {
+    for (let k = 1; k < road.length; k++) {
+      const [ax, az] = road[k - 1]!;
+      const [bx, bz] = road[k]!;
+      const dx = bx - ax;
+      const dz = bz - az;
+      const l2 = dx * dx + dz * dz;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((building.x - ax) * dx + (building.z - az) * dz) / l2)) : 0;
+      const qx = ax + dx * t;
+      const qz = az + dz * t;
+      const dSq = (building.x - qx) * (building.x - qx) + (building.z - qz) * (building.z - qz);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestX = qx;
+        bestZ = qz;
+      }
+    }
+  }
+  const vx = bestX - building.x;
+  const vz = bestZ - building.z;
+  const len = Math.hypot(vx, vz);
+  if (len > 1e-4) return { x: vx / len, z: vz / len };
+  return { x: Math.cos(building.rot), z: -Math.sin(building.rot) };
+}
+
+/**
+ * Checks whether another building stands within `maxGapM` metres of each OBB face
+ * (`px`, `nx`, `pz`, `nz` in `building.rot` local frame).
+ */
+export function findBuildingNeighbours(
+  building: Building,
+  buildings: readonly Building[],
+  maxGapM = 3,
+): Record<FacadeSide, boolean> {
+  const out: Record<FacadeSide, boolean> = { px: false, nx: false, pz: false, nz: false };
+  const c = Math.cos(building.rot);
+  const s = Math.sin(building.rot);
+  const fx = c;
+  const fz = -s;
+  const gx = s;
+  const gz = c;
+  const hw = building.w * 0.5;
+  const hd = building.d * 0.5;
+  const bRad = Math.hypot(hw, hd);
+
+  for (const other of buildings) {
+    if (other === building) continue;
+    const ohw = other.w * 0.5;
+    const ohd = other.d * 0.5;
+    const maxReach = bRad + Math.hypot(ohw, ohd) + maxGapM;
+    const dx = other.x - building.x;
+    const dz = other.z - building.z;
+    if (Math.abs(dx) > maxReach || Math.abs(dz) > maxReach) continue;
+
+    const lx = dx * fx + dz * fz;
+    const lz = dx * gx + dz * gz;
+    const oc = Math.cos(other.rot);
+    const os = Math.sin(other.rot);
+    const ofx = oc;
+    const ofz = -os;
+    const ogx = os;
+    const ogz = oc;
+    const otherHalfX = ohw * Math.abs(ofx * fx + ofz * fz) + ohd * Math.abs(ogx * fx + ogz * fz);
+    const otherHalfZ = ohw * Math.abs(ofx * gx + ofz * gz) + ohd * Math.abs(ogx * gx + ogz * gz);
+
+    if (Math.min(hd, lz + otherHalfZ) - Math.max(-hd, lz - otherHalfZ) >= 0.5) {
+      if (lx > 0 && lx - otherHalfX - hw <= maxGapM && lx - otherHalfX - hw >= -2) out.px = true;
+      if (lx < 0 && -lx - otherHalfX - hw <= maxGapM && -lx - otherHalfX - hw >= -2) out.nx = true;
+    }
+    if (Math.min(hw, lx + otherHalfX) - Math.max(-hw, lx - otherHalfX) >= 0.5) {
+      if (lz > 0 && lz - otherHalfZ - hd <= maxGapM && lz - otherHalfZ - hd >= -2) out.pz = true;
+      if (lz < 0 && -lz - otherHalfZ - hd <= maxGapM && -lz - otherHalfZ - hd >= -2) out.nz = true;
+    }
+  }
+  return out;
+}
+
+interface EvaluatedTurn {
+  variant: BuildingCatalogEntry;
+  yaw: number;
+  rotated90: boolean;
+  score: number;
+  exposedCount: number;
+  exposurePenalty: number;
+}
+
+function normaliseDir(dir?: { x: number; z: number }): { x: number; z: number } | undefined {
+  if (!dir) return undefined;
+  const len = Math.hypot(dir.x, dir.z);
+  return len > 1e-6 ? { x: dir.x / len, z: dir.z / len } : undefined;
+}
+
+function evaluateVariantTurn(
+  building: Pick<Building, 'w' | 'd' | 'h' | 'kind'> & { rot?: number },
+  variant: BuildingCatalogEntry,
+  streetDir: { x: number; z: number } | undefined,
+  neighbours: Partial<Record<FacadeSide, boolean>> | undefined,
+): EvaluatedTurn {
+  const rot = building.rot ?? 0;
+  const bw = Math.max(1e-3, building.w);
+  const bd = Math.max(1e-3, building.d);
+  const bh = Math.max(1e-3, building.h);
+  const vw = Math.max(1e-3, variant.w);
+  const vd = Math.max(1e-3, variant.d);
+  const vh = Math.max(1e-3, variant.h);
+  const hTerm = 0.5 * Math.abs(Math.log(bh / vh));
+  const hasRowNeighbour = Boolean(neighbours && (neighbours.px || neighbours.nx || neighbours.pz || neighbours.nz));
+  const blanks = variant.blank ?? [];
+
+  const turnDots = [0, 1, 2, 3].map((k) => {
+    if (!variant.front || !streetDir) return 0;
+    const fw = rotateSideXZ(variant.front, rot + k * (Math.PI / 2));
+    return fw.x * streetDir.x + fw.z * streetDir.z;
+  });
+  const maxFrontDot = Math.max(...turnDots);
+
+  let best: EvaluatedTurn | null = null;
+  for (let k = 0; k < 4; k++) {
+    if (turnDots[k]! < maxFrontDot - 1e-3) continue;
+    const yaw = rot + k * (Math.PI / 2);
+    const rotated90 = k % 2 === 1;
+    const targetW = rotated90 ? bd : bw;
+    const targetD = rotated90 ? bw : bd;
+    const sizeScore = Math.abs(Math.log(targetW / vw)) + Math.abs(Math.log(targetD / vd)) + hTerm;
+
+    let exposedCount = 0;
+    let exposurePenalty = 0;
+    const mapTurn = TURN_SIDE_MAP[k]!;
+    for (const bSide of blanks) {
+      const localFace = mapTurn[bSide];
+      if (neighbours?.[localFace]) continue;
+      const wDir = rotateSideXZ(bSide, yaw);
+      const streetDot = streetDir ? wDir.x * streetDir.x + wDir.z * streetDir.z : 0;
+      if (building.kind === 7 && hasRowNeighbour && streetDir && streetDot < -0.5) continue;
+      exposedCount += 1;
+      const camDot = wDir.x * CAMERA_VIEW_DIR.x + wDir.z * CAMERA_VIEW_DIR.z;
+      exposurePenalty += (streetDot + 1) * 2 + (camDot + 1) * 0.5;
+    }
+
+    const cand: EvaluatedTurn = {
+      variant,
+      yaw,
+      rotated90,
+      score: sizeScore,
+      exposedCount,
+      exposurePenalty,
+    };
+    if (
+      best === null ||
+      cand.exposedCount < best.exposedCount ||
+      (cand.exposedCount === best.exposedCount &&
+        (cand.exposurePenalty < best.exposurePenalty - 1e-6 ||
+          (Math.abs(cand.exposurePenalty - best.exposurePenalty) <= 1e-6 && cand.score < best.score - 1e-9)))
+    ) {
+      best = cand;
+    }
+  }
+  return best!;
+}
+
+/**
+ * Picks a deterministic building variant and 90-degree-step yaw rotation for a map building
+ * from the available catalog entries so `front` faces the street and blank sides are not exposed.
+ * Returns null for churches (kind 5) or an empty catalog.
+ */
+export function chooseBuildingVariant(
+  building: Pick<Building, 'x' | 'z' | 'w' | 'd' | 'h' | 'kind'> & { rot?: number },
+  variants: readonly BuildingCatalogEntry[],
+  context?: BuildingPlacementContext,
+): BuildingChoice | null {
+  if (building.kind === 5 || variants.length === 0) return null;
+
+  const candidates = candidateVariants(building.kind, variants);
+  const pool = candidates.length > 0 ? candidates : variants;
+  const topCount = candidates.length > 0 ? Math.min(3, pool.length) : 1;
+  const streetDir = normaliseDir(context?.streetDir);
+  const neighbours = context?.neighbours;
+
+  const evaluated = pool.map((variant) => evaluateVariantTurn(building, variant, streetDir, neighbours));
+  const minExposed = Math.min(...evaluated.map((e) => e.exposedCount));
+  const eligible = evaluated.filter((e) => e.exposedCount === minExposed);
+
+  eligible.sort(
+    (a, b) =>
+      a.exposurePenalty - b.exposurePenalty ||
+      a.score - b.score ||
+      a.variant.name.localeCompare(b.variant.name),
+  );
+  const top = eligible.slice(0, topCount);
+  const h = hash2(Math.round(building.x * 100), Math.round(building.z * 100), 17);
+  const picked = top[Math.min(top.length - 1, Math.floor(h * top.length))]!;
+  return {
+    variant: picked.variant,
+    yaw: picked.yaw,
+    rotated90: picked.rotated90,
+    score: picked.score,
+  };
+}
+
+/**
+ * Computes local [sx, sy, sz] scale for a chosen variant: x and z fit the footprint clamped to
+ * [0.75, 1.33] relative to uniform footprint scale, and y uses the mean of sx and sz.
+ */
+export function fitBuildingScale(
+  building: Pick<Building, 'w' | 'd'>,
+  variant: Pick<BuildingCatalogEntry, 'w' | 'd'>,
+  rotated90: boolean,
+): [number, number, number] {
+  const vw = Math.max(1e-3, variant.w);
+  const vd = Math.max(1e-3, variant.d);
+  const targetX = rotated90 ? building.d : building.w;
+  const targetZ = rotated90 ? building.w : building.d;
+  const rawX = targetX / vw;
+  const rawZ = targetZ / vd;
+  const u = Math.sqrt(rawX * rawZ);
+  const sx = Math.min(1.33 * u, Math.max(0.75 * u, rawX));
+  const sz = Math.min(1.33 * u, Math.max(0.75 * u, rawZ));
+  const sy = (sx + sz) * 0.5;
+  return [sx, sy, sz];
+}
+
+interface Primitive {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+}
+
+interface LoadedBuildingSet {
+  catalog: BuildingCatalogEntry[];
+  primitives: Map<string, Primitive[]>;
+}
+
+async function loadBuildingSet(prefix: BuildingSetName, loader: GLTFLoader): Promise<LoadedBuildingSet> {
+  const [res, gltf] = await Promise.all([
+    fetch(`${BASE}${prefix}.json`),
+    loader.loadAsync(`${BASE}${prefix}.glb`),
+  ]);
+  if (!res.ok) throw new Error(`HTTP ${res.status} loading ${prefix}.json`);
+  const rawCatalog = (await res.json()) as BuildingCatalogEntry[];
+  const catalog = rawCatalog.map((entry) => ({ ...entry, set: prefix }));
+
+  // Normalise brightness to match units and clamp metalness <= 0.2
+  normaliseMaterials(gltf.scene, { hasEnv: false });
+
+  const primitives = new Map<string, Primitive[]>();
+  for (const entry of catalog) {
+    const node = gltf.scene.getObjectByName(entry.name);
+    if (!node) continue;
+    // Node translation only lays buildings out in a row; reset to extract local geometry
+    node.position.set(0, 0, 0);
+    node.rotation.set(0, 0, 0);
+    node.scale.set(1, 1, 1);
+    node.updateMatrixWorld(true);
+
+    const prims: Primitive[] = [];
+    node.traverse((child) => {
+      if (!(child as THREE.Mesh).isMesh) return;
+      const mesh = child as THREE.Mesh;
+      const mat = Array.isArray(mesh.material) ? mesh.material[0]! : mesh.material;
+      let geo = mesh.geometry;
+      if (child !== node && !child.matrixWorld.equals(IDENTITY)) {
+        geo = geo.clone();
+        geo.applyMatrix4(child.matrixWorld);
+      }
+      prims.push({ geometry: geo, material: mat });
+    });
+    if (prims.length > 0) primitives.set(entry.name, prims);
+  }
+  return { catalog, primitives };
+}
+
+/** Gable roof geometry with ridge along local Z. */
+export function gableRoof(w: number, d: number, h: number): THREE.BufferGeometry {
+  const x = w / 2;
+  const z = d / 2;
+  const v = [
+    -x, 0, -z, 0, h, -z, 0, h, z, -x, 0, -z, 0, h, z, -x, 0, z,
+    x, 0, -z, x, 0, z, 0, h, z, x, 0, -z, 0, h, z, 0, h, -z,
+    -x, 0, -z, x, 0, -z, 0, h, -z,
+    -x, 0, z, 0, h, z, x, 0, z,
+  ];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Paints a non-indexed BufferGeometry with a uniform linear vertex colour and strips extra attributes. */
+export function paintGeometry(g: THREE.BufferGeometry, c: THREE.Color): void {
+  const lin = c.clone().convertSRGBToLinear();
+  const n = g.getAttribute('position').count;
+  const a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    a[i * 3] = lin.r;
+    a[i * 3 + 1] = lin.g;
+    a[i * 3 + 2] = lin.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  for (const k of Object.keys(g.attributes)) {
+    if (k !== 'position' && k !== 'normal' && k !== 'color') g.deleteAttribute(k);
+  }
+}
+
+function minCornerTerrainY(map: GameMap, b: Pick<Building, 'x' | 'z' | 'w' | 'd' | 'rot'>): number {
+  const c = Math.cos(b.rot);
+  const s = Math.sin(b.rot);
+  const hw = b.w * 0.5;
+  const hd = b.d * 0.5;
+  let minY = Infinity;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cx = b.x + c * hw * sx + s * hd * sz;
+      const cz = b.z - s * hw * sx + c * hd * sz;
+      const h = map.heightAt(cx, cz);
+      if (h < minY) minY = h;
+    }
+  }
+  return minY;
+}
+
+function buildChurches(map: GameMap, shadows: boolean): THREE.Mesh | null {
+  const churches = map.buildings.filter((b) => b.kind === 5);
+  if (churches.length === 0) return null;
+
+  const plaster = new THREE.Color(0xe3dccb);
+  const roofCol = new THREE.Color(0x6f3a2c);
+  const parts: THREE.BufferGeometry[] = [];
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const one = new THREE.Vector3(1, 1, 1);
+
+  for (const b of churches) {
+    const y = minCornerTerrainY(map, b) - 0.3;
+    const wallH = b.h * 0.6;
+    const roofH = b.h - wallH;
+    const towerH = b.tower ?? b.h * 2;
+    const towerW = Math.min(b.w * 0.48, 6.4);
+    const towerWallH = Math.max(b.h + 2, towerH * 0.72);
+    const spireH = Math.max(3, towerH - towerWallH);
+    const towerZ = b.d * 0.5 - towerW * 0.45;
+
+    q.setFromAxisAngle(UP, b.rot);
+    m.compose(new THREE.Vector3(b.x, y, b.z), q, one);
+
+    const nave = new THREE.BoxGeometry(b.w, wallH + 0.5, b.d).translate(0, wallH / 2 - 0.25, 0).toNonIndexed();
+    paintGeometry(nave, plaster);
+    nave.applyMatrix4(m);
+    parts.push(nave);
+
+    const naveRoof = gableRoof(b.w + 0.8, b.d + 0.8, roofH).translate(0, wallH, 0);
+    paintGeometry(naveRoof, roofCol);
+    naveRoof.applyMatrix4(m);
+    parts.push(naveRoof);
+
+    const tower = new THREE.BoxGeometry(towerW, towerWallH + 0.5, towerW).translate(0, towerWallH / 2 - 0.25, towerZ).toNonIndexed();
+    paintGeometry(tower, plaster);
+    tower.applyMatrix4(m);
+    parts.push(tower);
+
+    const spire = new THREE.ConeGeometry((towerW + 0.5) * Math.SQRT1_2, spireH, 4)
+      .rotateY(Math.PI / 4)
+      .translate(0, towerWallH + spireH / 2, towerZ)
+      .toNonIndexed();
+    paintGeometry(spire, roofCol);
+    spire.applyMatrix4(m);
+    parts.push(spire);
+  }
+
+  const mesh = new THREE.Mesh(
+    mergeGeometries(parts)!,
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }),
+  );
+  mesh.castShadow = shadows;
+  mesh.receiveShadow = shadows;
+  return mesh;
+}
+
+/**
+ * Loads the three glTF building sets and builds InstancedMeshes for all non-church buildings,
+ * plus a procedural mesh for churches (kind 5). Throws if loading fails so callers can keep the
+ * procedural fallback.
+ */
+export async function buildGlbBuildings(map: GameMap, shadows: boolean): Promise<THREE.Group> {
+  const loader = new GLTFLoader();
+  const loaded = await Promise.all(SETS.map((s) => loadBuildingSet(s, loader)));
+  const catalog: BuildingCatalogEntry[] = [];
+  const primitivesByVariant = new Map<string, Primitive[]>();
+  for (const set of loaded) {
+    catalog.push(...set.catalog);
+    for (const [name, prims] of set.primitives) primitivesByVariant.set(name, prims);
+  }
+
+  const instancesByVariant = new Map<string, THREE.Matrix4[]>();
+  const plinthMatrices: THREE.Matrix4[] = [];
+  const q = new THREE.Quaternion();
+  const pos = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+
+  for (const b of map.buildings) {
+    if (b.kind === 5) continue;
+    const streetDir = nearestStreetDir(b, map.roads);
+    const neighbours = findBuildingNeighbours(b, map.buildings, 3);
+    const choice = chooseBuildingVariant(b, catalog, { streetDir, neighbours });
+    if (!choice) continue;
+    const prims = primitivesByVariant.get(choice.variant.name);
+    if (!prims) continue;
+
+    const [sx, sy, sz] = fitBuildingScale(b, choice.variant, choice.rotated90);
+    const y = minCornerTerrainY(map, b) - 0.3;
+
+    pos.set(b.x, y, b.z);
+    q.setFromAxisAngle(UP, choice.yaw);
+    scale.set(sx, sy, sz);
+
+    const mat = new THREE.Matrix4().compose(pos, q, scale);
+    let list = instancesByVariant.get(choice.variant.name);
+    if (!list) {
+      list = [];
+      instancesByVariant.set(choice.variant.name, list);
+    }
+    list.push(mat);
+
+    const plinthScale = new THREE.Vector3(choice.variant.w * sx, 1, choice.variant.d * sz);
+    plinthMatrices.push(new THREE.Matrix4().compose(pos, q, plinthScale));
+  }
+
+  const group = new THREE.Group();
+
+  for (const [name, matrices] of instancesByVariant) {
+    const prims = primitivesByVariant.get(name);
+    if (!prims || matrices.length === 0) continue;
+    for (const prim of prims) {
+      const inst = new THREE.InstancedMesh(prim.geometry, prim.material, matrices.length);
+      for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]!);
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      inst.castShadow = shadows;
+      inst.receiveShadow = shadows;
+      group.add(inst);
+    }
+  }
+
+  if (plinthMatrices.length > 0) {
+    const plinthGeo = new THREE.BoxGeometry(1, 0.5, 1).translate(0, -0.25, 0);
+    const plinthMat = new THREE.MeshStandardMaterial({ color: 0x56534c, roughness: 0.95, metalness: 0 });
+    const plinths = new THREE.InstancedMesh(plinthGeo, plinthMat, plinthMatrices.length);
+    for (let i = 0; i < plinthMatrices.length; i++) plinths.setMatrixAt(i, plinthMatrices[i]!);
+    plinths.instanceMatrix.needsUpdate = true;
+    plinths.computeBoundingSphere();
+    plinths.castShadow = shadows;
+    plinths.receiveShadow = shadows;
+    group.add(plinths);
+  }
+
+  const churchMesh = buildChurches(map, shadows);
+  if (churchMesh) group.add(churchMesh);
+
+  return group;
+}

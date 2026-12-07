@@ -1,7 +1,7 @@
 // The battle's rules: capturing objectives, victory points, command-point income, the
 // reinforcement queue and the end of the battle.
 
-import { ECONOMY, type Package, PACKAGES, type Side } from '../config';
+import { ECONOMY, type Package, packagesFor, type Side } from '../config';
 import { orderMove } from './orders';
 import type { Sim } from './sim';
 
@@ -23,7 +23,7 @@ export function updateBattle(sim: Sim, dt: number): void {
 
 /** Units that can hold ground: everything on the ground except unarmed trucks. */
 function holdsGround(cls: string): boolean {
-  return cls !== 'truck' && cls !== 'heli' && cls !== 'supply' && cls !== 'mortar';
+  return cls !== 'truck' && cls !== 'heli' && cls !== 'supply' && cls !== 'mortar' && cls !== 'artillery';
 }
 
 function updateObjectives(sim: Sim): void {
@@ -56,7 +56,7 @@ function checkVictory(sim: Sim): void {
     if (sim.sides[s].victory >= ECONOMY.victoryPoints) sim.winner = s;
     // an enemy with nothing left on the map and nothing on the way has lost
     const alive = sim.unitList.some((u) => u.alive && u.side === enemy);
-    const cheapest = Math.min(...PACKAGES[enemy].map((p) => p.cost));
+    const cheapest = Math.min(...packagesFor(sim.factions[enemy]).map((p) => p.cost));
     if (!alive && sim.sides[enemy].queue.length === 0 && sim.sides[enemy].points < cheapest && sim.time > 30) sim.winner = s;
   }
 }

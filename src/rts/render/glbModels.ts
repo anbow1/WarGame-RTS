@@ -1,18 +1,21 @@
 // Unit models from glTF files. Put them in public/models/rts/ and list them in
 // public/models/rts/models.json, keyed by unit key:
 //
-//   { "bradley": { "file": "bradley.glb" },
-//     "hind":    { "file": "mi24.glb", "rotY": 180, "scale": 0.01 } }
+//   { "m2a4": { "file": "ifv_west.glb" },
+//     "mi28": { "file": "heli_bulat.glb", "rotY": 180, "scale": 1 } }
 //
 // file:   the .glb (or .gltf) in that folder
 // scale:  optional; without it the model is scaled to the length of the built-in box model
 // length: optional; fit the model to this length in metres instead (ignored with scale)
 // rotY:   optional turn in degrees, for models that do not face +z
 // y:      optional lift in metres
+// bright: optional brightness multiplier overriding the automatic albedo normalisation
 // nodes:  optional node names overriding the search by name: turret, gun, rotor, tailRotor,
 //         plus tailAxis ("x" | "y" | "z", the tail rotor's axle, default "x")
 // pivots: optional pivot points {turret, rotor, tailRotor} for a file whose parts are in place but
 //         not centred on their own axes (the turn then goes about that point)
+// trackAxis:   optional UV axis ("u" | "v", default "v") for scrolling track materials
+// trackScroll: optional UV scroll per metre of travel (default 0.25)
 // A sidecar "<file name>.json" next to a model (written by the model tools) lists the pivots of parts
 // whose vertices are centred on them: turretPivot, gunPivot, hub, tailHub, hinges; the loader puts
 // those parts in place and turns them about those points.
@@ -37,8 +40,11 @@ export interface GlbEntry {
   length?: number;
   rotY?: number;
   y?: number;
+  bright?: number;
   nodes?: { turret?: string; gun?: string; rotor?: string; tailRotor?: string; tailAxis?: Axis };
   pivots?: { turret?: Vec3; rotor?: Vec3; tailRotor?: Vec3 };
+  trackAxis?: 'u' | 'v';
+  trackScroll?: number;
 }
 
 export interface GlbTemplate {
@@ -53,6 +59,10 @@ export interface GlbInstance {
   tailRotor: THREE.Object3D | null;
   /** axis the tail rotor turns about */
   tailAxis: Axis;
+  /** cloned track map textures for per-unit UV scrolling */
+  tracks: THREE.Texture[];
+  trackAxis: 'u' | 'v';
+  trackScroll: number;
 }
 
 interface Template {
@@ -88,6 +98,7 @@ export function fitModel(scene: THREE.Object3D, entry: GlbEntry, length: number)
 }
 
 interface Sidecar {
+  albedo?: number;
   turretPivot?: Vec3;
   /** gun pivot: relative to the turret pivot on a tank, in model space on a helicopter */
   gunPivot?: Vec3;
@@ -213,6 +224,118 @@ function hideGear(scene: THREE.Object3D): void {
   });
 }
 
+const TARGET_ALBEDO = 0.22;
+const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+
+function mapBrightness(tex: THREE.Texture | null | undefined, cache: Map<THREE.Texture, number>): number {
+  if (!tex) return 1;
+  const hit = cache.get(tex);
+  if (hit !== undefined) return hit;
+  let bright = 0.25;
+  if (!(tex as THREE.CompressedTexture).isCompressedTexture && tex.image && typeof document !== 'undefined') {
+    try {
+      const size = 32;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(tex.image as CanvasImageSource, 0, 0, size, size);
+        const data = ctx.getImageData(0, 0, size, size).data;
+        const isSrgb = tex.colorSpace === THREE.SRGBColorSpace;
+        let sum = 0;
+        let n = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] === 0) continue;
+          let r = data[i] / 255;
+          let g = data[i + 1] / 255;
+          let b = data[i + 2] / 255;
+          if (isSrgb) {
+            r = srgbToLinear(r);
+            g = srgbToLinear(g);
+            b = srgbToLinear(b);
+          }
+          sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          n++;
+        }
+        if (n > 0) bright = sum / n;
+      }
+    } catch {
+      // unreadable image (e.g. non-canvas source or tainted): keep 0.25 fallback
+    }
+  }
+  cache.set(tex, bright);
+  return bright;
+}
+
+function cloneMaterials(root: THREE.Object3D): THREE.Material[] {
+  const cloned = new Map<THREE.Material, THREE.Material>();
+  const mapOne = (m: THREE.Material) => {
+    let c = cloned.get(m);
+    if (!c) {
+      c = m.clone();
+      cloned.set(m, c);
+    }
+    return c;
+  };
+  root.traverse((o) => {
+    if (!(o as THREE.Mesh).isMesh) return;
+    const mesh = o as THREE.Mesh;
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(mapOne) : mapOne(mesh.material);
+  });
+  return [...cloned.values()];
+}
+
+function estimateAlbedo(materials: THREE.Material[]): number {
+  const texCache = new Map<THREE.Texture, number>();
+  let sum = 0;
+  let count = 0;
+  for (const m of materials) {
+    const std = m as THREE.MeshStandardMaterial;
+    if (!std.color?.isColor) continue;
+    const lum = 0.2126 * std.color.r + 0.7152 * std.color.g + 0.0722 * std.color.b;
+    sum += lum * mapBrightness(std.map, texCache);
+    count++;
+  }
+  return count > 0 ? sum / count : TARGET_ALBEDO;
+}
+
+/**
+ * Clones materials once per model, clamps metalness when no scene environment map exists, and
+ * boosts dark albedos towards TARGET_ALBEDO (clamped to [1, 2.5], or overridden by `bright`).
+ */
+export function normaliseMaterials(
+  root: THREE.Object3D,
+  options: { albedo?: number; hasEnv?: boolean; bright?: number } = {},
+): number {
+  const mats = cloneMaterials(root);
+  if (!options.hasEnv) {
+    for (const m of mats) {
+      if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
+        const std = m as THREE.MeshStandardMaterial;
+        std.metalness = Math.min(std.metalness, 0.2);
+      }
+    }
+  }
+  const albedo = typeof options.albedo === 'number' ? options.albedo : estimateAlbedo(mats);
+  const autoK = Math.min(2.5, Math.max(1, TARGET_ALBEDO / Math.max(albedo, 1e-4)));
+  const k = options.bright ?? autoK;
+  if (k !== 1) {
+    for (const m of mats) {
+      const std = m as THREE.MeshStandardMaterial;
+      if (std.color?.isColor) std.color.multiplyScalar(k);
+    }
+  }
+  return k;
+}
+
+function rescaleMaterials(root: THREE.Object3D, factor: number): void {
+  for (const m of cloneMaterials(root)) {
+    const std = m as THREE.MeshStandardMaterial;
+    if (std.color?.isColor) std.color.multiplyScalar(factor);
+  }
+}
+
 /**
  * Loads every model listed in models.json; `lengthOf` gives the length to fit a model to.
  * `keys` are the unit keys the game knows: others in the file are skipped (a stale or future key
@@ -222,6 +345,7 @@ export async function loadUnitModels(
   renderer: THREE.WebGLRenderer,
   lengthOf: (key: string) => number,
   keys: readonly string[],
+  scene?: THREE.Scene,
 ): Promise<number> {
   let manifest: Record<string, GlbEntry>;
   try {
@@ -231,11 +355,12 @@ export async function loadUnitModels(
   } catch {
     return 0;
   }
+  const hasEnv = Boolean(scene?.environment);
   const ktx2 = new KTX2Loader().setTranscoderPath(`${import.meta.env.BASE_URL}basis/`).detectSupport(renderer);
   const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
   const known = new Set<string>(keys);
   // one load per file: the units sharing a model share its geometry and textures
-  const files = new Map<string, Promise<{ scene: THREE.Group; side: Sidecar }>>();
+  const files = new Map<string, Promise<{ scene: THREE.Group; side: Sidecar; k: number }>>();
   const open = (file: string) => {
     let p = files.get(file);
     if (!p) {
@@ -246,7 +371,8 @@ export async function loadUnitModels(
             o.receiveShadow = true;
           }
         });
-        return { scene: gltf.scene, side };
+        const k = normaliseMaterials(gltf.scene, { albedo: side.albedo, hasEnv });
+        return { scene: gltf.scene, side, k };
       });
       files.set(file, p);
     }
@@ -261,8 +387,11 @@ export async function loadUnitModels(
         return;
       }
       try {
-        const { scene, side } = await open(entry.file);
-        const copy = scene.clone(true); // shares geometry and materials
+        const { scene: base, side, k } = await open(entry.file);
+        const copy = base.clone(true); // shares geometry and materials
+        if (entry.bright !== undefined && entry.bright !== k) {
+          rescaleMaterials(copy, entry.bright / k);
+        }
         rig(copy, entry, side);
         if (jet !== undefined) {
           hideGear(copy);
@@ -301,12 +430,53 @@ function findNode(root: THREE.Object3D, words: string[], not: string[] = []): TH
   return lower(root, words, not);
 }
 
+const TRACK_MAT_RE = /track|gusen|tread/i;
+
+/**
+ * Clones track materials and their map textures for a single model instance so each unit scrolls
+ * its UVs independently without mutating the shared template.
+ */
+export function cloneTrackMaterials(root: THREE.Object3D): THREE.Texture[] {
+  const tracks: THREE.Texture[] = [];
+  const clonedMats = new Map<THREE.Material, THREE.Material>();
+  const clonedTexs = new Map<THREE.Texture, THREE.Texture>();
+  const cloneIfTrack = (m: THREE.Material): THREE.Material => {
+    if (!TRACK_MAT_RE.test(m.name)) return m;
+    const hit = clonedMats.get(m);
+    if (hit) return hit;
+    const c = m.clone();
+    const std = c as THREE.MeshStandardMaterial;
+    if (std.map) {
+      let tex = clonedTexs.get(std.map);
+      if (!tex) {
+        tex = std.map.clone();
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.needsUpdate = true;
+        clonedTexs.set(std.map, tex);
+        tracks.push(tex);
+      }
+      std.map = tex;
+      c.needsUpdate = true;
+    }
+    clonedMats.set(m, c);
+    return c;
+  };
+  root.traverse((o) => {
+    if (!(o as THREE.Mesh).isMesh) return;
+    const mesh = o as THREE.Mesh;
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(cloneIfTrack) : cloneIfTrack(mesh.material);
+  });
+  return tracks;
+}
+
 /** A copy of a loaded model for one unit, with its moving parts found by name. */
 export function glbInstance(key: string): GlbInstance | null {
   const t = templates.get(key);
   if (!t) return null;
   const root = t.root.clone(true);
   root.traverse((o) => (o.userData.restQ = o.quaternion.clone()));
+  const tracks = cloneTrackMaterials(root);
   const n = t.entry.nodes ?? {};
   const named = (name: string | undefined) => (name ? byName(root, name) : null);
   return {
@@ -317,6 +487,9 @@ export function glbInstance(key: string): GlbInstance | null {
     rotor: byName(root, 'rotor_pivot') ?? named(n.rotor) ?? findNode(root, ['rotor', 'wirnik'], ['tail', 'ogon']),
     tailRotor: byName(root, 'tail_rotor_pivot') ?? named(n.tailRotor) ?? findNode(root, ['tail_rotor', 'tailrotor', 'tail rotor', 'tail_blades', 'ogon']),
     tailAxis: n.tailAxis ?? 'x',
+    tracks,
+    trackAxis: t.entry.trackAxis ?? 'v',
+    trackScroll: t.entry.trackScroll ?? 0.25,
   };
 }
 

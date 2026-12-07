@@ -3,12 +3,13 @@
 // orders.ts. Events (shots, impacts, deaths) are queued for the renderer and the HUD.
 
 import { Rng } from '../../core/rng';
-import { ECONOMY, type Package, type Side, SIM_DT, type UnitKey, type WeaponKind } from '../config';
+import { DRONE, ECONOMY, type Faction, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
 import type { GameMap } from '../map/gameMap';
 import type { Settlement } from '../map/mapgen';
 import { type Airstrike, updateAirstrikes } from './air';
 import { updateBattle } from './battle';
 import { updateCombat } from './combat';
+import { type Drone, updateDrones } from './drones';
 import { type BattleGroup, createGroup, leaveGroup, updateGroup } from './groups';
 import { updateMovement } from './movement';
 import { updateOrders } from './orders';
@@ -33,7 +34,8 @@ export interface SideState {
   points: number;
   victory: number;
   airReadyAt: number;
-  artyReadyAt: number;
+  /** remaining support-panel fixed-wing recon drone missions (starts at 4) */
+  reconMissions: number;
   queue: { pkg: Package; eta: number; entry: number }[];
   groupsMade: number;
   platoons: number;
@@ -47,7 +49,7 @@ export interface Objective {
   site: Settlement;
   /** -1 = neutral, else the owning side */
   owner: number;
-  /** +1 fully NATO, -1 fully Warsaw Pact */
+  /** +1 fully NATO, -1 fully Russia */
   control: number;
   contested: boolean;
 }
@@ -62,6 +64,7 @@ export class Sim {
   readonly groups = new Map<number, BattleGroup>();
   projectiles: Projectile[] = [];
   airstrikes: Airstrike[] = [];
+  drones: Drone[] = [];
   shells: Shell[] = [];
   smokes: SmokeCloud[] = [];
   readonly hash = new SpatialHash(100);
@@ -79,9 +82,10 @@ export class Sim {
   constructor(
     readonly map: GameMap,
     seed: number,
+    readonly factions: [Faction, Faction] = ['nato', 'ru'],
   ) {
     this.rng = new Rng(seed);
-    const side = (): SideState => ({ points: ECONOMY.startPoints, victory: 0, airReadyAt: 60, artyReadyAt: 30, queue: [], groupsMade: 0, platoons: 0, losses: 0, kills: 0, rally: null });
+    const side = (): SideState => ({ points: ECONOMY.startPoints, victory: 0, airReadyAt: 60, reconMissions: DRONE.missionCount, queue: [], groupsMade: 0, platoons: 0, losses: 0, kills: 0, rally: null });
     this.sides = [side(), side()];
     this.objectives = map.settlements.filter((s) => s.objective).map((site) => ({ site, owner: -1, control: 0, contested: false }));
     const padFor = (s: Side) => {
@@ -111,7 +115,7 @@ export class Sim {
     const entry = entries[entryIndex % entries.length]!;
     const out: Unit[] = [];
     pkg.units.forEach((key, i) => {
-      if (key === 'cobra' || key === 'hind') {
+      if (SPEC[key].cls === 'heli') {
         const pad = this.pads[side];
         out.push(this.spawn(key, side, pad.x, pad.z + i * 30, side === 0 ? Math.PI / 2 : -Math.PI / 2));
         return;
@@ -149,6 +153,7 @@ export class Sim {
     for (const u of this.unitList) if (u.alive) updateCombat(this, u, dt);
     updateProjectiles(this, dt);
     updateAirstrikes(this, dt);
+    updateDrones(this, dt);
     updateSupport(this, dt);
     updateBattle(this, dt);
     if (this.tick % 300 === 0) this.prune();

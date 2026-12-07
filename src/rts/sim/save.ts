@@ -3,7 +3,7 @@
 // sides, objectives, shots, shells and smoke in the air, air strikes, the random generator and
 // the AI's plans. One save slot in the browser's local storage.
 
-import { ARTY_ROUND, PACKAGES, type Round, type Side, SPEC, type UnitKey } from '../config';
+import { type Faction, packagesFor, type Round, type Side, SPEC, type UnitKey } from '../config';
 import type { GameMap } from '../map/gameMap';
 import { AiCommander } from './ai';
 import { BattleGroup } from './groups';
@@ -12,11 +12,12 @@ import { Sim } from './sim';
 import { Unit } from './unit';
 
 export const SAVE_KEY = 'zelazna-kurtyna-save';
-const VERSION = 1;
+const VERSION = 4;
 
 export interface SaveMeta {
   seed: number;
   side: Side;
+  factions: [Faction, Faction];
   difficulty: number;
   /** wall-clock time of the save (ms) */
   savedAt: number;
@@ -38,7 +39,6 @@ function roundByLabel(label: string): Round {
   if (!rounds) {
     rounds = new Map();
     for (const spec of Object.values(SPEC)) for (const w of spec.weapons) for (const r of [w.round, w.roundSoft]) if (r) rounds.set(r.label, r);
-    for (const r of ARTY_ROUND) rounds.set(r.label, r);
   }
   const r = rounds.get(label);
   if (!r) throw new Error(`zapis: nieznany pocisk ${label}`);
@@ -55,7 +55,11 @@ function saveUnit(u: Unit): Plain {
   return out;
 }
 
+/** Unit keys renamed since older saves were written. */
+const LEGACY_KEYS: Record<string, UnitKey> = { leo2pl: 'm1a2pl' };
+
 function loadUnit(p: Plain): Unit {
+  p = { ...p, key: LEGACY_KEYS[p.key as string] ?? p.key };
   const u = new Unit(p.id as number, p.key as UnitKey, p.side as Side, p.x as number, p.z as number, p.heading as number);
   for (const [k, v] of Object.entries(p)) if (!UNIT_SKIP.has(k)) (u as unknown as Plain)[k] = v;
   const ws = p.weapons as Plain[];
@@ -74,6 +78,7 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
     objectives: sim.objectives.map((o) => ({ owner: o.owner, control: o.control, contested: o.contested })),
     projectiles: sim.projectiles.filter((p) => p.alive).map((p) => ({ ...p, round: p.round.label })),
     airstrikes: sim.airstrikes,
+    drones: sim.drones,
     shells: sim.shells.map((sh) => ({ ...sh, round: sh.round ? sh.round.label : null })),
     smokes: sim.smokes,
   };
@@ -83,8 +88,10 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
 /** Rebuilds the battle on `map` (made from the saved seed). */
 export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiCommander } {
   if (data.version !== VERSION) throw new Error('zapis z innej wersji gry');
+  const factions = data.meta.factions;
+  if (!Array.isArray(factions) || factions.length !== 2) throw new Error('zapis z innej wersji gry (brak frakcji)');
   const s = data.sim;
-  const sim = new Sim(map, 1);
+  const sim = new Sim(map, 1, factions);
   sim.rng.state = s.rng as number;
   sim.time = s.time as number;
   sim.tick = s.tick as number;
@@ -106,7 +113,7 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
     const st = sim.sides[i]!;
     Object.assign(st, p);
     st.queue = (p.queue as { pkg: string; eta: number; entry: number }[]).map((q) => ({
-      pkg: PACKAGES[i as Side].find((k) => k.id === q.pkg)!, eta: q.eta, entry: q.entry,
+      pkg: packagesFor(factions[i as Side]).find((k) => k.id === q.pkg)!, eta: q.eta, entry: q.entry,
     })).filter((q) => q.pkg);
   });
   (s.objectives as Plain[]).forEach((p, i) => {
@@ -121,6 +128,7 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
     sim.projectiles.push(pr);
   }
   sim.airstrikes = s.airstrikes as Sim['airstrikes'];
+  sim.drones = (s.drones as Sim['drones'] | undefined) ?? [];
   sim.shells = (s.shells as Plain[]).map((p) => ({ ...p, round: p.round ? roundByLabel(p.round as string) : null }) as Sim['shells'][number]);
   sim.smokes = s.smokes as Sim['smokes'];
   const ai = new AiCommander((1 - data.meta.side) as Side, data.meta.difficulty);

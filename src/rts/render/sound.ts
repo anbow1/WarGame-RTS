@@ -11,6 +11,8 @@ export class BattleSound {
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private budget = 0;
+  private buzzOsc: OscillatorNode | null = null;
+  private buzzGain: GainNode | null = null;
 
   /** Browsers allow audio only after a user gesture: call from a click. */
   unlock(): void {
@@ -34,6 +36,44 @@ export class BattleSound {
     if (this.master) this.master.gain.value = v;
   }
 
+  /** Faint continuous buzzing when a live drone flies close to the camera. */
+  updateDroneBuzz(drones: readonly { x: number; y: number; z: number; done: boolean; shotDown: boolean; kind: string }[], cx: number, cy: number, cz: number): void {
+    if (!this.ctx || !this.master) return;
+    let minD = 240;
+    let closestKind = '';
+    for (const d of drones) {
+      if (d.done || d.shotDown) continue;
+      const dist = Math.hypot(d.x - cx, d.y - cy, d.z - cz);
+      if (dist < minD) {
+        minD = dist;
+        closestKind = d.kind;
+      }
+    }
+    if (!closestKind) {
+      if (this.buzzGain) this.buzzGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      return;
+    }
+    if (!this.buzzOsc || !this.buzzGain) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = 220;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 420;
+      filter.Q.value = 2.5;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      osc.connect(filter).connect(gain).connect(this.master);
+      osc.start();
+      this.buzzOsc = osc;
+      this.buzzGain = gain;
+    }
+    const f = closestKind === 'mission' ? 125 : closestKind === 'fpv' ? 280 : 210;
+    const g = 0.03 * (1 - minD / 240) ** 2;
+    this.buzzOsc.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.08);
+    this.buzzGain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.08);
+  }
+
   /** Plays the events heard from the listener's ground point (lx, lz) at camera height `lh`. */
   handle(events: SimEvent[], lx: number, lz: number, lh: number): void {
     if (!this.ctx) return;
@@ -44,9 +84,14 @@ export class BattleSound {
       if (e.t === 'shot') {
         const kind = e.kind;
         if (kind === 'gun') this.boom(e.x, e.z, lx, lz, lh, 1.0, 90, 0.9);
+        else if (kind === 'howitzer') this.boom(e.x, e.z, lx, lz, lh, 1.35, 70, 1.2);
+        else if (kind === 'mlrs') {
+          this.boom(e.x, e.z, lx, lz, lh, 1.1, 110, 0.8);
+          this.hiss(e.x, e.z, lx, lz, lh);
+        }
         else if (kind === 'mortar') this.boom(e.x, e.z, lx, lz, lh, 0.6, 140, 0.6);
         else if (kind === 'autocannon' || kind === 'aagun') this.burst(e.x, e.z, lx, lz, lh, 0.35, 900, kind === 'aagun' ? 6 : 3, 0.07);
-        else if (kind === 'atgm' || kind === 'rocket') this.hiss(e.x, e.z, lx, lz, lh);
+        else if (kind === 'atgm' || kind === 'rocket' || kind === 'sam') this.hiss(e.x, e.z, lx, lz, lh);
         else this.burst(e.x, e.z, lx, lz, lh, 0.12, 2400, 5, 0.09);
       } else if (e.t === 'impact' && e.size > 0.5) {
         this.boom(e.x, e.z, lx, lz, lh, 0.5 * e.size, 70, 0.8);

@@ -1,7 +1,7 @@
-# Żelazna Kurtyna — RTS z czasów zimnej wojny
+# Żelazna Kurtyna — współczesny RTS
 
 Strategia czasu rzeczywistego w przeglądarce (Three.js + TypeScript). Starcie spotkaniowe,
-sierpień 1985: NATO (zachód) przeciw Układowi Warszawskiemu (wschód) na mapie 8 × 8 km.
+2025: NATO (zachód) przeciw Rosji (wschód) na mapie 8 × 8 km.
 Mechanika pochodzi z gry Tanks: balistyka pocisków (opór, superelewacja, wyprzedzenie) i model
 pancerza (grubość w linii strzału `t / cos θ`, rykoszety, spadek penetracji z odległością).
 
@@ -17,10 +17,10 @@ npm run build      # wersja do wdrożenia w dist/
 **Pole walki** — generowane z ziarna: wzgórza i grzbiety, rzeka z mostami i brodami, wsie i
 miasteczko (5 punktów kontrolnych), drogi prowadzone po terenie, lasy, pola, sady.
 
-**Jednostki** — M1A1, BWP M2A2 Bradley, ciężarówki M35, piechota zmechanizowana (Dragon, km),
-M163 Vulcan, moździerze M106A2, M35 z amunicją, AH-1F Cobra; po drugiej stronie T-72A, BMP-2,
-Ural-375D, piechota zmotoryzowana (RPG-7, PKM), ZSU-23-4 Szyłka, moździerze 2S12 Sani, Ural z
-amunicją, Mi-24W. Piechota jedzie ciężarówkami lub w BWP, a po wysadzeniu walczy pieszo.
+**Jednostki** — M1A2 SEPv3, BWP M2A4 Bradley, ciężarówki FMTV, piechota zmechanizowana (Javelin, M249),
+M-SHORAD, moździerze Stryker M1129, HEMTT z amunicją, AH-64E Apache; po drugiej stronie T-90M, T-72B3M, BMP-2M,
+KAMAZ-5350, piechota zmotoryzowana (RPG-7V2, Metis-M1, PKM), Pancyr-S1, moździerze 2S34 Chosta, KAMAZ z
+amunicją, Mi-28NM. Piechota jedzie ciężarówkami lub w BWP, a po wysadzeniu walczy pieszo.
 
 **Dowodzenie** — jak w Marchland: pojedyncze jednostki albo zgrupowania (G) w szyku (kolumna,
 linia, klin); przeciągnięcie PPM wyznacza front i kierunek; marsz albo bieg (B); ruch bojowy (F).
@@ -41,7 +41,7 @@ Pełna lista klawiszy jest w grze, w menu głównym („Sterowanie”).
 
 ## Modele
 
-Czołgi M1A1 i T-72A mają z bliska szczegółowe modele (z gry Tanks), piechota z bliska jest
+Czołgi M1A2, T-90M i T-72B3M mają z bliska szczegółowe modele (z gry Tanks), piechota z bliska jest
 pozowana. Własne modele glTF dla dowolnej jednostki wrzuca się do `public/models/rts/` — opis
 w [`public/models/rts/README.md`](public/models/rts/README.md).
 

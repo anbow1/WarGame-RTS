@@ -4,6 +4,16 @@
   "rotY": 180,
   "scale": 1
  },
+ "k2": {
+  "file": "mbt_k2.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "m1a2pl": {
+  "file": "mbt_west.glb",
+  "rotY": 180,
+  "scale": 1
+ },
  "m1": {
   "file": "mbt_west.glb",
   "rotY": 180,
@@ -29,6 +39,16 @@
   "rotY": 180,
   "scale": 1
  },
+ "borsuk": {
+  "file": "ifv_borsuk.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "rosomak": {
+  "file": "apc_rosomak.glb",
+  "rotY": 180,
+  "scale": 1
+ },
  "m3a3": {
   "file": "ifv_west.glb",
   "rotY": 180,
@@ -42,12 +62,16 @@
  "bmp2m": {
   "file": "ifv_east.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackAxis": "u",
+  "trackScroll": -0.25
  },
  "bmp2": {
   "file": "ifv_east.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackAxis": "u",
+  "trackScroll": -0.25
  },
  "ah64": {
   "file": "heli_warden.glb",
@@ -62,7 +86,8 @@
  "mi28": {
   "file": "heli_bulat.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "bright": 4.5
  },
  "hind": {
   "file": "heli_hind.glb",
@@ -70,6 +95,16 @@
   "scale": 0.835
  },
  "fmtv": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "jelcz": {
+  "file": "cargo_truck.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "jelczS": {
   "file": "cargo_truck.glb",
   "rotY": 180,
   "scale": 1
@@ -118,5 +153,30 @@
   "file": "jet_frogfoot.glb",
   "rotY": 90,
   "length": 15.5
+ },
+ "narew": {
+  "file": "aa_narew.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "himars": {
+  "file": "mlrs_himars.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "pancyr": {
+  "file": "aa_pancyr.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "krab": {
+  "file": "art_krab.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "homar": {
+  "file": "mlrs_homar.glb",
+  "rotY": 180,
+  "scale": 1
  }
 }

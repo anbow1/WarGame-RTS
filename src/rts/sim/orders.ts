@@ -1,7 +1,7 @@
 // Orders from the player and the AI: move (spread into a block so units do not pile up), attack,
 // embark into trucks/IFVs, unload, stop, rearm; plus the per-tick upkeep of the orders in progress.
 
-import type { Side } from '../config';
+import { isIndirectWeapon, type Side } from '../config';
 import { type BattleGroup, createGroup, disband, groupMove, joinGroup, leaveGroup } from './groups';
 import type { Sim } from './sim';
 import type { Order, Unit } from './unit';
@@ -208,14 +208,15 @@ export function orderAttack(sim: Sim, units: Unit[], target: Unit): void {
   }
 }
 
-/** Mortars fire `salvos` salvos on a point (smoke or high explosive), driving into range first. */
-export function orderFireMission(sim: Sim, units: Unit[], x: number, z: number, smoke: boolean, salvos = 3): number {
+/** Mortars and artillery fire `salvos` salvos on a point (smoke or high explosive), driving into range first. */
+export function orderFireMission(sim: Sim, units: Unit[], x: number, z: number, smoke: boolean, salvos?: number): number {
   let n = 0;
   for (const u of units) {
-    const w = u.weapons.find((ws) => ws.spec.kind === 'mortar');
+    const w = u.weapons.find((ws) => (smoke ? ws.spec.kind === 'mortar' || ws.spec.kind === 'howitzer' : isIndirectWeapon(ws.spec.kind)));
     if (!w || !u.onMap) continue;
     if (u.groupId >= 0) leaveGroup(sim, u);
-    u.orders = [{ kind: 'fire', x, z, smoke, rounds: salvos * w.spec.burst }];
+    const count = salvos ?? (w.spec.kind === 'mlrs' ? 1 : 3);
+    u.orders = [{ kind: 'fire', x, z, smoke, rounds: count * w.spec.burst }];
     u.path = null;
     n++;
   }
@@ -320,11 +321,12 @@ export function updateOrders(sim: Sim, dt: number): void {
   }
 }
 
-/** A mortar out of range of its fire mission drives towards the point until it is in range. */
+/** An indirect-fire unit out of range of its fire mission drives towards the ring of valid ranges. */
 function updateFireMission(sim: Sim, u: Unit): void {
   const o = u.orders[0]!;
-  const w = u.weapons.find((ws) => ws.spec.kind === 'mortar');
-  if (!w || w.ammo <= 0) {
+  const w = u.weapons.find((ws) => (o.smoke ? ws.spec.kind === 'mortar' || ws.spec.kind === 'howitzer' : isIndirectWeapon(ws.spec.kind)));
+  const minAmmo = w?.spec.kind === 'mlrs' ? w.spec.burst : 1;
+  if (!w || w.ammo < minAmmo) {
     u.orders.shift();
     sim.message(u.side, `${u.spec.short}: brak amunicji`);
     return;
@@ -352,12 +354,22 @@ function updateAttack(sim: Sim, u: Unit): void {
     sim.startOrder(u);
     return;
   }
-  const indirect = u.weapons.some((w) => w.spec.kind === 'mortar' && w.ammo > 0);
+  const indirectW = u.weapons.find((w) => isIndirectWeapon(w.spec.kind) && w.ammo > 0);
+  const indirect = indirectW !== undefined;
   const seen = t.visibleTo[u.side] && (indirect || u.los.has(t.id));
   const d = Math.hypot(t.x - u.x, t.z - u.z);
   const reach = Math.max(...u.weapons.filter((w) => w.ammo > 0).map((w) => (t.isAir ? w.spec.airRange : w.spec.range)), 0);
-  if (seen && d < reach * 0.95) {
+  const minR = indirectW?.spec.minRange ?? 0;
+  if (seen && d < reach * 0.95 && (!indirect || d >= minR)) {
     u.path = null;
+    return;
+  }
+  if (indirect && d < minR) {
+    if (!u.path || sim.tick % 90 === u.id % 90) {
+      const ux = d > 1 ? (u.x - t.x) / d : 1;
+      const uz = d > 1 ? (u.z - t.z) / d : 0;
+      sim.setPath(u, t.x + ux * minR * 1.25, t.z + uz * minR * 1.25);
+    }
     return;
   }
   // close in on the last known position, re-planning every few seconds

@@ -1,14 +1,14 @@
 # Modele jednostek (glTF)
 
 Tu wrzucasz pliki `.glb` (albo `.gltf`) dla jednostek Żelaznej Kurtyny i wpisujesz je do
-`models.json`. Jednostka bez pliku zostaje przy wbudowanym modelu z brył; czołgi M1A1 i T-72A
+`models.json`. Jednostka bez pliku zostaje przy wbudowanym modelu z brył; czołgi M1A2, T-90M i T-72B3M
 mają z bliska szczegółowe modele z Tanks, ale plik GLB ma przed nimi pierwszeństwo.
 
 ```json
 {
-  "bradley": { "file": "bradley.glb" },
-  "hind":    { "file": "mi24.glb", "rotY": 180 },
-  "ural":    { "file": "ural.glb", "scale": 0.01, "y": 0.1 }
+  "m2a4": { "file": "ifv_west.glb" },
+  "mi28": { "file": "heli_bulat.glb", "rotY": 180 },
+  "kamaz": { "file": "cargo_truck.glb", "scale": 1 }
 }
 ```
 
@@ -16,11 +16,14 @@ mają z bliska szczegółowe modele z Tanks, ale plik GLB ma przed nimi pierwsze
 - `scale`: opcjonalna skala; bez niej model jest skalowany do długości wbudowanego modelu,
 - `rotY`: opcjonalny obrót w stopniach, jeśli model nie jest skierowany przodem w +Z,
 - `y`: opcjonalne podniesienie w metrach,
+- `bright`: opcjonalny mnożnik jasności materiałów (nadpisuje automatyczną korektę albedo),
 - `length`: opcjonalna docelowa długość w metrach (zamiast długości wbudowanego modelu; `scale` ma pierwszeństwo),
 - `nodes`: opcjonalne nazwy węzłów zamiast szukania po nazwie: `{ "turret": "...", "gun": "...", "rotor": "...", "tailRotor": "...", "tailAxis": "x" }`
   (`tailAxis` to oś wirnika ogonowego: `x`, `y` lub `z`, domyślnie `x`),
 - `pivots`: opcjonalne punkty obrotu `{ "turret": [x,y,z], "rotor": [...], "tailRotor": [...] }` w układzie pliku, dla modeli,
-  których części są na swoich miejscach, ale ich węzły nie leżą w osi obrotu.
+  których części są na swoich miejscach, ale ich węzły nie leżą w osi obrotu,
+- `trackAxis`: opcjonalna oś przewijania tekstury gąsienic (`"u"` albo `"v"`, domyślnie `"v"`), dla materiałów których nazwa pasuje do `/track|gusen|tread/i`,
+- `trackScroll`: opcjonalna prędkość przewijania tekstury gąsienic w jednostkach UV na metr jazdy (domyślnie `0.25`; znak ujemny odwraca kierunek).
 
 Obok pliku może leżeć `<nazwa>.json` (pivoty zapisane przez narzędzia do przygotowania modeli): `turretPivot`, `gunPivot`,
 `hub`, `tailHub`, `hinges`. Takie części mają wierzchołki wokół własnego punktu obrotu; loader ustawia je na miejscu
@@ -38,29 +41,51 @@ Punkt obrotu wieży to początek układu jej węzła. Wraki dostają materiał s
 
 | klucz | jednostka | strona |
 |---|---|---|
-| `m1` | Czołg M1A1 Abrams | NATO |
-| `bradley` | BWP M2A2 Bradley | NATO |
-| `m35` | Ciężarówka M35A2 | NATO |
-| `m35s` | M35A2 z amunicją | NATO |
-| `vulcan` | Plot. M163 Vulcan | NATO |
-| `m106` | Moździerz samobieżny M106A2 | NATO |
-| `cobra` | Śmigłowiec AH-1F Cobra | NATO |
-| `t72` | Czołg T-72A | UW |
-| `bmp2` | BWP BMP-2 | UW |
-| `ural` | Ciężarówka Ural-375D | UW |
-| `urals` | Ural-375D z amunicją | UW |
-| `shilka` | Plot. ZSU-23-4 Szyłka | UW |
-| `sani` | Moździerz 2S12 Sani (GAZ-66) | UW |
-| `hind` | Śmigłowiec Mi-24W | UW |
+| `m1a2` | Czołg M1A2 SEPv3 | NATO |
+| `m2a4` | BWP M2A4 Bradley | NATO |
+| `fmtv` | Ciężarówka M1083 FMTV | NATO |
+| `hemtt` | HEMTT z amunicją | NATO |
+| `mshorad` | Plot. M-SHORAD | NATO |
+| `m1129` | Moździerz Stryker M1129 120 mm | NATO |
+| `ah64` | Śmigłowiec AH-64E Apache | NATO |
+| `t90m` | Czołg T-90M Proryw | RU |
+| `t72b3m` | Czołg T-72B3M | RU |
+| `bmp2m` | BWP BMP-2M Biereżok | RU |
+| `kamaz` | Ciężarówka KAMAZ-5350 | RU |
+| `kamazS` | KAMAZ-5350 z amunicją | RU |
+| `pancyr` | Plot. Pancyr-S1 | RU |
+| `chosta` | Moździerz 2S34 Chosta | RU |
+| `mi28` | Śmigłowiec Mi-28NM | RU |
 
-Piechota (`usInf`, `sovInf`) jest rysowana instancjami i nie bierze plików GLB.
+Piechota (`usInf`, `ruInf`) jest rysowana instancjami i nie bierze plików GLB.
 Pamiętaj o licencji modeli (np. CC-BY wymaga podania autora).
 
 ## Dołączone modele
 
-`models.json` mapuje klucze jednostek (obecne i przyszłe, nowoczesne) na pliki: `mbt_west` (M1A2), `mbt_east` (T-90AM),
-`ifv_west` (M2 Bradley), `ifv_east` (BMP-2), `heli_warden` (AH-64D), `heli_bulat` (Mi-28N), `cargo_truck` (M939; także dla
-ciężarówek wschodnich — plik `staff_car` z repozytorium fps okazał się białym kombi, więc go nie dołączono),
-`heli_hind` (Mi-35M, dla `hind`; `scale: 0.835`, wirniki rozdzielone skryptem `tools/blender/split_rotors.py`),
-`jet_viper` (F-16, `jet_west`) i `jet_frogfoot` (Su-25, `jet_east`). Modele lądowe i śmigłowce mają `rotY: 180`
+`models.json` mapuje klucze jednostek (obecne i starsze) na pliki: `mbt_west` (M1A2), `mbt_east` (T-90AM),
+`ifv_west` (M2 Bradley), `ifv_east` (BMP-2), `heli_warden` (AH-64D), `heli_bulat` (Mi-28NM), `cargo_truck` (M939; także dla
+ciężarówek rosyjskich — plik `staff_car` z repozytorium fps okazał się białym kombi, więc go nie dołączono),
+`heli_hind` (Mi-35M; `scale: 0.835`, wirniki rozdzielone skryptem `tools/blender/split_rotors.py`),
+`jet_viper` (F-16C, `jet_west`) i `jet_frogfoot` (Su-25SM3, `jet_east`). Modele lądowe i śmigłowce mają `rotY: 180`
 (patrzą w −Z) i `scale: 1` (są w metrach; poza `heli_hind`), natomiast samoloty mają `rotY: -90` (F-16) i `90` (Su-25) i są skalowane przez `length`.
+
+## Budynki
+
+W podkatalogu `buildings/` leżą trzy zestawy budynków w formacie glTF (`rural.glb`, `brown.glb`, `down.glb`) oraz ich katalogi JSON (`rural.json`, `brown.json`, `down.json`), wczytywane asynchronicznie w tle po pokazaniu mapy (do czasu wczytania — lub w razie błędu — widoczne są domyślne bryły proceduralne).
+
+Każdy węzeł w pliku `.glb` nosi nazwę `<prefiks>_<NN>` i zawiera jeden budynek wyśrodkowany w osiach X/Z ze spodem na `y = 0` (przesunięcie węzła w pliku służy wyłącznie rozłożeniu budynków w rzędzie i jest ignorowane). Katalog JSON ma postać tablicy obiektów `{ name, w, d, h, tris, guess }`, gdzie `w` (X), `d` (Z) i `h` (Y) to wymiary w metrach, a `guess` to sugerowany typ budynku.
+
+Typy budynków (`Building.kind`) i przypisane im zestawy:
+
+| `kind` | typ na mapie | używane warianty |
+|---|---|---|
+| `0` | dom jednorodzinny (2 kondygnacje) | `rural` (`guess = 0`) oraz mniejsze domy z `brown` |
+| `1` | stodoła / szopa / garaż | `rural` (`guess = 1`) |
+| `2` | blok mieszkalny (4–5 kondygnacji) | `brown` |
+| `3` | sklep / pawilon (płaski dach) | `rural` (`guess = 3`), `down` (`guess = 3`) oraz niskie budynki z `down` |
+| `4` | magazyn / hala przemysłowa | `rural` (`guess = 4`) |
+| `5` | kościół | brak modelu GLB — rysowany proceduralnie (nawa z dachem dwuspadowym i wieża z ostrosłupem o wysokości `tower`) |
+| `6` | wieżowiec (9–11 kondygnacji) | `down` (`guess = 6`, awaryjnie `guess = 2`) |
+| `7` | kamienica / szeregowiec (3 kondygnacje) | `brown` |
+
+Dobór wariantu dla każdego budynku jest deterministyczny (hash współrzędnych `x, z`): spośród kandydatów pasujących do typu (a gdy brak kandydatów — spośród wszystkich wariantów) wybierane są 3 najlepiej dopasowane rozmiarowo według miary `|log(w_b/w_v)| + |log(d_b/d_v)| + 0.5·|log(h_b/h_v)|` dla obrotu `0°` i `90°` (zamiana `w`/`d`), po czym hash losuje jeden z nich. Model jest skalowany w X/Z do obrysu na mapie (z ograniczeniem proporcji do `[0.75, 1.33]` względem skali jednorodnej) i w Y średnią skal X/Z, osadzany na najniższym narożniku terenu (`heightAt`) obniżonym o `0.3 m` z `0.5 m` cokołem i rysowany przez `InstancedMesh`. Autorzy modeli: `buildings/CREDITS.md` (oraz „Autorzy modeli” w menu gry).

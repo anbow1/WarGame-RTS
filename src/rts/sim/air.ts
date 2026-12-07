@@ -1,7 +1,7 @@
 // Occasional close air support: a ground-attack jet runs in from its own side of the map, lays a
 // stick of bombs across the target point and leaves. Enemy AA guns in range shoot at it.
 
-import { AIRSTRIKE, type Round, type Side } from '../config';
+import { AIRSTRIKE, type Faction, type Round, type Side } from '../config';
 import { applyBlast } from './damage';
 import type { Sim } from './sim';
 
@@ -31,7 +31,7 @@ const ALT_M = 160;
 
 /** Requests a strike on (x, z) if the side can pay for it and the aircraft are ready. */
 export function callAirstrike(sim: Sim, side: Side, x: number, z: number): boolean {
-  const spec = AIRSTRIKE[side];
+  const spec = AIRSTRIKE[sim.factions[side]];
   const st = sim.sides[side];
   if (st.points < spec.cost || sim.time < st.airReadyAt || sim.winner >= 0) return false;
   st.points -= spec.cost;
@@ -61,7 +61,8 @@ export function updateAirstrikes(sim: Sim, dt: number): void {
 }
 
 function updateStrike(sim: Sim, s: Airstrike, dt: number): void {
-  const spec = AIRSTRIKE[s.side];
+  const faction = sim.factions[s.side];
+  const spec = AIRSTRIKE[faction];
   const v = spec.speed;
   if (!s.shotDown) {
     s.x += s.dx * v * dt;
@@ -105,7 +106,7 @@ function updateStrike(sim: Sim, s: Airstrike, dt: number): void {
     if (b.y <= g) {
       b.y = -1e9;
       sim.emit({ t: 'bomb', x: b.x, y: g, z: b.z });
-      applyBlast(sim, b.x, g, b.z, bombRound(s.side), s.side, spec.pen);
+      applyBlast(sim, b.x, g, b.z, bombRound(faction), s.side, spec.pen);
     }
   }
   s.falling = s.falling.filter((b) => b.y > -1e8);
@@ -115,39 +116,56 @@ function updateStrike(sim: Sim, s: Airstrike, dt: number): void {
   if (s.shotDown && s.y < -500 && s.falling.length === 0) s.done = true;
 }
 
-/** Enemy AA guns that can see the jet put bursts into it; enough hits bring it down. */
+/** Enemy AA guns and SAMs that can see the jet engage it; enough hits bring it down. */
 function groundFire(sim: Sim, s: Airstrike, dt: number): void {
   for (const u of sim.unitList) {
     if (!u.onMap || u.side === s.side) continue;
-    const gun = u.weapons.find((w) => w.spec.kind === 'aagun' && w.ammo > 0);
-    if (!gun) continue;
-    const d = Math.hypot(s.x - u.x, s.y - u.y, s.z - u.z);
-    if (d > gun.spec.airRange) continue;
-    if (!sim.clearLine(u.x, u.y + 3, u.z, s.x, s.y, s.z)) continue;
-    u.firedAt = sim.time;
-    if (sim.tick % 10 === 0) {
-      gun.ammo = Math.max(0, gun.ammo - gun.spec.burst);
-      for (let i = 0; i < 3; i++) {
-        sim.emit({ t: 'tracer', x: u.x, y: u.y + 3, z: u.z, tx: s.x + (sim.rng.next() - 0.5) * 60, ty: s.y + (sim.rng.next() - 0.5) * 30, tz: s.z + (sim.rng.next() - 0.5) * 60, delay: sim.rng.next() * 0.3, side: u.side });
+    for (const w of u.weapons) {
+      if ((w.spec.kind !== 'aagun' && w.spec.kind !== 'sam') || w.ammo <= 0) continue;
+      const d = Math.hypot(s.x - u.x, s.y - u.y, s.z - u.z);
+      if (d > w.spec.airRange) continue;
+      if (!sim.clearLine(u.x, u.y + 3, u.z, s.x, s.y, s.z)) continue;
+      u.firedAt = sim.time;
+      if (w.spec.kind === 'sam') {
+        if (w.cooldown > 0) continue;
+        w.ammo--;
+        w.cooldown = w.spec.reload;
+        sim.emit({ t: 'shot', x: u.x, y: u.y + 3, z: u.z, kind: 'sam', side: u.side, unitId: u.id });
+        sim.emit({ t: 'tracer', x: u.x, y: u.y + 3, z: u.z, tx: s.x, ty: s.y, tz: s.z, delay: 0, side: u.side });
+        const hitP = 0.65 * (1 - 0.45 * (d / w.spec.airRange));
+        if (sim.rng.next() < hitP) s.hp -= 0.55;
+      } else {
+        if (sim.tick % 10 === 0) {
+          w.ammo = Math.max(0, w.ammo - w.spec.burst);
+          for (let i = 0; i < 3; i++) {
+            sim.emit({ t: 'tracer', x: u.x, y: u.y + 3, z: u.z, tx: s.x + (sim.rng.next() - 0.5) * 60, ty: s.y + (sim.rng.next() - 0.5) * 30, tz: s.z + (sim.rng.next() - 0.5) * 60, delay: sim.rng.next() * 0.3, side: u.side });
+          }
+        }
+        // AA guns wear down a low-flying jet crossing their envelope
+        s.hp -= dt * 0.11 * (1 - d / w.spec.airRange);
       }
-    }
-    // about a 1 in 3 chance to down a jet crossing a Shilka's full envelope
-    s.hp -= dt * 0.11 * (1 - d / gun.spec.airRange);
-    if (s.hp <= 0) {
-      s.shotDown = true;
-      sim.message(u.side, `Zestrzelono ${AIRSTRIKE[s.side].aircraft}!`);
-      sim.message(s.side, `${AIRSTRIKE[s.side].aircraft} zestrzelony`);
-      return;
+      if (s.hp <= 0) {
+        s.shotDown = true;
+        sim.message(u.side, `Zestrzelono ${AIRSTRIKE[sim.factions[s.side]].aircraft}!`);
+        sim.message(s.side, `${AIRSTRIKE[sim.factions[s.side]].aircraft} zestrzelony`);
+        return;
+      }
     }
   }
 }
 
-const BOMBS: Round[] = [0, 1].map((side) => ({
-  id: 'HE', label: side === 0 ? 'Mk 82' : 'OFAB-250', v0: 0, k: 0, pen0: 120, penLossPerKm: 0,
-  damage: 0.9, ricochetDeg: 90, blastRadius: AIRSTRIKE[side as Side].blastRadius, tracer: [1, 0.5, 0.2],
-  effect: 'he', guided: false, lethalRadius: AIRSTRIKE[side as Side].lethalRadius,
-}));
+const makeBomb = (faction: Faction): Round => ({
+  id: 'HE', label: faction === 'ru' ? 'OFAB-250' : 'Mk 82', v0: 0, k: 0, pen0: 120, penLossPerKm: 0,
+  damage: 0.9, ricochetDeg: 90, blastRadius: AIRSTRIKE[faction].blastRadius, tracer: [1, 0.5, 0.2],
+  effect: 'he', guided: false, lethalRadius: AIRSTRIKE[faction].lethalRadius,
+});
 
-function bombRound(side: Side): Round {
-  return BOMBS[side]!;
+const BOMBS: Record<Faction, Round> = {
+  nato: makeBomb('nato'),
+  pl: makeBomb('pl'),
+  ru: makeBomb('ru'),
+};
+
+function bombRound(faction: Faction): Round {
+  return BOMBS[faction];
 }

@@ -6,7 +6,7 @@ import { Rng } from '../../core/rng';
 import { CELL_M, FOREST_HEIGHT_M, GRID_N, MAP_HALF_M, type Mobility, NAV_CELL_M, NAV_N, WATER_LEVEL_M } from '../config';
 import {
   type Bridge, type Building, type EntryPoint, findBridges, placeBuildings, placeEntries, placeFords,
-  placeSettlements, planRoadEdges, type Polyline, River, routeRoads, type Settlement,
+  placeSettlements, placeTownStreets, planRoadEdges, type Polyline, River, routeRoads, type Settlement,
 } from './mapgen';
 import { NavGrid } from './nav';
 
@@ -56,6 +56,8 @@ export class GameMap {
   readonly heights = new Float32Array(GRID_N * GRID_N);
   /** land cover per 8 m cell (COVER codes) */
   readonly cover = new Uint8Array(COVER_N * COVER_N);
+  /** max building height (m) per 8 m cover cell */
+  readonly buildingH = new Float32Array(COVER_N * COVER_N);
   readonly river: River;
   readonly settlements: Settlement[];
   readonly entries: EntryPoint[];
@@ -93,7 +95,9 @@ export class GameMap {
     this.bridges = findBridges(this.roads, this.river);
     placeFords(rng, this.river, this.bridges);
     this.buildHeights();
-    this.buildings = placeBuildings(rng, this.settlements, this.roads, this.river);
+    const { streets, plans } = placeTownStreets(rng, this.settlements, this.roads, this.river);
+    this.roads.push(...streets);
+    this.buildings = placeBuildings(rng, this.settlements, this.roads, this.river, plans);
     this.rasteriseCover();
     this.navCost = {
       tracked: this.buildNavCost('tracked'),
@@ -130,6 +134,13 @@ export class GameMap {
     const i = Math.min(COVER_N - 1, Math.max(0, Math.floor((x + MAP_HALF_M) / CELL_M)));
     const j = Math.min(COVER_N - 1, Math.max(0, Math.floor((z + MAP_HALF_M) / CELL_M)));
     return this.cover[j * COVER_N + i]!;
+  }
+
+  /** Max building height (m) covering (x, z), or 0. */
+  buildingHeightAt(x: number, z: number): number {
+    const i = Math.min(COVER_N - 1, Math.max(0, Math.floor((x + MAP_HALF_M) / CELL_M)));
+    const j = Math.min(COVER_N - 1, Math.max(0, Math.floor((z + MAP_HALF_M) / CELL_M)));
+    return this.buildingH[j * COVER_N + i]!;
   }
 
   /** Steepest rise over run around (x, z). */
@@ -170,7 +181,7 @@ export class GameMap {
       if (along > 30 && len - along > 30) {
         const c = this.coverAt(x, z);
         if (c === COVER.FOREST) top += FOREST_HEIGHT_M;
-        else if (c === COVER.TOWN) top += 7;
+        else if (c === COVER.TOWN) top += this.buildingHeightAt(x, z);
       }
       if (y < top) return false;
     }
@@ -329,8 +340,8 @@ export class GameMap {
         cover[j * n + i] = h < WATER_LEVEL_M - 1.0 ? COVER.WATER : h < WATER_LEVEL_M - 0.15 ? COVER.SHALLOW : COVER.OPEN;
       }
     }
-    // houses make town cells
-    for (const b of this.buildings) this.stamp(b.x, b.z, Math.max(b.w, b.d) * 0.5 + 8, (c) => (c === COVER.OPEN ? COVER.TOWN : c));
+    // buildings make town cells and record their max height per cell
+    for (const b of this.buildings) this.stampBuilding(b);
     // roads, then bridges over the water
     for (const road of this.roads) this.stampLine(road, 5, (c) => (c === COVER.WATER || c === COVER.SHALLOW ? c : COVER.ROAD));
     for (const b of this.bridges) this.stampLine([[b.ax, b.az], [b.bx, b.bz]], 5, () => COVER.BRIDGE);
@@ -369,6 +380,37 @@ export class GameMap {
       }
     }
     return false;
+  }
+
+  private stampBuilding(b: Building): void {
+    const half = MAP_HALF_M;
+    const cos = Math.cos(b.rot);
+    const sin = Math.sin(b.rot);
+    const hw = b.w * 0.5;
+    const hd = b.d * 0.5;
+    const margin = 8;
+    const hPad = CELL_M * 0.5;
+    const ex = (hw + margin) * Math.abs(cos) + (hd + margin) * Math.abs(sin);
+    const ez = (hw + margin) * Math.abs(sin) + (hd + margin) * Math.abs(cos);
+    const i0 = Math.max(0, Math.floor((b.x - ex + half) / CELL_M));
+    const i1 = Math.min(COVER_N - 1, Math.floor((b.x + ex + half) / CELL_M));
+    const j0 = Math.max(0, Math.floor((b.z - ez + half) / CELL_M));
+    const j1 = Math.min(COVER_N - 1, Math.floor((b.z + ez + half) / CELL_M));
+    const bh = Math.max(b.h, b.tower ?? 0);
+    for (let j = j0; j <= j1; j++) {
+      const cz = -half + (j + 0.5) * CELL_M;
+      const dz = cz - b.z;
+      for (let i = i0; i <= i1; i++) {
+        const cx = -half + (i + 0.5) * CELL_M;
+        const dx = cx - b.x;
+        const lx = Math.abs(dx * cos - dz * sin);
+        const lz = Math.abs(dx * sin + dz * cos);
+        if (lx > hw + margin || lz > hd + margin) continue;
+        const idx = j * COVER_N + i;
+        if (this.cover[idx] === COVER.OPEN) this.cover[idx] = COVER.TOWN;
+        if (lx <= hw + hPad && lz <= hd + hPad && bh > this.buildingH[idx]!) this.buildingH[idx] = bh;
+      }
+    }
   }
 
   private stamp(x: number, z: number, r: number, f: (c: number) => number): void {

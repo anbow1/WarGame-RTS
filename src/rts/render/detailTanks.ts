@@ -1,4 +1,4 @@
-// Close-up tanks: the detailed M1 and T-72 models of the Tanks game (tracks, road wheels, camouflage
+// Close-up tanks: the detailed West and East tank models of the Tanks game (tracks, road wheels, camouflage
 // and a burnt look for wrecks) stand in for the box models near the camera. Built models are kept
 // in a pool per style and handed from one unit to another as the camera moves.
 
@@ -7,7 +7,7 @@ import { buildTank, type TankModel, type TankStyle, updateWheels } from '../../g
 import type { UnitKey } from '../config';
 
 /** Unit keys drawn with a Tanks model up close, and its style. */
-export const DETAIL_TANK: Partial<Record<UnitKey, TankStyle>> = { m1: 'west', t72: 'east' };
+export const DETAIL_TANK: Partial<Record<UnitKey, TankStyle>> = { m1a2: 'west', k2: 'west', m1a2pl: 'west', t90m: 'east', t72b3m: 'east' };
 
 /** Range in metres from the camera within which the detailed model is shown (out at 1.15×). */
 export const TANK_DETAIL_RANGE = 330;

@@ -65,7 +65,7 @@ function tracks(l: number, w: number, h: number): Part[] {
 function tank(side: Side): UnitModel {
   const c = CAMO[side];
   if (side === 0) {
-    // M1A1: long flat hull, angular slab-sided turret, long 120 mm gun
+    // M1A2: long flat hull, angular slab-sided turret, long 120 mm gun
     const hull = merge([
       ...tracks(7.6, 3.66, 1.0),
       box(3.0, 0.75, 7.4, 0, 1.1, 0, c),
@@ -81,7 +81,7 @@ function tank(side: Side): UnitModel {
     ]);
     return { hull, turret, turretAt: new THREE.Vector3(0, 1.47, -0.2), rotor: null, rotorAt: new THREE.Vector3() };
   }
-  // T-72A: low hull, rounded cast turret, 125 mm gun
+  // T-90M / T-72B3M: low hull, turret with ERA, 125 mm gun
   const hull = merge([
     ...tracks(6.9, 3.6, 0.95),
     box(2.9, 0.6, 6.8, 0, 1.0, 0, c),
@@ -97,23 +97,24 @@ function tank(side: Side): UnitModel {
 function ifv(side: Side): UnitModel {
   const c = CAMO[side];
   if (side === 0) {
-    // M2 Bradley: tall box, sloped front, turret offset right, TOW box on its left
+    // M2A4 Bradley: tall box, sloped front, turret offset right, TOW box on its left
     const hull = merge([...tracks(6.4, 3.6, 0.9), box(3.0, 1.35, 5.6, 0, 1.45, -0.3, c), box(3.0, 0.9, 1.2, 0, 1.2, 2.7, c, -0.55)]);
     const turret = merge([box(1.9, 0.7, 2.0, 0, 0.35, 0, c), box(0.5, 0.5, 1.2, -1.1, 0.5, -0.1, DARK), barrel(0.06, 2.3, 0.3, 0.4, 0.9, DARK)]);
     return { hull, turret, turretAt: new THREE.Vector3(0.35, 2.12, 0.2), rotor: null, rotorAt: new THREE.Vector3() };
   }
-  // BMP-2: low hull with a sharp ribbed nose, turret in the middle, Konkurs launcher on top
+  // BMP-2M: low hull with a sharp ribbed nose, turret in the middle, Kornet pods on sides
   const hull = merge([...tracks(6.6, 3.15, 0.85), box(2.9, 0.85, 4.8, 0, 1.15, -0.8, c), box(2.9, 0.6, 2.0, 0, 0.95, 2.3, c, -0.4)]);
   const turret = merge([
     coloured(new THREE.CylinderGeometry(0.9, 1.05, 0.6, 10).translate(0, 0.3, 0), c),
     barrel(0.06, 2.9, 0, 0.35, 0.8, DARK),
-    box(0.25, 0.25, 1.2, 0, 0.8, -0.2, DARK),
+    box(0.28, 0.3, 1.1, -1.0, 0.55, -0.1, DARK),
+    box(0.28, 0.3, 1.1, 1.0, 0.55, -0.1, DARK),
   ]);
   return { hull, turret, turretAt: new THREE.Vector3(0, 1.57, 0.4), rotor: null, rotorAt: new THREE.Vector3() };
 }
 
-/** Cargo truck; `load` replaces the canvas tilt (ammunition crates, the mortar). */
-function truck(side: Side, load: 'canvas' | 'crates' | 'mortar' = 'canvas'): UnitModel {
+/** Cargo truck; `load` replaces the canvas tilt (ammunition crates, mortar, or MLRS launcher box). */
+function truck(side: Side, load: 'canvas' | 'crates' | 'mortar' | 'launcher' = 'canvas'): UnitModel {
   const c = CAMO[side];
   const short = load === 'mortar';
   const l = short ? 5.8 : side === 0 ? 6.7 : 7.4;
@@ -123,6 +124,9 @@ function truck(side: Side, load: 'canvas' | 'crates' | 'mortar' = 'canvas'): Uni
   else if (load === 'crates') {
     for (let i = 0; i < 3; i++) for (const s of [-1, 1]) cargo.push(box(w * 0.42, 0.6, l * 0.16, s * w * 0.23, 2.05 + (i % 2) * 0.62, -l * 0.42 + i * l * 0.18, 0x4d4a30));
     cargo.push(box(w * 0.42, 0.6, l * 0.16, 0, 2.67, -l * 0.24, 0x4d4a30));
+  } else if (load === 'launcher') {
+    cargo.push(box(w * 0.92, 1.1, l * 0.52, 0, 2.55, -l * 0.16, c, -0.35));
+    cargo.push(box(w * 0.82, 0.92, 0.08, 0, 2.86, -l * 0.16 + l * 0.24, DARK, -0.35));
   } else {
     // 2S12: the 120 mm tube on its baseplate on the bed, pointing up and back
     cargo.push(coloured(new THREE.CylinderGeometry(0.12, 0.14, 1.9, 8).rotateX(-0.9).translate(0, 2.5, -l * 0.3), DARK));
@@ -146,7 +150,24 @@ function truck(side: Side, load: 'canvas' | 'crates' | 'mortar' = 'canvas'): Uni
   return { hull, turret: null, turretAt: new THREE.Vector3(), rotor: null, rotorAt: new THREE.Vector3() };
 }
 
-/** M106A2: an M113 with a large roof hatch and the 107 mm mortar inside. */
+/** Self-propelled howitzer: tracked hull with a boxy rear turret and a long barrel. */
+function howitzer(side: Side): UnitModel {
+  const c = CAMO[side];
+  const hull = merge([
+    ...tracks(7.4, 3.4, 0.95),
+    box(2.9, 0.85, 7.2, 0, 1.15, 0, c),
+    box(2.9, 0.5, 1.1, 0, 0.9, 3.8, c, -0.5),
+  ]);
+  const turret = merge([
+    box(2.8, 1.05, 3.5, 0, 0.52, -0.5, c),
+    box(2.2, 0.7, 1.2, 0, 0.55, -2.5, c),
+    box(0.45, 0.35, 0.5, 0.8, 1.2, -0.8, DARK),
+    coloured(new THREE.CylinderGeometry(0.11, 0.14, 6.8, 8).rotateX(Math.PI / 2 - 0.18).translate(0, 0.95, 4.2), DARK),
+  ]);
+  return { hull, turret, turretAt: new THREE.Vector3(0, 1.57, -0.6), rotor: null, rotorAt: new THREE.Vector3() };
+}
+
+/** Self-propelled 120 mm mortar carrier (M1129 / 2S34 Chosta). */
 function mortarCarrier(side: Side): UnitModel {
   const c = CAMO[side];
   const hull = merge([
@@ -163,61 +184,89 @@ function mortarCarrier(side: Side): UnitModel {
 function aa(side: Side): UnitModel {
   const c = CAMO[side];
   if (side === 0) {
-    // M163: M113 box with the Vulcan turret and its range-only radar
-    const hull = merge([...tracks(4.8, 2.7, 0.8), box(2.5, 1.2, 4.6, 0, 1.3, 0, c), box(2.5, 0.6, 0.9, 0, 1.05, 2.5, c, -0.7)]);
-    const turret = merge([
-      coloured(new THREE.CylinderGeometry(0.8, 0.9, 0.6, 10).translate(0, 0.3, 0), c),
-      barrel(0.12, 1.9, 0.5, 0.5, 0.3, DARK),
-      box(0.6, 0.5, 0.15, -0.6, 0.9, 0, DARK),
+    // M-SHORAD: 8x8 Stryker hull with RIwP turret, 30 mm gun and Stinger pod
+    const hull = merge([
+      box(2.5, 1.15, 6.4, 0, 1.25, -0.2, c),
+      box(2.4, 0.65, 1.1, 0, 1.05, 3.1, c, -0.55),
+      ...[2.2, 0.8, -0.7, -2.2].flatMap((z) => [wheel(0.55, 0.42, -1.25, 0.55, z), wheel(0.55, 0.42, 1.25, 0.55, z)]),
     ]);
-    return { hull, turret, turretAt: new THREE.Vector3(0, 1.9, -0.3), rotor: null, rotorAt: new THREE.Vector3() };
+    const turret = merge([
+      box(1.2, 0.55, 1.4, 0, 0.28, 0, c),
+      barrel(0.06, 2.0, 0.2, 0.35, 0.7, DARK),
+      box(0.45, 0.5, 1.5, -0.75, 0.45, 0, DARK),
+      box(0.45, 0.45, 0.45, 0, 0.8, -0.35, DARK),
+    ]);
+    return { hull, turret, turretAt: new THREE.Vector3(0, 1.85, -0.3), rotor: null, rotorAt: new THREE.Vector3() };
   }
-  // ZSU-23-4: wide flat turret, four barrels, the dish at the back
-  const hull = merge([...tracks(6.3, 3.1, 0.8), box(2.9, 0.7, 6.2, 0, 1.1, 0, c)]);
-  const turret = merge([
-    box(2.9, 0.95, 3.4, 0, 0.48, 0, c),
-    barrel(0.06, 2.2, -0.45, 0.6, 1.6, DARK),
-    barrel(0.06, 2.2, 0.45, 0.6, 1.6, DARK),
-    barrel(0.06, 2.2, -0.45, 0.35, 1.6, DARK),
-    barrel(0.06, 2.2, 0.45, 0.35, 1.6, DARK),
-    coloured(new THREE.CylinderGeometry(0.75, 0.75, 0.12, 12).rotateX(Math.PI / 2.4).translate(0, 1.6, -1.4), DARK),
+  // Pancyr-S1: 8x8 KAMAZ chassis with combat module, twin 30 mm guns, 57E6 pods and radar
+  const hull = merge([
+    box(2.4, 0.38, 9.6, 0, 0.95, 0, DARK),
+    box(2.45, 1.55, 2.1, 0, 1.85, 3.6, c),
+    box(2.2, 0.45, 0.06, 0, 2.2, 4.66, GLASS),
+    box(2.5, 0.75, 6.8, 0, 1.5, -1.2, c),
+    ...[3.6, 1.5, -1.6, -3.5].flatMap((z) => [wheel(0.62, 0.45, -1.18, 0.62, z), wheel(0.62, 0.45, 1.18, 0.62, z)]),
   ]);
-  return { hull, turret, turretAt: new THREE.Vector3(0, 1.45, -0.2), rotor: null, rotorAt: new THREE.Vector3() };
+  const turret = merge([
+    box(2.0, 1.0, 2.4, 0, 0.5, 0, c),
+    barrel(0.06, 2.2, -0.5, 0.45, 1.2, DARK),
+    barrel(0.06, 2.2, 0.5, 0.45, 1.2, DARK),
+    box(0.55, 0.85, 2.6, -1.15, 0.75, -0.1, DARK),
+    box(0.55, 0.85, 2.6, 1.15, 0.75, -0.1, DARK),
+    box(1.2, 0.9, 0.25, 0, 1.55, -0.8, DARK),
+  ]);
+  return { hull, turret, turretAt: new THREE.Vector3(0, 1.9, -1.4), rotor: null, rotorAt: new THREE.Vector3() };
 }
 
 function heli(side: Side): UnitModel {
-  const c = side === 0 ? 0x454a36 : 0x7a7a5e;
+  const c = side === 0 ? 0x454a36 : 0x5c634c;
   if (side === 0) {
-    // AH-1 Cobra: slim tandem fuselage, stub wings with TOW pods, long tail boom
+    // AH-64E Apache: tandem cockpit, cheek avionics, stub wings with JAGM racks
     const hull = merge([
-      box(1.0, 1.6, 5.2, 0, 1.6, 1.4, c),
-      box(0.9, 0.7, 2.2, 0, 2.6, 2.1, GLASS),
-      box(0.6, 0.7, 6.5, 0, 1.9, -4.3, c),
-      box(0.15, 1.6, 1.0, 0, 2.6, -7.4, c),
-      box(3.2, 0.15, 0.9, 0, 1.5, 0.6, c),
-      box(0.35, 0.35, 1.4, -1.4, 1.25, 0.6, DARK),
-      box(0.35, 0.35, 1.4, 1.4, 1.25, 0.6, DARK),
-      box(0.15, 0.15, 3.0, -0.5, 0.25, 0.8, DARK),
-      box(0.15, 0.15, 3.0, 0.5, 0.25, 0.8, DARK),
+      box(1.2, 1.6, 5.6, 0, 1.6, 1.4, c),
+      box(1.0, 0.75, 2.6, 0, 2.55, 2.0, GLASS),
+      box(0.6, 0.7, 6.8, 0, 1.9, -4.4, c),
+      box(0.15, 1.6, 1.1, 0, 2.6, -7.6, c),
+      box(3.8, 0.16, 1.0, 0, 1.5, 0.6, c),
+      box(0.35, 0.35, 1.5, -1.6, 1.25, 0.6, DARK),
+      box(0.35, 0.35, 1.5, 1.6, 1.25, 0.6, DARK),
+      box(0.15, 0.15, 3.0, -0.6, 0.25, 0.8, DARK),
+      box(0.15, 0.15, 3.0, 0.6, 0.25, 0.8, DARK),
     ]);
     const rotor = merge([box(14.6, 0.08, 0.6, 0, 0, 0, 0x1c1c1c), box(0.4, 0.5, 0.4, 0, -0.25, 0, DARK)]);
     return { hull, turret: null, turretAt: new THREE.Vector3(), rotor, rotorAt: new THREE.Vector3(0, 3.1, 0.9) };
   }
-  // Mi-24: bulky fuselage, stepped canopies, wide stub wings, five-blade rotor
+  // Mi-28NM: tandem cockpit, stub wings, main rotor
   const hull = merge([
-    box(1.9, 2.1, 7.0, 0, 1.9, 0.8, c),
-    box(1.2, 1.0, 2.4, 0, 2.0, 5.2, GLASS),
-    box(0.8, 0.9, 7.5, 0, 2.3, -6.5, c),
-    box(0.18, 2.2, 1.4, 0, 3.2, -10, c),
-    box(6.5, 0.2, 1.3, 0, 2.0, 0.6, c),
-    box(0.4, 0.4, 1.6, -2.9, 1.7, 0.6, DARK),
-    box(0.4, 0.4, 1.6, 2.9, 1.7, 0.6, DARK),
-    box(0.25, 0.25, 0.9, 0, 0.9, 6.4, DARK),
+    box(1.8, 1.9, 6.4, 0, 1.7, 1.0, c),
+    box(1.4, 0.9, 2.4, 0, 2.1, 4.6, GLASS),
+    box(0.75, 0.85, 6.8, 0, 2.1, -5.8, c),
+    box(0.18, 2.1, 1.3, 0, 3.0, -9.0, c),
+    box(6.2, 0.2, 1.2, 0, 1.9, 0.6, c),
+    box(0.4, 0.4, 1.6, -2.7, 1.6, 0.6, DARK),
+    box(0.4, 0.4, 1.6, 2.7, 1.6, 0.6, DARK),
   ]);
   const blades: Part[] = [];
-  for (let k = 0; k < 5; k++) blades.push(coloured(new THREE.BoxGeometry(0.55, 0.08, 8.6).translate(0, 0, 4.3).rotateY((k * Math.PI * 2) / 5), 0x1c1c1c));
+  for (const hOff of [0, 0.7]) {
+    for (let k = 0; k < 3; k++) blades.push(coloured(new THREE.BoxGeometry(0.5, 0.07, 7.2).translate(0, hOff, 3.6).rotateY((k * Math.PI * 2) / 3), 0x1c1c1c));
+  }
   const rotor = merge(blades);
-  return { hull, turret: null, turretAt: new THREE.Vector3(), rotor, rotorAt: new THREE.Vector3(0, 3.5, 0.6) };
+  return { hull, turret: null, turretAt: new THREE.Vector3(), rotor, rotorAt: new THREE.Vector3(0, 3.4, 0.6) };
+}
+
+/** 8×8 wheeled IFV (KTO Rosomak). */
+function wheeledIfv(side: Side): UnitModel {
+  const c = CAMO[side];
+  const hull = merge([
+    box(2.55, 1.2, 6.8, 0, 1.3, -0.2, c),
+    box(2.45, 0.7, 1.15, 0, 1.08, 3.4, c, -0.55),
+    ...[2.4, 0.8, -0.8, -2.4].flatMap((z) => [wheel(0.55, 0.42, -1.25, 0.55, z), wheel(0.55, 0.42, 1.25, 0.55, z)]),
+  ]);
+  const turret = merge([
+    box(1.5, 0.6, 1.8, 0, 0.3, 0, c),
+    barrel(0.06, 2.5, 0, 0.36, 0.85, DARK),
+    box(0.35, 0.4, 1.0, 0.9, 0.42, -0.1, DARK),
+  ]);
+  return { hull, turret, turretAt: new THREE.Vector3(0, 1.9, 0.2), rotor: null, rotorAt: new THREE.Vector3() };
 }
 
 const cache = new Map<string, UnitModel>();
@@ -227,34 +276,54 @@ export function unitModel(key: UnitKey, side: Side): UnitModel {
   let m = cache.get(id);
   if (m) return m;
   switch (key) {
-    case 'm1':
-    case 't72':
+    case 'm1a2':
+    case 'k2':
+    case 'm1a2pl':
+    case 't90m':
+    case 't72b3m':
       m = tank(side);
       break;
-    case 'bradley':
-    case 'bmp2':
+    case 'm2a4':
+    case 'borsuk':
+    case 'bmp2m':
       m = ifv(side);
       break;
-    case 'm35':
-    case 'ural':
+    case 'rosomak':
+      m = wheeledIfv(side);
+      break;
+    case 'fmtv':
+    case 'jelcz':
+    case 'kamaz':
       m = truck(side);
       break;
-    case 'm35s':
-    case 'urals':
+    case 'hemtt':
+    case 'jelczS':
+    case 'kamazS':
       m = truck(side, 'crates');
       break;
-    case 'm106':
+    case 'm1129':
+    case 'rak':
+    case 'chosta':
       m = mortarCarrier(side);
       break;
-    case 'sani':
-      m = truck(side, 'mortar');
+    case 'paladin':
+    case 'krab':
+    case 'msta':
+      m = howitzer(side);
       break;
-    case 'vulcan':
-    case 'shilka':
+    case 'himars':
+    case 'homar':
+    case 'tornado':
+      m = truck(side, 'launcher');
+      break;
+    case 'mshorad':
+    case 'poprad':
+    case 'pancyr':
+    case 'narew':
       m = aa(side);
       break;
-    case 'cobra':
-    case 'hind':
+    case 'ah64':
+    case 'mi28':
       m = heli(side);
       break;
     default:
@@ -283,4 +352,80 @@ export function jetGeometry(side: Side): THREE.BufferGeometry {
     box(0.2, 2.4, 1.8, 0, 1.4, -6.5, c),
     box(0.8, 0.6, 2.2, 0, 0.8, 4.6, GLASS),
   ]);
+}
+
+export interface QuadDroneModel {
+  body: THREE.BufferGeometry;
+  rotor: THREE.BufferGeometry;
+  rotorOffsets: [number, number, number][];
+}
+
+export interface FixedDroneModel {
+  body: THREE.BufferGeometry;
+  prop: THREE.BufferGeometry;
+  propAt: [number, number, number];
+}
+
+const quadCache = new Map<string, QuadDroneModel>();
+const fixedCache = new Map<Side, FixedDroneModel>();
+
+/** Small X-frame quadcopter (recon or smaller FPV strike drone). */
+export function quadDroneModel(side: Side, fpv: boolean): QuadDroneModel {
+  const key = `${side}:${fpv ? 1 : 0}`;
+  const hit = quadCache.get(key);
+  if (hit) return hit;
+  const s = fpv ? 0.72 : 1.1;
+  const c = side === 0 ? 0x4b5344 : 0x585d4c;
+  const armLen = 1.65 * s;
+  const arm1 = new THREE.BoxGeometry(0.1 * s, 0.06 * s, armLen);
+  arm1.rotateY(Math.PI / 4);
+  const arm2 = new THREE.BoxGeometry(0.1 * s, 0.06 * s, armLen);
+  arm2.rotateY(-Math.PI / 4);
+  const parts: Part[] = [
+    coloured(arm1, DARK),
+    coloured(arm2, DARK),
+    box(0.45 * s, 0.18 * s, 0.55 * s, 0, 0.04 * s, 0, c),
+    // camera pod (recon) or slung shaped-charge warhead (FPV)
+    fpv
+      ? barrel(0.08 * s, 0.42 * s, 0, -0.1 * s, -0.1 * s, 0x3b4428)
+      : box(0.18 * s, 0.14 * s, 0.22 * s, 0, -0.1 * s, 0.14 * s, GLASS),
+  ];
+  const r = (armLen * 0.5) / Math.SQRT2;
+  const rotorOffsets: [number, number, number][] = [
+    [-r, 0.08 * s, -r],
+    [r, 0.08 * s, -r],
+    [-r, 0.08 * s, r],
+    [r, 0.08 * s, r],
+  ];
+  for (const [rx, ry, rz] of rotorOffsets) parts.push(box(0.12 * s, 0.08 * s, 0.12 * s, rx, ry - 0.04 * s, rz, DARK));
+  const rotor = merge([
+    box(0.58 * s, 0.025 * s, 0.07 * s, 0, 0, 0, 0x1a1a1a),
+    box(0.07 * s, 0.025 * s, 0.58 * s, 0, 0, 0, 0x1a1a1a),
+  ]);
+  const model: QuadDroneModel = { body: merge(parts), rotor, rotorOffsets };
+  quadCache.set(key, model);
+  return model;
+}
+
+/** Fixed-wing tactical recon UAV (~3.6 m wingspan: RQ-7 Shadow / FlyEye / Orłan-10). */
+export function missionDroneModel(side: Side): FixedDroneModel {
+  const hit = fixedCache.get(side);
+  if (hit) return hit;
+  const c = side === 0 ? 0x9aa29e : 0x8a938b;
+  const body = merge([
+    box(0.36, 0.32, 2.3, 0, 0, 0.1, c),
+    box(3.8, 0.08, 0.55, 0, 0.14, 0.15, c),
+    // twin tail booms + tailplane
+    box(0.07, 0.07, 1.3, -0.55, 0.08, -0.85, DARK),
+    box(0.07, 0.07, 1.3, 0.55, 0.08, -0.85, DARK),
+    box(1.3, 0.06, 0.3, 0, 0.12, -1.45, c),
+    box(0.06, 0.42, 0.32, -0.55, 0.28, -1.42, c),
+    box(0.06, 0.42, 0.32, 0.55, 0.28, -1.42, c),
+    // EO/IR sensor ball under fuselage
+    coloured(new THREE.SphereGeometry(0.14, 8, 6).translate(0, -0.2, 0.65), GLASS),
+  ]);
+  const prop = merge([box(0.7, 0.07, 0.04, 0, 0, 0, 0x1c1c1c)]);
+  const model: FixedDroneModel = { body, prop, propAt: [0, 0.02, -1.08] };
+  fixedCache.set(side, model);
+  return model;
 }

@@ -1,7 +1,7 @@
-// Żelazna Kurtyna — Cold War RTS. Boot: menu → battlefield generation → renderer and scenery →
+// Żelazna Kurtyna — modern RTS. Boot: menu → battlefield generation → renderer and scenery →
 // opening forces → fixed-step simulation (SIM_HZ, ×1–×4 speed) with interpolated rendering.
 
-import { type Side, SIDE_NAME, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
+import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
 import { loadUnitModels } from './render/glbModels';
@@ -39,10 +39,20 @@ const LOAD_FLAG = 'zelazna-kurtyna-load';
 const sound = new BattleSound();
 window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
 
+const factionSel = $<HTMLSelectElement>('set-faction');
+const enemyFactionSel = $<HTMLSelectElement>('set-enemy-faction');
+const enemyFactionWrap = $('wrap-enemy-faction');
+const syncFactionMenu = () => {
+  enemyFactionWrap.style.display = factionSel.value === 'ru' ? '' : 'none';
+};
+factionSel.onchange = syncFactionMenu;
+syncFactionMenu();
+
 function describeSave(d: SaveData): string {
   const t = Math.floor(Number(d.sim.time));
   const when = new Date(d.meta.savedAt).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' });
-  return `${SIDE_NAME[d.meta.side]}, ${Math.floor(t / 60)} min bitwy — zapisano ${when}`;
+  const playerFaction = d.meta.factions[d.meta.side];
+  return `${FACTION_NAME[playerFaction]}, ${Math.floor(t / 60)} min bitwy — zapisano ${when}`;
 }
 
 function launch(saved: SaveData | null): void {
@@ -72,10 +82,21 @@ if (sessionStorage.getItem(LOAD_FLAG)) {
 }
 
 async function start(saved: SaveData | null): Promise<void> {
-  const side = saved ? saved.meta.side : (Number($<HTMLSelectElement>('set-side').value) as Side);
+  let side: Side;
+  let factions: [Faction, Faction];
+  if (saved) {
+    side = saved.meta.side;
+    factions = saved.meta.factions;
+  } else {
+    const playerFaction = factionSel.value as Faction;
+    side = factionSide(playerFaction);
+    factions = playerFaction === 'ru'
+      ? [enemyFactionSel.value === 'nato' ? 'nato' : 'pl', 'ru']
+      : [playerFaction, 'ru'];
+  }
   const difficulty = saved ? saved.meta.difficulty : Number($<HTMLSelectElement>('set-diff').value);
   const quality = RTS_QUALITY[$<HTMLSelectElement>('set-quality').value === 'low' ? 'low' : 'high'];
-  const seed = saved ? saved.meta.seed : Math.max(1, Math.floor(Number($<HTMLInputElement>('set-seed').value) || 1985));
+  const seed = saved ? saved.meta.seed : Math.max(1, Math.floor(Number($<HTMLInputElement>('set-seed').value) || 2025));
 
   status.textContent = 'Generowanie pola walki…';
   await nextFrame();
@@ -95,12 +116,12 @@ async function start(saved: SaveData | null): Promise<void> {
     const g = unitModel(k as UnitKey, SPEC[k as UnitKey].side).hull;
     g.computeBoundingBox();
     return g.boundingBox!.max.z - g.boundingBox!.min.z;
-  }, keys);
+  }, keys, view.scene);
   if (models > 0) console.info(`modele glTF: ${models}`);
   const terrain = new TerrainView(map, ground);
   const world = new WorldView(map, quality);
-  const units = new UnitView(side);
-  const effects = new Effects();
+  const effects = new Effects(quality === RTS_QUALITY.high);
+  const units = new UnitView(side, effects);
   view.scene.add(terrain.group, world.group, units.group, effects.group);
 
   const enemy = (1 - side) as Side;
@@ -111,8 +132,8 @@ async function start(saved: SaveData | null): Promise<void> {
     await nextFrame();
     ({ sim, ai } = loadGame(saved, map));
   } else {
-    sim = new Sim(map, seed * 31 + 7);
-    for (const s of [0, 1] as Side[]) START_FORCE[s].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
+    sim = new Sim(map, seed * 31 + 7, factions);
+    for (const s of [0, 1] as Side[]) START_FORCE[factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
     ai = new AiCommander(enemy, difficulty);
   }
 
@@ -156,7 +177,7 @@ async function start(saved: SaveData | null): Promise<void> {
   $('ig-resume').onclick = () => setMenu(false);
   $('ig-save').onclick = () => {
     const data = saveGame(sim, ai, {
-      seed, side, difficulty, savedAt: Date.now(),
+      seed, side, factions, difficulty, savedAt: Date.now(),
       camera: { tx: cam.tx, tz: cam.tz, dist: cam.dist, yaw: cam.yaw, tilt: cam.tilt },
     });
     igStatus.textContent = storeSave(data) ? 'Zapisano' : 'Przeglądarka nie przyjęła zapisu';
@@ -183,7 +204,7 @@ async function start(saved: SaveData | null): Promise<void> {
   view.renderer.compile(view.scene, view.camera);
   $('menu').style.display = 'none';
   $('hud').style.display = '';
-  hud.log(`Dowodzisz siłami: ${SIDE_NAME[side]}. Zdobądź i utrzymaj punkty kontrolne.`);
+  hud.log(`Dowodzisz siłami: ${FACTION_NAME[factions[side]]}. Zdobądź i utrzymaj punkty kontrolne.`);
 
   let last = performance.now();
   let acc = 0;
@@ -208,6 +229,7 @@ async function start(saved: SaveData | null): Promise<void> {
     for (const e of sim.events) if (e.t === 'message' && e.side === side) hud.log(e.text);
     effects.handle(sim, sim.events);
     sound.handle(sim.events, cam.tx, cam.tz, view.camera.position.y - cam.ty);
+    sound.updateDroneBuzz(sim.drones, view.camera.position.x, view.camera.position.y, view.camera.position.z);
     sim.events.length = 0;
 
     cam.apply(view.camera);

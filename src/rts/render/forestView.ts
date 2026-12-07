@@ -9,8 +9,9 @@
 import * as THREE from 'three';
 import { hash2, Rng } from '../../core/rng';
 import { G } from '../../render/shaderPatch';
-import { CELL_M, GRID_N, MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
-import { COVER, type GameMap } from '../map/gameMap';
+import { CELL_M, MAP_HALF_M, MAP_SIZE_M } from '../config';
+import { type GameMap } from '../map/gameMap';
+import { TreeBlocker, treeSitesInCell } from '../map/treePlacement';
 import { alphaCoveragePatch, FOLIAGE, lodWindowPatch, translucencyPatch, windPatch } from './foliageShader';
 import { broadleafGeometry, coniferGeometry, makeBarkTexture, makeLeafTexture, makeNeedleTexture } from './treeModels';
 import { bakeAtlas, impostorGeometry, type TreeKind } from './treeImpostor';
@@ -179,8 +180,8 @@ export class ForestView {
   /** Places the trees: a wood is a big crown in most 8 m cells, lone trees stand on field edges, orchards in villages. */
   private scatter(map: GameMap): number {
     const seed = map.seed;
+    const blocker = new TreeBlocker(map);
     const cellsPerChunk = NEAR_M / CELL_M;
-    const coverN = GRID_N - 1;
     const m4 = new THREE.Matrix4();
     const qt = new THREE.Quaternion();
     const s = new THREE.Vector3();
@@ -195,17 +196,8 @@ export class ForestView {
         let y1 = -1e9;
         for (let j = cj * cellsPerChunk; j < (cj + 1) * cellsPerChunk; j++) {
           for (let i = ci * cellsPerChunk; i < (ci + 1) * cellsPerChunk; i++) {
-            const cover = map.cover[j * coverN + i]!;
-            const h = hash2(i, j, seed + 17);
-            const count = cover === COVER.FOREST ? (h < 0.22 ? 0 : 1) : cover === COVER.TOWN ? (h < 0.12 ? 1 : 0) : cover === COVER.OPEN ? (h < 0.006 ? 1 : 0) : 0;
-            for (let k = 0; k < count; k++) {
-              const hx = hash2(i * 3 + k, j, seed + 5);
-              const hz = hash2(i, j * 3 + k, seed + 6);
-              const x = -MAP_HALF_M + (i + hx) * CELL_M;
-              const z = -MAP_HALF_M + (j + hz) * CELL_M;
-              const y = map.heightAt(x, z);
-              if (y < WATER_LEVEL_M + 0.5) continue;
-              const coniferous = cover === COVER.FOREST && map.forestDensity(x, z) + (hx - 0.5) * 0.3 > 0.62;
+            // sites keep clear of buildings (footprint + 3 m) and road centrelines (+ half road width)
+            for (const { x, z, y, k, hx, hz, coniferous } of treeSitesInCell(map, i, j, blocker)) {
               const size = 0.9 + hash2(i + k, j - k, seed + 7) * 0.5;
               const tint = hash2(i - k, j + k, seed + 8);
               const list = coniferous ? (hz < 0.5 ? 0 : 1) : 2;

@@ -13,7 +13,7 @@ export interface Order {
   aggressive?: boolean;
   /** final facing (rad) at the end of a move, if set */
   facing?: number;
-  /** fire mission (mortars): rounds still to fire, and smoke instead of high explosive */
+  /** fire mission (mortars and artillery): rounds still to fire, and smoke instead of high explosive */
   rounds?: number;
   smoke?: boolean;
   /** move: full speed ("bieg"); false is the march pace: slower, quieter, steadier */
@@ -101,6 +101,8 @@ export class Unit {
   visibleTo: [boolean, boolean] = [false, false];
   /** last time each side made this unit out */
   lastSpotted: [number, number] = [-100, -100];
+  /** timed reveal until sim time (e.g. counter-battery reveal after artillery launch) */
+  revealedUntil: [number, number] = [-100, -100];
   ghost: [Ghost | null, Ghost | null] = [null, null];
   /** enemy unit ids this unit has an unobstructed line of sight to (refreshed by spotting) */
   los = new Set<number>();
@@ -112,6 +114,9 @@ export class Unit {
   smokeAt = -100;
   /** supply vehicles: ammunition left (loadout-percent points) */
   supplyLeft: number;
+  /** infantry squads: squad-level recon and FPV strike drone charges */
+  reconDrones: number;
+  fpvDrones: number;
 
   constructor(
     readonly id: number,
@@ -129,6 +134,8 @@ export class Unit {
     this.hp = this.spec.hp;
     this.smokeLeft = this.spec.smoke ?? 0;
     this.supplyLeft = this.spec.supply ?? 0;
+    this.reconDrones = this.spec.reconDrones ?? 0;
+    this.fpvDrones = this.spec.fpvDrones ?? 0;
     // per-unit scatter from the id, so a battle replays the same from the same start
     const rnd = (k: number) => hash2(id, k, 9173);
     this.weapons = this.spec.weapons.map((w, i) => ({

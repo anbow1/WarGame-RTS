@@ -3,7 +3,7 @@
 // the target's speed; small arms are resolved statistically and drawn as tracers.
 
 import { aimDirection, timeOfFlight } from '../../game/ballistics';
-import type { Round } from '../config';
+import { isIndirectWeapon, type Round } from '../config';
 import { fireIndirect, popSmoke } from './support';
 import { coverProtection } from './damage';
 import { wrapPi } from './movement';
@@ -25,7 +25,7 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
   let aimTarget: Unit | null = null;
   for (const w of u.weapons) {
     w.cooldown -= dt;
-    if (w.spec.kind === 'mortar') {
+    if (isIndirectWeapon(w.spec.kind)) {
       updateMortar(sim, u, w, dt, forced);
       continue;
     }
@@ -66,7 +66,7 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
 /** True while a heavy weapon (not small arms) has a live target: attack-moves halt for this. */
 export function isEngaging(sim: Sim, u: Unit): boolean {
   for (const w of u.weapons) {
-    if (w.spec.kind === 'smallarms' || w.spec.kind === 'mortar' || w.targetId < 0 || w.ammo <= 0) continue;
+    if (w.spec.kind === 'smallarms' || isIndirectWeapon(w.spec.kind) || w.targetId < 0 || w.ammo <= 0) continue;
     if (w.guiding >= 0) return true;
     const t = sim.units.get(w.targetId);
     if (t && t.onMap && validTarget(u, w, t)) return true;
@@ -76,7 +76,7 @@ export function isEngaging(sim: Sim, u: Unit): boolean {
 
 // --- indirect fire ------------------------------------------------------------------------------
 
-/** Mortars: a fire mission on a point, or salvos on what the side can see, from a halt. */
+/** Indirect fire (mortars, howitzers, MLRS): a fire mission on a point, or salvos on what the side can see, from a halt. */
 function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: number): void {
   const spec = w.spec;
   if (w.burstLeft > 0) {
@@ -89,18 +89,23 @@ function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: num
     }
     return;
   }
-  if (u.moving || w.ammo <= 0 || w.cooldown > 0) return;
+  const minAmmo = spec.kind === 'mlrs' ? spec.burst : 1;
+  if (u.moving || w.ammo < minAmmo || w.cooldown > 0) return;
   const o = u.orders[0];
   let x: number;
   let z: number;
   let smoke = false;
   if (o?.kind === 'fire') {
+    if (o.smoke && spec.kind === 'mlrs') {
+      u.orders.shift();
+      return;
+    }
     const d = Math.hypot(o.x - u.x, o.z - u.z);
     if (d > spec.range || d < (spec.minRange ?? 0)) return;
     x = o.x;
     z = o.z;
     smoke = o.smoke === true;
-    o.rounds = (o.rounds ?? 8) - spec.burst;
+    o.rounds = (o.rounds ?? spec.burst) - spec.burst;
     if (o.rounds <= 0) u.orders.shift();
   } else {
     if (u.holdFire && forced < 0) return;
@@ -128,25 +133,34 @@ function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: num
 
 function indirectValue(t: Unit): number {
   const c = t.spec.cls;
-  return c === 'infantry' ? 10 : c === 'mortar' ? 9 : c === 'supply' || c === 'truck' ? 7 : c === 'aa' ? 6 : c === 'ifv' ? 5 : c === 'tank' ? 1.5 : 0;
+  return c === 'infantry' ? 10 : c === 'mortar' || c === 'artillery' ? 9 : c === 'supply' || c === 'truck' ? 7 : c === 'aa' ? 6 : c === 'ifv' ? 5 : c === 'tank' ? 1.5 : 0;
 }
 
-/** The best target the side can see in the mortar's range, with no friends near it. */
+/** The best target the side can see in the indirect weapon's range, with no friends near it. */
 function pickIndirect(sim: Sim, u: Unit, w: WeaponState, forced: number): Unit | null {
   const minR = w.spec.minRange ?? 0;
+  const dangerClose = w.spec.kind === 'mortar' ? 70 : 130;
   let best: Unit | null = null;
   let bestScore = 0;
   for (const t of sim.unitList) {
     if (!t.onMap || t.side === u.side || t.isAir || !t.visibleTo[u.side]) continue;
     const d = Math.hypot(t.x - u.x, t.z - u.z);
     if (d > w.spec.range || d < minR) continue;
-    let score = indirectValue(t) / (1 + d / 3000);
+    let nearby = 0;
+    if (w.spec.kind !== 'mortar') {
+      sim.hash.query(t.x, t.z, 110, (e) => {
+        if (e !== t && e.onMap && e.side !== u.side && !e.isAir && e.visibleTo[u.side] && Math.hypot(e.x - t.x, e.z - t.z) < 110) {
+          nearby += indirectValue(e) * 0.5;
+        }
+      });
+    }
+    let score = (indirectValue(t) + nearby) / (1 + d / 3000);
     if (t.id === forced) score *= 100;
     if (score <= bestScore) continue;
     // danger close: no rounds where our own troops are
     let friends = false;
-    sim.hash.query(t.x, t.z, 70, (f) => {
-      if (f.side === u.side && f.onMap && Math.hypot(f.x - t.x, f.z - t.z) < 70) friends = true;
+    sim.hash.query(t.x, t.z, dangerClose, (f) => {
+      if (f.side === u.side && f.onMap && Math.hypot(f.x - t.x, f.z - t.z) < dangerClose) friends = true;
     });
     if (friends && t.id !== forced) continue;
     bestScore = score;
@@ -168,12 +182,13 @@ function validTarget(u: Unit, w: WeaponState, t: Unit | undefined): t is Unit {
 function targetValue(w: WeaponState, t: Unit): number {
   const k = w.spec.kind;
   const cls = t.spec.cls;
-  if (k === 'smallarms') return cls === 'infantry' ? 10 : cls === 'truck' || cls === 'supply' || cls === 'mortar' ? 4 : cls === 'heli' ? 1 : 0;
-  if (k === 'atgm' || k === 'rocket') return cls === 'tank' ? 10 : cls === 'ifv' ? 6 : cls === 'aa' ? 6 : cls === 'mortar' ? 4 : cls === 'heli' ? 3 : 0;
-  if (k === 'gun') return cls === 'tank' ? 10 : cls === 'ifv' ? 8 : cls === 'aa' ? 7 : cls === 'mortar' ? 6 : cls === 'truck' || cls === 'supply' ? 4 : cls === 'infantry' ? 3 : 0;
+  if (k === 'smallarms') return cls === 'infantry' ? 10 : cls === 'truck' || cls === 'supply' || cls === 'mortar' || cls === 'artillery' ? 4 : cls === 'heli' ? 1 : 0;
+  if (k === 'sam') return cls === 'heli' ? 14 : 0;
+  if (k === 'atgm' || k === 'rocket') return cls === 'tank' ? 10 : cls === 'ifv' ? 6 : cls === 'aa' ? 6 : cls === 'mortar' || cls === 'artillery' ? 4 : cls === 'heli' ? 3 : 0;
+  if (k === 'gun') return cls === 'tank' ? 10 : cls === 'ifv' ? 8 : cls === 'aa' ? 7 : cls === 'mortar' || cls === 'artillery' ? 6 : cls === 'truck' || cls === 'supply' ? 4 : cls === 'infantry' ? 3 : 0;
   // autocannons and AA guns
   if (cls === 'heli') return 12;
-  return cls === 'ifv' ? 8 : cls === 'aa' ? 7 : cls === 'truck' || cls === 'supply' || cls === 'mortar' ? 6 : cls === 'infantry' ? 5 : 0.5;
+  return cls === 'ifv' ? 8 : cls === 'aa' ? 7 : cls === 'truck' || cls === 'supply' || cls === 'mortar' || cls === 'artillery' ? 6 : cls === 'infantry' ? 5 : 0.5;
 }
 
 function pickTarget(sim: Sim, u: Unit, w: WeaponState, forced: number): number {
@@ -239,11 +254,13 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
 
   if (round.guided) {
     const d = Math.max(1, Math.hypot(t.x - from.x, aimY - from.y, t.z - from.z));
-    // launch slightly up so the missile clears the ground before it gathers into the sight line
+    // launch slightly up (higher for top-attack ATGMs) so the missile clears the ground
     const v = round.v0;
+    const upBoost = round.topAttack ? Math.min(v * 0.4, 36) : 8;
+    const maxRange = (t.isAir ? w.spec.airRange : w.spec.range) * 1.05;
     const p = new Projectile(sim.nextId++, round, u.id, u.side, from.x, from.y, from.z,
-      ((t.x - from.x) / d) * v, ((aimY - from.y) / d) * v + 8, ((t.z - from.z) / d) * v, t.id, true, w.spec.range * 1.05);
-    w.guiding = p.id;
+      ((t.x - from.x) / d) * v, ((aimY - from.y) / d) * v + upBoost, ((t.z - from.z) / d) * v, t.id, true, maxRange);
+    if (!round.fireAndForget) w.guiding = p.id;
     sim.projectiles.push(p);
     // a crew that sees the launch pops smoke to break the gunner's sight
     if (t.smokeLeft > 0 && t.los.has(u.id) && sim.rng.next() < 0.7) popSmoke(sim, t);
@@ -287,7 +304,7 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
 function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   const spec = w.spec;
   const men = u.isInfantry ? u.men : 1;
-  const isRifles = spec.name === 'karabinki';
+  const isRifles = spec.name.startsWith('karabinki');
   const firers = u.isInfantry ? (isRifles ? Math.max(0, men - 2) : men >= 3 ? 1 : 0) : spec.firers ?? 1;
   if (firers === 0) return;
   const d = Math.max(30, Math.hypot(t.x - u.x, t.z - u.z, t.y - u.y));

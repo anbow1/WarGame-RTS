@@ -4,6 +4,7 @@
 
 import { COVER } from '../map/gameMap';
 import type { Sim } from './sim';
+import { smokeBlocks } from './support';
 import type { Unit } from './unit';
 
 /** Observers are refreshed over this many ticks (about 0.4 s at 30 Hz). */
@@ -37,6 +38,22 @@ function reachOf(o: Unit): number {
   return r;
 }
 
+/** Overhead terrain-only line of sight for drones (above forests and buildings, still checked against hills and smoke). */
+function droneLineOfSight(sim: Sim, ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz);
+  const steps = Math.max(1, Math.ceil(len / 24));
+  for (let s = 1; s < steps; s++) {
+    const t = s / steps;
+    const x = ax + dx * t;
+    const z = az + dz * t;
+    const y = ay + (by - ay) * t;
+    if (y < sim.map.heightAt(x, z)) return false;
+  }
+  return sim.smokes.length === 0 || !smokeBlocks(sim, ax, ay, az, bx, by, bz);
+}
+
 export function updateSpotting(sim: Sim, tick: number): void {
   const slice = tick % SPOT_SLICES;
   for (const o of sim.unitList) {
@@ -54,6 +71,22 @@ export function updateSpotting(sim: Sim, tick: number): void {
       if (d <= detectionRange(sim, o, t)) t.lastSpotted[o.side] = sim.time;
     }
   }
+  // recon and mission drones act as high-optics overhead observers
+  for (const dr of sim.drones) {
+    if (dr.done || dr.shotDown || dr.visionRadius <= 0 || dr.id % SPOT_SLICES !== slice) continue;
+    const r = dr.visionRadius;
+    for (const t of sim.unitList) {
+      if (t.side === dr.side || !t.onMap) continue;
+      const dist = Math.hypot(t.x - dr.x, t.z - dr.z);
+      if (dist > r) continue;
+      // high overhead optics: vehicles seen out to full radius even in light cover; infantry in deep woods closer
+      const effRange = Math.min(r, Math.max(200, r * 2.2 * signatureOf(sim, t)));
+      if (dist > effRange) continue;
+      const topY = t.y + (t.isInfantry ? 1.2 : t.spec.size.h * 0.8);
+      if (!droneLineOfSight(sim, dr.x, dr.y, dr.z, t.x, topY, t.z)) continue;
+      t.lastSpotted[dr.side] = sim.time;
+    }
+  }
   for (const u of sim.unitList) {
     if (!u.onMap) continue;
     for (const s of [0, 1] as const) {
@@ -61,7 +94,7 @@ export function updateSpotting(sim: Sim, tick: number): void {
         u.visibleTo[s] = true;
         continue;
       }
-      u.visibleTo[s] = sim.time - u.lastSpotted[s] < SIGHTING_HOLD_S;
+      u.visibleTo[s] = sim.time - u.lastSpotted[s] < SIGHTING_HOLD_S || sim.time < u.revealedUntil[s];
       if (u.visibleTo[s]) u.ghost[s] = { x: u.x, z: u.z, time: sim.time };
     }
   }

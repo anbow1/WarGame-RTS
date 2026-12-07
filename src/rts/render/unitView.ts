@@ -5,14 +5,20 @@
 // with a glTF model of their own (see glbModels.ts) use it at every distance.
 
 import * as THREE from 'three';
-import type { Side } from '../config';
+import { WATER_LEVEL_M, type Side } from '../config';
+import { COVER } from '../map/gameMap';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import type { TankModel, TankStyle } from '../../game/tankModel';
 import { INFANTRY_DETAIL_RANGE, PosedInfantry } from './detailInfantry';
 import { DETAIL_TANK, poseTank, TANK_DETAIL_RANGE, TankDetailPool, wreckTank } from './detailTanks';
+import type { Effects } from './effects';
 import { burnGlb, type GlbInstance, glbInstance, glbJet, turnNode } from './glbModels';
-import { jetGeometry, soldierGeometry, unitModel } from './unitModels';
+import {
+  expSmooth, type SpringState, stanceFromHeights, stanceSamplePoints, stepSpring, suspensionBob, suspensionTargets,
+} from './stance';
+import { jetGeometry, missionDroneModel, quadDroneModel, soldierGeometry, unitModel } from './unitModels';
+import type { Drone } from '../sim/drones';
 
 interface View {
   root: THREE.Group;
@@ -24,12 +30,24 @@ interface View {
   glb: GlbInstance | null;
   /** detailed Tanks model while near the camera */
   detail: { style: TankStyle; m: TankModel } | null;
-  /** track travel, for the road wheels and track links of the detailed model */
+  /** travel for bob, GLB track scrolling, and detailed tank road wheels */
+  dist: number;
   distL: number;
   distR: number;
   lastX: number;
   lastZ: number;
   lastH: number;
+  lastSpeed: number;
+  lastSimH: number;
+  accel: number;
+  yawRate: number;
+  stanceInit: boolean;
+  pitch: number;
+  roll: number;
+  suspPitch: SpringState;
+  suspRoll: SpringState;
+  dustTimer: number;
+  wasHidden: boolean;
   blown: boolean;
 }
 
@@ -39,14 +57,21 @@ const SOLDIER_COLOUR: Record<Side, THREE.Color> = {
   1: new THREE.Color(0x66694a).convertSRGBToLinear(),
 };
 
+interface DroneView {
+  root: THREE.Group;
+  rotors: THREE.Mesh[];
+  prop: THREE.Mesh | null;
+}
+
 export class UnitView {
   readonly group = new THREE.Group();
   private readonly views = new Map<number, View>();
+  private readonly droneViews = new Map<number, DroneView>();
   private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.1 });
   private readonly wreckMaterial = new THREE.MeshStandardMaterial({ color: 0x1e1b18, roughness: 0.95 });
   private readonly soldiers: THREE.InstancedMesh;
   private readonly jets: THREE.Object3D[] = [];
-  private readonly normal = { x: 0, y: 1, z: 0 };
+  private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly m4 = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly q2 = new THREE.Quaternion();
@@ -55,8 +80,11 @@ export class UnitView {
   private readonly tankPool = new TankDetailPool();
   private readonly posed = new PosedInfantry();
   private camPos = new THREE.Vector3(0, 1e9, 0);
+  private lastTime = -1;
+  private lastSimTime = -1;
+  private lastSimTickWall = -1;
 
-  constructor(private readonly playerSide: Side) {
+  constructor(private readonly playerSide: Side, private readonly effects?: Effects) {
     this.soldiers = new THREE.InstancedMesh(soldierGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }), MAX_SOLDIERS);
     this.soldiers.castShadow = true;
     this.soldiers.frustumCulled = false;
@@ -77,6 +105,19 @@ export class UnitView {
   /** `alpha` blends from the previous tick (0) to the current one (1). */
   update(sim: Sim, alpha: number, time: number, camPos?: THREE.Vector3): void {
     if (camPos) this.camPos.copy(camPos);
+    const dt = this.lastTime < 0 ? 0 : Math.min(0.1, Math.max(0, time - this.lastTime));
+    this.lastTime = time;
+    let simDt = 0;
+    if (this.lastSimTime < 0) {
+      this.lastSimTime = sim.time;
+      this.lastSimTickWall = time;
+    } else if (sim.time > this.lastSimTime) {
+      simDt = sim.time - this.lastSimTime;
+      if (simDt > 0.5) simDt = 0;
+      this.lastSimTime = sim.time;
+      this.lastSimTickWall = time;
+    }
+    const simStalled = time - this.lastSimTickWall > 0.12;
     this.posed.begin();
     let soldierCount = 0;
     for (const u of sim.unitList) {
@@ -94,16 +135,18 @@ export class UnitView {
       view.root.visible = u.carrierId < 0 && seen;
       if (!view.root.visible) {
         if (view.detail) this.dropDetail(view);
+        view.wasHidden = true;
         continue;
       }
       if (!u.alive && !view.wreck) this.makeWreck(view, u);
-      this.place(sim, u, view, alpha, time);
+      this.place(sim, u, view, alpha, time, dt, simDt, simStalled);
     }
     this.posed.end();
     this.soldiers.count = soldierCount;
     this.soldiers.instanceMatrix.needsUpdate = true;
     if (this.soldiers.instanceColor) this.soldiers.instanceColor.needsUpdate = true;
     this.updateJets(sim);
+    this.updateDrones(sim, alpha, time);
   }
 
   private create(u: Unit): View {
@@ -132,7 +175,14 @@ export class UnitView {
       root.add(glb.root);
     }
     this.group.add(root);
-    return { root, body, turret, rotor, wreck: false, glb, detail: null, distL: 0, distR: 0, lastX: u.x, lastZ: u.z, lastH: u.heading, blown: false };
+    return {
+      root, body, turret, rotor, wreck: false, glb, detail: null,
+      dist: 0, distL: 0, distR: 0, lastX: u.x, lastZ: u.z, lastH: u.heading,
+      lastSpeed: u.speed, lastSimH: u.heading, accel: 0, yawRate: 0,
+      stanceInit: false, pitch: 0, roll: 0,
+      suspPitch: { pos: 0, vel: 0 }, suspRoll: { pos: 0, vel: 0 },
+      dustTimer: (u.id % 5) * 0.05, wasHidden: false, blown: false,
+    };
   }
 
   private makeWreck(view: View, u: Unit): void {
@@ -152,7 +202,7 @@ export class UnitView {
     if (view.rotor) view.rotor.visible = false;
   }
 
-  private place(sim: Sim, u: Unit, view: View, alpha: number, time: number): void {
+  private place(sim: Sim, u: Unit, view: View, alpha: number, time: number, dt: number, simDt: number, simStalled: boolean): void {
     const x = u.prevX + (u.x - u.prevX) * alpha;
     const z = u.prevZ + (u.z - u.prevZ) * alpha;
     const y = u.prevY + (u.y - u.prevY) * alpha;
@@ -171,20 +221,115 @@ export class UnitView {
     if (u.isAir && !u.alive) {
       view.root.position.y = sim.map.heightAt(x, z);
     }
-    // align to the ground under the hull
-    sim.map.normalAt(x, z, this.normal);
-    this.v.set(this.normal.x, this.normal.y, this.normal.z);
-    this.q.setFromUnitVectors(UP, this.v);
-    this.q2.setFromAxisAngle(UP, heading);
-    view.root.quaternion.multiplyQuaternions(this.q, this.q2);
+    if (view.wasHidden) {
+      view.wasHidden = false;
+      view.lastX = x;
+      view.lastZ = z;
+      view.lastH = heading;
+      view.lastSpeed = u.speed;
+      view.lastSimH = u.heading;
+      view.accel = 0;
+      view.yawRate = 0;
+      view.stanceInit = false;
+      view.suspPitch.pos = 0;
+      view.suspPitch.vel = 0;
+      view.suspRoll.pos = 0;
+      view.suspRoll.vel = 0;
+    }
+
+    // 4-point terrain-following stance with exponential smoothing
+    const pts = stanceSamplePoints(x, z, heading, u.spec.size.l, u.spec.size.w);
+    const minSurface = u.spec.amphibious && !u.isAir ? WATER_LEVEL_M - u.spec.size.hullH * 0.55 : -Infinity;
+    const sampleY = (sx: number, sz: number) => Math.max(minSurface, sim.map.groundY(sx, sz));
+    const stance = stanceFromHeights(
+      sampleY(pts.frontX, pts.frontZ),
+      sampleY(pts.rearX, pts.rearZ),
+      sampleY(pts.leftX, pts.leftZ),
+      sampleY(pts.rightX, pts.rightZ),
+      u.spec.size.l,
+      u.spec.size.w,
+    );
+    if (!view.stanceInit) {
+      view.pitch = stance.pitch;
+      view.roll = stance.roll;
+      view.stanceInit = true;
+    } else {
+      view.pitch = expSmooth(view.pitch, stance.pitch, dt, 0.15);
+      view.roll = expSmooth(view.roll, stance.roll, dt, 0.15);
+    }
+
+    let dh = heading - view.lastH;
+    if (dh > Math.PI) dh -= Math.PI * 2;
+    if (dh < -Math.PI) dh += Math.PI * 2;
+    const ds = (x - view.lastX) * Math.sin(heading) + (z - view.lastZ) * Math.cos(heading);
+    view.lastX = x;
+    view.lastZ = z;
+    view.lastH = heading;
+    const jumped = Math.abs(ds) > 20;
+
+    if (simStalled || !u.alive || u.isAir) {
+      view.accel = 0;
+      view.yawRate = 0;
+      view.lastSpeed = u.speed;
+      view.lastSimH = u.heading;
+    } else if (simDt > 0) {
+      if (jumped) {
+        view.accel = 0;
+        view.yawRate = 0;
+      } else {
+        let simDh = u.heading - view.lastSimH;
+        if (simDh > Math.PI) simDh -= Math.PI * 2;
+        if (simDh < -Math.PI) simDh += Math.PI * 2;
+        view.accel = (u.speed - view.lastSpeed) / simDt;
+        view.yawRate = simDh / simDt;
+      }
+      view.lastSpeed = u.speed;
+      view.lastSimH = u.heading;
+    }
+
+    if (!u.isAir) {
+      const susp = u.alive ? suspensionTargets(view.accel, view.yawRate, u.speed) : { pitch: 0, roll: 0 };
+      stepSpring(view.suspPitch, susp.pitch, dt);
+      stepSpring(view.suspRoll, susp.roll, dt);
+      if (!jumped) {
+        view.dist += ds;
+        if (u.alive && ds !== 0 && view.glb && view.glb.tracks.length > 0) {
+          const axis = view.glb.trackAxis === 'u' ? 'x' : 'y';
+          const delta = ds * view.glb.trackScroll;
+          for (const tex of view.glb.tracks) {
+            tex.offset[axis] = (tex.offset[axis] + delta) % 1;
+          }
+        }
+      }
+      if (u.alive) {
+        view.root.position.y += suspensionBob(view.dist, u.speed, u.spec.mobility === 'tracked');
+      }
+    }
+
+    this.euler.set(view.pitch + view.suspPitch.pos, heading, view.roll + view.suspRoll.pos, 'YXZ');
+    view.root.quaternion.setFromEuler(this.euler);
+
+    if (this.effects && !u.isAir && u.alive && simDt > 0 && u.speed > 3 && sim.map.coverAt(x, z) === COVER.OPEN) {
+      view.dustTimer += simDt;
+      if (view.dustTimer >= 0.25) {
+        view.dustTimer %= 0.25;
+        const back = u.spec.size.l * 0.55;
+        const fx = Math.sin(heading);
+        const fz = Math.cos(heading);
+        this.effects.dustPuff(x - fx * back, y, z - fz * back, -fx * 1.5, -fz * 1.5);
+      }
+    } else {
+      view.dustTimer = Math.min(view.dustTimer, 0.2);
+    }
+
     const turretYaw = lerpAngle(u.prevTurretYaw, u.turretYaw, alpha);
     if (view.turret && !view.wreck) view.turret.rotation.y = turretYaw;
     if (view.glb?.turret && !view.wreck) turnNode(view.glb.turret, 'y', turretYaw);
-    this.placeDetail(u, view, x, y, z, heading, turretYaw);
+    this.placeDetail(u, view, x, y, z, turretYaw, ds, dh, jumped);
   }
 
   /** Swap the box tank for the detailed one near the camera, and back. */
-  private placeDetail(u: Unit, view: View, x: number, y: number, z: number, heading: number, turretYaw: number): void {
+  private placeDetail(u: Unit, view: View, x: number, y: number, z: number, turretYaw: number, ds: number, dh: number, jumped: boolean): void {
     const style = view.glb ? undefined : DETAIL_TANK[u.key];
     if (!style) return;
     const d = this.camPos.distanceTo(this.v.set(x, y, z));
@@ -199,15 +344,7 @@ export class UnitView {
     } else if (view.detail && d > TANK_DETAIL_RANGE * 1.15) {
       this.dropDetail(view);
     }
-    // track travel from the movement since the last frame
-    let dh = heading - view.lastH;
-    if (dh > Math.PI) dh -= Math.PI * 2;
-    if (dh < -Math.PI) dh += Math.PI * 2;
-    const ds = (x - view.lastX) * Math.sin(heading) + (z - view.lastZ) * Math.cos(heading);
-    view.lastX = x;
-    view.lastZ = z;
-    view.lastH = heading;
-    if (Math.abs(ds) > 20) return; // a jump (load, teleport): no wheel spin
+    if (jumped) return; // a jump (load, teleport): no wheel spin
     const tx = view.detail?.m.trackX ?? 1.5;
     view.distL += ds + dh * tx;
     view.distR += ds - dh * tx;
@@ -283,6 +420,68 @@ export class UnitView {
       jet.position.set(s.x, s.y, s.z);
       jet.rotation.set(s.shotDown ? 0.4 : 0, Math.atan2(s.dx, s.dz), s.shotDown ? 0.8 : 0, 'YXZ');
     }
+  }
+
+  private updateDrones(sim: Sim, alpha: number, time: number): void {
+    const aliveIds = new Set<number>();
+    for (const d of sim.drones) {
+      if (d.done) continue;
+      aliveIds.add(d.id);
+      let dv = this.droneViews.get(d.id);
+      if (!dv) {
+        dv = this.createDroneView(d);
+        this.droneViews.set(d.id, dv);
+      }
+      const seen = d.side === this.playerSide || d.visibleTo[this.playerSide] || d.shotDown;
+      dv.root.visible = seen;
+      if (!seen) continue;
+      const x = d.prevX + (d.x - d.prevX) * alpha;
+      const y = d.prevY + (d.y - d.prevY) * alpha;
+      const z = d.prevZ + (d.z - d.prevZ) * alpha;
+      const heading = lerpAngle(d.prevHeading, d.heading, alpha);
+      dv.root.position.set(x, y, z);
+      if (d.shotDown) {
+        dv.root.rotation.set(time * 5.5, heading, time * 7.2, 'YXZ');
+      } else {
+        const pitch = d.kind === 'fpv' && d.phase === 'dive' ? 0.65 : d.kind === 'mission' ? 0 : 0.16;
+        const roll = d.kind === 'mission' && d.phase === 'loiter' ? -0.25 : 0;
+        dv.root.rotation.set(pitch, heading, roll, 'YXZ');
+        for (let i = 0; i < dv.rotors.length; i++) dv.rotors[i]!.rotation.y = (i % 2 === 0 ? 1 : -1) * time * 58;
+        if (dv.prop) dv.prop.rotation.z = time * 65;
+      }
+    }
+    for (const [id, dv] of this.droneViews) {
+      if (!aliveIds.has(id)) {
+        this.group.remove(dv.root);
+        this.droneViews.delete(id);
+      }
+    }
+  }
+
+  private createDroneView(d: Drone): DroneView {
+    const root = new THREE.Group();
+    const rotors: THREE.Mesh[] = [];
+    let prop: THREE.Mesh | null = null;
+    if (d.kind === 'mission') {
+      const m = missionDroneModel(d.side);
+      const body = new THREE.Mesh(m.body, this.material);
+      root.add(body);
+      prop = new THREE.Mesh(m.prop, this.material);
+      prop.position.set(...m.propAt);
+      body.add(prop);
+    } else {
+      const m = quadDroneModel(d.side, d.kind === 'fpv');
+      const body = new THREE.Mesh(m.body, this.material);
+      root.add(body);
+      for (const off of m.rotorOffsets) {
+        const r = new THREE.Mesh(m.rotor, this.material);
+        r.position.set(...off);
+        body.add(r);
+        rotors.push(r);
+      }
+    }
+    this.group.add(root);
+    return { root, rotors, prop };
   }
 }
 

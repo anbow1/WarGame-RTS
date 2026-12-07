@@ -1,5 +1,5 @@
-// Cold War RTS ("Żelazna Kurtyna"): every unit, weapon and map constant in one place.
-// Units: metres, seconds, radians, mm RHA. Figures are period values (about 1985) rounded for play.
+// Modern RTS ("Żelazna Kurtyna"): every unit, weapon and map constant in one place.
+// Units: metres, seconds, radians, mm RHA. Figures are modern values (about 2025) rounded for play.
 
 import type { AmmoSpec } from '../config';
 
@@ -21,10 +21,17 @@ export const WATER_LEVEL_M = 0;
 export const FOREST_HEIGHT_M = 17;
 
 export type Side = 0 | 1;
-export const SIDE_NAME = ['NATO', 'Układ Warszawski'] as const;
-export const SIDE_SHORT = ['NATO', 'UW'] as const;
+export type Faction = 'nato' | 'pl' | 'ru';
+export const FACTION_NAME: Record<Faction, string> = { nato: 'NATO', pl: 'Polska', ru: 'Rosja' };
+export const FACTION_SHORT: Record<Faction, string> = { nato: 'NATO', pl: 'PL', ru: 'RU' };
+export const SIDE_NAME = ['NATO', 'Rosja'] as const;
+export const SIDE_SHORT = ['NATO', 'RU'] as const;
 
-export type UnitClass = 'tank' | 'ifv' | 'truck' | 'infantry' | 'aa' | 'heli' | 'mortar' | 'supply';
+export function factionSide(faction: Faction): Side {
+  return faction === 'ru' ? 1 : 0;
+}
+
+export type UnitClass = 'tank' | 'ifv' | 'truck' | 'infantry' | 'aa' | 'heli' | 'mortar' | 'artillery' | 'supply';
 export type Mobility = 'tracked' | 'wheeled' | 'foot' | 'air';
 
 /** A flying round: the Tanks AmmoSpec plus what the RTS needs to resolve it. */
@@ -33,11 +40,19 @@ export interface Round extends AmmoSpec {
   effect: 'ke' | 'heat' | 'he';
   /** wire/SACLOS guided missile: flies at `v0` towards the target while the gunner holds the sight on it */
   guided: boolean;
+  /** fire-and-forget seeker: tracks the target without needing the launcher to hold still or keep sight */
+  fireAndForget?: boolean;
+  /** top-attack profile: arcs onto the target's roof armour */
+  topAttack?: boolean;
   /** radius (m) in which a soldier in the open is likely to be hit by the burst */
   lethalRadius: number;
 }
 
-export type WeaponKind = 'gun' | 'autocannon' | 'atgm' | 'rocket' | 'smallarms' | 'aagun' | 'mortar';
+export type WeaponKind = 'gun' | 'autocannon' | 'atgm' | 'rocket' | 'smallarms' | 'aagun' | 'sam' | 'mortar' | 'howitzer' | 'mlrs';
+
+export function isIndirectWeapon(kind: WeaponKind): boolean {
+  return kind === 'mortar' || kind === 'howitzer' || kind === 'mlrs';
+}
 
 export interface WeaponSpec {
   name: string;
@@ -90,7 +105,7 @@ export interface Armour {
 export interface UnitSpec {
   key: string;
   name: string;
-  /** short label in the roster ("M1A1") */
+  /** short label in the roster ("M1A2") */
   short: string;
   side: Side;
   cls: UnitClass;
@@ -118,6 +133,9 @@ export interface UnitSpec {
   smoke?: number;
   /** supply vehicles: ammunition carried, in loadout-percent points (100 = one unit's full reload) */
   supply?: number;
+  /** infantry squads: recon and FPV strike drone charges carried */
+  reconDrones?: number;
+  fpvDrones?: number;
 }
 
 const DEG = Math.PI / 180;
@@ -137,29 +155,41 @@ function round(r: Partial<Round> & Pick<Round, 'label' | 'v0' | 'k' | 'pen0' | '
 }
 
 // --- rounds ---------------------------------------------------------------------------------
-// Muzzle velocities and penetrations from open period sources (Zaloga, Jane's 1985), rounded.
-const M829 = round({ label: 'M829 APFSDS', v0: 1670, k: 3.4e-5, pen0: 540, penLossPerKm: 35, damage: 0.62, effect: 'ke' });
-const M830 = round({ label: 'M830 HEAT', v0: 1140, k: 1.6e-4, pen0: 480, damage: 0.5, blastRadius: 4, lethalRadius: 9, effect: 'heat' });
-const BM22 = round({ label: '3BM22 APFSDS', v0: 1700, k: 3.6e-5, pen0: 420, penLossPerKm: 40, damage: 0.6, effect: 'ke' });
-const OF19 = round({ label: '3OF19 HE-FRAG', v0: 850, k: 2.4e-4, pen0: 60, damage: 0.3, blastRadius: 6, lethalRadius: 14, effect: 'he', tracer: [1, 0.4, 0.15] });
-const M791 = round({ label: '25 mm APDS', v0: 1345, k: 6e-4, pen0: 66, penLossPerKm: 25, damage: 0.16, effect: 'ke', tracer: [1, 0.35, 0.15] });
-const M792 = round({ label: '25 mm HEI', v0: 1100, k: 9e-4, pen0: 8, damage: 0.08, blastRadius: 1.5, lethalRadius: 4, effect: 'he', tracer: [1, 0.35, 0.15] });
-const UBR6 = round({ label: '30 mm AP', v0: 970, k: 6.5e-4, pen0: 55, penLossPerKm: 25, damage: 0.15, effect: 'ke', tracer: [0.4, 1, 0.3] });
-const UOF8 = round({ label: '30 mm HE', v0: 960, k: 9e-4, pen0: 8, damage: 0.08, blastRadius: 1.5, lethalRadius: 4.5, effect: 'he', tracer: [0.4, 1, 0.3] });
-const TOW2 = round({ label: 'BGM-71 TOW-2', v0: 280, k: 0, pen0: 800, damage: 0.75, blastRadius: 2, lethalRadius: 6, effect: 'heat', guided: true });
-const KONKURS = round({ label: '9M113 Konkurs', v0: 208, k: 0, pen0: 600, damage: 0.72, blastRadius: 2, lethalRadius: 6, effect: 'heat', guided: true });
-const DRAGON = round({ label: 'M47 Dragon', v0: 100, k: 0, pen0: 450, damage: 0.65, blastRadius: 2, lethalRadius: 5, effect: 'heat', guided: true });
-const PG7 = round({ label: 'PG-7VL', v0: 295, k: 3.5e-4, pen0: 500, damage: 0.55, blastRadius: 2, lethalRadius: 5, effect: 'heat' });
-const SHTURM = round({ label: '9M114 Szturm', v0: 400, k: 0, pen0: 560, damage: 0.72, blastRadius: 2, lethalRadius: 6, effect: 'heat', guided: true });
-const M50 = round({ label: '20 mm HEI', v0: 1030, k: 1.1e-3, pen0: 25, penLossPerKm: 15, damage: 0.07, blastRadius: 1.2, lethalRadius: 3.5, effect: 'he', tracer: [1, 0.4, 0.2] });
-const M329 = round({ label: '107 mm M329 HE', v0: 300, k: 0, pen0: 30, damage: 0.45, blastRadius: 7, lethalRadius: 17, effect: 'he' });
-const OF843 = round({ label: '120 mm OF-843 HE', v0: 320, k: 0, pen0: 35, damage: 0.5, blastRadius: 8, lethalRadius: 20, effect: 'he' });
-/** off-map artillery shells */
-export const ARTY_ROUND: [Round, Round] = [
-  round({ label: '155 mm M107 HE', v0: 560, k: 0, pen0: 60, damage: 0.9, blastRadius: 13, lethalRadius: 30, effect: 'he' }),
-  round({ label: '122 mm OF-462 HE', v0: 690, k: 0, pen0: 50, damage: 0.75, blastRadius: 11, lethalRadius: 25, effect: 'he' }),
-];
-const OFZ23 = round({ label: '23 mm OFZ', v0: 970, k: 1.1e-3, pen0: 25, penLossPerKm: 15, damage: 0.07, blastRadius: 1.2, lethalRadius: 3.5, effect: 'he', tracer: [0.5, 1, 0.3] });
+// Muzzle velocities and penetrations from open modern sources (c. 2025), rounded.
+const M829A4 = round({ label: 'M829A4 APFSDS', v0: 1680, k: 3.2e-5, pen0: 780, penLossPerKm: 30, damage: 0.65, effect: 'ke' });
+const M830A1 = round({ label: 'M830A1 MPAT', v0: 1410, k: 1.4e-4, pen0: 480, damage: 0.5, blastRadius: 4.5, lethalRadius: 10, effect: 'heat' });
+const DM63 = round({ label: '120 mm DM63A1 APFSDS', v0: 1720, k: 3.2e-5, pen0: 740, penLossPerKm: 30, damage: 0.64, effect: 'ke' });
+const DM53 = round({ label: '120 mm DM53 APFSDS', v0: 1650, k: 3.3e-5, pen0: 680, penLossPerKm: 32, damage: 0.62, effect: 'ke' });
+const DM11 = round({ label: '120 mm DM11 HE', v0: 1100, k: 1.4e-4, pen0: 80, damage: 0.45, blastRadius: 5.5, lethalRadius: 12, effect: 'he' });
+const BM60 = round({ label: '3BM60 APFSDS', v0: 1660, k: 3.4e-5, pen0: 660, penLossPerKm: 35, damage: 0.62, effect: 'ke' });
+const OF26 = round({ label: '3OF26 HE-FRAG', v0: 850, k: 2.4e-4, pen0: 65, damage: 0.32, blastRadius: 6.5, lethalRadius: 15, effect: 'he', tracer: [1, 0.4, 0.15] });
+const M919 = round({ label: '25 mm M919 APFSDS', v0: 1385, k: 5.5e-4, pen0: 95, penLossPerKm: 25, damage: 0.18, effect: 'ke', tracer: [1, 0.35, 0.15] });
+const M792 = round({ label: '25 mm HEI', v0: 1100, k: 9e-4, pen0: 10, damage: 0.08, blastRadius: 1.5, lethalRadius: 4, effect: 'he', tracer: [1, 0.35, 0.15] });
+const MK258 = round({ label: '30 mm MK258 APFSDS', v0: 1430, k: 5.0e-4, pen0: 115, penLossPerKm: 25, damage: 0.2, effect: 'ke', tracer: [1, 0.35, 0.15] });
+const MK238 = round({ label: '30 mm MK238 HEI', v0: 1080, k: 8.5e-4, pen0: 12, damage: 0.09, blastRadius: 1.8, lethalRadius: 4.5, effect: 'he', tracer: [1, 0.35, 0.15] });
+const UBR8 = round({ label: '30 mm 3UBR8 APDS', v0: 1120, k: 6e-4, pen0: 85, penLossPerKm: 25, damage: 0.17, effect: 'ke', tracer: [0.4, 1, 0.3] });
+const UOF8 = round({ label: '30 mm 3UOF8 HE', v0: 960, k: 9e-4, pen0: 10, damage: 0.09, blastRadius: 1.5, lethalRadius: 4.5, effect: 'he', tracer: [0.4, 1, 0.3] });
+const TOW2B = round({ label: 'BGM-71F TOW-2B', v0: 300, k: 0, pen0: 200, damage: 0.78, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true, topAttack: true });
+const KORNET = round({ label: '9M133 Kornet', v0: 300, k: 0, pen0: 1200, damage: 0.8, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true });
+const JAVELIN = round({ label: 'FGM-148 Javelin', v0: 180, k: 0, pen0: 750, damage: 0.8, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true, fireAndForget: true, topAttack: true });
+const SPIKE_LR = round({ label: 'Spike-LR', v0: 180, k: 0, pen0: 800, damage: 0.8, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true, fireAndForget: true, topAttack: true });
+const CG84 = round({ label: '84 mm Carl-Gustaf HEAT', v0: 290, k: 3.2e-4, pen0: 550, damage: 0.58, blastRadius: 2.5, lethalRadius: 6, effect: 'heat' });
+const PG7VR = round({ label: 'PG-7VR', v0: 300, k: 3.5e-4, pen0: 650, damage: 0.6, blastRadius: 2, lethalRadius: 5, effect: 'heat' });
+const METIS = round({ label: '9M131 Metis-M1', v0: 220, k: 0, pen0: 900, damage: 0.72, blastRadius: 2, lethalRadius: 5, effect: 'heat', guided: true });
+const JAGM = round({ label: 'AGM-179 JAGM', v0: 450, k: 0, pen0: 1100, damage: 0.85, blastRadius: 3, lethalRadius: 7, effect: 'heat', guided: true, fireAndForget: true });
+const VIKHR = round({ label: '9M127 Wichr-1', v0: 600, k: 0, pen0: 1000, damage: 0.82, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true });
+const M789 = round({ label: '30 mm M789 HEDP', v0: 805, k: 1.0e-3, pen0: 50, penLossPerKm: 10, damage: 0.12, blastRadius: 2.0, lethalRadius: 5, effect: 'heat', tracer: [1, 0.4, 0.2] });
+const STINGER = round({ label: 'FIM-92 Stinger', v0: 750, k: 0, pen0: 40, damage: 0.75, blastRadius: 2, lethalRadius: 4, effect: 'he', guided: true, fireAndForget: true, tracer: [1, 0.85, 0.4] });
+const PIORUN = round({ label: 'PPZR Piorun', v0: 780, k: 0, pen0: 45, damage: 0.8, blastRadius: 2.2, lethalRadius: 4.5, effect: 'he', guided: true, fireAndForget: true, tracer: [1, 0.85, 0.4] });
+const RCAMM = round({ label: 'CAMM Narew', v0: 1000, k: 0, pen0: 50, damage: 0.85, blastRadius: 3, lethalRadius: 6, effect: 'he', guided: true, tracer: [0.5, 1, 0.4] });
+const R57E6 = round({ label: '57E6 Pancyr', v0: 1050, k: 0, pen0: 50, damage: 0.85, blastRadius: 3, lethalRadius: 6, effect: 'he', guided: true, tracer: [0.5, 1, 0.4] });
+const M933 = round({ label: '120 mm M933 HE', v0: 320, k: 0, pen0: 35, damage: 0.5, blastRadius: 8, lethalRadius: 20, effect: 'he' });
+const OF843B = round({ label: '120 mm OF-843B HE', v0: 320, k: 0, pen0: 35, damage: 0.5, blastRadius: 8, lethalRadius: 20, effect: 'he' });
+const M795 = round({ label: '155 mm M795 HE', v0: 560, k: 0, pen0: 65, damage: 0.9, blastRadius: 13, lethalRadius: 30, effect: 'he' });
+const OF45 = round({ label: '152 mm 3OF45 HE', v0: 660, k: 0, pen0: 60, damage: 0.85, blastRadius: 12, lethalRadius: 28, effect: 'he' });
+const GMLRS = round({ label: '227 mm GMLRS HE', v0: 850, k: 0, pen0: 80, damage: 1.1, blastRadius: 18, lethalRadius: 42, effect: 'he', tracer: [1, 0.7, 0.25] });
+const CHUNMOO = round({ label: '239 mm Homar-K HE', v0: 850, k: 0, pen0: 85, damage: 1.15, blastRadius: 19, lethalRadius: 44, effect: 'he', tracer: [1, 0.7, 0.25] });
+const TORNADO = round({ label: '300 mm 9M544 HE', v0: 850, k: 0, pen0: 90, damage: 1.2, blastRadius: 21, lethalRadius: 48, effect: 'he', tracer: [0.6, 1, 0.35] });
 
 // --- weapons --------------------------------------------------------------------------------
 const smallArms = (name: string, range: number, firers: number, rps: number, hitAt100: number): WeaponSpec => ({
@@ -168,25 +198,48 @@ const smallArms = (name: string, range: number, firers: number, rps: number, hit
 });
 
 const W = {
-  m256: { name: '120 mm M256', kind: 'gun', range: 3000, airRange: 0, reload: 6, burst: 1, burstGap: 0, ammo: 40, round: M829, roundSoft: M830, dispersionMil: 0.25, movingFactor: 2.5, vsArmour: true, vsSoft: true },
-  d81: { name: '125 mm 2A46', kind: 'gun', range: 2800, airRange: 0, reload: 7.5, burst: 1, burstGap: 0, ammo: 39, round: BM22, roundSoft: OF19, dispersionMil: 0.35, movingFactor: 4, vsArmour: true, vsSoft: true },
-  m242: { name: '25 mm M242', kind: 'autocannon', range: 2000, airRange: 1500, reload: 1.4, burst: 3, burstGap: 0.3, ammo: 300, round: M791, roundSoft: M792, dispersionMil: 0.9, movingFactor: 2, vsArmour: true, vsSoft: true },
-  a42: { name: '30 mm 2A42', kind: 'autocannon', range: 2000, airRange: 1500, reload: 1.4, burst: 4, burstGap: 0.2, ammo: 500, round: UBR6, roundSoft: UOF8, dispersionMil: 1.0, movingFactor: 2.2, vsArmour: true, vsSoft: true },
-  tow: { name: 'TOW-2', kind: 'atgm', range: 3750, airRange: 0, reload: 14, burst: 1, burstGap: 0, ammo: 7, round: TOW2, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
-  konkurs: { name: '9K113 Konkurs', kind: 'atgm', range: 4000, airRange: 0, reload: 15, burst: 1, burstGap: 0, ammo: 4, round: KONKURS, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
-  dragon: { name: 'M47 Dragon', kind: 'atgm', range: 1000, airRange: 0, reload: 18, burst: 1, burstGap: 0, ammo: 3, round: DRAGON, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
-  rpg7: { name: 'RPG-7', kind: 'rocket', range: 330, airRange: 0, reload: 8, burst: 1, burstGap: 0, ammo: 6, round: PG7, dispersionMil: 4, movingFactor: 0, vsArmour: true, vsSoft: false },
-  towHeli: { name: 'TOW (8)', kind: 'atgm', range: 3750, airRange: 0, reload: 8, burst: 1, burstGap: 0, ammo: 8, round: TOW2, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
-  shturm: { name: '9M114 Szturm', kind: 'atgm', range: 5000, airRange: 0, reload: 8, burst: 1, burstGap: 0, ammo: 8, round: SHTURM, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
-  m197: { name: '20 mm M197', kind: 'autocannon', range: 1500, airRange: 800, reload: 2, burst: 6, burstGap: 0.08, ammo: 750, round: M50, dispersionMil: 3, movingFactor: 1, vsArmour: true, vsSoft: true },
-  yakb: { name: '12,7 mm JakB', kind: 'autocannon', range: 1200, airRange: 800, reload: 2, burst: 6, burstGap: 0.08, ammo: 1400, round: OFZ23, dispersionMil: 3, movingFactor: 1, vsArmour: false, vsSoft: true },
-  vulcan: { name: '20 mm M61 Vulcan', kind: 'aagun', range: 1200, airRange: 1600, reload: 1.6, burst: 8, burstGap: 0.05, ammo: 2100, round: M50, dispersionMil: 2, movingFactor: 2, vsArmour: true, vsSoft: true },
-  shilka: { name: '4 × 23 mm AZP-23', kind: 'aagun', range: 2000, airRange: 2500, reload: 1.6, burst: 10, burstGap: 0.05, ammo: 2000, round: OFZ23, dispersionMil: 1.6, movingFactor: 1.5, vsArmour: true, vsSoft: true },
-  m30: { name: '107 mm moździerz M30', kind: 'mortar', range: 4800, airRange: 0, reload: 16, burst: 4, burstGap: 2.5, ammo: 72, round: M329, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 400, sdPerKm: 11, shellSpeed: 260 },
-  sani: { name: '120 mm moździerz 2B11', kind: 'mortar', range: 5400, airRange: 0, reload: 18, burst: 4, burstGap: 3, ammo: 60, round: OF843, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 450, sdPerKm: 13, shellSpeed: 270 },
+  m256: { name: '120 mm M256', kind: 'gun', range: 3400, airRange: 0, reload: 5.8, burst: 1, burstGap: 0, ammo: 40, round: M829A4, roundSoft: M830A1, dispersionMil: 0.2, movingFactor: 2.0, vsArmour: true, vsSoft: true },
+  cn08: { name: '120 mm CN08 L/55', kind: 'gun', range: 3500, airRange: 0, reload: 5.2, burst: 1, burstGap: 0, ammo: 40, round: DM63, roundSoft: DM11, dispersionMil: 0.2, movingFactor: 1.9, vsArmour: true, vsSoft: true },
+  rh120: { name: '120 mm Rh 120 L/44', kind: 'gun', range: 3300, airRange: 0, reload: 6.2, burst: 1, burstGap: 0, ammo: 42, round: DM53, roundSoft: DM11, dispersionMil: 0.22, movingFactor: 2.2, vsArmour: true, vsSoft: true },
+  a46m5: { name: '125 mm 2A46M-5', kind: 'gun', range: 3200, airRange: 0, reload: 7.0, burst: 1, burstGap: 0, ammo: 42, round: BM60, roundSoft: OF26, dispersionMil: 0.25, movingFactor: 2.5, vsArmour: true, vsSoft: true },
+  a46m5b: { name: '125 mm 2A46M-5', kind: 'gun', range: 3000, airRange: 0, reload: 7.4, burst: 1, burstGap: 0, ammo: 42, round: BM60, roundSoft: OF26, dispersionMil: 0.3, movingFactor: 3.0, vsArmour: true, vsSoft: true },
+  m242: { name: '25 mm M242', kind: 'autocannon', range: 2200, airRange: 1500, reload: 1.4, burst: 3, burstGap: 0.3, ammo: 300, round: M919, roundSoft: M792, dispersionMil: 0.8, movingFactor: 1.8, vsArmour: true, vsSoft: true },
+  zssw30: { name: '30 mm ZSSW-30', kind: 'autocannon', range: 2400, airRange: 1600, reload: 1.4, burst: 3, burstGap: 0.28, ammo: 300, round: MK258, roundSoft: MK238, dispersionMil: 0.75, movingFactor: 1.7, vsArmour: true, vsSoft: true },
+  a42: { name: '30 mm 2A42', kind: 'autocannon', range: 2200, airRange: 1500, reload: 1.4, burst: 4, burstGap: 0.2, ammo: 500, round: UBR8, roundSoft: UOF8, dispersionMil: 0.9, movingFactor: 2.0, vsArmour: true, vsSoft: true },
+  a42heli: { name: '30 mm 2A42', kind: 'autocannon', range: 2000, airRange: 1500, reload: 1.6, burst: 6, burstGap: 0.12, ammo: 460, round: UBR8, roundSoft: UOF8, dispersionMil: 1.6, movingFactor: 1.2, vsArmour: true, vsSoft: true },
+  tow2b: { name: 'TOW-2B', kind: 'atgm', range: 3750, airRange: 0, reload: 13, burst: 1, burstGap: 0, ammo: 7, round: TOW2B, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  spikeVeh: { name: 'Spike-LR', kind: 'atgm', range: 4000, airRange: 0, reload: 14, burst: 1, burstGap: 0, ammo: 4, round: SPIKE_LR, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  kornet: { name: '9K135 Kornet (4)', kind: 'atgm', range: 5500, airRange: 0, reload: 12, burst: 1, burstGap: 0, ammo: 4, round: KORNET, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  javelin: { name: 'FGM-148 Javelin', kind: 'atgm', range: 2500, airRange: 0, reload: 20, burst: 1, burstGap: 0, ammo: 3, round: JAVELIN, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  spikeInf: { name: 'Spike-LR', kind: 'atgm', range: 4000, airRange: 0, reload: 20, burst: 1, burstGap: 0, ammo: 2, round: SPIKE_LR, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  carlGustaf: { name: 'Carl-Gustaf 84 mm', kind: 'rocket', range: 700, airRange: 0, reload: 9, burst: 1, burstGap: 0, ammo: 5, round: CG84, dispersionMil: 3.0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  rpg7v2: { name: 'RPG-7V2', kind: 'rocket', range: 500, airRange: 0, reload: 8, burst: 1, burstGap: 0, ammo: 6, round: PG7VR, dispersionMil: 3.5, movingFactor: 0, vsArmour: true, vsSoft: false },
+  metis: { name: '9K115-2 Metis-M1', kind: 'atgm', range: 2000, airRange: 0, reload: 18, burst: 1, burstGap: 0, ammo: 3, round: METIS, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  jagm: { name: 'AGM-179 JAGM (8)', kind: 'atgm', range: 8000, airRange: 0, reload: 6, burst: 1, burstGap: 0, ammo: 8, round: JAGM, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  vikhr: { name: '9M127 Wichr-1 (12)', kind: 'atgm', range: 10000, airRange: 0, reload: 6, burst: 1, burstGap: 0, ammo: 12, round: VIKHR, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  m230: { name: '30 mm M230', kind: 'autocannon', range: 1800, airRange: 1000, reload: 1.8, burst: 6, burstGap: 0.1, ammo: 1200, round: M789, dispersionMil: 2.2, movingFactor: 1, vsArmour: true, vsSoft: true },
+  xm914: { name: '30 mm XM914', kind: 'autocannon', range: 2000, airRange: 2500, reload: 1.5, burst: 4, burstGap: 0.25, ammo: 300, round: M789, dispersionMil: 1.2, movingFactor: 1.8, vsArmour: true, vsSoft: true },
+  stinger: { name: 'FIM-92 Stinger', kind: 'sam', range: 0, airRange: 4800, reload: 6, burst: 1, burstGap: 0, ammo: 4, round: STINGER, dispersionMil: 0, movingFactor: 1, vsArmour: false, vsSoft: false },
+  piorun: { name: 'Piorun (4)', kind: 'sam', range: 0, airRange: 6500, reload: 5.5, burst: 1, burstGap: 0, ammo: 4, round: PIORUN, dispersionMil: 0, movingFactor: 1, vsArmour: false, vsSoft: false },
+  a38m: { name: '2 × 30 mm 2A38M', kind: 'aagun', range: 2000, airRange: 4000, reload: 1.4, burst: 10, burstGap: 0.05, ammo: 1400, round: UBR8, roundSoft: UOF8, dispersionMil: 1.5, movingFactor: 1.5, vsArmour: true, vsSoft: true },
+  sam57e6: { name: '57E6 (Pancyr-S1)', kind: 'sam', range: 0, airRange: 20000, reload: 6, burst: 1, burstGap: 0, ammo: 12, round: R57E6, dispersionMil: 0, movingFactor: 0, vsArmour: false, vsSoft: false },
+  camm: { name: 'CAMM (Narew)', kind: 'sam', range: 0, airRange: 25000, reload: 6, burst: 1, burstGap: 0, ammo: 8, round: RCAMM, dispersionMil: 0, movingFactor: 0, vsArmour: false, vsSoft: false },
+  m121: { name: '120 mm moździerz M121', kind: 'mortar', range: 6200, airRange: 0, reload: 15, burst: 4, burstGap: 2.5, ammo: 69, round: M933, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 400, sdPerKm: 9, shellSpeed: 270 },
+  rak120: { name: '120 mm moździerz M120K Rak', kind: 'mortar', range: 6500, airRange: 0, reload: 12, burst: 4, burstGap: 2.0, ammo: 46, round: M933, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 500, sdPerKm: 8.5, shellSpeed: 280 },
+  chosta: { name: '120 mm 2A80', kind: 'mortar', range: 6000, airRange: 0, reload: 15, burst: 4, burstGap: 2.8, ammo: 60, round: OF843B, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 450, sdPerKm: 10, shellSpeed: 270 },
+  m284: { name: '155 mm haubica M284', kind: 'howitzer', range: 20000, airRange: 0, reload: 25, burst: 3, burstGap: 4, ammo: 30, round: M795, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 2000, sdPerKm: 6, shellSpeed: 450 },
+  krab155: { name: '155 mm haubica Krab', kind: 'howitzer', range: 20000, airRange: 0, reload: 23, burst: 3, burstGap: 3.2, ammo: 30, round: M795, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 2000, sdPerKm: 5.8, shellSpeed: 450 },
+  msta152: { name: '152 mm haubica 2A64', kind: 'howitzer', range: 20000, airRange: 0, reload: 25, burst: 3, burstGap: 4, ammo: 30, round: OF45, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 2000, sdPerKm: 8, shellSpeed: 440 },
+  himars: { name: '227 mm GMLRS (6)', kind: 'mlrs', range: 30000, airRange: 0, reload: 20, burst: 6, burstGap: 0.4, ammo: 6, round: GMLRS, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 3000, sdPerKm: 1, shellSpeed: 650 },
+  homar: { name: '239 mm Homar-K (12)', kind: 'mlrs', range: 30000, airRange: 0, reload: 22, burst: 6, burstGap: 0.4, ammo: 12, round: CHUNMOO, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 3000, sdPerKm: 1.2, shellSpeed: 650 },
+  tornado: { name: '300 mm Tornado-S (12)', kind: 'mlrs', range: 30000, airRange: 0, reload: 25, burst: 12, burstGap: 0.4, ammo: 12, round: TORNADO, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true, minRange: 3000, sdPerKm: 4, shellSpeed: 620 },
   coax: smallArms('KM 7,62 mm', 900, 1, 6, 0.06),
-  rifles: smallArms('karabinki', 450, 1, 0.6, 0.12),
-  mg: smallArms('ręczny km', 800, 1, 4, 0.05),
+  m4: smallArms('karabinki M4', 500, 1, 0.7, 0.13),
+  m249: smallArms('ręczny km M249', 800, 1, 4.5, 0.055),
+  grot: smallArms('karabinki MSBS Grot', 500, 1, 0.75, 0.13),
+  ukm2000: smallArms('ręczny km UKM-2000', 850, 1, 4.5, 0.055),
+  ak12: smallArms('karabinki AK-12', 500, 1, 0.7, 0.13),
+  pkm: smallArms('ręczny km PKM', 850, 1, 4.5, 0.055),
 } satisfies Record<string, WeaponSpec>;
 
 const LIGHT = (f: number, s: number): Armour => ({ hullFront: f, hullSide: s, hullRear: s * 0.8, top: s * 0.6, turretFront: f, turretSide: s, turretRear: s });
@@ -194,103 +247,208 @@ const SOFT: Armour = LIGHT(4, 3);
 
 // --- units ----------------------------------------------------------------------------------
 export const UNITS = {
-  m1: {
-    key: 'm1', name: 'Czołg M1A1 Abrams', short: 'M1A1', side: 0, cls: 'tank', mobility: 'tracked', hp: 1,
-    roadSpeed: 18.5, offSpeed: 12, turnRate: 34 * DEG, accel: 2.4, amphibious: false,
-    armour: { hullFront: 560, hullSide: 70, hullRear: 40, top: 30, turretFront: 620, turretSide: 200, turretRear: 60 },
-    size: { l: 7.9, w: 3.66, hullH: 1.45, h: 2.44 }, optics: 3000, signature: 1,
+  m1a2: {
+    key: 'm1a2', name: 'Czołg M1A2 SEPv3', short: 'M1A2', side: 0, cls: 'tank', mobility: 'tracked', hp: 1,
+    roadSpeed: 18.8, offSpeed: 12.5, turnRate: 35 * DEG, accel: 2.5, amphibious: false,
+    armour: { hullFront: 680, hullSide: 85, hullRear: 45, top: 40, turretFront: 760, turretSide: 240, turretRear: 70 },
+    size: { l: 7.93, w: 3.66, hullH: 1.45, h: 2.44 }, optics: 3800, signature: 1,
     weapons: [W.m256, W.coax], capacity: 0, smoke: 2,
   },
-  bradley: {
-    key: 'bradley', name: 'BWP M2A2 Bradley', short: 'M2A2', side: 0, cls: 'ifv', mobility: 'tracked', hp: 1,
-    roadSpeed: 17, offSpeed: 11, turnRate: 38 * DEG, accel: 2.2, amphibious: true,
-    armour: LIGHT(45, 30), size: { l: 6.55, w: 3.6, hullH: 1.9, h: 2.98 }, optics: 2600, signature: 0.95,
-    weapons: [W.tow, W.m242, W.coax], capacity: 1, smoke: 2,
+  m2a4: {
+    key: 'm2a4', name: 'BWP M2A4 Bradley', short: 'M2A4', side: 0, cls: 'ifv', mobility: 'tracked', hp: 1,
+    roadSpeed: 17.5, offSpeed: 11.5, turnRate: 38 * DEG, accel: 2.3, amphibious: true,
+    armour: LIGHT(55, 35), size: { l: 6.55, w: 3.6, hullH: 1.9, h: 2.98 }, optics: 3400, signature: 0.95,
+    weapons: [W.tow2b, W.m242, W.coax], capacity: 1, smoke: 2,
   },
-  m35: {
-    key: 'm35', name: 'Ciężarówka M35A2', short: 'M35', side: 0, cls: 'truck', mobility: 'wheeled', hp: 1,
-    roadSpeed: 15.5, offSpeed: 6, turnRate: 30 * DEG, accel: 1.5, amphibious: false,
-    armour: SOFT, size: { l: 6.7, w: 2.4, hullH: 1.6, h: 2.9 }, optics: 1200, signature: 0.9,
+  fmtv: {
+    key: 'fmtv', name: 'Ciężarówka M1083 FMTV', short: 'FMTV', side: 0, cls: 'truck', mobility: 'wheeled', hp: 1,
+    roadSpeed: 18, offSpeed: 7.5, turnRate: 32 * DEG, accel: 1.7, amphibious: false,
+    armour: SOFT, size: { l: 6.8, w: 2.45, hullH: 1.6, h: 2.9 }, optics: 1500, signature: 0.9,
     weapons: [], capacity: 2,
   },
   usInf: {
     key: 'usInf', name: 'Drużyna piechoty zmech.', short: 'Drużyna', side: 0, cls: 'infantry', mobility: 'foot', hp: 9,
     roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
-    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1500, signature: 0.3,
-    weapons: [W.dragon, W.mg, W.rifles], capacity: 0,
+    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, signature: 0.3,
+    weapons: [W.javelin, W.m249, W.m4], capacity: 0, reconDrones: 1, fpvDrones: 1,
   },
-  vulcan: {
-    key: 'vulcan', name: 'Plot. M163 Vulcan', short: 'M163', side: 0, cls: 'aa', mobility: 'tracked', hp: 1,
+  mshorad: {
+    key: 'mshorad', name: 'Plot. M-SHORAD', short: 'M-SHORAD', side: 0, cls: 'aa', mobility: 'wheeled', hp: 1,
+    roadSpeed: 22, offSpeed: 12, turnRate: 36 * DEG, accel: 2.0, amphibious: false,
+    armour: LIGHT(20, 15), size: { l: 6.95, w: 2.72, hullH: 1.85, h: 3.1 }, optics: 4500, signature: 0.9,
+    weapons: [W.stinger, W.xm914], capacity: 0, smoke: 2,
+  },
+  m1129: {
+    key: 'm1129', name: 'Moździerz Stryker M1129 120 mm', short: 'M1129', side: 0, cls: 'mortar', mobility: 'tracked', hp: 1,
     roadSpeed: 17, offSpeed: 10, turnRate: 40 * DEG, accel: 2, amphibious: true,
-    armour: LIGHT(38, 38), size: { l: 4.9, w: 2.7, hullH: 1.85, h: 2.7 }, optics: 2500, signature: 0.9,
-    weapons: [W.vulcan], capacity: 0,
+    armour: LIGHT(30, 30), size: { l: 4.9, w: 2.7, hullH: 1.85, h: 2.3 }, optics: 1500, signature: 0.85,
+    weapons: [W.m121], capacity: 0,
   },
-  m106: {
-    key: 'm106', name: 'Moździerz samobieżny M106A2', short: 'M106', side: 0, cls: 'mortar', mobility: 'tracked', hp: 1,
-    roadSpeed: 17, offSpeed: 10, turnRate: 40 * DEG, accel: 2, amphibious: true,
-    armour: LIGHT(30, 30), size: { l: 4.9, w: 2.7, hullH: 1.85, h: 2.3 }, optics: 1200, signature: 0.85,
-    weapons: [W.m30], capacity: 0,
+  paladin: {
+    key: 'paladin', name: 'Haubica M109A7 Paladin', short: 'M109A7', side: 0, cls: 'artillery', mobility: 'tracked', hp: 1,
+    roadSpeed: 15, offSpeed: 9.5, turnRate: 30 * DEG, accel: 1.8, amphibious: false,
+    armour: LIGHT(28, 18), size: { l: 9.1, w: 3.15, hullH: 1.9, h: 3.25 }, optics: 1800, signature: 1.0,
+    weapons: [W.m284], capacity: 0,
   },
-  m35s: {
-    key: 'm35s', name: 'M35A2 z amunicją', short: 'M35 amun.', side: 0, cls: 'supply', mobility: 'wheeled', hp: 1,
-    roadSpeed: 15.5, offSpeed: 6, turnRate: 30 * DEG, accel: 1.5, amphibious: false,
-    armour: SOFT, size: { l: 6.7, w: 2.4, hullH: 1.6, h: 2.9 }, optics: 1200, signature: 0.9,
+  himars: {
+    key: 'himars', name: 'Wyrzutnia M142 HIMARS', short: 'HIMARS', side: 0, cls: 'artillery', mobility: 'wheeled', hp: 1,
+    roadSpeed: 19, offSpeed: 8, turnRate: 32 * DEG, accel: 1.7, amphibious: false,
+    armour: LIGHT(10, 6), size: { l: 7.0, w: 2.4, hullH: 1.6, h: 3.2 }, optics: 1600, signature: 0.95,
+    weapons: [W.himars], capacity: 0,
+  },
+  hemtt: {
+    key: 'hemtt', name: 'HEMTT z amunicją', short: 'HEMTT amun.', side: 0, cls: 'supply', mobility: 'wheeled', hp: 1,
+    roadSpeed: 18, offSpeed: 7.5, turnRate: 32 * DEG, accel: 1.7, amphibious: false,
+    armour: SOFT, size: { l: 6.8, w: 2.45, hullH: 1.6, h: 2.9 }, optics: 1500, signature: 0.9,
     weapons: [], capacity: 0, supply: 600,
   },
-  cobra: {
-    key: 'cobra', name: 'Śmigłowiec AH-1F Cobra', short: 'AH-1F', side: 0, cls: 'heli', mobility: 'air', hp: 1,
-    roadSpeed: 62, offSpeed: 62, turnRate: 50 * DEG, accel: 8, amphibious: true,
-    armour: LIGHT(12, 10), size: { l: 13.6, w: 3.3, hullH: 2.5, h: 4.1 }, optics: 4000, signature: 1.2,
-    weapons: [W.towHeli, W.m197], capacity: 0, flightAlt: 35,
+  ah64: {
+    key: 'ah64', name: 'Śmigłowiec AH-64E Apache', short: 'AH-64E', side: 0, cls: 'heli', mobility: 'air', hp: 1.15,
+    roadSpeed: 76, offSpeed: 76, turnRate: 52 * DEG, accel: 8.5, amphibious: true,
+    armour: LIGHT(16, 12), size: { l: 15.0, w: 3.3, hullH: 2.5, h: 4.1 }, optics: 5200, signature: 1.15,
+    weapons: [W.jagm, W.m230], capacity: 0, flightAlt: 35,
   },
-  t72: {
-    key: 't72', name: 'Czołg T-72A', short: 'T-72A', side: 1, cls: 'tank', mobility: 'tracked', hp: 1,
-    roadSpeed: 16.7, offSpeed: 11, turnRate: 32 * DEG, accel: 2.0, amphibious: false,
-    armour: { hullFront: 400, hullSide: 80, hullRear: 40, top: 30, turretFront: 420, turretSide: 220, turretRear: 70 },
-    size: { l: 6.9, w: 3.6, hullH: 1.3, h: 2.23 }, optics: 2400, signature: 0.9,
-    weapons: [W.d81, W.coax], capacity: 0, smoke: 2,
+  k2: {
+    key: 'k2', name: 'Czołg K2GF', short: 'K2GF', side: 0, cls: 'tank', mobility: 'tracked', hp: 1,
+    roadSpeed: 19.5, offSpeed: 13.8, turnRate: 38 * DEG, accel: 2.8, amphibious: false,
+    armour: { hullFront: 620, hullSide: 80, hullRear: 40, top: 38, turretFront: 700, turretSide: 220, turretRear: 65 },
+    size: { l: 7.5, w: 3.6, hullH: 1.35, h: 2.24 }, optics: 3800, signature: 0.95,
+    weapons: [W.cn08, W.coax], capacity: 0, smoke: 2,
   },
-  bmp2: {
-    key: 'bmp2', name: 'BWP BMP-2', short: 'BMP-2', side: 1, cls: 'ifv', mobility: 'tracked', hp: 1,
-    roadSpeed: 18, offSpeed: 12, turnRate: 40 * DEG, accel: 2.4, amphibious: true,
-    armour: LIGHT(30, 18), size: { l: 6.7, w: 3.15, hullH: 1.45, h: 2.45 }, optics: 2200, signature: 0.85,
-    weapons: [W.konkurs, W.a42, W.coax], capacity: 1, smoke: 1,
+  m1a2pl: {
+    key: 'm1a2pl', name: 'Czołg M1A2 SEPv3', short: 'M1A2 SEPv3', side: 0, cls: 'tank', mobility: 'tracked', hp: 1,
+    roadSpeed: 18.8, offSpeed: 12.5, turnRate: 35 * DEG, accel: 2.5, amphibious: false,
+    armour: { hullFront: 680, hullSide: 85, hullRear: 45, top: 40, turretFront: 760, turretSide: 240, turretRear: 70 },
+    size: { l: 7.93, w: 3.66, hullH: 1.45, h: 2.44 }, optics: 3800, signature: 1,
+    weapons: [W.m256, W.coax], capacity: 0, smoke: 2,
   },
-  ural: {
-    key: 'ural', name: 'Ciężarówka Ural-375D', short: 'Ural', side: 1, cls: 'truck', mobility: 'wheeled', hp: 1,
-    roadSpeed: 16.5, offSpeed: 6.5, turnRate: 30 * DEG, accel: 1.5, amphibious: false,
-    armour: SOFT, size: { l: 7.4, w: 2.7, hullH: 1.7, h: 2.98 }, optics: 1200, signature: 0.9,
+  borsuk: {
+    key: 'borsuk', name: 'BWP Borsuk', short: 'Borsuk', side: 0, cls: 'ifv', mobility: 'tracked', hp: 1,
+    roadSpeed: 18.0, offSpeed: 12.0, turnRate: 38 * DEG, accel: 2.4, amphibious: true,
+    armour: LIGHT(50, 30), size: { l: 7.6, w: 3.4, hullH: 1.85, h: 2.85 }, optics: 3400, signature: 0.95,
+    weapons: [W.spikeVeh, W.zssw30, W.coax], capacity: 1, smoke: 2,
+  },
+  rosomak: {
+    key: 'rosomak', name: 'KTO Rosomak', short: 'Rosomak', side: 0, cls: 'ifv', mobility: 'wheeled', hp: 1,
+    roadSpeed: 24, offSpeed: 11, turnRate: 36 * DEG, accel: 2.2, amphibious: true,
+    armour: LIGHT(40, 22), size: { l: 7.77, w: 2.83, hullH: 1.9, h: 3.1 }, optics: 3300, signature: 0.95,
+    weapons: [W.spikeVeh, W.zssw30, W.coax], capacity: 1, smoke: 2,
+  },
+  plInf: {
+    key: 'plInf', name: 'Drużyna piechoty', short: 'Drużyna', side: 0, cls: 'infantry', mobility: 'foot', hp: 8,
+    roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
+    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, signature: 0.3,
+    weapons: [W.spikeInf, W.carlGustaf, W.ukm2000, W.grot], capacity: 0, reconDrones: 1, fpvDrones: 1,
+  },
+  jelcz: {
+    key: 'jelcz', name: 'Jelcz 442', short: 'Jelcz 442', side: 0, cls: 'truck', mobility: 'wheeled', hp: 1,
+    roadSpeed: 18.5, offSpeed: 8, turnRate: 32 * DEG, accel: 1.7, amphibious: false,
+    armour: SOFT, size: { l: 7.4, w: 2.55, hullH: 1.65, h: 3.0 }, optics: 1500, signature: 0.9,
     weapons: [], capacity: 2,
   },
-  sovInf: {
-    key: 'sovInf', name: 'Drużyna zmotoryzowana', short: 'Drużyna', side: 1, cls: 'infantry', mobility: 'foot', hp: 8,
-    roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
-    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1500, signature: 0.3,
-    weapons: [W.rpg7, W.mg, W.rifles], capacity: 0,
-  },
-  shilka: {
-    key: 'shilka', name: 'Plot. ZSU-23-4 Szyłka', short: 'ZSU-23-4', side: 1, cls: 'aa', mobility: 'tracked', hp: 1,
-    roadSpeed: 14, offSpeed: 9, turnRate: 36 * DEG, accel: 1.8, amphibious: false,
-    armour: LIGHT(15, 15), size: { l: 6.5, w: 3.1, hullH: 1.6, h: 3.8 }, optics: 2500, signature: 0.9,
-    weapons: [W.shilka], capacity: 0,
-  },
-  sani: {
-    key: 'sani', name: 'Moździerz 2S12 Sani (GAZ-66)', short: '2S12', side: 1, cls: 'mortar', mobility: 'wheeled', hp: 1,
-    roadSpeed: 16, offSpeed: 7, turnRate: 32 * DEG, accel: 1.6, amphibious: false,
-    armour: SOFT, size: { l: 5.8, w: 2.3, hullH: 1.5, h: 2.5 }, optics: 1200, signature: 0.85,
-    weapons: [W.sani], capacity: 0,
-  },
-  urals: {
-    key: 'urals', name: 'Ural-375D z amunicją', short: 'Ural amun.', side: 1, cls: 'supply', mobility: 'wheeled', hp: 1,
-    roadSpeed: 16.5, offSpeed: 6.5, turnRate: 30 * DEG, accel: 1.5, amphibious: false,
-    armour: SOFT, size: { l: 7.4, w: 2.7, hullH: 1.7, h: 2.98 }, optics: 1200, signature: 0.9,
+  jelczS: {
+    key: 'jelczS', name: 'Jelcz z amunicją', short: 'Jelcz amun.', side: 0, cls: 'supply', mobility: 'wheeled', hp: 1,
+    roadSpeed: 18.5, offSpeed: 8, turnRate: 32 * DEG, accel: 1.7, amphibious: false,
+    armour: SOFT, size: { l: 7.4, w: 2.55, hullH: 1.65, h: 3.0 }, optics: 1500, signature: 0.9,
     weapons: [], capacity: 0, supply: 600,
   },
-  hind: {
-    key: 'hind', name: 'Śmigłowiec Mi-24W', short: 'Mi-24W', side: 1, cls: 'heli', mobility: 'air', hp: 1.3,
-    roadSpeed: 68, offSpeed: 68, turnRate: 40 * DEG, accel: 7, amphibious: true,
-    armour: LIGHT(20, 14), size: { l: 17.5, w: 3, hullH: 3.5, h: 4.4 }, optics: 4000, signature: 1.4,
-    weapons: [W.shturm, W.yakb], capacity: 0, flightAlt: 40,
+  rak: {
+    key: 'rak', name: 'Moździerz M120K Rak', short: 'M120K Rak', side: 0, cls: 'mortar', mobility: 'wheeled', hp: 1,
+    roadSpeed: 22, offSpeed: 10.5, turnRate: 36 * DEG, accel: 2.0, amphibious: true,
+    armour: LIGHT(30, 22), size: { l: 7.77, w: 2.83, hullH: 1.9, h: 3.0 }, optics: 1500, signature: 0.85,
+    weapons: [W.rak120], capacity: 0,
+  },
+  krab: {
+    key: 'krab', name: 'Armatohaubica Krab', short: 'Krab', side: 0, cls: 'artillery', mobility: 'tracked', hp: 1,
+    roadSpeed: 16, offSpeed: 10, turnRate: 32 * DEG, accel: 1.9, amphibious: false,
+    armour: LIGHT(30, 20), size: { l: 9.8, w: 3.6, hullH: 1.8, h: 3.1 }, optics: 1800, signature: 1.0,
+    weapons: [W.krab155], capacity: 0,
+  },
+  homar: {
+    key: 'homar', name: 'Wyrzutnia Homar-K', short: 'Homar-K', side: 0, cls: 'artillery', mobility: 'wheeled', hp: 1,
+    roadSpeed: 18, offSpeed: 7.5, turnRate: 30 * DEG, accel: 1.6, amphibious: false,
+    armour: LIGHT(10, 6), size: { l: 8.6, w: 2.55, hullH: 1.7, h: 3.4 }, optics: 1600, signature: 1.0,
+    weapons: [W.homar], capacity: 0,
+  },
+  poprad: {
+    key: 'poprad', name: 'Plot. Poprad', short: 'Poprad', side: 0, cls: 'aa', mobility: 'wheeled', hp: 1,
+    roadSpeed: 23, offSpeed: 12, turnRate: 38 * DEG, accel: 2.2, amphibious: false,
+    armour: LIGHT(18, 12), size: { l: 5.5, w: 2.45, hullH: 1.9, h: 2.9 }, optics: 4800, signature: 0.85,
+    weapons: [W.piorun], capacity: 0, smoke: 2,
+  },
+  t90m: {
+    key: 't90m', name: 'Czołg T-90M Proryw', short: 'T-90M', side: 1, cls: 'tank', mobility: 'tracked', hp: 1,
+    roadSpeed: 18, offSpeed: 12, turnRate: 34 * DEG, accel: 2.3, amphibious: false,
+    armour: { hullFront: 600, hullSide: 100, hullRear: 45, top: 40, turretFront: 660, turretSide: 260, turretRear: 80 },
+    size: { l: 6.9, w: 3.6, hullH: 1.3, h: 2.23 }, optics: 3500, signature: 0.9,
+    weapons: [W.a46m5, W.coax], capacity: 0, smoke: 2,
+  },
+  t72b3m: {
+    key: 't72b3m', name: 'Czołg T-72B3M', short: 'T-72B3M', side: 1, cls: 'tank', mobility: 'tracked', hp: 1,
+    roadSpeed: 17.5, offSpeed: 11.5, turnRate: 33 * DEG, accel: 2.2, amphibious: false,
+    armour: { hullFront: 500, hullSide: 90, hullRear: 40, top: 35, turretFront: 540, turretSide: 230, turretRear: 70 },
+    size: { l: 6.9, w: 3.6, hullH: 1.3, h: 2.23 }, optics: 3100, signature: 0.9,
+    weapons: [W.a46m5b, W.coax], capacity: 0, smoke: 2,
+  },
+  bmp2m: {
+    key: 'bmp2m', name: 'BWP BMP-2M Biereżok', short: 'BMP-2M', side: 1, cls: 'ifv', mobility: 'tracked', hp: 1,
+    roadSpeed: 18, offSpeed: 12, turnRate: 40 * DEG, accel: 2.4, amphibious: true,
+    armour: LIGHT(35, 20), size: { l: 6.7, w: 3.15, hullH: 1.45, h: 2.45 }, optics: 3000, signature: 0.85,
+    weapons: [W.kornet, W.a42, W.coax], capacity: 1, smoke: 2,
+  },
+  kamaz: {
+    key: 'kamaz', name: 'Ciężarówka KAMAZ-5350', short: 'KAMAZ', side: 1, cls: 'truck', mobility: 'wheeled', hp: 1,
+    roadSpeed: 18.5, offSpeed: 8, turnRate: 32 * DEG, accel: 1.7, amphibious: false,
+    armour: SOFT, size: { l: 7.9, w: 2.55, hullH: 1.7, h: 3.1 }, optics: 1500, signature: 0.9,
+    weapons: [], capacity: 2,
+  },
+  ruInf: {
+    key: 'ruInf', name: 'Drużyna strzelców zmot.', short: 'Drużyna', side: 1, cls: 'infantry', mobility: 'foot', hp: 8,
+    roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
+    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, signature: 0.3,
+    weapons: [W.rpg7v2, W.metis, W.pkm, W.ak12], capacity: 0, reconDrones: 1, fpvDrones: 1,
+  },
+  pancyr: {
+    key: 'pancyr', name: 'Plot. Pancyr-S1', short: 'Pancyr-S1', side: 1, cls: 'aa', mobility: 'wheeled', hp: 1,
+    roadSpeed: 19, offSpeed: 10, turnRate: 30 * DEG, accel: 1.7, amphibious: false,
+    armour: SOFT, size: { l: 10.2, w: 2.55, hullH: 2.4, h: 4.5 }, optics: 5500, signature: 1.1,
+    weapons: [W.sam57e6, W.a38m], capacity: 0,
+  },
+  narew: {
+    key: 'narew', name: 'Plot. Narew (CAMM)', short: 'Narew', side: 0, cls: 'aa', mobility: 'wheeled', hp: 1,
+    roadSpeed: 18, offSpeed: 8, turnRate: 30 * DEG, accel: 1.6, amphibious: false,
+    armour: LIGHT(10, 6), size: { l: 10.0, w: 2.55, hullH: 1.9, h: 3.6 }, optics: 6000, signature: 1.1,
+    weapons: [W.camm], capacity: 0,
+  },
+  chosta: {
+    key: 'chosta', name: 'Moździerz 2S34 Chosta', short: '2S34 Chosta', side: 1, cls: 'mortar', mobility: 'tracked', hp: 1,
+    roadSpeed: 16.5, offSpeed: 10.5, turnRate: 38 * DEG, accel: 2.0, amphibious: true,
+    armour: LIGHT(25, 18), size: { l: 7.57, w: 2.85, hullH: 1.85, h: 2.83 }, optics: 1500, signature: 0.85,
+    weapons: [W.chosta], capacity: 0,
+  },
+  msta: {
+    key: 'msta', name: 'Haubica 2S19 Msta-S', short: '2S19 Msta-S', side: 1, cls: 'artillery', mobility: 'tracked', hp: 1,
+    roadSpeed: 15, offSpeed: 9.5, turnRate: 30 * DEG, accel: 1.8, amphibious: false,
+    armour: LIGHT(25, 18), size: { l: 9.6, w: 3.58, hullH: 1.75, h: 2.98 }, optics: 1800, signature: 1.0,
+    weapons: [W.msta152], capacity: 0,
+  },
+  tornado: {
+    key: 'tornado', name: 'Wyrzutnia 9K515 Tornado-S', short: 'Tornado-S', side: 1, cls: 'artillery', mobility: 'wheeled', hp: 1,
+    roadSpeed: 17, offSpeed: 7, turnRate: 28 * DEG, accel: 1.5, amphibious: false,
+    armour: SOFT, size: { l: 11.2, w: 3.0, hullH: 1.8, h: 3.3 }, optics: 1600, signature: 1.05,
+    weapons: [W.tornado], capacity: 0,
+  },
+  kamazS: {
+    key: 'kamazS', name: 'KAMAZ-5350 z amunicją', short: 'KAMAZ amun.', side: 1, cls: 'supply', mobility: 'wheeled', hp: 1,
+    roadSpeed: 18.5, offSpeed: 8, turnRate: 32 * DEG, accel: 1.7, amphibious: false,
+    armour: SOFT, size: { l: 7.9, w: 2.55, hullH: 1.7, h: 3.1 }, optics: 1500, signature: 0.9,
+    weapons: [], capacity: 0, supply: 600,
+  },
+  mi28: {
+    key: 'mi28', name: 'Śmigłowiec Mi-28NM', short: 'Mi-28NM', side: 1, cls: 'heli', mobility: 'air', hp: 1.25,
+    roadSpeed: 78, offSpeed: 78, turnRate: 50 * DEG, accel: 8.5, amphibious: true,
+    armour: LIGHT(18, 14), size: { l: 16.0, w: 3.2, hullH: 2.8, h: 4.3 }, optics: 5000, signature: 1.2,
+    weapons: [W.vikhr, W.a42heli], capacity: 0, flightAlt: 38,
   },
 } satisfies Record<string, UnitSpec>;
 
@@ -300,6 +458,7 @@ export const SPEC: Record<UnitKey, UnitSpec> = UNITS;
 // --- reinforcements and support -------------------------------------------------------------
 export interface Package {
   id: string;
+  faction: Faction;
   label: string;
   cost: number;
   /** vehicles in the package; `passengers` squads ride in the first ones with room */
@@ -309,26 +468,48 @@ export interface Package {
   grouped: boolean;
 }
 
-export const PACKAGES: [Package[], Package[]] = [
-  [
-    { id: 'n-tank', label: 'Pluton czołgów 3× M1A1', cost: 480, units: ['m1', 'm1', 'm1'], passengers: [], grouped: true },
-    { id: 'n-ifv', label: 'BWP M2A2 + drużyna', cost: 150, units: ['bradley'], passengers: ['usInf'], grouped: false },
-    { id: 'n-truck', label: 'M35 + 2 drużyny', cost: 90, units: ['m35'], passengers: ['usInf', 'usInf'], grouped: false },
-    { id: 'n-aa', label: 'M163 Vulcan', cost: 80, units: ['vulcan'], passengers: [], grouped: false },
-    { id: 'n-heli', label: 'AH-1F Cobra', cost: 220, units: ['cobra'], passengers: [], grouped: false },
-    { id: 'n-mortar', label: 'Moździerze 2× M106A2', cost: 140, units: ['m106', 'm106'], passengers: [], grouped: false },
-    { id: 'n-supply', label: 'M35 z amunicją', cost: 60, units: ['m35s'], passengers: [], grouped: false },
-  ],
-  [
-    { id: 'w-tank', label: 'Pluton czołgów 3× T-72A', cost: 330, units: ['t72', 't72', 't72'], passengers: [], grouped: true },
-    { id: 'w-ifv', label: 'BMP-2 + drużyna', cost: 120, units: ['bmp2'], passengers: ['sovInf'], grouped: false },
-    { id: 'w-truck', label: 'Ural + 2 drużyny', cost: 80, units: ['ural'], passengers: ['sovInf', 'sovInf'], grouped: false },
-    { id: 'w-aa', label: 'ZSU-23-4 Szyłka', cost: 90, units: ['shilka'], passengers: [], grouped: false },
-    { id: 'w-heli', label: 'Mi-24W', cost: 230, units: ['hind'], passengers: [], grouped: false },
-    { id: 'w-mortar', label: 'Moździerze 2× 2S12 Sani', cost: 120, units: ['sani', 'sani'], passengers: [], grouped: false },
-    { id: 'w-supply', label: 'Ural z amunicją', cost: 50, units: ['urals'], passengers: [], grouped: false },
-  ],
+export const PACKAGES: Package[] = [
+  // NATO (US Army)
+  { id: 'n-tank', faction: 'nato', label: 'Pluton czołgów 3× M1A2', cost: 520, units: ['m1a2', 'm1a2', 'm1a2'], passengers: [], grouped: true },
+  { id: 'n-mix', faction: 'nato', label: 'Zespół M1A2 + M2A4', cost: 310, units: ['m1a2', 'm2a4'], passengers: ['usInf'], grouped: true },
+  { id: 'n-ifv', faction: 'nato', label: 'BWP M2A4 + drużyna', cost: 160, units: ['m2a4'], passengers: ['usInf'], grouped: false },
+  { id: 'n-truck', faction: 'nato', label: 'FMTV + 2 drużyny', cost: 100, units: ['fmtv'], passengers: ['usInf', 'usInf'], grouped: false },
+  { id: 'n-aa', faction: 'nato', label: 'M-SHORAD', cost: 110, units: ['mshorad'], passengers: [], grouped: false },
+  { id: 'n-heli', faction: 'nato', label: 'AH-64E Apache', cost: 250, units: ['ah64'], passengers: [], grouped: false },
+  { id: 'n-mortar', faction: 'nato', label: 'Moździerze 2× M1129', cost: 140, units: ['m1129', 'm1129'], passengers: [], grouped: false },
+  { id: 'n-howitzer', faction: 'nato', label: 'Haubica M109A7 Paladin', cost: 420, units: ['paladin'], passengers: [], grouped: false },
+  { id: 'n-mlrs', faction: 'nato', label: 'Wyrzutnia M142 HIMARS', cost: 500, units: ['himars'], passengers: [], grouped: false },
+  { id: 'n-supply', faction: 'nato', label: 'HEMTT z amunicją', cost: 60, units: ['hemtt'], passengers: [], grouped: false },
+  // Polska
+  { id: 'p-tank', faction: 'pl', label: 'Pluton czołgów 3× K2GF', cost: 495, units: ['k2', 'k2', 'k2'], passengers: [], grouped: true },
+  { id: 'p-tank2', faction: 'pl', label: 'Pluton czołgów 3× M1A2 SEPv3', cost: 520, units: ['m1a2pl', 'm1a2pl', 'm1a2pl'], passengers: [], grouped: true },
+  { id: 'p-mix', faction: 'pl', label: 'Zespół 2× M1A2 SEPv3 + Borsuk', cost: 410, units: ['m1a2pl', 'm1a2pl', 'borsuk'], passengers: ['plInf'], grouped: true },
+  { id: 'p-ifv', faction: 'pl', label: 'BWP Borsuk + drużyna', cost: 165, units: ['borsuk'], passengers: ['plInf'], grouped: false },
+  { id: 'p-apc', faction: 'pl', label: 'KTO Rosomak + drużyna', cost: 145, units: ['rosomak'], passengers: ['plInf'], grouped: false },
+  { id: 'p-truck', faction: 'pl', label: 'Jelcz 442 + 2 drużyny', cost: 105, units: ['jelcz'], passengers: ['plInf', 'plInf'], grouped: false },
+  { id: 'p-aa', faction: 'pl', label: 'Plot. Poprad', cost: 95, units: ['poprad'], passengers: [], grouped: false },
+  { id: 'p-aa2', faction: 'pl', label: 'Plot. Narew (CAMM)', cost: 185, units: ['narew'], passengers: [], grouped: false },
+  { id: 'p-heli', faction: 'pl', label: 'AH-64E Apache', cost: 250, units: ['ah64'], passengers: [], grouped: false },
+  { id: 'p-mortar', faction: 'pl', label: 'Moździerze 2× M120K Rak', cost: 145, units: ['rak', 'rak'], passengers: [], grouped: false },
+  { id: 'p-howitzer', faction: 'pl', label: 'Armatohaubica Krab', cost: 430, units: ['krab'], passengers: [], grouped: false },
+  { id: 'p-mlrs', faction: 'pl', label: 'Wyrzutnia Homar-K', cost: 540, units: ['homar'], passengers: [], grouped: false },
+  { id: 'p-supply', faction: 'pl', label: 'Jelcz z amunicją', cost: 60, units: ['jelczS'], passengers: [], grouped: false },
+  // Rosja
+  { id: 'r-tank', faction: 'ru', label: 'Pluton czołgów 3× T-90M', cost: 450, units: ['t90m', 't90m', 't90m'], passengers: [], grouped: true },
+  { id: 'r-tank2', faction: 'ru', label: 'Pluton czołgów 3× T-72B3M', cost: 340, units: ['t72b3m', 't72b3m', 't72b3m'], passengers: [], grouped: true },
+  { id: 'r-ifv', faction: 'ru', label: 'BMP-2M + drużyna', cost: 140, units: ['bmp2m'], passengers: ['ruInf'], grouped: false },
+  { id: 'r-truck', faction: 'ru', label: 'KAMAZ + 2 drużyny', cost: 95, units: ['kamaz'], passengers: ['ruInf', 'ruInf'], grouped: false },
+  { id: 'r-aa', faction: 'ru', label: 'Pancyr-S1', cost: 125, units: ['pancyr'], passengers: [], grouped: false },
+  { id: 'r-heli', faction: 'ru', label: 'Mi-28NM', cost: 250, units: ['mi28'], passengers: [], grouped: false },
+  { id: 'r-mortar', faction: 'ru', label: 'Moździerze 2× 2S34 Chosta', cost: 120, units: ['chosta', 'chosta'], passengers: [], grouped: false },
+  { id: 'r-howitzer', faction: 'ru', label: 'Haubica 2S19 Msta-S', cost: 400, units: ['msta'], passengers: [], grouped: false },
+  { id: 'r-mlrs', faction: 'ru', label: 'Wyrzutnia 9K515 Tornado-S', cost: 490, units: ['tornado'], passengers: [], grouped: false },
+  { id: 'r-supply', faction: 'ru', label: 'KAMAZ z amunicją', cost: 55, units: ['kamazS'], passengers: [], grouped: false },
 ];
+
+export function packagesFor(faction: Faction): Package[] {
+  return PACKAGES.filter((p) => p.faction === faction);
+}
 
 export interface AirstrikeSpec {
   label: string;
@@ -345,33 +526,54 @@ export interface AirstrikeSpec {
   speed: number;
 }
 
-export const AIRSTRIKE: [AirstrikeSpec, AirstrikeSpec] = [
-  { label: 'Nalot A-10A', aircraft: 'A-10A', cost: 160, cooldown: 150, bombs: 6, spacing: 22, blastRadius: 14, lethalRadius: 28, pen: 190, speed: 190 },
-  { label: 'Nalot Su-25', aircraft: 'Su-25', cost: 150, cooldown: 150, bombs: 6, spacing: 24, blastRadius: 14, lethalRadius: 28, pen: 170, speed: 210 },
-];
+export const AIRSTRIKE: Record<Faction, AirstrikeSpec> = {
+  nato: { label: 'Nalot F-16C', aircraft: 'F-16C', cost: 170, cooldown: 150, bombs: 6, spacing: 22, blastRadius: 14, lethalRadius: 28, pen: 200, speed: 230 },
+  pl: { label: 'Nalot F-16C', aircraft: 'F-16C', cost: 170, cooldown: 150, bombs: 6, spacing: 22, blastRadius: 14, lethalRadius: 28, pen: 200, speed: 230 },
+  ru: { label: 'Nalot Su-25SM3', aircraft: 'Su-25SM3', cost: 160, cooldown: 150, bombs: 6, spacing: 24, blastRadius: 14, lethalRadius: 28, pen: 180, speed: 215 },
+};
 
-export interface ArtillerySpec {
-  label: string;
-  /** the guns, for messages */
-  guns: string;
-  cost: number;
-  /** smoke screen costs less */
-  smokeCost: number;
-  cooldown: number;
-  /** seconds from the call to the first rounds */
-  delay: number;
-  rounds: number;
-  smokeRounds: number;
-  /** impact scatter (1 sd, m) about the aim point */
-  sd: number;
-  /** seconds over which the rounds of one fire mission land */
-  duration: number;
+export interface DroneFactionNames {
+  recon: string;
+  fpv: string;
+  mission: string;
 }
 
-export const ARTILLERY: [ArtillerySpec, ArtillerySpec] = [
-  { label: 'Ostrzał 155 mm', guns: 'Bateria M109', cost: 120, smokeCost: 60, cooldown: 110, delay: 22, rounds: 18, smokeRounds: 8, sd: 45, duration: 14 },
-  { label: 'Ostrzał 122 mm', guns: 'Dywizjon 2S1', cost: 110, smokeCost: 55, cooldown: 100, delay: 20, rounds: 24, smokeRounds: 10, sd: 55, duration: 12 },
-];
+export const DRONE_NAMES: Record<Faction, DroneFactionNames> = {
+  nato: { recon: 'Dron rozpoznawczy (Raven)', fpv: 'Dron FPV', mission: 'RQ-7 Shadow' },
+  pl: { recon: 'Dron rozpoznawczy', fpv: 'Dron FPV', mission: 'Dron FlyEye' },
+  ru: { recon: 'Dron rozpoznawczy', fpv: 'Dron FPV', mission: 'Orłan-10' },
+};
+
+export const DRONE = {
+  /** squad recon quadcopter */
+  reconRange: 3000,
+  reconAlt: 60,
+  reconSpeed: 20,
+  reconLoiter: 90,
+  reconVision: 700,
+  reconOrbitR: 35,
+  /** squad FPV strike drone */
+  fpvRange: 5000,
+  fpvAlt: 30,
+  fpvSpeed: 35,
+  fpvDiveSpeed: 55,
+  fpvDiveDist: 90,
+  fpvPen: 150,
+  /** support-panel fixed-wing recon missions */
+  missionCount: 4,
+  missionAlt: 300,
+  missionSpeed: 65,
+  missionLoiter: 90,
+  missionVision: 900,
+  missionOrbitR: 160,
+  /** small-arms engagement envelope against low squad drones (m) */
+  smallArmsRange: 300,
+};
+
+export const FPV_ROUND: Round = round({
+  label: 'FPV HEAT', v0: 35, k: 0, pen0: DRONE.fpvPen, damage: 0.75,
+  blastRadius: 3.5, lethalRadius: 6, effect: 'heat', topAttack: true,
+});
 
 export const SMOKE = {
   /** a grenade salvo's cloud: distance ahead of the vehicle, radius, life (s) */
@@ -395,11 +597,29 @@ export const SUPPLY = {
   refillRange: 600,
 };
 
-/** Opening force of each side, laid out around its deployment zone. */
-export const START_FORCE: [Package[], Package[]] = [
-  [PACKAGES[0][0]!, PACKAGES[0][0]!, PACKAGES[0][1]!, PACKAGES[0][1]!, PACKAGES[0][1]!, PACKAGES[0][2]!, PACKAGES[0][2]!, PACKAGES[0][3]!, PACKAGES[0][4]!],
-  [PACKAGES[1][0]!, PACKAGES[1][0]!, PACKAGES[1][0]!, PACKAGES[1][1]!, PACKAGES[1][1]!, PACKAGES[1][1]!, PACKAGES[1][2]!, PACKAGES[1][2]!, PACKAGES[1][3]!, PACKAGES[1][4]!],
-];
+const pkg = (faction: Faction, id: string) => packagesFor(faction).find((p) => p.id === id)!;
+
+/** Opening force of each faction, laid out around its deployment zone. */
+export const START_FORCE: Record<Faction, Package[]> = {
+  nato: [
+    pkg('nato', 'n-tank'), pkg('nato', 'n-tank'),
+    pkg('nato', 'n-ifv'), pkg('nato', 'n-ifv'), pkg('nato', 'n-ifv'),
+    pkg('nato', 'n-truck'), pkg('nato', 'n-truck'),
+    pkg('nato', 'n-aa'), pkg('nato', 'n-heli'),
+  ],
+  pl: [
+    pkg('pl', 'p-tank'), pkg('pl', 'p-mix'),
+    pkg('pl', 'p-ifv'), pkg('pl', 'p-apc'), pkg('pl', 'p-apc'),
+    pkg('pl', 'p-truck'), pkg('pl', 'p-truck'),
+    pkg('pl', 'p-aa'), pkg('pl', 'p-heli'),
+  ],
+  ru: [
+    pkg('ru', 'r-tank'), pkg('ru', 'r-tank2'), pkg('ru', 'r-tank2'),
+    pkg('ru', 'r-ifv'), pkg('ru', 'r-ifv'), pkg('ru', 'r-ifv'),
+    pkg('ru', 'r-truck'), pkg('ru', 'r-truck'),
+    pkg('ru', 'r-aa'), pkg('ru', 'r-heli'),
+  ],
+};
 
 export const ECONOMY = {
   startPoints: 250,

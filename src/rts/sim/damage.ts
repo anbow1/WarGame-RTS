@@ -30,11 +30,15 @@ export function plateArmour(a: Armour, part: 'hull' | 'turret', face: Face): num
  * round's unit direction, `flown` metres travelled, `roll` in [0,1) gives ±8 % penetration scatter.
  */
 export function resolveHit(round: Round, armour: Armour, part: 'hull' | 'turret', normal: THREE.Vector3, dir: THREE.Vector3, flown: number, roll: number): HitResult {
+  const penetration = penetrationAt(round, flown) * (0.92 + roll * 0.16);
+  if (round.topAttack) {
+    const effective = armour.top;
+    return { outcome: penetration >= effective ? 'pen' : 'nopen', angleDeg: 0, effective, penetration, face: 'top' };
+  }
   const cos = Math.min(1, Math.max(0, -normal.dot(dir)));
   const angleDeg = (Math.acos(cos) * 180) / Math.PI;
   const face = faceFromNormal(normal);
   const effective = plateArmour(armour, part, face) / Math.max(cos, 0.17);
-  const penetration = penetrationAt(round, flown) * (0.92 + roll * 0.16);
   if (angleDeg > round.ricochetDeg) return { outcome: 'ricochet', angleDeg, effective, penetration, face };
   return { outcome: penetration >= effective ? 'pen' : 'nopen', angleDeg, effective, penetration, face };
 }

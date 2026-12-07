@@ -5,23 +5,25 @@
 // control groups, saved camera views. The HUD's buttons call the same command methods.
 
 import * as THREE from 'three';
-import type { Side } from '../config';
+import { DRONE, isIndirectWeapon, type Side } from '../config';
 import { callAirstrike } from '../sim/air';
+import { callReconMission, launchFpvDrone, launchReconDrone } from '../sim/drones';
 import { type Formation } from '../sim/groups';
 import { disbandSelection, formGroup, orderAttack, orderEmbark, orderFireMission, orderFront, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
-import { callArtillery, popSmoke } from '../sim/support';
+import { popSmoke } from '../sim/support';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import type { RtsCamera } from './camera';
+import { type PickCandidate, pickNearest } from './pick';
 import type { ScreenCache } from './overlay';
 
-export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'rally' | 'artillery' | 'artySmoke' | 'fireMission' | 'fireSmoke';
+export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'reconMission' | 'droneRecon' | 'droneFpv' | 'rally' | 'fireMission' | 'fireSmoke';
 
 export interface Marker {
   x: number;
   z: number;
   time: number;
-  kind: 'move' | 'run' | 'attack' | 'strike' | 'rally' | 'smoke';
+  kind: 'move' | 'run' | 'attack' | 'strike' | 'rally' | 'smoke' | 'drone';
 }
 
 export class Controls {
@@ -146,10 +148,15 @@ export class Controls {
     if (n === 0) this.sim.message(this.side, 'Brak granatów dymnych');
   }
 
-  /** Mortar fire mission mode, if any mortar is selected. */
+  /** Indirect fire mission mode, if any mortar or artillery unit is selected. */
   fireMode(smoke: boolean): void {
-    if (!this.selection().some((u) => u.spec.cls === 'mortar')) {
-      this.sim.message(this.side, 'Zaznacz moździerze');
+    const sel = this.selection();
+    if (!sel.some((u) => u.weapons.some((w) => isIndirectWeapon(w.spec.kind)))) {
+      this.sim.message(this.side, 'Zaznacz moździerze lub artylerię');
+      return;
+    }
+    if (smoke && !sel.some((u) => u.weapons.some((w) => w.spec.kind === 'mortar' || w.spec.kind === 'howitzer'))) {
+      this.sim.message(this.side, 'Wyrzutnie rakietowe nie mają pocisków dymnych');
       return;
     }
     this.setMode(smoke ? 'fireSmoke' : 'fireMission');
@@ -157,6 +164,30 @@ export class Controls {
 
   rearm(): void {
     for (const u of this.selection()) if (u.isAir) orderRearm(this.sim, u);
+  }
+
+  droneReconMode(): void {
+    if (!this.selection().some((u) => u.isInfantry && u.onMap && u.reconDrones > 0)) {
+      this.sim.message(this.side, 'Zaznacz drużynę piechoty z dronem rozpoznawczym');
+      return;
+    }
+    this.setMode('droneRecon');
+  }
+
+  droneFpvMode(): void {
+    if (!this.selection().some((u) => u.isInfantry && u.onMap && u.fpvDrones > 0)) {
+      this.sim.message(this.side, 'Zaznacz drużynę piechoty z dronem FPV');
+      return;
+    }
+    this.setMode('droneFpv');
+  }
+
+  reconMissionMode(): void {
+    if (this.sim.sides[this.side].reconMissions <= 0) {
+      this.sim.message(this.side, 'Brak misji rozpoznania dronem');
+      return;
+    }
+    this.setMode('reconMission');
   }
 
   setMode(m: Mode): void {
@@ -393,20 +424,16 @@ export class Controls {
 
   /** Unit under the cursor (its body or its map symbol). */
   pick(x: number, y: number): Unit | null {
-    let best: Unit | null = null;
-    let bestD = 18;
+    // screen-space only: buildings, trees, drones and effects are not candidates
+    const cands: PickCandidate<Unit>[] = [];
     for (const u of this.sim.unitList) {
       if (!u.onMap) continue;
       if (u.side !== this.side && !u.visibleTo[this.side]) continue;
       const p = this.screen.get(u.id);
       if (!p || !p.visible) continue;
-      const d = Math.min(Math.hypot(p.x - x, p.y - y), Math.hypot(p.ix - x, p.iy - y));
-      if (d < bestD) {
-        bestD = d;
-        best = u;
-      }
+      cands.push({ item: u, x: p.x, y: p.y, r: p.r, ix: p.ix, iy: p.iy });
     }
-    return best;
+    return pickNearest(cands, x, y);
   }
 
   /** Ground point under a screen position. */
@@ -438,6 +465,20 @@ export class Controls {
     }
     const g = this.groundAt(x, y);
     if (!g) return;
+    if (sel.every((u) => u.spec.cls === 'artillery')) {
+      const gy = this.sim.map.heightAt(g[0], g[1]) + 1.5;
+      const indirectShot = sel.some((u) => {
+        const w = u.weapons.find((ws) => isIndirectWeapon(ws.spec.kind));
+        if (!w || w.ammo < (w.spec.kind === 'mlrs' ? w.spec.burst : 1)) return false;
+        const d = Math.hypot(g[0] - u.x, g[1] - u.z);
+        if (d < (w.spec.minRange ?? 0) || d > w.spec.range) return false;
+        return d > u.spec.optics || !this.sim.clearLine(u.x, u.y + u.eyeHeight, u.z, g[0], gy, g[1]);
+      });
+      if (indirectShot && orderFireMission(this.sim, sel, g[0], g[1], false) > 0) {
+        this.marker(g[0], g[1], 'attack');
+        return;
+      }
+    }
     orderMove(this.sim, sel, g[0], g[1], { queue, fast });
     this.marker(g[0], g[1], fast ? 'run' : 'move');
   }
@@ -459,11 +500,36 @@ export class Controls {
         if (callAirstrike(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
         else this.sim.message(this.side, 'Lotnictwo niedostępne');
         break;
-      case 'artillery':
-      case 'artySmoke': {
-        const smoke = this.mode === 'artySmoke';
-        if (callArtillery(this.sim, this.side, g[0], g[1], smoke)) this.marker(g[0], g[1], smoke ? 'smoke' : 'strike');
-        else this.sim.message(this.side, 'Artyleria niedostępna');
+      case 'reconMission':
+        if (callReconMission(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'drone');
+        else this.sim.message(this.side, 'Brak misji rozpoznania dronem');
+        break;
+      case 'droneRecon': {
+        const squads = sel.filter((u) => u.isInfantry && u.onMap && u.reconDrones > 0);
+        const inRange = squads
+          .filter((u) => Math.hypot(g[0] - u.x, g[1] - u.z) <= DRONE.reconRange)
+          .sort((a, b) => Math.hypot(g[0] - a.x, g[1] - a.z) - Math.hypot(g[0] - b.x, g[1] - b.z));
+        if (inRange[0] && launchReconDrone(this.sim, inRange[0], g[0], g[1])) {
+          this.marker(g[0], g[1], 'drone');
+        } else {
+          this.sim.message(this.side, squads.length > 0 ? 'Poza zasięgiem drona rozpoznawczego (3 km)' : 'Brak drona rozpoznawczego');
+        }
+        break;
+      }
+      case 'droneFpv': {
+        const target = this.pick(x, y);
+        const lock = target && target.side !== this.side && target.visibleTo[this.side] ? target : null;
+        const tx = lock ? lock.x : g[0];
+        const tz = lock ? lock.z : g[1];
+        const squads = sel.filter((u) => u.isInfantry && u.onMap && u.fpvDrones > 0);
+        const inRange = squads
+          .filter((u) => Math.hypot(tx - u.x, tz - u.z) <= DRONE.fpvRange)
+          .sort((a, b) => Math.hypot(tx - a.x, tz - a.z) - Math.hypot(tx - b.x, tz - b.z));
+        if (inRange[0] && launchFpvDrone(this.sim, inRange[0], tx, tz, lock?.id ?? -1)) {
+          this.marker(tx, tz, 'attack');
+        } else {
+          this.sim.message(this.side, squads.length > 0 ? 'Poza zasięgiem drona FPV (5 km)' : 'Brak drona FPV');
+        }
         break;
       }
       case 'fireMission':
@@ -520,7 +586,9 @@ export class Controls {
       case 'KeyO': this.toggleHoldFire(); break;
       case 'KeyB': this.togglePace(); break;
       case 'KeyN': this.setMode('airstrike'); break;
-      case 'KeyK': this.setMode(e.shiftKey ? 'artySmoke' : 'artillery'); break;
+      case 'KeyK': this.reconMissionMode(); break;
+      case 'KeyI': this.droneReconMode(); break;
+      case 'KeyL': this.droneFpvMode(); break;
       case 'KeyJ': this.fireMode(e.shiftKey); break;
       case 'KeyM': this.smoke(); break;
       case 'KeyF': this.setMode('attackMove'); break;

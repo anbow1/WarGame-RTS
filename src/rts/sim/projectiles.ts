@@ -67,7 +67,7 @@ export function updateProjectiles(sim: Sim, dt: number): void {
     const seg = Math.hypot(p.x - p.px, p.y - p.py, p.z - p.pz);
     p.flown += seg;
     p.age += dt;
-    if (p.age > 25 || Math.abs(p.x) > MAP_HALF_M || Math.abs(p.z) > MAP_HALF_M || p.flown > p.maxRange) {
+    if (p.age > 35 || Math.abs(p.x) > MAP_HALF_M || Math.abs(p.z) > MAP_HALF_M || p.flown > p.maxRange) {
       p.alive = false;
       continue;
     }
@@ -76,26 +76,34 @@ export function updateProjectiles(sim: Sim, dt: number): void {
   sim.projectiles = sim.projectiles.filter((p) => p.alive);
 }
 
-/** SACLOS: the missile turns towards the target while the launcher keeps line of sight and stays put. */
+/** SACLOS / fire-and-forget: missile steers towards its target. */
 function guide(sim: Sim, p: Projectile, dt: number): void {
   const shooter = sim.units.get(p.shooterId);
   const target = sim.units.get(p.targetId);
-  const ok = shooter && shooter.onMap && target && target.onMap && shooter.los.has(target.id) && (shooter.isAir || !shooter.moving);
-  if (!ok) {
+  const trackerOk = p.round.fireAndForget || (shooter && shooter.onMap && target && shooter.los.has(target.id) && (shooter.isAir || !shooter.moving));
+  if (!target || !target.onMap || !trackerOk) {
     // wire cut or the gunner lost the target: the missile flies on unguided
     p.guided = false;
     releaseLauncher(shooter, p.id);
     return;
   }
-  const tx = target.x + Math.sin(target.heading) * target.speed * 0.3;
-  const ty = target.y + target.spec.size.hullH * 0.6;
-  const tz = target.z + Math.cos(target.heading) * target.speed * 0.3;
+  const v = p.round.v0;
+  const distNow = Math.hypot(target.x - p.x, target.y - p.y, target.z - p.z);
+  const lead = Math.min(0.3, distNow / Math.max(1, v));
+  const tx = target.x + Math.sin(target.heading) * target.speed * lead;
+  const tz = target.z + Math.cos(target.heading) * target.speed * lead;
+  const horiz = Math.hypot(tx - p.x, tz - p.z);
+  let ty = target.y + target.spec.size.hullH * 0.6;
+  if (p.round.topAttack && !target.isAir) {
+    // climb to cruise above terrain/obstacles and dive onto the roof once close
+    ty = horiz > 130 ? target.y + Math.min(45, horiz * 0.22) : target.y + target.spec.size.hullH * 0.5;
+  }
   const dx = tx - p.x;
   const dy = ty - p.y;
   const dz = tz - p.z;
-  const d = Math.hypot(dx, dy, dz);
-  const v = p.round.v0;
-  const k = Math.min(1, 4 * dt);
+  const d = Math.max(1e-3, Math.hypot(dx, dy, dz));
+  const turn = v > 500 || (p.round.topAttack && horiz <= 150) ? 12 : 4;
+  const k = Math.min(1, turn * dt);
   p.vx += ((dx / d) * v - p.vx) * k;
   p.vy += ((dy / d) * v - p.vy) * k;
   p.vz += ((dz / d) * v - p.vz) * k;

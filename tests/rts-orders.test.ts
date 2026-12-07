@@ -5,13 +5,13 @@ import { wrapPi } from '../src/rts/sim/movement';
 import { orderFront, orderMove } from '../src/rts/sim/orders';
 import { Sim } from '../src/rts/sim/sim';
 
-const map = new GameMap(1985);
+const map = new GameMap(2025);
 
 function openSpot(): [number, number] {
   for (let x = -2600; x < 2600; x += 100)
     for (let z = -3000; z < 3000; z += 100) {
       let ok = true;
-      for (let dx = -300; dx <= 300 && ok; dx += 50) for (let dz = -300; dz <= 300 && ok; dz += 50) if (map.coverAt(x + dx, z + dz) !== COVER.OPEN || map.slopeAt(x + dx, z + dz) > 0.15) ok = false;
+      for (let dx = -300; dx <= 300 && ok; dx += 50) for (let dz = -300; dz <= 300 && ok; dz += 50) if (map.coverAt(x + dx, z + dz) !== COVER.OPEN || map.slopeAt(x + dx, z + dz) > 0.2) ok = false;
       if (ok) return [x, z];
     }
   throw new Error('no open ground');
@@ -28,7 +28,7 @@ describe('front order (right-drag, as in Marchland)', () => {
   it('loose units stand side by side on the line, facing left of the drag', () => {
     const sim = new Sim(map, 1);
     const [x, z] = openSpot();
-    const us = [0, 1, 2, 3].map((i) => sim.spawn('m1', 0, x - 150 + i * 12, z - 120, 0));
+    const us = [0, 1, 2, 3].map((i) => sim.spawn('m1a2', 0, x - 150 + i * 12, z - 120, 0));
     // drag along +x: they face -z... heading = atan2(dz, -dx) = atan2(0, -200)
     const heading = Math.atan2(0, -200);
     orderFront(sim, us, x - 100, z, x + 100, z, heading);
@@ -45,7 +45,7 @@ describe('front order (right-drag, as in Marchland)', () => {
   it('a battle group deploys in line on the front and faces it', () => {
     const sim = new Sim(map, 2);
     const [x, z] = openSpot();
-    const us = [0, 1, 2].map((i) => sim.spawn(i === 0 ? 'm1' : 'bradley', 0, x - 200, z - 150 + i * 30, 0));
+    const us = [0, 1, 2].map((i) => sim.spawn(i === 0 ? 'm1a2' : 'm2a4', 0, x - 200, z - 150 + i * 30, 0));
     const g = createGroup(sim, us)!;
     const heading = Math.PI / 2;
     orderFront(sim, us, x, z + 90, x, z - 90, heading);
@@ -63,7 +63,7 @@ describe('front order (right-drag, as in Marchland)', () => {
     const far = (fast: boolean) => {
       const sim = new Sim(map, 3);
       const [x, z] = openSpot();
-      const u = sim.spawn('m1', 0, x - 250, z, Math.PI / 2);
+      const u = sim.spawn('m1a2', 0, x - 250, z, Math.PI / 2);
       orderMove(sim, [u], x + 250, z, { fast });
       run(sim, 20);
       return u.x - (x - 250);
@@ -78,7 +78,7 @@ describe('default formation of a loose mixed force', () => {
   it('a move order puts tanks in front, IFVs behind them, infantry last', () => {
     const sim = new Sim(map, 4);
     const [x, z] = openSpot();
-    const keys = ['bradley', 'usInf', 'm1', 'm1', 'bradley', 'usInf', 'm1', 'm35', 'usInf'] as const;
+    const keys = ['m2a4', 'usInf', 'm1a2', 'm1a2', 'm2a4', 'usInf', 'm1a2', 'fmtv', 'usInf'] as const;
     const us = keys.map((k, i) => sim.spawn(k, 0, x - 300 + (i % 3) * 40, z + (i % 5) * 25 - 50, Math.PI / 2));
     orderMove(sim, us, x + 250, z);
     const dir = Math.atan2(250, 0);
@@ -86,19 +86,19 @@ describe('default formation of a loose mixed force', () => {
     const dz = Math.cos(dir);
     const tgt = (u: (typeof us)[number]) => ({ x: u.orders[0]!.x, z: u.orders[0]!.z });
     const of = (k: string) => us.filter((u) => u.spec.key === k).map((u) => along(tgt(u), dx, dz));
-    expect(Math.min(...of('m1'))).toBeGreaterThan(Math.max(...of('bradley')));
-    expect(Math.min(...of('bradley'))).toBeGreaterThan(Math.max(...of('m35')));
-    expect(Math.min(...of('m35'))).toBeGreaterThan(Math.max(...of('usInf')));
+    expect(Math.min(...of('m1a2'))).toBeGreaterThan(Math.max(...of('m2a4')));
+    expect(Math.min(...of('m2a4'))).toBeGreaterThan(Math.max(...of('fmtv')));
+    expect(Math.min(...of('fmtv'))).toBeGreaterThan(Math.max(...of('usInf')));
     // after driving there the ranks hold
     run(sim, 90);
     const pos = (k: string) => us.filter((u) => u.spec.key === k).map((u) => along(u, dx, dz));
-    expect(Math.min(...pos('m1'))).toBeGreaterThan(Math.max(...pos('usInf')));
+    expect(Math.min(...pos('m1a2'))).toBeGreaterThan(Math.max(...pos('usInf')));
   });
 
   it('a front order stacks the classes in ranks behind the front line', () => {
     const sim = new Sim(map, 5);
     const [x, z] = openSpot();
-    const us = ['usInf', 'm1', 'bradley', 'm1'].map((k, i) => sim.spawn(k as 'm1', 0, x - 200, z - 90 + i * 40, 0));
+    const us = ['usInf', 'm1a2', 'm2a4', 'm1a2'].map((k, i) => sim.spawn(k as 'm1a2', 0, x - 200, z - 90 + i * 40, 0));
     const heading = Math.PI / 2; // facing +x
     orderFront(sim, us, x, z + 90, x, z - 90, heading);
     const fx = us.map((u) => u.orders[0]!.x);

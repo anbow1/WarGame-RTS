@@ -1,11 +1,11 @@
 // Indirect fire, smoke and resupply.
-// Shells from mortars and off-map batteries are not flown: each lands at a scheduled time on a
+// Shells from mortars and artillery are not flown: each lands at a scheduled time on a
 // point scattered about its aim point (the scatter grows with range). Smoke clouds (grenade
 // salvos, smoke shells) block lines of sight while they last, so they also cut the wire of a
 // guided missile. Supply vehicles that stand still rearm the units around them and refill near
 // their own map edge.
 
-import { ARTILLERY, ARTY_ROUND, type Round, type Side, SMOKE, SUPPLY, type WeaponSpec } from '../config';
+import { type Round, type Side, SMOKE, SUPPLY, type WeaponSpec } from '../config';
 import { applyBlast } from './damage';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
@@ -86,46 +86,26 @@ export function popSmoke(sim: Sim, u: Unit): boolean {
 
 // --- indirect fire ----------------------------------------------------------------------------
 
-/** Mortar shell: lands after a flight time that grows with range, scattered about (x, z). */
+/** Indirect shell/rocket: lands after a flight time that grows with range, scattered about (x, z). */
 export function fireIndirect(sim: Sim, u: Unit, w: WeaponSpec, x: number, z: number, smoke: boolean): void {
   const d = Math.hypot(x - u.x, z - u.z);
   const sd = 8 + ((w.sdPerKm ?? 10) * d) / 1000;
   const t = sim.time + 6 + d / (w.shellSpeed ?? 250);
+  const size = w.kind === 'mlrs' ? 1.8 : w.kind === 'howitzer' ? 1.5 : 0.9;
+  const topPen = smoke ? 0 : w.kind === 'mortar' ? 25 : w.round?.pen0 ?? 65;
   sim.shells.push({
     x: x + sim.rng.gauss() * sd, z: z + sim.rng.gauss() * sd, t, side: u.side,
-    round: smoke ? null : w.round ?? null, topPen: 25, size: 0.9, warned: false,
+    round: smoke ? null : w.round ?? null, topPen, size, warned: false,
   });
   u.firedAt = sim.time;
-  sim.emit({ t: 'shot', x: u.x, y: u.y + 2, z: u.z, kind: 'mortar', side: u.side, unitId: u.id });
-}
-
-export function artilleryReadyIn(sim: Sim, side: Side): number {
-  return Math.max(0, sim.sides[side].artyReadyAt - sim.time);
-}
-
-/** Off-map battery fire mission on (x, z): high explosive, or a smoke screen. */
-export function callArtillery(sim: Sim, side: Side, x: number, z: number, smoke = false): boolean {
-  const spec = ARTILLERY[side];
-  const st = sim.sides[side];
-  const cost = smoke ? spec.smokeCost : spec.cost;
-  if (st.points < cost || sim.time < st.artyReadyAt || sim.winner >= 0) return false;
-  st.points -= cost;
-  st.artyReadyAt = sim.time + spec.cooldown * (smoke ? 0.5 : 1);
-  const n = smoke ? spec.smokeRounds : spec.rounds;
-  for (let i = 0; i < n; i++) {
-    // a smoke screen is laid as a line across the line of sight, not a heap
-    const along = smoke ? (i / (n - 1) - 0.5) * 220 : 0;
-    const across = side === 0 ? [0, 1] : [0, -1];
-    const sd = smoke ? spec.sd * 0.4 : spec.sd;
-    sim.shells.push({
-      x: x + across[0]! * along + sim.rng.gauss() * sd,
-      z: z + across[1]! * along + sim.rng.gauss() * sd,
-      t: sim.time + spec.delay + (i / n) * spec.duration + sim.rng.next() * 1.5,
-      side, round: smoke ? null : ARTY_ROUND[side], topPen: smoke ? 0 : 80, size: 1.4, warned: false,
-    });
+  // artillery launches give away the shooter's position to the enemy side for 20 s
+  if (w.kind === 'howitzer' || w.kind === 'mlrs') {
+    const enemy = (1 - u.side) as Side;
+    u.revealedUntil[enemy] = Math.max(u.revealedUntil[enemy], sim.time + 20);
+    u.visibleTo[enemy] = true;
+    u.ghost[enemy] = { x: u.x, z: u.z, time: sim.time };
   }
-  sim.message(side, `${spec.guns}: ${smoke ? 'zasłona dymna' : 'ogień'} za ${spec.delay} s`);
-  return true;
+  sim.emit({ t: 'shot', x: u.x, y: u.y + 2, z: u.z, kind: w.kind, side: u.side, unitId: u.id });
 }
 
 // --- per-tick upkeep ----------------------------------------------------------------------------
@@ -172,10 +152,12 @@ function resupply(sim: Sim, dt: number): void {
       let missing = 0;
       for (const w of u.weapons) if (w.spec.ammo < 9999) missing += 1 - w.ammo / w.spec.ammo;
       const smokeMissing = (u.spec.smoke ?? 0) - u.smokeLeft;
-      if (missing <= 0.001 && smokeMissing <= 0) return;
+      const reconMissing = (u.spec.reconDrones ?? 0) - u.reconDrones;
+      const fpvMissing = (u.spec.fpvDrones ?? 0) - u.fpvDrones;
+      if (missing <= 0.001 && smokeMissing <= 0 && reconMissing <= 0 && fpvMissing <= 0) return;
       const n = u.weapons.filter((w) => w.spec.ammo < 9999).length || 1;
       // percent points of the unit's loadout this second
-      const pts = Math.min(SUPPLY.ratePerSec * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0));
+      const pts = Math.min(SUPPLY.ratePerSec * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0) + (reconMissing + fpvMissing) * 8);
       if (pts <= 0) return;
       s.supplyLeft -= pts;
       for (const w of u.weapons) {
@@ -183,6 +165,8 @@ function resupply(sim: Sim, dt: number): void {
         w.ammo = Math.min(w.spec.ammo, w.ammo + Math.max(1, Math.round((w.spec.ammo * pts) / 100)));
       }
       if (smokeMissing > 0 && sim.rng.next() < 0.3) u.smokeLeft++;
+      if (reconMissing > 0 && sim.rng.next() < 0.3) u.reconDrones++;
+      if (fpvMissing > 0 && sim.rng.next() < 0.3) u.fpvDrones++;
     });
   }
 }

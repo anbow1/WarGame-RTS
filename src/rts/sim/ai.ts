@@ -2,12 +2,12 @@
 // groups, sends groups and motorised infantry at the objectives that matter most, halts groups to
 // fight when they make contact, and uses its helicopters and air support on what it can see.
 
-import { AIRSTRIKE, ARTILLERY, type Package, PACKAGES, type Side, SPEC } from '../config';
+import { AIRSTRIKE, DRONE, isIndirectWeapon, MAP_HALF_M, type Package, packagesFor, type Side, SPEC } from '../config';
 import { airstrikeReadyIn, callAirstrike } from './air';
-import { artilleryReadyIn, callArtillery } from './support';
 import { buyPackage } from './battle';
+import { callReconMission, launchFpvDrone, launchReconDrone } from './drones';
 import { type BattleGroup, createGroup, groupMove } from './groups';
-import { orderAttack, orderMove, orderUnload } from './orders';
+import { orderAttack, orderFireMission, orderMove, orderUnload } from './orders';
 import type { Objective, Sim } from './sim';
 import type { Unit } from './unit';
 
@@ -27,6 +27,7 @@ const MIX: Record<string, number> = { tank: 0.28, ifv: 0.28, truck: 0.17, aa: 0.
 
 export class AiCommander {
   private nextThink = 3;
+  private nextReconMissionAt = 40;
   private readonly groupTasks = new Map<number, GroupTask>();
   private readonly truckTasks = new Map<number, TruckTask>();
 
@@ -37,13 +38,14 @@ export class AiCommander {
   ) {}
 
   /** Plain state for a saved game. */
-  saveState(): { nextThink: number; groupTasks: [number, GroupTask][]; truckTasks: [number, TruckTask][] } {
-    return { nextThink: this.nextThink, groupTasks: [...this.groupTasks], truckTasks: [...this.truckTasks] };
+  saveState(): { nextThink: number; nextReconMissionAt: number; groupTasks: [number, GroupTask][]; truckTasks: [number, TruckTask][] } {
+    return { nextThink: this.nextThink, nextReconMissionAt: this.nextReconMissionAt, groupTasks: [...this.groupTasks], truckTasks: [...this.truckTasks] };
   }
 
   loadState(saved: ReturnType<AiCommander['saveState']>): void {
     const s = structuredClone(saved);
     this.nextThink = s.nextThink;
+    this.nextReconMissionAt = s.nextReconMissionAt ?? 40;
     this.groupTasks.clear();
     for (const [k, v] of s.groupTasks) this.groupTasks.set(k, v);
     this.truckTasks.clear();
@@ -60,8 +62,8 @@ export class AiCommander {
     this.runTransports(sim);
     this.runHelicopters(sim);
     this.runSupport(sim);
+    this.runDrones(sim);
     this.callAir(sim);
-    this.callArtillery(sim);
   }
 
   private own(sim: Sim): Unit[] {
@@ -69,23 +71,42 @@ export class AiCommander {
   }
 
   private buy(sim: Sim): void {
-    const pkgs = PACKAGES[this.side];
+    const pkgs = packagesFor(sim.factions[this.side]);
     const units = this.own(sim);
     const queued = sim.sides[this.side].queue.map((q) => q.pkg);
     const count = (cls: string) => units.filter((u) => u.spec.cls === cls).length + queued.filter((p) => kindOf(p) === cls).length;
+    // buy one artillery package when points allow (or save for it once basic support is out)
+    if (count('artillery') === 0) {
+      const artyPkgs = pkgs.filter((p) => kindOf(p) === 'artillery');
+      const affordableArty = artyPkgs.filter((p) => sim.sides[this.side].points >= p.cost + 40);
+      if (affordableArty.length > 0) {
+        const pick = affordableArty[affordableArty.length === 1 ? 0 : sim.rng.int(0, affordableArty.length - 1)]!;
+        buyPackage(sim, this.side, pick);
+        return;
+      }
+      if (artyPkgs.length > 0 && count('mortar') > 0 && count('supply') > 0 && sim.time > 90 && units.length >= 12) return;
+    }
     const total = Math.max(1, Object.keys(MIX).reduce((a, c) => a + count(c), 0));
-    // the most under-represented kind is bought first
-    let best: Package | undefined;
+    // the most under-represented kind is bought first; break ties randomly across variants
     let bestGap = -Infinity;
+    const tied: Package[] = [];
     for (const p of pkgs) {
       const k = kindOf(p);
+      if (k === 'artillery') continue;
       const gap = (MIX[k] ?? 0) - count(k) / total;
-      if (gap > bestGap) {
+      if (gap > bestGap + 1e-6) {
         bestGap = gap;
-        best = p;
+        tied.length = 0;
+        tied.push(p);
+      } else if (Math.abs(gap - bestGap) <= 1e-6) {
+        tied.push(p);
       }
     }
-    if (best && sim.sides[this.side].points >= best.cost + 40) buyPackage(sim, this.side, best);
+    if (tied.length === 0) return;
+    const affordable = tied.filter((p) => sim.sides[this.side].points >= p.cost + 40);
+    if (affordable.length === 0) return;
+    const best = affordable[affordable.length === 1 ? 0 : sim.rng.int(0, affordable.length - 1)]!;
+    buyPackage(sim, this.side, best);
   }
 
   /** Idle armour near each other becomes a battle group of up to five. */
@@ -233,18 +254,40 @@ export class AiCommander {
     }
   }
 
-  /** Mortars set up behind the fighting; supply vehicles keep near the battle groups. */
+  /** Mortars and artillery stay behind the front; artillery targets enemy concentrations; supply rearms. */
   private runSupport(sim: Sim): void {
     const back = this.side === 0 ? -1 : 1;
     const groups = [...sim.groups.values()].filter((g) => g.side === this.side && g.members.length > 0);
+    const seen = sim.unitList.filter((t) => t.onMap && t.side !== this.side && t.visibleTo[this.side] && !t.isAir);
     for (const u of this.own(sim)) {
       if (!u.onMap || u.orders.length > 0 || u.path) continue;
       if (u.spec.cls === 'mortar') {
         const o = sim.objectives.find((ob) => ob.contested) ?? sim.objectives[this.pickObjective(sim, u.x, u.z)]!;
         const x = o.site.x + back * 1800;
         if (Math.hypot(x - u.x, o.site.z - u.z) > 500) orderMove(sim, [u], x + (sim.rng.next() - 0.5) * 300, o.site.z + (sim.rng.next() - 0.5) * 300);
+      } else if (u.spec.cls === 'artillery') {
+        if (u.weapons.some((w) => w.burstLeft > 0)) continue;
+        const w = u.weapons.find((ws) => isIndirectWeapon(ws.spec.kind));
+        const minAmmo = w?.spec.kind === 'mlrs' ? w.spec.burst : 1;
+        if (w && w.ammo >= minAmmo && w.cooldown <= 0 && !u.moving) {
+          const best = this.pickArtilleryTarget(sim, u, w.spec.minRange ?? 2000, w.spec.range * 0.95, seen);
+          if (best && best.score >= (w.spec.kind === 'mlrs' ? 2.5 : 1.5)) {
+            orderFireMission(sim, [u], best.x, best.z, false, w.spec.kind === 'mlrs' ? 1 : 2);
+            continue;
+          }
+        }
+        const o = sim.objectives.find((ob) => ob.contested) ?? sim.objectives[this.pickObjective(sim, u.x, u.z)]!;
+        const standoff = (w?.spec.minRange ?? 2000) + 1400;
+        const lim = MAP_HALF_M - 350;
+        const x = Math.max(-lim, Math.min(lim, o.site.x + back * standoff));
+        const z = Math.max(-lim, Math.min(lim, o.site.z));
+        if (Math.hypot(x - u.x, z - u.z) > 650) {
+          const tx = Math.max(-lim, Math.min(lim, x + (sim.rng.next() - 0.5) * 300));
+          const tz = Math.max(-lim, Math.min(lim, z + (sim.rng.next() - 0.5) * 400));
+          orderMove(sim, [u], tx, tz);
+        }
       } else if (u.spec.cls === 'supply') {
-        // back home to refill, else to the nearest group short of ammunition
+        // back home to refill, else to the nearest group or artillery unit short of ammunition
         if (u.supplyLeft < (u.spec.supply ?? 0) * 0.15) {
           const e = sim.map.entries.find((en) => en.side === this.side)!;
           if (Math.hypot(e.x - u.x, e.z - u.z) > 400) orderMove(sim, [u], e.x, e.z);
@@ -262,31 +305,104 @@ export class AiCommander {
             best = { x: g.ax + back * 60, z: g.az };
           }
         }
+        for (const a of this.own(sim)) {
+          if (!a.onMap || (a.spec.cls !== 'artillery' && a.spec.cls !== 'mortar') || a.moving) continue;
+          let need = 0;
+          for (const w of a.weapons) if (w.spec.ammo < 9999) need += 1 - w.ammo / w.spec.ammo;
+          if (need < 0.4) continue;
+          const score = (need * (a.spec.cls === 'artillery' ? 2.5 : 1.2)) / (1 + Math.hypot(a.x - u.x, a.z - u.z) / 3000);
+          if (score > bestScore) {
+            bestScore = score;
+            best = { x: a.x + back * 30, z: a.z };
+          }
+        }
         if (best && bestScore > 0.3 && Math.hypot(best.x - u.x, best.z - u.z) > 50) orderMove(sim, [u], best.x, best.z);
       }
     }
   }
 
-  private callArtillery(sim: Sim): void {
-    if (artilleryReadyIn(sim, this.side) > 0 || sim.sides[this.side].points < ARTILLERY[this.side].cost + 80) return;
-    const seen = sim.unitList.filter((t) => t.onMap && t.side !== this.side && t.visibleTo[this.side] && !t.isAir);
+  private pickArtilleryTarget(sim: Sim, u: Unit, minR: number, maxR: number, seen: Unit[]): { x: number; z: number; score: number } | null {
     let best: Unit | null = null;
     let bestScore = 0;
     for (const t of seen) {
+      const d = Math.hypot(t.x - u.x, t.z - u.z);
+      if (d < minR || d > maxR) continue;
       let score = 0;
-      for (const o of seen) if (Math.hypot(o.x - t.x, o.z - t.z) < 120) score += o.isInfantry ? 2 : o.spec.cls === 'tank' ? 0.5 : 1;
-      // not on our own troops
-      for (const f of sim.unitList) if (f.onMap && f.side === this.side && Math.hypot(f.x - t.x, f.z - t.z) < 200) score = 0;
+      for (const o of seen) if (Math.hypot(o.x - t.x, o.z - t.z) < 120) score += o.isInfantry ? 2 : o.spec.cls === 'tank' ? 0.8 : 1.2;
+      for (const f of sim.unitList) if (f.onMap && f.side === this.side && Math.hypot(f.x - t.x, f.z - t.z) < 160) score = 0;
       if (score > bestScore) {
         bestScore = score;
         best = t;
       }
     }
-    if (best && bestScore >= 4) callArtillery(sim, this.side, best.x, best.z);
+    return best ? { x: best.x, z: best.z, score: bestScore } : null;
+  }
+
+  private runDrones(sim: Sim): void {
+    // 1) Support recon drone missions: 4 spread over the battle over contested / unheld objectives
+    if (sim.time >= this.nextReconMissionAt && sim.sides[this.side].reconMissions > 0 && sim.objectives.length > 0) {
+      const covered = (x: number, z: number) =>
+        sim.drones.some((d) => !d.done && !d.shotDown && d.side === this.side && d.visionRadius > 0 && Math.hypot(d.tx - x, d.tz - z) < 600);
+      const pick =
+        sim.objectives.find((o) => o.contested && !covered(o.site.x, o.site.z)) ??
+        sim.objectives.find((o) => o.owner !== this.side && !covered(o.site.x, o.site.z)) ??
+        sim.objectives.find((o) => o.contested);
+      if (pick && callReconMission(sim, this.side, pick.site.x, pick.site.z)) {
+        this.nextReconMissionAt = sim.time + 105 + sim.rng.next() * 35;
+      }
+    }
+
+    // 2) Squad recon & FPV drones
+    const fpvTargetsInFlight = new Set(
+      sim.drones.filter((d) => !d.done && !d.shotDown && d.side === this.side && d.kind === 'fpv' && d.targetId >= 0).map((d) => d.targetId),
+    );
+    const seenVehicles = sim.unitList.filter((t) => t.onMap && t.side !== this.side && t.visibleTo[this.side] && !t.isAir && !t.isInfantry);
+
+    for (const sq of this.own(sim)) {
+      if (!sq.onMap || !sq.isInfantry) continue;
+      // Squad recon drone toward nearest unheld objective within 3 km
+      if (sq.reconDrones > 0 && sim.time > 25 && sim.rng.next() < 0.12) {
+        let nearest: Objective | null = null;
+        let bestD = DRONE.reconRange;
+        for (const o of sim.objectives) {
+          if (o.owner === this.side) continue;
+          const d = Math.hypot(o.site.x - sq.x, o.site.z - sq.z);
+          if (d >= bestD) continue;
+          const already = sim.drones.some((dr) => !dr.done && !dr.shotDown && dr.side === this.side && dr.visionRadius > 0 && Math.hypot(dr.tx - o.site.x, dr.tz - o.site.z) < 550);
+          if (already) continue;
+          bestD = d;
+          nearest = o;
+        }
+        if (nearest) {
+          launchReconDrone(sim, sq, nearest.site.x + (sim.rng.next() - 0.5) * 100, nearest.site.z + (sim.rng.next() - 0.5) * 100);
+        }
+      }
+
+      // Squad FPV drone at spotted enemy vehicle within 5 km (prefer artillery, AA, IFVs)
+      if (sq.fpvDrones > 0 && sim.time > 20 && seenVehicles.length > 0 && sim.rng.next() < 0.22) {
+        let best: Unit | null = null;
+        let bestScore = 0;
+        for (const t of seenVehicles) {
+          if (fpvTargetsInFlight.has(t.id)) continue;
+          const d = Math.hypot(t.x - sq.x, t.z - sq.z);
+          if (d > DRONE.fpvRange) continue;
+          const c = t.spec.cls;
+          const w = c === 'artillery' ? 12 : c === 'aa' ? 10 : c === 'mortar' ? 9 : c === 'ifv' ? 8 : c === 'tank' ? 5 : c === 'supply' ? 5 : 4;
+          const score = w / (1 + d / 2500);
+          if (score > bestScore) {
+            bestScore = score;
+            best = t;
+          }
+        }
+        if (best && launchFpvDrone(sim, sq, best.x, best.z, best.id)) {
+          fpvTargetsInFlight.add(best.id);
+        }
+      }
+    }
   }
 
   private callAir(sim: Sim): void {
-    if (airstrikeReadyIn(sim, this.side) > 0 || sim.sides[this.side].points < AIRSTRIKE[this.side].cost + 60) return;
+    if (airstrikeReadyIn(sim, this.side) > 0 || sim.sides[this.side].points < AIRSTRIKE[sim.factions[this.side]].cost + 60) return;
     const seen = sim.unitList.filter((t) => t.onMap && t.side !== this.side && t.visibleTo[this.side] && !t.isAir);
     let best: Unit | null = null;
     let bestScore = 0;

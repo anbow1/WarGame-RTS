@@ -5,7 +5,7 @@ import { callAirstrike } from '../src/rts/sim/air';
 
 describe('air strike', () => {
   it('lays its bombs on the target point and damages vehicles there', () => {
-    const map = new GameMap(1985);
+    const map = new GameMap(2025);
     const sim = new Sim(map, 3);
     let spot: [number, number] | null = null;
     for (let x = -2600; x < -800 && !spot; x += 100)
@@ -15,7 +15,7 @@ describe('air strike', () => {
         if (ok) spot = [x, z];
       }
     const [x, z] = spot!;
-    const targets = [0, 1, 2, 3].map((i) => sim.spawn(i < 3 ? 't72' : 'bmp2', 1, x + (i - 1.5) * 25, z + (i % 2) * 15, 0.4));
+    const targets = [0, 1, 2, 3].map((i) => sim.spawn(i < 3 ? 't72b3m' : 'bmp2m', 1, x + (i - 1.5) * 25, z + (i % 2) * 15, 0.4));
     sim.sides[0].points = 10000;
     sim.sides[0].airReadyAt = 0;
     expect(callAirstrike(sim, 0, x, z)).toBe(true);

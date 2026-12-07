@@ -18,6 +18,11 @@ downloads in `tools/blender/external/downloads`.
 | cargo_truck.glb | [M939 utility truck](https://sketchfab.com/3d-models/m939-utility-truck-7613cbde1857466ab4dd49b44fbfb959) (door chevron painted out) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | jet_frogfoot.glb | [Russian Su-25](https://sketchfab.com/3d-models/russian-su-25-947ef770b49742c3aa439177daabcf51) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | jet_viper.glb | [General Dynamics F-16 - Falcon](https://sketchfab.com/3d-models/general-dynamics-f-16-falcon-b04a44ae7e804129ae5f0eb95f9cdf83) | [karelkiers](https://sketchfab.com/karelkiers) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| aa_narew.glb | [Sky Sabre SAM](https://sketchfab.com/3d-models/461cd7f020814360a2a48b4715ac792c) (stand-in for the Narew launcher; masts, ram and outriggers removed, launcher pack lowered into travel position, canisters added, decimated) | [Jeyhun1985](https://sketchfab.com/Jeyhun1985) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| art_krab.glb | [AS90 (Armored Warfare)](https://sketchfab.com/3d-models/e054cb5a518a4bf3a50b1d936e9e9e97) (stand-in for the Krab howitzer; Polish camouflage, decimated) | [KojfDiscord](https://sketchfab.com/KojfDiscord) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| mlrs_homar.glb | [M142 HIMARS &#124; FREE MODEL](https://sketchfab.com/3d-models/9335f45a54e74ffea9301acf17615630) (stand-in for the Homar launcher; Polish camouflage, pod lowered, decimated) | [Denys.Cherkasov](https://sketchfab.com/Denys.Cherkasov) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| mlrs_himars.glb | [M142 HIMARS &#124; FREE MODEL](https://sketchfab.com/3d-models/9335f45a54e74ffea9301acf17615630) (pod lowered, decimated) | [Denys.Cherkasov](https://sketchfab.com/Denys.Cherkasov) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| aa_pancyr.glb | [Russian Pantsir-S1](https://sketchfab.com/3d-models/6a32352b302848508774583a58659211) (antennas removed, decimated) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 
 The `*.json` files beside the models are the pivot data written by the same tools.
 
@@ -30,3 +35,7 @@ Credit lines (CC BY requires them):
 > This work is based on "Mi-28N Havoc" by Rukh3D, licensed under CC BY 4.0.
 > This work is based on "Russian Mil Mi-35M" and "Russian Su-25" by 42manako, licensed under CC BY 4.0.
 > This work is based on "General Dynamics F-16 - Falcon" by karelkiers, licensed under CC BY 4.0.
+> This work is based on "Sky Sabre SAM" by Jeyhun1985, licensed under CC BY 4.0.
+> This work is based on "AS90 (Armored Warfare)" by KojfDiscord, licensed under CC BY 4.0.
+> This work is based on "M142 HIMARS | FREE MODEL" by Denys.Cherkasov, licensed under CC BY 4.0.
+> This work is based on "Russian Pantsir-S1" by 42manako, licensed under CC BY 4.0.

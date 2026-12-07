@@ -12,7 +12,7 @@ import { MARCH_PACE, wrapPi } from './movement';
 export type Formation = 'column' | 'line' | 'wedge';
 export const FORMATION_LABEL: Record<Formation, string> = { column: 'Kolumna', line: 'Linia', wedge: 'Klin' };
 
-const CLASS_ORDER: Record<string, number> = { tank: 0, ifv: 1, aa: 2, infantry: 3, mortar: 4, truck: 5, supply: 6, heli: 7 };
+const CLASS_ORDER: Record<string, number> = { tank: 0, ifv: 1, aa: 2, infantry: 3, mortar: 4, artillery: 5, truck: 6, supply: 7, heli: 8 };
 const TRAIL_STEP_M = 5;
 const TRAIL_MAX = 600;
 

@@ -2,9 +2,8 @@
 // support panel, the selection panel with unit cards and command buttons, the message log and
 // the minimap (click to look, right-click to send the selection).
 
-import { AIRSTRIKE, ARTILLERY, ECONOMY, MAP_HALF_M, MAP_SIZE_M, PACKAGES, type Side, SIDE_SHORT } from '../config';
+import { AIRSTRIKE, ECONOMY, FACTION_SHORT, MAP_HALF_M, MAP_SIZE_M, type Package, packagesFor, type Side } from '../config';
 import { airstrikeReadyIn } from '../sim/air';
-import { artilleryReadyIn } from '../sim/support';
 import { buyPackage } from '../sim/battle';
 import { composition, FORMATION_LABEL, type Formation } from '../sim/groups';
 import { orderMove } from '../sim/orders';
@@ -22,6 +21,10 @@ const $ = <T extends HTMLElement>(id: string) => {
 interface Msg {
   text: string;
   time: number;
+}
+
+export function shopPackages(sim: Sim, side: Side): Package[] {
+  return packagesFor(sim.factions[side]);
 }
 
 export class Hud {
@@ -62,8 +65,9 @@ export class Hud {
     const vpMax = ECONOMY.victoryPoints;
     $('vp-own').style.width = `${(me.victory / vpMax) * 100}%`;
     $('vp-enemy').style.width = `${(them.victory / vpMax) * 100}%`;
-    $('vp-own-txt').textContent = `${SIDE_SHORT[this.side]} ${Math.floor(me.victory)}`;
-    $('vp-enemy-txt').textContent = `${Math.floor(them.victory)} ${SIDE_SHORT[(1 - this.side) as Side]}`;
+    const enemySide = (1 - this.side) as Side;
+    $('vp-own-txt').textContent = `${FACTION_SHORT[sim.factions[this.side]]} ${Math.floor(me.victory)}`;
+    $('vp-enemy-txt').textContent = `${Math.floor(them.victory)} ${FACTION_SHORT[sim.factions[enemySide]]}`;
     const held = sim.objectives.filter((o) => o.owner === this.side).length;
     $('points').textContent = `${Math.floor(me.points)} PD  (+${ECONOMY.baseIncome + ECONOMY.perObjective * held}/10 s)`;
     const t = Math.floor(sim.time);
@@ -71,26 +75,22 @@ export class Hud {
 
     const air = airstrikeReadyIn(sim, this.side);
     const airBtn = $<HTMLButtonElement>('btn-air');
-    const spec = AIRSTRIKE[this.side];
+    const spec = AIRSTRIKE[sim.factions[this.side]];
     airBtn.disabled = air > 0 || me.points < spec.cost;
     airBtn.textContent = air > 0 ? `${spec.label} — ${Math.ceil(air)} s` : `${spec.label} (${spec.cost} PD) [N]`;
     airBtn.classList.toggle('active', this.controls.mode === 'airstrike');
-    const arty = artilleryReadyIn(sim, this.side);
-    const as = ARTILLERY[this.side];
-    const artyBtn = $<HTMLButtonElement>('btn-arty');
-    artyBtn.disabled = arty > 0 || me.points < as.cost;
-    artyBtn.textContent = arty > 0 ? `${as.label} — ${Math.ceil(arty)} s` : `${as.label} (${as.cost} PD) [K]`;
-    artyBtn.classList.toggle('active', this.controls.mode === 'artillery');
-    const smokeBtn = $<HTMLButtonElement>('btn-arty-smoke');
-    smokeBtn.disabled = arty > 0 || me.points < as.smokeCost;
-    smokeBtn.textContent = `Zasłona dymna (${as.smokeCost} PD) [⇧K]`;
-    smokeBtn.classList.toggle('active', this.controls.mode === 'artySmoke');
+
+    const reconBtn = $<HTMLButtonElement>('btn-recon-drone');
+    reconBtn.disabled = me.reconMissions <= 0;
+    reconBtn.textContent = `Rozpoznanie dronem (${me.reconMissions}) [K]`;
+    reconBtn.classList.toggle('active', this.controls.mode === 'reconMission');
 
     const shopKey = `${Math.floor(me.points)}|${me.queue.map((q) => Math.ceil(q.eta - sim.time)).join(',')}`;
     if (shopKey !== this.lastShopKey) {
       this.lastShopKey = shopKey;
+      const pkgs = shopPackages(sim, this.side);
       document.querySelectorAll<HTMLButtonElement>('#shop button[data-pkg]').forEach((b) => {
-        const pkg = PACKAGES[this.side].find((p) => p.id === b.dataset.pkg);
+        const pkg = pkgs.find((p) => p.id === b.dataset.pkg);
         b.disabled = !pkg || me.points < pkg.cost;
       });
       $('queue').innerHTML = me.queue.map((q) => `<div>${q.pkg.label} — ${Math.max(0, Math.ceil(q.eta - sim.time))} s</div>`).join('');
@@ -110,7 +110,7 @@ export class Hud {
   private buildShop(): void {
     const shop = $('shop-list');
     shop.innerHTML = '';
-    for (const p of PACKAGES[this.side]) {
+    for (const p of shopPackages(this.sim, this.side)) {
       const b = document.createElement('button');
       b.dataset.pkg = p.id;
       b.innerHTML = `<span>${p.label}</span><b>${p.cost}</b>`;
@@ -139,18 +139,19 @@ export class Hud {
     on('cmd-rally', () => c.setMode('rally'));
     for (const f of ['column', 'line', 'wedge'] as Formation[]) on(`cmd-${f}`, () => c.formation(f));
     on('btn-air', () => c.setMode('airstrike'));
-    on('btn-arty', () => c.setMode('artillery'));
-    on('btn-arty-smoke', () => c.setMode('artySmoke'));
+    on('btn-recon-drone', () => c.reconMissionMode());
     on('cmd-smoke', () => c.smoke());
     on('cmd-fire', () => c.fireMode(false));
     on('cmd-fire-smoke', () => c.fireMode(true));
+    on('cmd-drone-recon', () => c.droneReconMode());
+    on('cmd-drone-fpv', () => c.droneFpvMode());
   }
 
   private updateSelection(): void {
     const sel = this.controls.selection();
     const enemy = [...this.controls.selected].map((id) => this.sim.units.get(id)).find((u) => u && u.side !== this.side && u.alive);
     const panel = $('selection');
-    const key = sel.map((u) => `${u.id}:${this.sim.groups.get(u.groupId)?.formation ?? ''}:${Math.round(u.strength() * 20)}:${u.passengers.length}:${u.groupId}:${u.weapons.map((w) => w.ammo).join('.')}:${u.smokeLeft}:${Math.round(u.supplyLeft / 10)}:${u.orders[0]?.kind ?? ''}`).join('|') + (enemy ? `e${enemy.id}` : '');
+    const key = sel.map((u) => `${u.id}:${this.sim.groups.get(u.groupId)?.formation ?? ''}:${Math.round(u.strength() * 20)}:${u.passengers.length}:${u.groupId}:${u.weapons.map((w) => w.ammo).join('.')}:${u.smokeLeft}:${u.reconDrones}:${u.fpvDrones}:${Math.round(u.supplyLeft / 10)}:${u.orders[0]?.kind ?? ''}`).join('|') + (enemy ? `e${enemy.id}` : '');
     $('commands').style.display = sel.length > 0 ? '' : 'none';
     $('selpanel').classList.toggle('empty', sel.length === 0 && !enemy);
     if (key === this.lastSelectionKey) return;
@@ -189,10 +190,11 @@ export class Hud {
     if (own && u.orders[0]?.kind === 'fire') st.push('ostrzał');
     const strength = u.isInfantry ? `${u.men}/${u.spec.hp} żołnierzy` : `${Math.round(u.strength() * 100)}%`;
     const weapons = own ? u.weapons.map((w) => `<div>${w.spec.name}: ${w.spec.ammo >= 9999 ? '—' : w.ammo}</div>`).join('') : '';
+    const drones = own && u.isInfantry ? `<div>Dron rozpoznawczy [I]: ${u.reconDrones}</div><div>Dron FPV [L]: ${u.fpvDrones}</div>` : '';
     const pax = u.passengers.length ? `<div>Desant: ${u.passengers.length} drużyn${u.passengers.length > 1 ? 'y' : 'a'}</div>` : '';
     const g = u.groupId >= 0 ? this.sim.groups.get(u.groupId) : undefined;
     const speed = Math.round(Math.abs(u.speed) * 3.6);
-    return `<div class="sel-head">${u.spec.name}${own ? '' : ' (nieprzyjaciel)'}<small>${strength} · ${speed} km/h${g ? ` · ${g.name}` : ''}${st.length ? ` · ${st.join(', ')}` : ''}</small></div><div class="weapons">${weapons}${pax}</div>`;
+    return `<div class="sel-head">${u.spec.name}${own ? '' : ' (nieprzyjaciel)'}<small>${strength} · ${speed} km/h${g ? ` · ${g.name}` : ''}${st.length ? ` · ${st.join(', ')}` : ''}</small></div><div class="weapons">${weapons}${drones}${pax}</div>`;
   }
 
   private bindMinimap(): void {
@@ -248,6 +250,28 @@ export class Hud {
     for (const a of this.sim.airstrikes) {
       ctx.fillStyle = a.side === this.side ? '#bfe6ff' : '#ffb0a0';
       ctx.fillRect(sx(a.x) - 2, sz(a.z) - 2, 4, 4);
+    }
+    for (const d of this.sim.drones) {
+      if (d.done || d.shotDown) continue;
+      const own = d.side === this.side;
+      if (!own && !d.visibleTo[this.side]) continue;
+      const dx = sx(d.x);
+      const dz = sz(d.z);
+      if (own && d.visionRadius > 0) {
+        ctx.strokeStyle = 'rgba(110, 235, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(dx, dz, (d.visionRadius / MAP_SIZE_M) * w, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = own ? '#7ff0ff' : '#ff9860';
+      ctx.beginPath();
+      ctx.moveTo(dx, dz - 3);
+      ctx.lineTo(dx + 3, dz);
+      ctx.lineTo(dx, dz + 3);
+      ctx.lineTo(dx - 3, dz);
+      ctx.closePath();
+      ctx.fill();
     }
     // the camera's footprint
     ctx.strokeStyle = 'rgba(255,255,255,0.8)';
