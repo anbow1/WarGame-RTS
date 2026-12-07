@@ -61,4 +61,6 @@ Pamiętaj o licencji modeli (np. CC-BY wymaga podania autora).
 `models.json` mapuje klucze jednostek (obecne i przyszłe, nowoczesne) na pliki: `mbt_west` (M1A2), `mbt_east` (T-90AM),
 `ifv_west` (M2 Bradley), `ifv_east` (BMP-2), `heli_warden` (AH-64D), `heli_bulat` (Mi-28N), `cargo_truck` (M939; także dla
 ciężarówek wschodnich — plik `staff_car` z repozytorium fps okazał się białym kombi, więc go nie dołączono),
-`jet_wraith` (F-35B) i `jet_talon` (Su-57). Wszystkie mają `rotY: 180` (modele patrzą w −Z) i `scale: 1` (są w metrach).
+`heli_hind` (Mi-35M, dla `hind`; `scale: 0.835`, wirniki rozdzielone skryptem `tools/blender/split_rotors.py`),
+`jet_viper` (F-16, `jet_west`) i `jet_frogfoot` (Su-25, `jet_east`). Modele lądowe i śmigłowce mają `rotY: 180`
+(patrzą w −Z) i `scale: 1` (są w metrach; poza `heli_hind`), natomiast samoloty mają `rotY: -90` (F-16) i `90` (Su-25) i są skalowane przez `length`.
