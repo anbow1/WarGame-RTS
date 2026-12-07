@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Żelazna Kurtyna — RTS</title>
+    <meta name="description" content="Strategia czasu rzeczywistego z czasów zimnej wojny — Three.js + TypeScript" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23141618%22/%3E%3Crect x=%225%22 y=%229%22 width=%2222%22 height=%2214%22 fill=%22%2380c8ff%22 stroke=%22%230c2a44%22/%3E%3Cellipse cx=%2216%22 cy=%2216%22 rx=%227%22 ry=%224%22 fill=%22none%22 stroke=%22%230c2a44%22 stroke-width=%221.6%22/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./src/rts/ui/rts.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <canvas id="overlay"></canvas>
+
+    <div id="hud" style="display: none">
+      <div id="topbar">
+        <div class="vp"><div class="bar own"><i id="vp-own"></i></div><span id="vp-own-txt"></span></div>
+        <div id="clock"></div>
+        <div class="vp enemy"><span id="vp-enemy-txt"></span><div class="bar enemy"><i id="vp-enemy"></i></div></div>
+      </div>
+      <div id="points"></div>
+      <button id="btn-menu" title="Menu gry [Esc]">☰</button>
+      <div id="log"></div>
+
+      <div id="shop" class="panel">
+        <h3>Posiłki</h3>
+        <div id="shop-list"></div>
+        <div id="queue"></div>
+        <h3>Wsparcie</h3>
+        <button id="btn-air"></button>
+        <button id="btn-arty"></button>
+        <button id="btn-arty-smoke"></button>
+        <button id="cmd-rally" title="Punkt zbiórki posiłków [T]">Punkt zbiórki [T]</button>
+      </div>
+
+      <div id="bottom">
+        <canvas id="minimap" width="232" height="232"></canvas>
+        <div id="selpanel" class="panel">
+          <div id="selection"></div>
+          <div id="commands">
+            <button id="cmd-deselect" title="Odznacz wszystko [Esc]">Odznacz <kbd>Esc</kbd></button>
+            <button id="cmd-stop" title="Stój [H]">Stój <kbd>H</kbd></button>
+            <button id="cmd-pace" title="Tempo rozkazów: marsz (wolniej, trudniej wykryć) albo bieg (pełna prędkość) [B]; 2× PPM — bieg">Marsz <kbd>B</kbd></button>
+            <button id="cmd-attack" data-mode="attackMove" title="Ruch bojowy: jednostki zatrzymują się, by walczyć [F]">Atak w ruchu <kbd>F</kbd></button>
+            <button id="cmd-unload" title="Wysadź desant teraz [U]">Wysadź <kbd>U</kbd></button>
+            <button id="cmd-unload-at" data-mode="unloadAt" title="Dojedź i wysadź desant [Shift+U]">Wysadź tam <kbd>⇧U</kbd></button>
+            <button id="cmd-group" title="Połącz zaznaczone w zgrupowanie [G]">Połącz <kbd>G</kbd></button>
+            <button id="cmd-disband" title="Rozwiąż zgrupowanie [Shift+G]">Rozwiąż <kbd>⇧G</kbd></button>
+            <button id="cmd-column" title="Szyk: kolumna [Z]">Kolumna <kbd>Z</kbd></button>
+            <button id="cmd-line" title="Szyk: linia [C]">Linia <kbd>C</kbd></button>
+            <button id="cmd-wedge" title="Szyk: klin [V]">Klin <kbd>V</kbd></button>
+            <button id="cmd-hold" title="Wstrzymaj / wznów ogień [O]">Ogień <kbd>O</kbd></button>
+            <button id="cmd-rearm" title="Śmigłowce: powrót po amunicję [R]">Uzbrój <kbd>R</kbd></button>
+            <button id="cmd-smoke" title="Granaty dymne zaznaczonych pojazdów [M]">Dym <kbd>M</kbd></button>
+            <button id="cmd-fire" data-mode="fireMission" title="Moździerze: ostrzał wskazanego punktu, 3 salwy [J]">Ostrzał <kbd>J</kbd></button>
+            <button id="cmd-fire-smoke" data-mode="fireSmoke" title="Moździerze: zasłona dymna w punkcie [Shift+J]">Dym moźdz. <kbd>⇧J</kbd></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="menu">
+      <div class="box">
+        <h1>Żelazna Kurtyna</h1>
+        <p class="sub">Starcie spotkaniowe, sierpień 1985. Pole walki 8 × 8 km.</p>
+        <div class="row">
+          <label>Strona
+            <select id="set-side">
+              <option value="0">NATO (zachód)</option>
+              <option value="1">Układ Warszawski (wschód)</option>
+            </select>
+          </label>
+          <label>Przeciwnik
+            <select id="set-diff">
+              <option value="0.75">łatwy</option>
+              <option value="1" selected>normalny</option>
+              <option value="1.35">trudny</option>
+            </select>
+          </label>
+          <label>Grafika
+            <select id="set-quality">
+              <option value="high">wysoka (cienie)</option>
+              <option value="low">niska</option>
+            </select>
+          </label>
+          <label>Mapa (ziarno)
+            <input id="set-seed" type="number" value="1985" min="1" max="999999" />
+          </label>
+        </div>
+        <button id="btn-start">Rozpocznij</button>
+        <button id="btn-load-start" style="display: none">Wczytaj grę</button>
+        <div id="status"></div>
+        <details>
+          <summary>Sterowanie</summary>
+          <table>
+            <tr><td>LPM / ramka</td><td>zaznacz (klik na członka zgrupowania zaznacza całe; Alt — pojedynczo); Shift — dodaj; Ctrl — odznacz</td></tr>
+            <tr><td>2× LPM</td><td>wszystkie jednostki tego typu na ekranie; Ctrl+A — całe wojsko</td></tr>
+            <tr><td>PPM</td><td>marsz · 2× PPM — bieg · na wroga: atak · piechotą na ciężarówkę/BWP: załadunek · Shift: kolejka</td></tr>
+            <tr><td>PPM przeciągnięty</td><td>z zaznaczeniem: front i kierunek (jednostki stają obok siebie, patrzą w lewo od kierunku przeciągnięcia); bez zaznaczenia: obrót i pochylenie kamery</td></tr>
+            <tr><td>Środkowy / W S A D / strzałki / krawędź</td><td>przesuwanie mapy; Q / E — obrót; kółko, + / − — przybliżenie</td></tr>
+            <tr><td>H</td><td>stój; B — marsz / bieg; O — wstrzymaj ogień; F — atak w ruchu (jednostki stają do walki)</td></tr>
+            <tr><td>U / Shift+U</td><td>wysadź desant teraz / w wskazanym miejscu</td></tr>
+            <tr><td>G / Shift+G</td><td>połącz w zgrupowanie / rozwiąż; Z C V — kolumna, linia, klin</td></tr>
+            <tr><td>Ctrl+1…9 / 1…9</td><td>zapamiętaj / zaznacz grupę (2× — kamera do niej); Ctrl+F5…F8 / F5…F8 — zapamiętaj / przywróć widok</td></tr>
+            <tr><td>N</td><td>nalot (wskaż cel); K / Shift+K — ostrzał artylerii / zasłona dymna; T — punkt zbiórki posiłków; R — śmigłowiec po amunicję</td></tr>
+            <tr><td>M</td><td>granaty dymne (zaznaczone pojazdy); J / Shift+J — moździerze: ostrzał / dym w punkt</td></tr>
+            <tr><td>Dotyk</td><td>stuknięcie — zaznacz swoją / rozkaz w punkt (2× — bieg, 2× na swojej — cały typ); przytrzymaj i przeciągnij — front; jeden palec — przesuń mapę; dwa palce — przybliż i obróć; ☰ — menu, „Odznacz” — zdejmij zaznaczenie</td></tr>
+            <tr><td>Spacja</td><td>aktywna pauza; Esc bez zaznaczenia — menu (zapis, wczytanie); [ / ] — prędkość gry; Home — kamera na zaznaczone</td></tr>
+          </table>
+        </details>
+      </div>
+    </div>
+
+    <div id="ingame" style="display: none">
+      <div class="box small">
+        <h1>Menu</h1>
+        <p class="sub" id="ingame-info"></p>
+        <div class="col">
+          <button id="ig-resume">Wznów</button>
+          <button id="ig-save">Zapisz grę</button>
+          <button id="ig-load">Wczytaj grę</button>
+          <button id="ig-restart">Od nowa</button>
+        </div>
+        <div class="row">
+          <label>Głośność
+            <select id="ig-volume">
+              <option value="0">0%</option>
+              <option value="0.3">30%</option>
+              <option value="0.7" selected>70%</option>
+              <option value="1">100%</option>
+            </select>
+          </label>
+        </div>
+        <div id="ig-status"></div>
+      </div>
+    </div>
+
+    <div id="end" style="display: none">
+      <div class="box">
+        <h1 id="end-title"></h1>
+        <p id="end-stats"></p>
+        <button onclick="location.reload()">Nowa bitwa</button>
+      </div>
+    </div>
+
+    <script type="module" src="./src/rts/main.ts"></script>
+  </body>
+</html>

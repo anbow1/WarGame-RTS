@@ -1,0 +1,167 @@
+// Ground and air movement: path following, steering with real turn rates, speed from road /
+// cover / slope, separation between vehicles, floating amphibians and terrain-following helicopters.
+
+import { EDGE_MARGIN_M, MAP_HALF_M, WATER_LEVEL_M } from '../config';
+import { COVER, coverSpeedFactor } from '../map/gameMap';
+import { isEngaging } from './combat';
+import type { Sim } from './sim';
+import type { Unit } from './unit';
+
+const DECEL = 4;
+/** speed of the march pace against full speed ("bieg") */
+export const MARCH_PACE = 0.7;
+
+export function updateMovement(sim: Sim, u: Unit, dt: number): void {
+  if (u.isAir) updateHeli(sim, u, dt);
+  else updateGround(sim, u, dt);
+}
+
+/** Point the unit is driving to this tick, or null; advances path waypoints. */
+function steerGoal(sim: Sim, u: Unit): { x: number; z: number; final: boolean; cap: number } | null {
+  if (u.formationTarget) {
+    const ft = u.formationTarget;
+    const d = Math.hypot(ft.x - u.x, ft.z - u.z);
+    // catch up at full speed when far behind the slot, match the group when in place
+    const cap = d > 25 ? Infinity : Math.max(ft.speed, d * 0.25);
+    // in its slot with the group halted: stand (and turn to face, see updateGround)
+    if (ft.speed < 0.1 && d < 3) return null;
+    return { x: ft.x, z: ft.z, final: ft.speed < 0.1, cap };
+  }
+  const path = u.path;
+  if (!path) return null;
+  while (u.pathIdx < path.length - 1) {
+    const [wx, wz] = path[u.pathIdx]!;
+    if (Math.hypot(wx - u.x, wz - u.z) > (u.isInfantry ? 4 : 14)) break;
+    u.pathIdx++;
+  }
+  const [x, z] = path[u.pathIdx]!;
+  const final = u.pathIdx === path.length - 1;
+  if (final && Math.hypot(x - u.x, z - u.z) < (u.isInfantry ? 2.5 : u.isAir ? 25 : 6)) {
+    u.path = null;
+    sim.pathArrived(u);
+    return null;
+  }
+  return { x, z, final, cap: Infinity };
+}
+
+function updateGround(sim: Sim, u: Unit, dt: number): void {
+  const map = sim.map;
+  const order = u.orders[0];
+  // an attack-move halts to fight whatever it has in its sights
+  const halt = u.immobilized || (order?.kind === 'move' && order.aggressive === true && isEngaging(sim, u));
+  const goal = halt ? null : steerGoal(sim, u);
+  let targetSpeed = 0;
+  const cover = map.coverAt(u.x, u.z);
+  const onRoad = cover === COVER.ROAD || cover === COVER.BRIDGE;
+  const factor = onRoad ? 1 : coverSpeedFactor(u.spec.mobility, u.spec.amphibious, cover, map.slopeAt(u.x, u.z));
+  // march pace: an own move order without `fast`, or a formation slot (the group sets the pace)
+  u.marching = u.formationTarget ? u.marching : order?.kind === 'move' && order.fast === false;
+  const maxV = (onRoad ? u.spec.roadSpeed : u.spec.offSpeed * Math.max(factor, 0.15)) * (u.marching && !u.formationTarget ? MARCH_PACE : 1);
+
+  if (goal) {
+    const dx = goal.x - u.x;
+    const dz = goal.z - u.z;
+    const dist = Math.hypot(dx, dz);
+    const want = Math.atan2(dx, dz);
+    const err = wrapPi(want - u.heading);
+    // wheeled vehicles steer with their speed, tracks and feet pivot
+    const pivot = u.spec.mobility === 'wheeled' ? Math.min(1, 0.25 + Math.abs(u.speed) / 5) : 1;
+    const turn = u.spec.turnRate * pivot * dt;
+    u.heading = wrapPi(u.heading + Math.max(-turn, Math.min(turn, err)));
+    targetSpeed = Math.min(maxV, goal.cap);
+    if (Math.abs(err) > 0.5) targetSpeed *= u.spec.mobility === 'wheeled' ? 0.45 : 0.2;
+    if (goal.final) targetSpeed = Math.min(targetSpeed, Math.sqrt(2 * DECEL * dist) * 0.8);
+    if (u.isInfantry && u.suppression > 0.7) targetSpeed *= 0.35;
+    u.wantHeading = null;
+  } else if (u.wantHeading !== null && !u.immobilized) {
+    // halted at the end of a front order: pivot (tracks, feet) or creep round (wheels) to face it
+    const err = wrapPi(u.wantHeading - u.heading);
+    if (Math.abs(err) < 0.04) u.wantHeading = null;
+    else if (u.spec.mobility === 'wheeled') {
+      if (Math.abs(err) < 0.5) u.wantHeading = null;
+      else u.heading = wrapPi(u.heading + Math.sign(err) * u.spec.turnRate * 0.35 * dt);
+    } else u.heading = wrapPi(u.heading + Math.max(-u.spec.turnRate * dt, Math.min(u.spec.turnRate * dt, err)));
+  }
+  const dv = targetSpeed - u.speed;
+  u.speed += Math.max(-DECEL * dt, Math.min(u.spec.accel * dt, dv));
+  if (u.speed < 0.02 && targetSpeed === 0) u.speed = 0;
+
+  let nx = u.x + Math.sin(u.heading) * u.speed * dt;
+  let nz = u.z + Math.cos(u.heading) * u.speed * dt;
+  const nCover = map.coverAt(nx, nz);
+  const nRoad = nCover === COVER.ROAD || nCover === COVER.BRIDGE;
+  if (!nRoad && coverSpeedFactor(u.spec.mobility, u.spec.amphibious, nCover, map.slopeAt(nx, nz)) === 0) {
+    // blocked (river bank, cliff): stop here and let the path finder take another way
+    nx = u.x;
+    nz = u.z;
+    u.speed = 0;
+    if (u.path || u.formationTarget) sim.requestRepath(u);
+  }
+  if (!u.isInfantry) {
+    sim.hash.query(nx, nz, 16, (o) => {
+      if (o === u || o.isAir || o.isInfantry) return;
+      const minD = (u.spec.size.w + o.spec.size.w) * 0.5 + 2.5;
+      const ox = nx - o.x;
+      const oz = nz - o.z;
+      const d = Math.hypot(ox, oz);
+      if (d < minD && d > 1e-3) {
+        const push = ((minD - d) / d) * 0.35;
+        nx += ox * push;
+        nz += oz * push;
+      }
+    });
+  }
+  const lim = MAP_HALF_M - EDGE_MARGIN_M;
+  u.x = Math.max(-lim, Math.min(lim, nx));
+  u.z = Math.max(-lim, Math.min(lim, nz));
+  const ground = map.groundY(u.x, u.z);
+  // swimming hulls ride low in the water
+  u.y = ground < WATER_LEVEL_M - 0.8 && !u.isInfantry ? WATER_LEVEL_M - u.spec.size.hullH * 0.55 : ground;
+}
+
+function updateHeli(sim: Sim, u: Unit, dt: number): void {
+  const map = sim.map;
+  const goal = steerGoal(sim, u);
+  let targetSpeed = 0;
+  if (goal) {
+    const dx = goal.x - u.x;
+    const dz = goal.z - u.z;
+    const dist = Math.hypot(dx, dz);
+    const err = wrapPi(Math.atan2(dx, dz) - u.heading);
+    const turn = u.spec.turnRate * dt;
+    u.heading = wrapPi(u.heading + Math.max(-turn, Math.min(turn, err)));
+    targetSpeed = Math.min(u.spec.roadSpeed, Math.sqrt(2 * 3 * dist)) * (Math.abs(err) > 0.8 ? 0.4 : 1);
+  }
+  // hover to guide a missile
+  if (u.weapons.some((w) => w.guiding >= 0)) targetSpeed = 0;
+  const dv = targetSpeed - u.speed;
+  u.speed += Math.max(-u.spec.accel * dt, Math.min(u.spec.accel * dt, dv));
+  const lim = MAP_HALF_M - EDGE_MARGIN_M;
+  u.x = Math.max(-lim, Math.min(lim, u.x + Math.sin(u.heading) * u.speed * dt));
+  u.z = Math.max(-lim, Math.min(lim, u.z + Math.cos(u.heading) * u.speed * dt));
+
+  const landing = u.rearmLeft > 0;
+  let wantAlt = 0;
+  if (!landing) {
+    // clear the ground (and canopy) under and ahead of the rotor
+    const ahead = Math.max(80, u.speed * 4);
+    let clearance = map.heightAt(u.x, u.z);
+    for (const k of [0.5, 1]) {
+      const ax = u.x + Math.sin(u.heading) * ahead * k;
+      const az = u.z + Math.cos(u.heading) * ahead * k;
+      clearance = Math.max(clearance, map.heightAt(ax, az) + (map.coverAt(ax, az) === COVER.FOREST ? 17 : 0));
+    }
+    wantAlt = Math.max(clearance, WATER_LEVEL_M) + (u.spec.flightAlt ?? 35);
+  } else {
+    wantAlt = map.heightAt(u.x, u.z);
+  }
+  const climb = Math.max(-6 * dt, Math.min(9 * dt, wantAlt - u.y));
+  u.y = Math.max(map.heightAt(u.x, u.z), u.y + climb);
+  u.altitude = u.y - map.heightAt(u.x, u.z);
+}
+
+export function wrapPi(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}

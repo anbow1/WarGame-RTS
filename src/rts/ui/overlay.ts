@@ -1,0 +1,419 @@
+// 2D layer over the 3D view: map symbols in the APP-6 style (blue rectangles for friends, red
+// diamonds for enemies, with the branch sign inside), strength bars, selection, orders and paths,
+// last known enemy positions, objectives with their capture state, the drag box and markers.
+
+import * as THREE from 'three';
+import { ECONOMY, type Side, type UnitClass } from '../config';
+import type { Sim } from '../sim/sim';
+import type { Unit } from '../sim/unit';
+import type { Controls } from './controls';
+
+export interface ScreenPos {
+  x: number;
+  y: number;
+  /** map symbol centre */
+  ix: number;
+  iy: number;
+  visible: boolean;
+}
+
+/** Screen positions of every unit this frame, shared by the overlay and mouse picking. */
+export class ScreenCache {
+  private readonly map = new Map<number, ScreenPos>();
+  private readonly v = new THREE.Vector3();
+
+  update(sim: Sim, camera: THREE.Camera, alpha: number): void {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    for (const u of sim.unitList) {
+      let p = this.map.get(u.id);
+      if (!p) {
+        p = { x: 0, y: 0, ix: 0, iy: 0, visible: false };
+        this.map.set(u.id, p);
+      }
+      if (!u.onMap) {
+        p.visible = false;
+        continue;
+      }
+      const x = u.prevX + (u.x - u.prevX) * alpha;
+      const y = u.prevY + (u.y - u.prevY) * alpha;
+      const z = u.prevZ + (u.z - u.prevZ) * alpha;
+      this.v.set(x, y + (u.isInfantry ? 1 : u.spec.size.h * 0.5), z).project(camera);
+      p.visible = this.v.z < 1 && Math.abs(this.v.x) < 1.1 && Math.abs(this.v.y) < 1.1;
+      p.x = (this.v.x * 0.5 + 0.5) * w;
+      p.y = (-this.v.y * 0.5 + 0.5) * h;
+      p.ix = p.x;
+      p.iy = p.y - 26;
+    }
+  }
+
+  get(id: number): ScreenPos | undefined {
+    return this.map.get(id);
+  }
+
+  onScreen(id: number): boolean {
+    return this.map.get(id)?.visible ?? false;
+  }
+}
+
+const FRIEND = { fill: 'rgba(128, 200, 255, 0.85)', line: '#0c2a44' };
+const HOSTILE = { fill: 'rgba(255, 128, 128, 0.85)', line: '#4a0b0b' };
+
+export class Overlay {
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly v = new THREE.Vector3();
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly screen: ScreenCache,
+    private readonly side: Side,
+  ) {
+    this.ctx = canvas.getContext('2d')!;
+    this.resize();
+  }
+
+  resize(): void {
+    const dpr = Math.min(2, window.devicePixelRatio);
+    this.canvas.width = window.innerWidth * dpr;
+    this.canvas.height = window.innerHeight * dpr;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  draw(sim: Sim, camera: THREE.Camera, controls: Controls, camDist: number): void {
+    const ctx = this.ctx;
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    this.drawObjectives(sim, camera);
+    this.drawGhosts(sim, camera);
+    const sel = new Set(controls.selection().map((u) => u.id));
+    for (const id of sel) this.drawOrders(sim, sim.units.get(id)!, camera);
+    // symbols get smaller the closer the camera is, so they do not hide the vehicles
+    const scale = camDist < 400 ? 0.75 : 1;
+    for (const u of sim.unitList) {
+      if (!u.onMap) continue;
+      if (u.side !== this.side && !u.visibleTo[this.side]) continue;
+      const p = this.screen.get(u.id);
+      if (!p || !p.visible) continue;
+      this.drawSymbol(u, p, sel.has(u.id), scale, sim.time);
+    }
+    for (const m of controls.markers) {
+      const s = this.project(camera, m.x, sim.map.heightAt(m.x, m.z), m.z);
+      if (!s) continue;
+      const age = performance.now() / 1000 - m.time;
+      const a = 1 - age / 1.5;
+      ctx.strokeStyle = m.kind === 'attack' ? `rgba(255,90,70,${a})` : m.kind === 'strike' ? `rgba(255,180,40,${a})` : m.kind === 'run' ? `rgba(230,255,90,${a})` : m.kind === 'smoke' ? `rgba(235,235,235,${a})` : `rgba(120,255,140,${a})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(s[0], s[1], 6 + age * 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    if (controls.drag) {
+      const d = controls.drag;
+      ctx.strokeStyle = 'rgba(150, 255, 160, 0.9)';
+      ctx.fillStyle = 'rgba(150, 255, 160, 0.08)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
+      ctx.strokeRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
+    }
+    if (controls.front) this.drawFront(sim, camera, controls.front, sel.size, controls.run);
+    if (controls.mode !== 'none' && controls.mouseX >= 0) this.drawModeCursor(controls);
+  }
+
+  /** The front being dragged: the line, a mark for each unit's place and the facing arrow. */
+  private drawFront(sim: Sim, camera: THREE.Camera, f: NonNullable<Controls['front']>, n: number, run: boolean): void {
+    const ctx = this.ctx;
+    const at = (x: number, z: number) => this.project(camera, x, sim.map.heightAt(x, z) + 2, z);
+    const a = at(f.ax, f.az);
+    const b = at(f.bx, f.bz);
+    if (!a || !b) return;
+    const colour = run ? 'rgba(230, 255, 90, 0.95)' : 'rgba(150, 255, 160, 0.95)';
+    ctx.strokeStyle = colour;
+    ctx.fillStyle = colour;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.stroke();
+    for (let i = 0; i < n; i++) {
+      const t = n === 1 ? 0.5 : (i + 0.5) / n;
+      const p = at(f.ax + (f.bx - f.ax) * t, f.az + (f.bz - f.az) * t);
+      if (!p) continue;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const mx = (f.ax + f.bx) / 2;
+    const mz = (f.az + f.bz) / 2;
+    const len = Math.max(30, Math.hypot(f.bx - f.ax, f.bz - f.az) * 0.25);
+    const m = at(mx, mz);
+    const tip = at(mx + Math.sin(f.heading) * len, mz + Math.cos(f.heading) * len);
+    if (!m || !tip) return;
+    ctx.beginPath();
+    ctx.moveTo(m[0], m[1]);
+    ctx.lineTo(tip[0], tip[1]);
+    ctx.stroke();
+    const ang = Math.atan2(tip[1] - m[1], tip[0] - m[0]);
+    ctx.beginPath();
+    ctx.moveTo(tip[0], tip[1]);
+    ctx.lineTo(tip[0] - 11 * Math.cos(ang - 0.45), tip[1] - 11 * Math.sin(ang - 0.45));
+    ctx.lineTo(tip[0] - 11 * Math.cos(ang + 0.45), tip[1] - 11 * Math.sin(ang + 0.45));
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private project(camera: THREE.Camera, x: number, y: number, z: number): [number, number] | null {
+    this.v.set(x, y, z).project(camera);
+    if (this.v.z > 1) return null;
+    return [(this.v.x * 0.5 + 0.5) * window.innerWidth, (-this.v.y * 0.5 + 0.5) * window.innerHeight];
+  }
+
+  private drawObjectives(sim: Sim, camera: THREE.Camera): void {
+    const ctx = this.ctx;
+    for (const o of sim.objectives) {
+      const s = this.project(camera, o.site.x, o.site.h + 30, o.site.z);
+      if (!s) continue;
+      const own = o.owner === this.side;
+      const colour = o.owner < 0 ? '#e8e4d0' : own ? '#80c8ff' : '#ff8080';
+      // capture ring on the ground
+      ctx.strokeStyle = colour;
+      ctx.globalAlpha = 0.5;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let k = 0; k <= 48; k++) {
+        const a = (k / 48) * Math.PI * 2;
+        const x = o.site.x + Math.cos(a) * ECONOMY.captureRadius;
+        const z = o.site.z + Math.sin(a) * ECONOMY.captureRadius;
+        const p = this.project(camera, x, Math.max(0, sim.map.heightAt(x, z)) + 2, z);
+        if (!p) continue;
+        if (k === 0) ctx.moveTo(p[0], p[1]);
+        else ctx.lineTo(p[0], p[1]);
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      // flag with the control bar
+      ctx.fillStyle = 'rgba(10, 14, 12, 0.7)';
+      ctx.fillRect(s[0] - 52, s[1] - 30, 104, 26);
+      ctx.fillStyle = colour;
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${o.contested ? '⚔ ' : ''}${o.site.name}`, s[0], s[1] - 16);
+      const c = this.side === 0 ? o.control : -o.control;
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      ctx.fillRect(s[0] - 46, s[1] - 11, 92, 4);
+      ctx.fillStyle = c >= 0 ? '#80c8ff' : '#ff8080';
+      ctx.fillRect(s[0], s[1] - 11, c * 46, 4);
+    }
+  }
+
+  private drawGhosts(sim: Sim, camera: THREE.Camera): void {
+    const ctx = this.ctx;
+    for (const u of sim.unitList) {
+      if (u.side === this.side || !u.alive || u.visibleTo[this.side]) continue;
+      const g = u.ghost[this.side];
+      if (!g || sim.time - g.time > 60) continue;
+      const s = this.project(camera, g.x, sim.map.heightAt(g.x, g.z) + 3, g.z);
+      if (!s) continue;
+      ctx.globalAlpha = 0.45 * (1 - (sim.time - g.time) / 60);
+      this.frame(s[0], s[1] - 18, 1, false, u.spec.cls, false);
+      ctx.fillStyle = '#ffb0b0';
+      ctx.font = '700 11px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText('?', s[0] + 16, s[1] - 22);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private drawOrders(sim: Sim, u: Unit | undefined, camera: THREE.Camera): void {
+    if (!u || !u.onMap) return;
+    const ctx = this.ctx;
+    const pts: [number, number][] = [];
+    if (u.groupId >= 0) {
+      const g = sim.groups.get(u.groupId);
+      if (g?.path) pts.push([g.ax, g.az], ...g.path.slice(g.pathIdx));
+    } else if (u.path) {
+      pts.push([u.x, u.z], ...u.path.slice(u.pathIdx));
+    }
+    const o = u.currentOrder;
+    const attack = o?.kind === 'attack';
+    if (pts.length > 1) {
+      ctx.strokeStyle = attack || o?.aggressive ? 'rgba(255, 120, 90, 0.7)' : 'rgba(140, 255, 150, 0.55)';
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      let first = true;
+      for (const [x, z] of pts) {
+        const p = this.project(camera, x, sim.map.groundY(x, z) + 2, z);
+        if (!p) continue;
+        if (first) ctx.moveTo(p[0], p[1]);
+        else ctx.lineTo(p[0], p[1]);
+        first = false;
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (attack) {
+      const t = sim.units.get(o.targetId ?? -1);
+      const a = this.screen.get(u.id);
+      const b = t ? this.screen.get(t.id) : undefined;
+      if (a && b && a.visible && b.visible) {
+        ctx.strokeStyle = 'rgba(255, 80, 60, 0.8)';
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      }
+    }
+  }
+
+  private drawSymbol(u: Unit, p: ScreenPos, selected: boolean, scale: number, time: number): void {
+    const ctx = this.ctx;
+    const friend = u.side === this.side;
+    const x = p.ix;
+    const y = p.iy;
+    // leader line from the symbol to the unit
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y + 9 * scale);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    if (time - u.hitAt < 0.6 && friend) {
+      ctx.fillStyle = 'rgba(255, 60, 40, 0.5)';
+      ctx.fillRect(x - 16 * scale, y - 12 * scale, 32 * scale, 24 * scale);
+    }
+    this.frame(x, y, scale, friend, u.spec.cls, selected);
+    // strength bar under friendly symbols and damaged enemies
+    const s = u.strength();
+    if (friend || s < 1) {
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(x - 13 * scale, y + 11 * scale, 26 * scale, 3);
+      ctx.fillStyle = s > 0.6 ? '#7ee07e' : s > 0.3 ? '#e8c84a' : '#e85a4a';
+      ctx.fillRect(x - 13 * scale, y + 11 * scale, 26 * scale * s, 3);
+    }
+    if (friend) {
+      // passengers, hold fire, damage marks
+      ctx.font = `600 ${Math.round(10 * scale)}px system-ui`;
+      ctx.textAlign = 'left';
+      let tag = '';
+      if (u.passengers.length > 0) tag += `+${u.passengers.length}`;
+      if (u.holdFire) tag += ' ⏸';
+      if (u.immobilized) tag += ' ⚙';
+      if (u.isAir && u.rearmLeft > 0) tag += ' ⛽';
+      if (u.isInfantry && u.suppression > 0.7) tag += ' ↓';
+      if (tag) {
+        ctx.fillStyle = '#e8f4ff';
+        ctx.fillText(tag.trim(), x + 15 * scale, y + 4);
+      }
+      if (u.groupId >= 0) {
+        ctx.fillStyle = '#ffe38a';
+        ctx.fillRect(x - 2, y - 16 * scale, 4, 3);
+      }
+    }
+  }
+
+  /** APP-6 frame and branch sign. */
+  private frame(x: number, y: number, scale: number, friend: boolean, cls: UnitClass, selected: boolean): void {
+    const ctx = this.ctx;
+    const c = friend ? FRIEND : HOSTILE;
+    const w = 26 * scale;
+    const h = 18 * scale;
+    ctx.lineWidth = selected ? 2.5 : 1.2;
+    ctx.fillStyle = c.fill;
+    ctx.strokeStyle = selected ? '#ffffff' : c.line;
+    ctx.beginPath();
+    if (friend) {
+      ctx.rect(x - w / 2, y - h / 2, w, h);
+    } else {
+      const r = h * 0.78;
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r * 1.05, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r * 1.05, y);
+      ctx.closePath();
+    }
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = c.line;
+    ctx.lineWidth = 1.2 * scale;
+    const iw = friend ? w * 0.5 : w * 0.34;
+    const ih = friend ? h * 0.5 : h * 0.36;
+    ctx.beginPath();
+    switch (cls) {
+      case 'tank':
+        ctx.ellipse(x, y, iw * 0.8, ih * 0.6, 0, 0, Math.PI * 2);
+        break;
+      case 'ifv':
+        ctx.ellipse(x, y, iw * 0.8, ih * 0.6, 0, 0, Math.PI * 2);
+        ctx.moveTo(x - iw, y - ih);
+        ctx.lineTo(x + iw, y + ih);
+        ctx.moveTo(x + iw, y - ih);
+        ctx.lineTo(x - iw, y + ih);
+        break;
+      case 'infantry':
+        ctx.moveTo(x - iw, y - ih);
+        ctx.lineTo(x + iw, y + ih);
+        ctx.moveTo(x + iw, y - ih);
+        ctx.lineTo(x - iw, y + ih);
+        break;
+      case 'truck':
+        ctx.moveTo(x - iw, y);
+        ctx.lineTo(x + iw, y);
+        ctx.moveTo(x - iw * 0.55 + 2.5, y + ih * 0.6);
+        ctx.arc(x - iw * 0.55, y + ih * 0.6, 2.5 * scale, 0, Math.PI * 2);
+        ctx.moveTo(x + iw * 0.55 + 2.5, y + ih * 0.6);
+        ctx.arc(x + iw * 0.55, y + ih * 0.6, 2.5 * scale, 0, Math.PI * 2);
+        break;
+      case 'aa':
+        ctx.arc(x, y + ih, iw * 0.9, Math.PI, 0);
+        break;
+      case 'mortar':
+        // tube pointing up from its baseplate
+        ctx.moveTo(x, y + ih * 0.55);
+        ctx.lineTo(x, y - ih * 0.8);
+        ctx.moveTo(x - iw * 0.3, y - ih * 0.45);
+        ctx.lineTo(x, y - ih * 0.8);
+        ctx.lineTo(x + iw * 0.3, y - ih * 0.45);
+        ctx.moveTo(x + 2.5 * scale, y + ih * 0.7);
+        ctx.arc(x, y + ih * 0.7, 2.5 * scale, 0, Math.PI * 2);
+        break;
+      case 'supply':
+        // supply bar and an ammunition round
+        ctx.moveTo(x - iw, y + ih * 0.55);
+        ctx.lineTo(x + iw, y + ih * 0.55);
+        ctx.moveTo(x - iw * 0.18, y + ih * 0.3);
+        ctx.lineTo(x - iw * 0.18, y - ih * 0.35);
+        ctx.lineTo(x, y - ih * 0.7);
+        ctx.lineTo(x + iw * 0.18, y - ih * 0.35);
+        ctx.lineTo(x + iw * 0.18, y + ih * 0.3);
+        ctx.closePath();
+        break;
+      case 'heli':
+        ctx.moveTo(x - iw, y - ih);
+        ctx.lineTo(x + iw, y + ih);
+        ctx.lineTo(x + iw, y - ih);
+        ctx.lineTo(x - iw, y + ih);
+        ctx.closePath();
+        break;
+    }
+    ctx.stroke();
+  }
+
+  private drawModeCursor(controls: Controls): void {
+    const ctx = this.ctx;
+    const LABEL: Record<string, string> = {
+      attackMove: 'ATAK W RUCHU', unloadAt: 'WYSADŹ TUTAJ', airstrike: 'CEL NALOTU', rally: 'PUNKT ZBIÓRKI',
+      artillery: 'OSTRZAŁ ARTYLERII', artySmoke: 'ZASŁONA DYMNA (ARTYLERIA)', fireMission: 'OSTRZAŁ Z MOŹDZIERZY', fireSmoke: 'DYM Z MOŹDZIERZY',
+    };
+    const label = LABEL[controls.mode] ?? '';
+    const support = controls.mode === 'airstrike' || controls.mode === 'artillery' || controls.mode === 'artySmoke';
+    const smoke = controls.mode === 'artySmoke' || controls.mode === 'fireSmoke';
+    ctx.strokeStyle = smoke ? '#e0e0e0' : support ? '#ffb030' : '#ff7a5a';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(controls.mouseX, controls.mouseY, support ? 26 : controls.mode.startsWith('fire') ? 18 : 12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffe0c0';
+    ctx.font = '700 11px system-ui';
+    ctx.textAlign = 'left';
+    ctx.fillText(label, controls.mouseX + 16, controls.mouseY - 12);
+  }
+}

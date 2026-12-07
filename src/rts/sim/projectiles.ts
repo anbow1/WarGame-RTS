@@ -1,0 +1,208 @@
+// Every shell, cannon round, rocket and wire-guided missile in flight. Ballistic rounds use the
+// Tanks integrator (gravity + quadratic drag); guided missiles fly at constant speed towards the
+// point the gunner holds the sight on, as long as he can see the target and keeps still.
+
+import * as THREE from 'three';
+import { stepShell } from '../../game/ballistics';
+import { segmentBox } from '../../game/damage';
+import { MAP_HALF_M, type Round, WATER_LEVEL_M } from '../config';
+import { applyBlast, applyPenetration, resolveHit } from './damage';
+import { popSmoke } from './support';
+import type { Sim } from './sim';
+import type { Unit } from './unit';
+
+export class Projectile {
+  alive = true;
+  px: number;
+  py: number;
+  pz: number;
+  flown = 0;
+  age = 0;
+
+  constructor(
+    readonly id: number,
+    readonly round: Round,
+    readonly shooterId: number,
+    readonly side: number,
+    public x: number,
+    public y: number,
+    public z: number,
+    public vx: number,
+    public vy: number,
+    public vz: number,
+    public targetId: number,
+    public guided: boolean,
+    /** guided missiles: maximum wire length (m) */
+    readonly maxRange: number,
+  ) {
+    this.px = x;
+    this.py = y;
+    this.pz = z;
+  }
+}
+
+const _p0 = new THREE.Vector3();
+const _p1 = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _h = new THREE.Vector3();
+const _n = new THREE.Vector3();
+const _dir = new THREE.Vector3();
+const _bestN = new THREE.Vector3();
+const _bestDir = new THREE.Vector3();
+
+export function updateProjectiles(sim: Sim, dt: number): void {
+  for (const p of sim.projectiles) {
+    if (!p.alive) continue;
+    p.px = p.x;
+    p.py = p.y;
+    p.pz = p.z;
+    if (p.guided) guide(sim, p, dt);
+    if (p.guided) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+    } else {
+      stepShell(p, p.round.k, dt);
+    }
+    const seg = Math.hypot(p.x - p.px, p.y - p.py, p.z - p.pz);
+    p.flown += seg;
+    p.age += dt;
+    if (p.age > 25 || Math.abs(p.x) > MAP_HALF_M || Math.abs(p.z) > MAP_HALF_M || p.flown > p.maxRange) {
+      p.alive = false;
+      continue;
+    }
+    collide(sim, p, seg);
+  }
+  sim.projectiles = sim.projectiles.filter((p) => p.alive);
+}
+
+/** SACLOS: the missile turns towards the target while the launcher keeps line of sight and stays put. */
+function guide(sim: Sim, p: Projectile, dt: number): void {
+  const shooter = sim.units.get(p.shooterId);
+  const target = sim.units.get(p.targetId);
+  const ok = shooter && shooter.onMap && target && target.onMap && shooter.los.has(target.id) && (shooter.isAir || !shooter.moving);
+  if (!ok) {
+    // wire cut or the gunner lost the target: the missile flies on unguided
+    p.guided = false;
+    releaseLauncher(shooter, p.id);
+    return;
+  }
+  const tx = target.x + Math.sin(target.heading) * target.speed * 0.3;
+  const ty = target.y + target.spec.size.hullH * 0.6;
+  const tz = target.z + Math.cos(target.heading) * target.speed * 0.3;
+  const dx = tx - p.x;
+  const dy = ty - p.y;
+  const dz = tz - p.z;
+  const d = Math.hypot(dx, dy, dz);
+  const v = p.round.v0;
+  const k = Math.min(1, 4 * dt);
+  p.vx += ((dx / d) * v - p.vx) * k;
+  p.vy += ((dy / d) * v - p.vy) * k;
+  p.vz += ((dz / d) * v - p.vz) * k;
+  const s = Math.hypot(p.vx, p.vy, p.vz);
+  p.vx *= v / s;
+  p.vy *= v / s;
+  p.vz *= v / s;
+}
+
+function releaseLauncher(shooter: Unit | undefined, missileId: number): void {
+  if (!shooter) return;
+  for (const w of shooter.weapons) if (w.guiding === missileId) w.guiding = -1;
+}
+
+function collide(sim: Sim, p: Projectile, seg: number): void {
+  // nearest vehicle struck along this step
+  let best: Unit | null = null;
+  let bestT = 2;
+  let bestPart: 'hull' | 'turret' = 'hull';
+  const mx = (p.x + p.px) / 2;
+  const mz = (p.z + p.pz) / 2;
+  sim.hash.query(mx, mz, seg / 2 + 12, (u) => {
+    if (u.id === p.shooterId || !u.alive || u.isInfantry) return;
+    for (const part of u.spec.mobility === 'wheeled' || u.isAir ? (['hull'] as const) : (['hull', 'turret'] as const)) {
+      const t = segmentVsUnit(u, part, p);
+      if (t >= 0 && t < bestT) {
+        bestT = t;
+        best = u;
+        bestPart = part;
+        _bestN.copy(_n);
+        _bestDir.copy(_dir);
+      }
+    }
+  });
+
+  // terrain (and the water surface) along the step
+  let groundT = 2;
+  const steps = Math.max(1, Math.ceil(seg / 8));
+  for (let s = 1; s <= steps; s++) {
+    const t = s / steps;
+    const x = p.px + (p.x - p.px) * t;
+    const z = p.pz + (p.z - p.pz) * t;
+    const y = p.py + (p.y - p.py) * t;
+    if (y <= Math.max(sim.map.heightAt(x, z), WATER_LEVEL_M)) {
+      groundT = t;
+      break;
+    }
+  }
+
+  if (best && bestT < groundT) {
+    const u = best as Unit;
+    const hx = p.px + (p.x - p.px) * bestT;
+    const hy = p.py + (p.y - p.py) * bestT;
+    const hz = p.pz + (p.z - p.pz) * bestT;
+    p.alive = false;
+    releaseLauncher(sim.units.get(p.shooterId), p.id);
+    const res = resolveHit(p.round, u.spec.armour, bestPart, _bestN, _bestDir, p.flown, sim.rng.next());
+    if (res.outcome === 'pen') {
+      sim.emit({ t: 'hit', x: hx, y: hy, z: hz, pen: true });
+      applyPenetration(sim, u, p.round, p.side);
+    } else {
+      sim.emit({ t: 'hit', x: hx, y: hy, z: hz, pen: false });
+      u.hitAt = sim.time;
+      if (u.isInfantry) u.suppression = 1;
+    }
+    // a crew that survives a hit hides behind its smoke
+    if (u.alive && u.smokeLeft > 0 && sim.rng.next() < 0.6) popSmoke(sim, u);
+    if (p.round.effect !== 'ke') applyBlast(sim, hx, hy, hz, p.round, p.side);
+    return;
+  }
+  if (groundT <= 1) {
+    const x = p.px + (p.x - p.px) * groundT;
+    const z = p.pz + (p.z - p.pz) * groundT;
+    const y = Math.max(sim.map.heightAt(x, z), WATER_LEVEL_M);
+    p.alive = false;
+    releaseLauncher(sim.units.get(p.shooterId), p.id);
+    sim.emit({ t: 'impact', x, y, z, size: p.round.effect === 'ke' ? 0.4 : Math.max(0.6, p.round.blastRadius / 4), water: y <= WATER_LEVEL_M + 0.01 });
+    if (p.round.effect !== 'ke') applyBlast(sim, x, y, z, p.round, p.side);
+  }
+}
+
+/**
+ * Segment (previous → current position) against one box of a unit, in the unit's frame.
+ * On a hit leaves the entry face normal in `_n` and the local direction in `_dir`.
+ */
+function segmentVsUnit(u: Unit, part: 'hull' | 'turret', p: Projectile): number {
+  const sz = u.spec.size;
+  const yaw = u.heading + (part === 'turret' ? u.turretYaw : 0);
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  const toLocal = (wx: number, wy: number, wz: number, out: THREE.Vector3) => {
+    const dx = wx - u.x;
+    const dz = wz - u.z;
+    // inverse of the unit's yaw (forward = +z)
+    out.set(dx * c - dz * s, wy - u.y, dx * s + dz * c);
+  };
+  toLocal(p.px, p.py, p.pz, _p0);
+  toLocal(p.x, p.y, p.z, _p1);
+  if (part === 'hull') {
+    _c.set(0, sz.hullH / 2, 0);
+    _h.set(sz.w / 2, sz.hullH / 2, sz.l / 2);
+  } else {
+    const th = Math.max(0.4, sz.h - sz.hullH);
+    _c.set(0, sz.hullH + th / 2, -sz.l * 0.05);
+    _h.set(sz.w * 0.33, th / 2, sz.l * 0.24);
+  }
+  const t = segmentBox(_p0, _p1, _c, _h, _n);
+  if (t >= 0) _dir.subVectors(_p1, _p0).normalize();
+  return t;
+}

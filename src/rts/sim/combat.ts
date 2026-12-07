@@ -1,0 +1,325 @@
+// Target selection and firing for every weapon of every unit: the gun lays with the Tanks
+// fire-control solver (superelevation + lead), errors come from dispersion and from misjudging
+// the target's speed; small arms are resolved statistically and drawn as tracers.
+
+import { aimDirection, timeOfFlight } from '../../game/ballistics';
+import type { Round } from '../config';
+import { fireIndirect, popSmoke } from './support';
+import { coverProtection } from './damage';
+import { wrapPi } from './movement';
+import { Projectile } from './projectiles';
+import type { Sim } from './sim';
+import { type Unit, weaponCanEngage, type WeaponState } from './unit';
+
+const TURRET_RATE = 0.75;
+
+export function updateCombat(sim: Sim, u: Unit, dt: number): void {
+  u.suppression = Math.max(0, u.suppression - dt * 0.12);
+  if (u.burning > 0) {
+    u.burning -= dt;
+    u.hp -= dt * 0.012;
+    if (u.hp <= 0) sim.destroy(u, true, 1 - u.side);
+  }
+  if (!u.onMap || u.rearmLeft > 0) return;
+  const forced = u.currentOrder?.kind === 'attack' ? u.currentOrder.targetId ?? -1 : -1;
+  let aimTarget: Unit | null = null;
+  for (const w of u.weapons) {
+    w.cooldown -= dt;
+    if (w.spec.kind === 'mortar') {
+      updateMortar(sim, u, w, dt, forced);
+      continue;
+    }
+    if (w.burstLeft > 0) {
+      w.burstTimer -= dt;
+      const t = sim.units.get(w.targetId);
+      if (w.burstTimer <= 0) {
+        w.burstLeft--;
+        w.burstTimer = w.spec.burstGap;
+        if (t && t.onMap && w.ammo > 0) fire(sim, u, w, t);
+      }
+      continue;
+    }
+    if (w.guiding >= 0) {
+      aimTarget ??= sim.units.get(w.targetId) ?? null;
+      continue;
+    }
+    w.retargetIn -= dt;
+    if (w.retargetIn <= 0 || !validTarget(u, w, sim.units.get(w.targetId))) {
+      w.retargetIn = 0.5 + sim.rng.next() * 0.4;
+      w.targetId = u.holdFire && forced < 0 ? -1 : pickTarget(sim, u, w, forced);
+    }
+    const target = sim.units.get(w.targetId);
+    if (!target || !validTarget(u, w, target)) continue;
+    if (w.spec.kind !== 'smallarms') aimTarget ??= target;
+    if (w.cooldown > 0 || w.ammo <= 0) continue;
+    // missiles and rockets need a halted launcher; helicopters come to a hover first
+    if (w.spec.movingFactor === 0 && (u.isAir ? u.speed > 4 : u.moving)) continue;
+    if (!aligned(u, w, target)) continue;
+    w.cooldown = w.spec.reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
+    w.burstLeft = w.spec.burst - 1;
+    w.burstTimer = w.spec.burstGap;
+    fire(sim, u, w, target);
+  }
+  turnTurret(u, aimTarget, dt);
+}
+
+/** True while a heavy weapon (not small arms) has a live target: attack-moves halt for this. */
+export function isEngaging(sim: Sim, u: Unit): boolean {
+  for (const w of u.weapons) {
+    if (w.spec.kind === 'smallarms' || w.spec.kind === 'mortar' || w.targetId < 0 || w.ammo <= 0) continue;
+    if (w.guiding >= 0) return true;
+    const t = sim.units.get(w.targetId);
+    if (t && t.onMap && validTarget(u, w, t)) return true;
+  }
+  return false;
+}
+
+// --- indirect fire ------------------------------------------------------------------------------
+
+/** Mortars: a fire mission on a point, or salvos on what the side can see, from a halt. */
+function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: number): void {
+  const spec = w.spec;
+  if (w.burstLeft > 0) {
+    w.burstTimer -= dt;
+    if (w.burstTimer <= 0 && w.ammo > 0) {
+      w.burstLeft--;
+      w.burstTimer = spec.burstGap;
+      w.ammo--;
+      fireIndirect(sim, u, spec, w.aimX, w.aimZ, w.aimSmoke);
+    }
+    return;
+  }
+  if (u.moving || w.ammo <= 0 || w.cooldown > 0) return;
+  const o = u.orders[0];
+  let x: number;
+  let z: number;
+  let smoke = false;
+  if (o?.kind === 'fire') {
+    const d = Math.hypot(o.x - u.x, o.z - u.z);
+    if (d > spec.range || d < (spec.minRange ?? 0)) return;
+    x = o.x;
+    z = o.z;
+    smoke = o.smoke === true;
+    o.rounds = (o.rounds ?? 8) - spec.burst;
+    if (o.rounds <= 0) u.orders.shift();
+  } else {
+    if (u.holdFire && forced < 0) return;
+    w.retargetIn -= dt;
+    if (w.retargetIn > 0) return;
+    w.retargetIn = 1;
+    const t = pickIndirect(sim, u, w, forced);
+    if (!t) return;
+    // lead a moving target by part of the flight time
+    const d = Math.hypot(t.x - u.x, t.z - u.z);
+    const tof = 6 + d / (spec.shellSpeed ?? 250);
+    x = t.x + Math.sin(t.heading) * t.speed * tof * 0.6;
+    z = t.z + Math.cos(t.heading) * t.speed * tof * 0.6;
+    w.targetId = t.id;
+  }
+  w.cooldown = spec.reload * (1 + u.suppression);
+  w.burstLeft = spec.burst - 1;
+  w.burstTimer = spec.burstGap;
+  w.aimX = x;
+  w.aimZ = z;
+  w.aimSmoke = smoke;
+  w.ammo--;
+  fireIndirect(sim, u, spec, x, z, smoke);
+}
+
+function indirectValue(t: Unit): number {
+  const c = t.spec.cls;
+  return c === 'infantry' ? 10 : c === 'mortar' ? 9 : c === 'supply' || c === 'truck' ? 7 : c === 'aa' ? 6 : c === 'ifv' ? 5 : c === 'tank' ? 1.5 : 0;
+}
+
+/** The best target the side can see in the mortar's range, with no friends near it. */
+function pickIndirect(sim: Sim, u: Unit, w: WeaponState, forced: number): Unit | null {
+  const minR = w.spec.minRange ?? 0;
+  let best: Unit | null = null;
+  let bestScore = 0;
+  for (const t of sim.unitList) {
+    if (!t.onMap || t.side === u.side || t.isAir || !t.visibleTo[u.side]) continue;
+    const d = Math.hypot(t.x - u.x, t.z - u.z);
+    if (d > w.spec.range || d < minR) continue;
+    let score = indirectValue(t) / (1 + d / 3000);
+    if (t.id === forced) score *= 100;
+    if (score <= bestScore) continue;
+    // danger close: no rounds where our own troops are
+    let friends = false;
+    sim.hash.query(t.x, t.z, 70, (f) => {
+      if (f.side === u.side && f.onMap && Math.hypot(f.x - t.x, f.z - t.z) < 70) friends = true;
+    });
+    if (friends && t.id !== forced) continue;
+    bestScore = score;
+    best = t;
+  }
+  return best;
+}
+
+function validTarget(u: Unit, w: WeaponState, t: Unit | undefined): t is Unit {
+  if (!t || !t.onMap || t.side === u.side) return false;
+  if (!t.visibleTo[u.side] || !u.los.has(t.id)) return false;
+  if (!weaponCanEngage(w.spec, t)) return false;
+  const range = t.isAir ? w.spec.airRange : w.spec.range;
+  const d = Math.hypot(t.x - u.x, t.z - u.z, t.y - u.y);
+  return d <= range;
+}
+
+/** Value of shooting `t` with weapon `w`, before distance. */
+function targetValue(w: WeaponState, t: Unit): number {
+  const k = w.spec.kind;
+  const cls = t.spec.cls;
+  if (k === 'smallarms') return cls === 'infantry' ? 10 : cls === 'truck' || cls === 'supply' || cls === 'mortar' ? 4 : cls === 'heli' ? 1 : 0;
+  if (k === 'atgm' || k === 'rocket') return cls === 'tank' ? 10 : cls === 'ifv' ? 6 : cls === 'aa' ? 6 : cls === 'mortar' ? 4 : cls === 'heli' ? 3 : 0;
+  if (k === 'gun') return cls === 'tank' ? 10 : cls === 'ifv' ? 8 : cls === 'aa' ? 7 : cls === 'mortar' ? 6 : cls === 'truck' || cls === 'supply' ? 4 : cls === 'infantry' ? 3 : 0;
+  // autocannons and AA guns
+  if (cls === 'heli') return 12;
+  return cls === 'ifv' ? 8 : cls === 'aa' ? 7 : cls === 'truck' || cls === 'supply' || cls === 'mortar' ? 6 : cls === 'infantry' ? 5 : 0.5;
+}
+
+function pickTarget(sim: Sim, u: Unit, w: WeaponState, forced: number): number {
+  let best = -1;
+  let bestScore = 0;
+  for (const id of u.los) {
+    const t = sim.units.get(id);
+    if (!validTarget(u, w, t)) continue;
+    const d = Math.hypot(t.x - u.x, t.z - u.z);
+    let score = targetValue(w, t) / (1 + d / 800);
+    // finish off what is already hurt, and answer whoever is shooting at us
+    score *= 1 + (1 - t.strength()) * 0.5;
+    if (t.id === forced) score *= 100;
+    if (score > bestScore) {
+      bestScore = score;
+      best = t.id;
+    }
+  }
+  return best;
+}
+
+function bearingTo(u: Unit, t: Unit): number {
+  return Math.atan2(t.x - u.x, t.z - u.z);
+}
+
+/** Turreted weapons wait for the turret; hull weapons (helicopter, infantry) for the body. */
+function aligned(u: Unit, w: WeaponState, t: Unit): boolean {
+  if (u.isInfantry || w.spec.kind === 'smallarms') return true;
+  const want = bearingTo(u, t);
+  if (u.isAir) return Math.abs(wrapPi(want - u.heading)) < 0.35;
+  return Math.abs(wrapPi(want - u.heading - u.turretYaw)) < 0.05;
+}
+
+function turnTurret(u: Unit, t: Unit | null, dt: number): void {
+  if (u.isInfantry) return;
+  if (u.isAir) {
+    // a hovering helicopter yaws to bring its missiles to bear
+    if (t && u.speed < 6) {
+      const err = wrapPi(bearingTo(u, t) - u.heading);
+      u.heading = wrapPi(u.heading + Math.max(-u.spec.turnRate * dt, Math.min(u.spec.turnRate * dt, err)));
+    }
+    return;
+  }
+  const want = t ? wrapPi(bearingTo(u, t) - u.heading) : 0;
+  const err = wrapPi(want - u.turretYaw);
+  const step = TURRET_RATE * dt;
+  u.turretYaw = wrapPi(u.turretYaw + Math.max(-step, Math.min(step, err)));
+}
+
+function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
+  u.firedAt = sim.time;
+  if (w.spec.kind === 'smallarms') {
+    fireSmallArms(sim, u, w, t);
+    return;
+  }
+  const round: Round | undefined = t.armoured || t.isAir ? w.spec.round : w.spec.roundSoft ?? w.spec.round;
+  if (!round) return;
+  w.ammo--;
+  const mh = u.isInfantry ? 1.4 : u.isAir ? -0.5 : u.spec.size.h * 0.8;
+  const from = { x: u.x, y: u.y + mh, z: u.z };
+  const aimY = t.isInfantry ? t.y + 0.3 : t.y + t.spec.size.hullH * 0.55;
+  const dist = Math.hypot(t.x - from.x, t.z - from.z);
+
+  if (round.guided) {
+    const d = Math.max(1, Math.hypot(t.x - from.x, aimY - from.y, t.z - from.z));
+    // launch slightly up so the missile clears the ground before it gathers into the sight line
+    const v = round.v0;
+    const p = new Projectile(sim.nextId++, round, u.id, u.side, from.x, from.y, from.z,
+      ((t.x - from.x) / d) * v, ((aimY - from.y) / d) * v + 8, ((t.z - from.z) / d) * v, t.id, true, w.spec.range * 1.05);
+    w.guiding = p.id;
+    sim.projectiles.push(p);
+    // a crew that sees the launch pops smoke to break the gunner's sight
+    if (t.smokeLeft > 0 && t.los.has(u.id) && sim.rng.next() < 0.7) popSmoke(sim, t);
+    sim.emit({ t: 'shot', x: from.x, y: from.y, z: from.z, kind: w.spec.kind, side: u.side, unitId: u.id });
+    return;
+  }
+
+  // Lead: the gunner estimates the target's speed with a ~15 % error.
+  const tof = timeOfFlight(round, dist, aimY - from.y);
+  const judged = t.speed * (1 + sim.rng.gauss() * 0.15);
+  const to = {
+    x: t.x + Math.sin(t.heading) * judged * tof,
+    y: aimY,
+    z: t.z + Math.cos(t.heading) * judged * tof,
+  };
+  if (t.isAir) to.y = t.y;
+  const dir = { x: 0, y: 0, z: 1 };
+  aimDirection(round, from, to, dir);
+  const sdRad = (w.spec.dispersionMil / 1000) * (u.moving ? w.spec.movingFactor : 1) * (1 + u.suppression) * (u.gunDamaged ? 2 : 1);
+  const yawErr = sim.rng.gauss() * sdRad;
+  const pitchErr = sim.rng.gauss() * sdRad;
+  const cy = Math.cos(yawErr);
+  const sy = Math.sin(yawErr);
+  let dx = dir.x * cy - dir.z * sy;
+  let dz = dir.x * sy + dir.z * cy;
+  let dy = dir.y + pitchErr;
+  const n = Math.hypot(dx, dy, dz);
+  dx /= n;
+  dy /= n;
+  dz /= n;
+  const muzzle = u.isAir ? 2 : u.spec.size.l * 0.5;
+  const v = round.v0;
+  sim.projectiles.push(new Projectile(sim.nextId++, round, u.id, u.side, from.x + dx * muzzle, from.y + dy * muzzle, from.z + dz * muzzle, dx * v, dy * v, dz * v, t.id, false, 1e9));
+  sim.emit({ t: 'shot', x: from.x + dx * muzzle, y: from.y + dy * muzzle, z: from.z + dz * muzzle, kind: w.spec.kind, side: u.side, unitId: u.id });
+}
+
+/**
+ * A burst of rifle / MG fire resolved statistically: each round hits with a probability that
+ * falls with range, cover, the firers' movement and suppression.
+ */
+function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
+  const spec = w.spec;
+  const men = u.isInfantry ? u.men : 1;
+  const isRifles = spec.name === 'karabinki';
+  const firers = u.isInfantry ? (isRifles ? Math.max(0, men - 2) : men >= 3 ? 1 : 0) : spec.firers ?? 1;
+  if (firers === 0) return;
+  const d = Math.max(30, Math.hypot(t.x - u.x, t.z - u.z, t.y - u.y));
+  const rounds = Math.round(firers * (spec.roundsPerSec ?? 1) * spec.reload);
+  let p = (spec.hitAt100 ?? 0.05) * Math.min(1.5, (100 / d) ** 1.5);
+  p *= u.moving ? 0.35 : 1;
+  p *= 1 - u.suppression * 0.6;
+  if (t.isInfantry) p *= coverProtection(sim.map.coverAt(t.x, t.z)) * (t.moving ? 1 : 0.6);
+  let hits = 0;
+  for (let i = 0; i < rounds; i++) if (sim.rng.next() < p) hits++;
+  if (t.isInfantry) {
+    t.suppression = Math.min(1, t.suppression + 0.08 + hits * 0.12);
+    for (let i = 0; i < hits; i++) {
+      if (sim.rng.next() > 0.55) continue;
+      const alive = t.soldiers.filter((s) => s.alive);
+      if (alive.length === 0) break;
+      alive[Math.floor(sim.rng.next() * alive.length)]!.alive = false;
+    }
+    if (t.men === 0) sim.destroy(t, false, u.side);
+  } else if (!t.armoured || t.isAir) {
+    t.hitAt = sim.time;
+    t.hp -= hits * (t.isAir ? 0.004 : 0.012);
+    if (t.hp <= 0) sim.destroy(t, sim.rng.next() < 0.3, u.side);
+  }
+  const tracers = Math.min(6, 1 + Math.floor(rounds / 6));
+  const fy = u.y + (u.isInfantry ? 1.2 : u.spec.size.h * 0.85);
+  for (let i = 0; i < tracers; i++) {
+    sim.emit({
+      t: 'tracer', x: u.x, y: fy, z: u.z,
+      tx: t.x + (sim.rng.next() - 0.5) * 10, ty: t.y + 0.6 + (sim.rng.next() - 0.5) * 2, tz: t.z + (sim.rng.next() - 0.5) * 10,
+      delay: sim.rng.next() * spec.reload * 0.8, side: u.side,
+    });
+  }
+  sim.emit({ t: 'shot', x: u.x, y: fy, z: u.z, kind: 'smallarms', side: u.side, unitId: u.id });
+}

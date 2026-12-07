@@ -1,0 +1,87 @@
+// RTS camera: looks at a ground point from a distance, tilting from an oblique view close in to
+// nearly top-down far out. Pans with WASD / arrows / screen edges, zooms towards the cursor,
+// rotates with Q/E or the middle mouse button.
+
+import * as THREE from 'three';
+import { MAP_HALF_M } from '../config';
+import type { GameMap } from '../map/gameMap';
+
+const MIN_DIST = 60;
+const MAX_DIST = 9500;
+
+export class RtsCamera {
+  tx = 0;
+  tz = 0;
+  ty = 0;
+  dist = 1400;
+  yaw = Math.PI / 2;
+  /** player's tilt offset from the automatic pitch (rad) */
+  tilt = 0;
+
+  constructor(private readonly map: GameMap) {}
+
+  /** Pitch above the horizon: ~38° close in, ~72° when zoomed far out. */
+  get pitch(): number {
+    const t = Math.log(this.dist / MIN_DIST) / Math.log(MAX_DIST / MIN_DIST);
+    return Math.min(1.5, Math.max(0.25, 0.66 + t * 0.6 + this.tilt));
+  }
+
+  forward(): [number, number] {
+    return [Math.sin(this.yaw), Math.cos(this.yaw)];
+  }
+
+  right(): [number, number] {
+    return [-Math.cos(this.yaw), Math.sin(this.yaw)];
+  }
+
+  pan(alongM: number, rightM: number): void {
+    const [fx, fz] = this.forward();
+    const [rx, rz] = this.right();
+    this.tx += fx * alongM + rx * rightM;
+    this.tz += fz * alongM + rz * rightM;
+    this.clamp();
+  }
+
+  /** Zoom by `steps` wheel notches; zooming in moves towards the ground point under the cursor. */
+  zoom(steps: number, towards: [number, number] | null): void {
+    const before = this.dist;
+    this.dist = Math.min(MAX_DIST, Math.max(MIN_DIST, this.dist * Math.pow(1.18, steps)));
+    if (towards && this.dist < before) {
+      const k = 1 - this.dist / before;
+      this.tx += (towards[0] - this.tx) * k;
+      this.tz += (towards[1] - this.tz) * k;
+    }
+    this.clamp();
+  }
+
+  lookAt(x: number, z: number): void {
+    this.tx = x;
+    this.tz = z;
+    this.clamp();
+  }
+
+  apply(camera: THREE.PerspectiveCamera): void {
+    this.ty += (Math.max(0, this.map.heightAt(this.tx, this.tz)) - this.ty) * 0.2;
+    const p = this.pitch;
+    const [fx, fz] = this.forward();
+    const horiz = Math.cos(p) * this.dist;
+    let x = this.tx - fx * horiz;
+    let z = this.tz - fz * horiz;
+    let y = this.ty + Math.sin(p) * this.dist;
+    const ground = Math.max(this.map.heightAt(x, z), 0) + 12;
+    if (y < ground) y = ground;
+    x = Math.max(-MAP_HALF_M * 1.6, Math.min(MAP_HALF_M * 1.6, x));
+    z = Math.max(-MAP_HALF_M * 1.6, Math.min(MAP_HALF_M * 1.6, z));
+    camera.position.set(x, y, z);
+    camera.lookAt(this.tx, this.ty, this.tz);
+    camera.far = Math.max(12000, this.dist * 4);
+    camera.near = Math.max(1, this.dist / 400);
+    camera.updateProjectionMatrix();
+  }
+
+  private clamp(): void {
+    const lim = MAP_HALF_M - 50;
+    this.tx = Math.max(-lim, Math.min(lim, this.tx));
+    this.tz = Math.max(-lim, Math.min(lim, this.tz));
+  }
+}

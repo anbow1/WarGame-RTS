@@ -1,0 +1,584 @@
+// Mouse and keyboard, laid out as in Marchland: left button selects (click, box, double-click,
+// Shift adds, Ctrl removes), right click moves or attacks (twice: at full speed), right drag with a
+// selection sets a front and its facing, right drag without one turns the camera, the middle
+// button drags the map. Command modes (attack-move, unload at a point, air strike, rally point),
+// control groups, saved camera views. The HUD's buttons call the same command methods.
+
+import * as THREE from 'three';
+import type { Side } from '../config';
+import { callAirstrike } from '../sim/air';
+import { type Formation } from '../sim/groups';
+import { disbandSelection, formGroup, orderAttack, orderEmbark, orderFireMission, orderFront, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
+import { callArtillery, popSmoke } from '../sim/support';
+import type { Sim } from '../sim/sim';
+import type { Unit } from '../sim/unit';
+import type { RtsCamera } from './camera';
+import type { ScreenCache } from './overlay';
+
+export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'rally' | 'artillery' | 'artySmoke' | 'fireMission' | 'fireSmoke';
+
+export interface Marker {
+  x: number;
+  z: number;
+  time: number;
+  kind: 'move' | 'run' | 'attack' | 'strike' | 'rally' | 'smoke';
+}
+
+export class Controls {
+  selected = new Set<number>();
+  mode: Mode = 'none';
+  drag: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  mouseX = -1;
+  mouseY = -1;
+  markers: Marker[] = [];
+  /** pace of new move orders: false the march, true full speed ("bieg") */
+  run = false;
+  /** right-button drag in progress (screen), and the front it sets when there is a selection */
+  rdrag: { x0: number; y0: number; x1: number; y1: number; lx: number; ly: number; moved: boolean; start: [number, number] | null } | null = null;
+  front: { ax: number; az: number; bx: number; bz: number; heading: number } | null = null;
+  onPause: () => void = () => {};
+  /** Esc with nothing to cancel: the in-game menu */
+  onMenu: () => void = () => {};
+  onSpeed: (delta: number) => void = () => {};
+  private readonly keys = new Set<string>();
+  private readonly hotkeys = new Map<number, number[]>();
+  private lastHotkey = { n: -1, time: 0 };
+  private lastRight = { x: 0, y: 0, time: 0 };
+  private readonly views = new Map<number, { tx: number; tz: number; dist: number; yaw: number; tilt: number }>();
+  private middle: { x: number; y: number } | null = null;
+  private readonly ray = new THREE.Raycaster();
+  private readonly ndc = new THREE.Vector2();
+  private pointerInside = false;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    private readonly sim: Sim,
+    private readonly cam: RtsCamera,
+    private readonly camera: THREE.PerspectiveCamera,
+    private readonly screen: ScreenCache,
+    readonly side: Side,
+  ) {
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('mousedown', (e) => this.down(e));
+    window.addEventListener('mouseup', (e) => this.up(e));
+    window.addEventListener('mousemove', (e) => this.move(e));
+    canvas.addEventListener('dblclick', (e) => this.doubleClick(e));
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      this.cam.zoom(Math.sign(e.deltaY), this.groundAt(e.clientX, e.clientY));
+    }, { passive: false });
+    canvas.addEventListener('mouseenter', () => (this.pointerInside = true));
+    canvas.addEventListener('mouseleave', () => (this.pointerInside = false));
+    window.addEventListener('keydown', (e) => this.key(e));
+    window.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    window.addEventListener('blur', () => this.keys.clear());
+  }
+
+  /** Own selected units still on the map. */
+  selection(): Unit[] {
+    const out: Unit[] = [];
+    for (const id of this.selected) {
+      const u = this.sim.units.get(id);
+      if (u && u.alive && u.side === this.side && u.carrierId < 0) out.push(u);
+      else this.selected.delete(id);
+    }
+    return out;
+  }
+
+  /** Camera keys and screen-edge panning. */
+  update(dt: number): void {
+    const speed = this.cam.dist * 0.9 * dt;
+    let along = 0;
+    let right = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) along += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) along -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) right += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) right -= 1;
+    if (this.pointerInside && !this.drag && !this.middle && !this.rdrag) {
+      const edge = 6;
+      if (this.mouseX >= 0 && this.mouseX < edge) right -= 1;
+      if (this.mouseX > window.innerWidth - edge) right += 1;
+      if (this.mouseY >= 0 && this.mouseY < edge) along += 1;
+      if (this.mouseY > window.innerHeight - edge) along -= 1;
+    }
+    if (along || right) this.cam.pan(along * speed, right * speed);
+    if (this.keys.has('KeyQ')) this.cam.yaw -= 1.4 * dt;
+    if (this.keys.has('KeyE')) this.cam.yaw += 1.4 * dt;
+    this.markers = this.markers.filter((m) => performance.now() / 1000 - m.time < 1.5);
+  }
+
+  // --- commands (keyboard and HUD buttons) -----------------------------------------------------
+
+  stop(): void {
+    orderStop(this.sim, this.selection());
+  }
+
+  unload(): void {
+    orderUnload(this.sim, this.selection());
+  }
+
+  group(): void {
+    const g = formGroup(this.sim, this.selection());
+    if (g) this.sim.message(this.side, `${g.name} utworzone`);
+  }
+
+  disband(): void {
+    disbandSelection(this.sim, this.selection());
+  }
+
+  formation(f: Formation): void {
+    for (const u of this.selection()) {
+      const g = this.sim.groups.get(u.groupId);
+      if (g) g.formation = f;
+    }
+  }
+
+  toggleHoldFire(): void {
+    const sel = this.selection();
+    const hold = !sel.every((u) => u.holdFire);
+    for (const u of sel) u.holdFire = hold;
+  }
+
+  /** Smoke grenades: every selected vehicle that has a salvo left. */
+  smoke(): void {
+    let n = 0;
+    for (const u of this.selection()) if (popSmoke(this.sim, u)) n++;
+    if (n === 0) this.sim.message(this.side, 'Brak granatów dymnych');
+  }
+
+  /** Mortar fire mission mode, if any mortar is selected. */
+  fireMode(smoke: boolean): void {
+    if (!this.selection().some((u) => u.spec.cls === 'mortar')) {
+      this.sim.message(this.side, 'Zaznacz moździerze');
+      return;
+    }
+    this.setMode(smoke ? 'fireSmoke' : 'fireMission');
+  }
+
+  rearm(): void {
+    for (const u of this.selection()) if (u.isAir) orderRearm(this.sim, u);
+  }
+
+  setMode(m: Mode): void {
+    this.mode = this.mode === m ? 'none' : m;
+  }
+
+  centreOnSelection(): void {
+    const sel = this.selection();
+    if (sel.length === 0) return;
+    this.cam.lookAt(sel.reduce((a, u) => a + u.x, 0) / sel.length, sel.reduce((a, u) => a + u.z, 0) / sel.length);
+  }
+
+  /** Selects units by id (HUD cards); `add` keeps the current selection. */
+  select(ids: number[], add = false): void {
+    if (!add) this.selected.clear();
+    for (const id of ids) this.selected.add(id);
+  }
+
+  // --- mouse ------------------------------------------------------------------------------------
+
+  /** Touch input sets this: browsers send mouse events after a tap, which must not count twice. */
+  ignoreMouseUntil = 0;
+
+  private down(e: MouseEvent): void {
+    if (performance.now() < this.ignoreMouseUntil) return;
+    this.mouseX = e.clientX;
+    this.mouseY = e.clientY;
+    if (e.button === 1) {
+      e.preventDefault();
+      this.middle = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    if (e.button === 2) {
+      if (this.mode !== 'none') {
+        this.mode = 'none';
+        return;
+      }
+      this.rdrag = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, start: this.groundAt(e.clientX, e.clientY) };
+      return;
+    }
+    if (e.button !== 0) return;
+    if (this.mode !== 'none') {
+      this.applyMode(e.clientX, e.clientY, e.shiftKey);
+      return;
+    }
+    this.drag = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY };
+  }
+
+  private move(e: MouseEvent): void {
+    this.mouseX = e.clientX;
+    this.mouseY = e.clientY;
+    if (this.drag) {
+      this.drag.x1 = e.clientX;
+      this.drag.y1 = e.clientY;
+    }
+    if (this.middle) {
+      // drag the map: the ground follows the cursor
+      const k = (this.cam.dist * 1.3) / window.innerHeight;
+      this.cam.pan((e.clientY - this.middle.y) * k, -(e.clientX - this.middle.x) * k);
+      this.middle = { x: e.clientX, y: e.clientY };
+    }
+    const r = this.rdrag;
+    if (r) {
+      r.x1 = e.clientX;
+      r.y1 = e.clientY;
+      if (Math.abs(r.x1 - r.x0) + Math.abs(r.y1 - r.y0) > 10) r.moved = true;
+      if (!r.moved) return;
+      if (this.selection().length > 0 && r.start) {
+        this.front = this.frontFrom(r.start, this.groundAt(e.clientX, e.clientY));
+      } else {
+        // no selection: turn and tilt the camera
+        this.cam.yaw += (e.clientX - r.lx) * 0.005;
+        this.cam.tilt = Math.max(-0.5, Math.min(0.5, this.cam.tilt - (e.clientY - r.ly) * 0.003));
+      }
+      r.lx = e.clientX;
+      r.ly = e.clientY;
+    }
+  }
+
+  /** Front from the drag's ground points: the units face to the left of the drag direction. */
+  private frontFrom(a: [number, number], b: [number, number] | null): Controls['front'] {
+    if (!b) return this.front;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    if (Math.hypot(dx, dz) < 5) return null;
+    return { ax: a[0], az: a[1], bx: b[0], bz: b[1], heading: Math.atan2(dz, -dx) };
+  }
+
+  private rightUp(e: MouseEvent): void {
+    const r = this.rdrag!;
+    this.rdrag = null;
+    const front = this.front;
+    this.front = null;
+    if (r.moved) {
+      const sel = this.selection();
+      if (front && sel.length > 0) {
+        orderFront(this.sim, sel, front.ax, front.az, front.bx, front.bz, front.heading, { queue: e.shiftKey, fast: this.run });
+        this.marker((front.ax + front.bx) / 2, (front.az + front.bz) / 2, 'move');
+      }
+      return;
+    }
+    // a second right click in the same place soon after: the same order at full speed
+    const now = performance.now();
+    const twice = now - this.lastRight.time < 400 && Math.hypot(e.clientX - this.lastRight.x, e.clientY - this.lastRight.y) < 12;
+    this.lastRight = { x: e.clientX, y: e.clientY, time: twice ? 0 : now };
+    this.command(e.clientX, e.clientY, e.shiftKey, this.run || twice);
+  }
+
+  private up(e: MouseEvent): void {
+    if (performance.now() < this.ignoreMouseUntil) return;
+    if (e.button === 1) this.middle = null;
+    if (e.button === 2 && this.rdrag) this.rightUp(e);
+    if (e.button !== 0 || !this.drag) return;
+    const d = this.drag;
+    this.drag = null;
+    const remove = e.ctrlKey || e.metaKey;
+    if (Math.abs(d.x1 - d.x0) + Math.abs(d.y1 - d.y0) > 8) this.boxSelect(d, e.shiftKey, e.altKey, remove);
+    else this.clickSelect(e.clientX, e.clientY, e.shiftKey, e.altKey, remove);
+  }
+
+  private doubleClick(e: MouseEvent): void {
+    if (performance.now() < this.ignoreMouseUntil) return;
+    this.selectSameType(e.clientX, e.clientY);
+  }
+
+  // --- touch (called by TouchInput) -------------------------------------------------------------
+
+  /**
+   * A tap: in a command mode it applies the mode; on an own unit it toggles it in the selection
+   * (twice: every unit of that type on screen); on an enemy it attacks with the selection or shows
+   * the enemy; on open ground it sends the selection there (twice: at full speed).
+   */
+  tap(x: number, y: number, double: boolean): void {
+    if (this.mode !== 'none') {
+      this.applyMode(x, y, false);
+      return;
+    }
+    const u = this.pick(x, y);
+    const sel = this.selection();
+    if (u && u.side === this.side) {
+      if (double) this.selectSameType(x, y);
+      else if (this.selected.has(u.id)) this.selected.delete(u.id);
+      else this.selected.add(u.id);
+      return;
+    }
+    if (u && sel.length === 0) {
+      this.selected.clear();
+      this.selected.add(u.id);
+      return;
+    }
+    if (sel.length > 0) this.command(x, y, false, this.run || double);
+  }
+
+  /** Long press with a selection: start dragging a front from here. */
+  frontStart(x: number, y: number): boolean {
+    if (this.selection().length === 0) return false;
+    const start = this.groundAt(x, y);
+    if (!start) return false;
+    this.rdrag = { x0: x, y0: y, x1: x, y1: y, lx: x, ly: y, moved: true, start };
+    this.front = null;
+    return true;
+  }
+
+  frontMove(x: number, y: number): void {
+    const r = this.rdrag;
+    if (!r || !r.start) return;
+    r.x1 = x;
+    r.y1 = y;
+    this.front = this.frontFrom(r.start, this.groundAt(x, y));
+  }
+
+  frontEnd(): void {
+    const front = this.front;
+    this.rdrag = null;
+    this.front = null;
+    const sel = this.selection();
+    if (front && sel.length > 0) {
+      orderFront(this.sim, sel, front.ax, front.az, front.bx, front.bz, front.heading, { fast: this.run });
+      this.marker((front.ax + front.bx) / 2, (front.az + front.bz) / 2, 'move');
+    }
+  }
+
+  clearSelection(): void {
+    this.selected.clear();
+  }
+
+  private selectSameType(x: number, y: number): void {
+    const u = this.pick(x, y);
+    if (!u || u.side !== this.side) return;
+    // every unit of the same type on screen
+    for (const o of this.sim.unitList) {
+      if (o.onMap && o.side === this.side && o.key === u.key && this.screen.onScreen(o.id)) this.selected.add(o.id);
+    }
+  }
+
+  private clickSelect(x: number, y: number, add: boolean, single: boolean, remove = false): void {
+    const u = this.pick(x, y);
+    if (remove) {
+      if (u) for (const id of !single && u.groupId >= 0 ? this.sim.groups.get(u.groupId)?.members ?? [u.id] : [u.id]) this.selected.delete(id);
+      return;
+    }
+    if (!add) this.selected.clear();
+    if (!u) return;
+    if (u.side !== this.side) {
+      this.selected.clear();
+      this.selected.add(u.id);
+      return;
+    }
+    const ids = !single && u.groupId >= 0 ? this.sim.groups.get(u.groupId)?.members ?? [u.id] : [u.id];
+    const all = ids.every((id) => this.selected.has(id));
+    for (const id of ids) {
+      if (add && all) this.selected.delete(id);
+      else this.selected.add(id);
+    }
+  }
+
+  private boxSelect(d: { x0: number; y0: number; x1: number; y1: number }, add: boolean, single: boolean, remove = false): void {
+    const minX = Math.min(d.x0, d.x1);
+    const maxX = Math.max(d.x0, d.x1);
+    const minY = Math.min(d.y0, d.y1);
+    const maxY = Math.max(d.y0, d.y1);
+    if (!add && !remove) this.selected.clear();
+    for (const u of this.sim.unitList) {
+      if (!u.onMap || u.side !== this.side) continue;
+      const p = this.screen.get(u.id);
+      if (!p || !p.visible) continue;
+      if (p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY) {
+        if (remove) this.selected.delete(u.id);
+        else if (!single && u.groupId >= 0) for (const id of this.sim.groups.get(u.groupId)?.members ?? []) this.selected.add(id);
+        else this.selected.add(u.id);
+      }
+    }
+  }
+
+  /** Unit under the cursor (its body or its map symbol). */
+  pick(x: number, y: number): Unit | null {
+    let best: Unit | null = null;
+    let bestD = 18;
+    for (const u of this.sim.unitList) {
+      if (!u.onMap) continue;
+      if (u.side !== this.side && !u.visibleTo[this.side]) continue;
+      const p = this.screen.get(u.id);
+      if (!p || !p.visible) continue;
+      const d = Math.min(Math.hypot(p.x - x, p.y - y), Math.hypot(p.ix - x, p.iy - y));
+      if (d < bestD) {
+        bestD = d;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  /** Ground point under a screen position. */
+  groundAt(x: number, y: number): [number, number] | null {
+    this.ndc.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+    this.ray.setFromCamera(this.ndc, this.camera);
+    const o = this.ray.ray.origin;
+    const d = this.ray.ray.direction;
+    const hit = this.sim.map.raycast(o.x, o.y, o.z, d.x, d.y, d.z);
+    return hit ? [hit[0], hit[2]] : null;
+  }
+
+  /** Right click: attack an enemy, board a friendly carrier, or move. */
+  private command(x: number, y: number, queue: boolean, fast: boolean): void {
+    const sel = this.selection();
+    if (sel.length === 0) return;
+    const target = this.pick(x, y);
+    if (target && target.side !== this.side) {
+      orderAttack(this.sim, sel, target);
+      this.marker(target.x, target.z, 'attack');
+      return;
+    }
+    if (target && target.spec.capacity > 0 && sel.some((u) => u.isInfantry)) {
+      const squads = sel.filter((u) => u.isInfantry);
+      orderEmbark(this.sim, squads, target);
+      const rest = sel.filter((u) => !u.isInfantry && u !== target);
+      if (rest.length > 0) orderMove(this.sim, rest, target.x, target.z, { queue, fast });
+      return;
+    }
+    const g = this.groundAt(x, y);
+    if (!g) return;
+    orderMove(this.sim, sel, g[0], g[1], { queue, fast });
+    this.marker(g[0], g[1], fast ? 'run' : 'move');
+  }
+
+  private applyMode(x: number, y: number, keep: boolean): void {
+    const g = this.groundAt(x, y);
+    if (!g) return;
+    const sel = this.selection();
+    switch (this.mode) {
+      case 'attackMove':
+        orderMove(this.sim, sel, g[0], g[1], { aggressive: true, fast: this.run });
+        this.marker(g[0], g[1], 'attack');
+        break;
+      case 'unloadAt':
+        orderUnload(this.sim, sel.filter((u) => u.passengers.length > 0), { x: g[0], z: g[1] });
+        this.marker(g[0], g[1], 'move');
+        break;
+      case 'airstrike':
+        if (callAirstrike(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
+        else this.sim.message(this.side, 'Lotnictwo niedostępne');
+        break;
+      case 'artillery':
+      case 'artySmoke': {
+        const smoke = this.mode === 'artySmoke';
+        if (callArtillery(this.sim, this.side, g[0], g[1], smoke)) this.marker(g[0], g[1], smoke ? 'smoke' : 'strike');
+        else this.sim.message(this.side, 'Artyleria niedostępna');
+        break;
+      }
+      case 'fireMission':
+      case 'fireSmoke': {
+        const smoke = this.mode === 'fireSmoke';
+        if (orderFireMission(this.sim, sel, g[0], g[1], smoke) > 0) this.marker(g[0], g[1], smoke ? 'smoke' : 'attack');
+        break;
+      }
+      case 'rally':
+        this.sim.sides[this.side].rally = { x: g[0], z: g[1] };
+        this.marker(g[0], g[1], 'rally');
+        this.sim.message(this.side, 'Ustalono punkt zbiórki posiłków');
+        break;
+      default:
+        break;
+    }
+    if (!keep) this.mode = 'none';
+  }
+
+  private marker(x: number, z: number, kind: Marker['kind']): void {
+    this.markers.push({ x, z, time: performance.now() / 1000, kind });
+  }
+
+  // --- keyboard ---------------------------------------------------------------------------------
+
+  private key(e: KeyboardEvent): void {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    this.keys.add(e.code);
+    if (e.repeat) return;
+    const digit = /^Digit([0-9])$/.exec(e.code);
+    if (digit) {
+      this.hotkey(Number(digit[1]), e.ctrlKey || e.metaKey);
+      e.preventDefault();
+      return;
+    }
+    const view = /^F([5-8])$/.exec(e.code);
+    if (view) {
+      e.preventDefault();
+      this.cameraView(Number(view[1]), e.ctrlKey || e.metaKey);
+      return;
+    }
+    if (e.code === 'KeyA' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      this.select(this.sim.unitList.filter((u) => u.alive && u.onMap && u.side === this.side).map((u) => u.id));
+      return;
+    }
+    switch (e.code) {
+      case 'Escape':
+        if (this.mode !== 'none') this.mode = 'none';
+        else if (this.selected.size > 0) this.selected.clear();
+        else this.onMenu();
+        break;
+      case 'KeyH': case 'KeyX': this.stop(); break;
+      case 'KeyO': this.toggleHoldFire(); break;
+      case 'KeyB': this.togglePace(); break;
+      case 'KeyN': this.setMode('airstrike'); break;
+      case 'KeyK': this.setMode(e.shiftKey ? 'artySmoke' : 'artillery'); break;
+      case 'KeyJ': this.fireMode(e.shiftKey); break;
+      case 'KeyM': this.smoke(); break;
+      case 'KeyF': this.setMode('attackMove'); break;
+      case 'KeyU': if (e.shiftKey) this.setMode('unloadAt'); else this.unload(); break;
+      case 'KeyG': if (e.shiftKey) this.disband(); else this.group(); break;
+      case 'KeyZ': this.formation('column'); break;
+      case 'KeyC': this.formation('line'); break;
+      case 'KeyV': this.formation('wedge'); break;
+      case 'KeyR': this.rearm(); break;
+      case 'KeyT': this.setMode('rally'); break;
+      case 'Home': this.centreOnSelection(); break;
+      case 'Space': e.preventDefault(); this.onPause(); break;
+      case 'Equal': case 'NumpadAdd': this.cam.zoom(-2, null); break;
+      case 'Minus': case 'NumpadSubtract': this.cam.zoom(2, null); break;
+      case 'BracketRight': case 'Period': this.onSpeed(1); break;
+      case 'BracketLeft': case 'Comma': this.onSpeed(-1); break;
+      default: break;
+    }
+  }
+
+  /** B: march or full speed for new orders, and for the selection's moves under way. */
+  togglePace(): void {
+    this.run = !this.run;
+    for (const u of this.selection()) {
+      for (const o of u.orders) if (o.kind === 'move') o.fast = this.run;
+      const g = this.sim.groups.get(u.groupId);
+      if (g) g.fast = this.run;
+    }
+    this.sim.message(this.side, this.run ? 'Tempo: bieg (pełna prędkość)' : 'Tempo: marsz');
+  }
+
+  /** F5–F8 return to a saved camera view; with Ctrl they save it. */
+  private cameraView(n: number, save: boolean): void {
+    const c = this.cam;
+    if (save) {
+      this.views.set(n, { tx: c.tx, tz: c.tz, dist: c.dist, yaw: c.yaw, tilt: c.tilt });
+      this.sim.message(this.side, `Widok F${n} zapamiętany`);
+      return;
+    }
+    const v = this.views.get(n);
+    if (!v) return;
+    c.lookAt(v.tx, v.tz);
+    c.dist = v.dist;
+    c.yaw = v.yaw;
+    c.tilt = v.tilt;
+  }
+
+  private hotkey(n: number, assign: boolean): void {
+    if (assign) {
+      this.hotkeys.set(n, this.selection().map((u) => u.id));
+      this.sim.message(this.side, `Grupa ${n}: ${this.hotkeys.get(n)!.length} jedn.`);
+      return;
+    }
+    const ids = this.hotkeys.get(n);
+    if (!ids) return;
+    this.select(ids.filter((id) => this.sim.units.get(id)?.alive));
+    const now = performance.now();
+    if (this.lastHotkey.n === n && now - this.lastHotkey.time < 350) this.centreOnSelection();
+    this.lastHotkey = { n, time: now };
+  }
+}

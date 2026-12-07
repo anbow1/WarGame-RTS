@@ -1,0 +1,275 @@
+// Battle groups ("zgrupowania"): several units joined into one formation that moves as a whole.
+// A virtual anchor follows the path at the speed of the slowest member; members keep their slot
+// in a column (following the anchor's track, so a column stays on the road through bends), a line
+// or a wedge. The anchor waits for stragglers.
+
+import type { Unit } from './unit';
+import type { Sim } from './sim';
+import { coverSpeedFactor, COVER, type NavClass } from '../map/gameMap';
+import { isEngaging } from './combat';
+import { MARCH_PACE, wrapPi } from './movement';
+
+export type Formation = 'column' | 'line' | 'wedge';
+export const FORMATION_LABEL: Record<Formation, string> = { column: 'Kolumna', line: 'Linia', wedge: 'Klin' };
+
+const CLASS_ORDER: Record<string, number> = { tank: 0, ifv: 1, aa: 2, infantry: 3, mortar: 4, truck: 5, supply: 6, heli: 7 };
+const TRAIL_STEP_M = 5;
+const TRAIL_MAX = 600;
+
+export class BattleGroup {
+  members: number[] = [];
+  formation: Formation = 'column';
+  ax = 0;
+  az = 0;
+  heading = 0;
+  path: [number, number][] | null = null;
+  pathIdx = 0;
+  speed = 0;
+  aggressive = false;
+  /** full speed ("bieg"); false: the march pace */
+  fast = true;
+  /** metres between members standing in line */
+  lineSpacing = 45;
+  /** heading to turn to once halted */
+  finalHeading: number | null = null;
+  /** front to deploy on at the end of the path: line, facing, spacing */
+  front: { heading: number; spacing: number } | null = null;
+  /** anchor track, oldest first, one point every TRAIL_STEP_M */
+  trail: [number, number][] = [];
+
+  constructor(
+    readonly id: number,
+    readonly side: number,
+    readonly name: string,
+  ) {}
+
+  units(sim: Sim): Unit[] {
+    const out: Unit[] = [];
+    for (const id of this.members) {
+      const u = sim.units.get(id);
+      if (u && u.onMap) out.push(u);
+    }
+    return out;
+  }
+}
+
+/** Members in formation order: tanks lead, then IFVs, AA, infantry, trucks. */
+function ordered(units: Unit[]): Unit[] {
+  return [...units].sort((a, b) => CLASS_ORDER[a.spec.cls]! - CLASS_ORDER[b.spec.cls]! || a.id - b.id);
+}
+
+export function groupNavClass(units: Unit[]): NavClass {
+  if (units.some((u) => u.spec.mobility === 'wheeled')) return 'wheeled';
+  const vehicles = units.filter((u) => !u.isInfantry);
+  if (vehicles.length === 0) return 'foot';
+  return vehicles.every((u) => u.spec.amphibious) && units.every((u) => !u.isInfantry) ? 'amphib' : 'tracked';
+}
+
+export function createGroup(sim: Sim, units: Unit[], name?: string): BattleGroup | null {
+  const ground = units.filter((u) => u.onMap && !u.isAir);
+  if (ground.length < 2) return null;
+  for (const u of ground) if (u.groupId >= 0) leaveGroup(sim, u);
+  const side = ground[0]!.side;
+  const g = new BattleGroup(sim.nextId++, side, name ?? `Zgrupowanie ${++sim.sides[side as 0 | 1].groupsMade}`);
+  const lead = ordered(ground)[0]!;
+  g.ax = lead.x;
+  g.az = lead.z;
+  g.heading = lead.heading;
+  for (const u of ground) {
+    g.members.push(u.id);
+    u.groupId = g.id;
+    u.orders = [];
+    u.path = null;
+  }
+  g.trail = [[g.ax, g.az]];
+  sim.groups.set(g.id, g);
+  return g;
+}
+
+export function leaveGroup(sim: Sim, u: Unit): void {
+  const g = sim.groups.get(u.groupId);
+  u.groupId = -1;
+  u.formationTarget = null;
+  if (!g) return;
+  g.members = g.members.filter((id) => id !== u.id);
+  if (g.members.length === 0) sim.groups.delete(g.id);
+}
+
+export function disband(sim: Sim, g: BattleGroup): void {
+  for (const u of g.units(sim)) {
+    u.groupId = -1;
+    u.formationTarget = null;
+  }
+  sim.groups.delete(g.id);
+}
+
+export function joinGroup(sim: Sim, g: BattleGroup, u: Unit): void {
+  if (u.groupId === g.id) return;
+  if (u.groupId >= 0) leaveGroup(sim, u);
+  g.members.push(u.id);
+  u.groupId = g.id;
+  u.orders = [];
+  u.path = null;
+}
+
+export interface GroupMoveOptions {
+  aggressive?: boolean;
+  fast?: boolean;
+  /** deploy in line on arrival, facing `heading`, members `spacing` m apart */
+  front?: { heading: number; spacing: number };
+}
+
+export function groupMove(sim: Sim, g: BattleGroup, x: number, z: number, opts: GroupMoveOptions = {}): void {
+  const units = g.units(sim);
+  if (units.length === 0) return;
+  const path = sim.map.nav.find(sim.map.navCost[groupNavClass(units)], g.ax, g.az, x, z);
+  if (!path) {
+    sim.message(g.side, `${g.name}: brak przejazdu`);
+    return;
+  }
+  g.path = path;
+  g.pathIdx = 0;
+  g.aggressive = opts.aggressive ?? false;
+  g.fast = opts.fast ?? true;
+  g.front = opts.front ?? null;
+  g.finalHeading = null;
+}
+
+export function updateGroup(sim: Sim, g: BattleGroup, dt: number): void {
+  g.members = g.members.filter((id) => {
+    const u = sim.units.get(id);
+    return u !== undefined && u.alive && (u.onMap || u.carrierId >= 0) && u.groupId === g.id;
+  });
+  const units = ordered(g.units(sim));
+  if (g.members.length === 0) {
+    sim.groups.delete(g.id);
+    return;
+  }
+  if (units.length === 0) return;
+
+  // speed of the slowest member on the ground the anchor is crossing
+  const cover = sim.map.coverAt(g.ax, g.az);
+  const road = cover === COVER.ROAD || cover === COVER.BRIDGE;
+  const slope = sim.map.slopeAt(g.ax, g.az);
+  let v = Infinity;
+  for (const u of units) {
+    if (u.immobilized) continue;
+    const f = road ? 1 : coverSpeedFactor(u.spec.mobility, u.spec.amphibious, cover, slope);
+    v = Math.min(v, road ? u.spec.roadSpeed : u.spec.offSpeed * Math.max(0.2, f));
+  }
+  if (!Number.isFinite(v)) v = 0;
+  // wait for stragglers
+  let lag = 0;
+  for (let i = 0; i < units.length; i++) {
+    const s = slot(g, i, units);
+    lag = Math.max(lag, Math.hypot(s[0] - units[i]!.x, s[1] - units[i]!.z));
+  }
+  // an attack-moving group stops while any member is fighting
+  if (g.aggressive && units.some((u) => isEngaging(sim, u))) v = 0;
+  if (!g.fast) v *= MARCH_PACE;
+  if (lag > 300) v = 0;
+  else if (lag > 120) v *= 0.3;
+  v *= 0.92;
+
+  if (g.path) {
+    const [tx, tz] = g.path[g.pathIdx]!;
+    const d = Math.hypot(tx - g.ax, tz - g.az);
+    const final = g.pathIdx === g.path.length - 1;
+    if (d < 6) {
+      if (final) {
+        g.path = null;
+        if (g.front) {
+          g.formation = 'line';
+          g.lineSpacing = g.front.spacing;
+          g.finalHeading = g.front.heading;
+          g.front = null;
+        }
+      } else g.pathIdx++;
+    } else {
+      const want = Math.atan2(tx - g.ax, tz - g.az);
+      g.heading = wrapPi(g.heading + Math.max(-0.6 * dt, Math.min(0.6 * dt, wrapPi(want - g.heading))));
+      g.speed = Math.min(v, final ? Math.sqrt(4 * d) : v);
+      // the anchor moves straight at the waypoint; its heading only turns the formation
+      const step = Math.min(d, g.speed * dt);
+      g.ax += ((tx - g.ax) / d) * step;
+      g.az += ((tz - g.az) / d) * step;
+      const last = g.trail[g.trail.length - 1]!;
+      if (Math.hypot(g.ax - last[0], g.az - last[1]) >= TRAIL_STEP_M) {
+        g.trail.push([g.ax, g.az]);
+        if (g.trail.length > TRAIL_MAX) g.trail.shift();
+      }
+    }
+  }
+  if (!g.path) {
+    g.speed = 0;
+    if (g.finalHeading !== null) {
+      const err = wrapPi(g.finalHeading - g.heading);
+      if (Math.abs(err) < 0.01) g.finalHeading = null;
+      else g.heading = wrapPi(g.heading + Math.max(-0.8 * dt, Math.min(0.8 * dt, err)));
+    }
+  }
+
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i]!;
+    let [sx, sz] = slot(g, i, units);
+    const c = sim.map.coverAt(sx, sz);
+    const roadSlot = c === COVER.ROAD || c === COVER.BRIDGE;
+    if (!roadSlot && coverSpeedFactor(u.spec.mobility, u.spec.amphibious, c, sim.map.slopeAt(sx, sz)) === 0) {
+      [sx, sz] = trailPoint(g, i * 30);
+    }
+    u.formationTarget = { x: sx, z: sz, speed: g.speed };
+    u.marching = !g.fast;
+    // halted in place: face the way the group faces
+    u.wantHeading = !g.path && g.finalHeading === null && g.formation !== 'column' ? g.heading : null;
+  }
+}
+
+/** World position of member i's slot. */
+function slot(g: BattleGroup, i: number, units: Unit[]): [number, number] {
+  if (g.formation === 'column') {
+    let back = 0;
+    for (let k = 1; k <= i; k++) back += units[k]!.isInfantry && units[k - 1]!.isInfantry ? 20 : 35;
+    return trailPoint(g, back);
+  }
+  let x: number;
+  let z: number;
+  if (g.formation === 'line') {
+    x = (i - (units.length - 1) / 2) * g.lineSpacing;
+    z = 0;
+  } else {
+    const k = Math.ceil(i / 2);
+    x = (i % 2 === 1 ? 1 : -1) * k * 40;
+    z = -k * 32;
+  }
+  const s = Math.sin(g.heading);
+  const c = Math.cos(g.heading);
+  // right = (cos h, -sin h), forward = (sin h, cos h)
+  return [g.ax + x * c + z * s, g.az - x * s + z * c];
+}
+
+/** Point on the anchor's track `back` metres behind it (the track's start if it is shorter). */
+function trailPoint(g: BattleGroup, back: number): [number, number] {
+  let remaining = back;
+  let px = g.ax;
+  let pz = g.az;
+  for (let k = g.trail.length - 1; k >= 0; k--) {
+    const [x, z] = g.trail[k]!;
+    const d = Math.hypot(px - x, pz - z);
+    if (d >= remaining && d > 0) {
+      const t = remaining / d;
+      return [px + (x - px) * t, pz + (z - pz) * t];
+    }
+    remaining -= d;
+    px = x;
+    pz = z;
+  }
+  // track too short: line up behind its start along the group's heading
+  return [px - Math.sin(g.heading) * remaining, pz - Math.cos(g.heading) * remaining];
+}
+
+/** Members' order of march as labels, for the HUD. */
+export function composition(sim: Sim, g: BattleGroup): string {
+  const counts = new Map<string, number>();
+  for (const u of g.units(sim)) counts.set(u.spec.short, (counts.get(u.spec.short) ?? 0) + 1);
+  return [...counts].map(([k, n]) => `${n}× ${k}`).join(', ');
+}

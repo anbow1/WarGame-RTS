@@ -1,0 +1,257 @@
+// The battle simulation: owns units, battle groups, projectiles and both sides' state, and steps
+// everything at a fixed SIM_HZ. Rendering only reads it; the UI and the AI talk to it through
+// orders.ts. Events (shots, impacts, deaths) are queued for the renderer and the HUD.
+
+import { Rng } from '../../core/rng';
+import { ECONOMY, type Package, type Side, SIM_DT, type UnitKey, type WeaponKind } from '../config';
+import type { GameMap } from '../map/gameMap';
+import type { Settlement } from '../map/mapgen';
+import { type Airstrike, updateAirstrikes } from './air';
+import { updateBattle } from './battle';
+import { updateCombat } from './combat';
+import { type BattleGroup, createGroup, leaveGroup, updateGroup } from './groups';
+import { updateMovement } from './movement';
+import { updateOrders } from './orders';
+import { updateProjectiles, type Projectile } from './projectiles';
+import { SpatialHash } from './spatial';
+import { type Shell, type SmokeCloud, smokeBlocks, updateSupport } from './support';
+import { updateSpotting } from './spotting';
+import { Unit } from './unit';
+
+export type SimEvent =
+  | { t: 'shot'; x: number; y: number; z: number; kind: WeaponKind; side: number; unitId: number }
+  | { t: 'tracer'; x: number; y: number; z: number; tx: number; ty: number; tz: number; delay: number; side: number }
+  | { t: 'hit'; x: number; y: number; z: number; pen: boolean }
+  | { t: 'impact'; x: number; y: number; z: number; size: number; water: boolean }
+  | { t: 'bomb'; x: number; y: number; z: number }
+  | { t: 'smoke'; x: number; y: number; z: number; big: boolean }
+  | { t: 'incoming'; x: number; z: number; size: number }
+  | { t: 'death'; unitId: number; catastrophic: boolean; x: number; z: number }
+  | { t: 'message'; side: number; text: string };
+
+export interface SideState {
+  points: number;
+  victory: number;
+  airReadyAt: number;
+  artyReadyAt: number;
+  queue: { pkg: Package; eta: number; entry: number }[];
+  groupsMade: number;
+  platoons: number;
+  losses: number;
+  kills: number;
+  /** where fresh reinforcements drive to; null = a little inside the entry */
+  rally: { x: number; z: number } | null;
+}
+
+export interface Objective {
+  site: Settlement;
+  /** -1 = neutral, else the owning side */
+  owner: number;
+  /** +1 fully NATO, -1 fully Warsaw Pact */
+  control: number;
+  contested: boolean;
+}
+
+export class Sim {
+  readonly rng: Rng;
+  time = 0;
+  tick = 0;
+  nextId = 1;
+  readonly units = new Map<number, Unit>();
+  unitList: Unit[] = [];
+  readonly groups = new Map<number, BattleGroup>();
+  projectiles: Projectile[] = [];
+  airstrikes: Airstrike[] = [];
+  shells: Shell[] = [];
+  smokes: SmokeCloud[] = [];
+  readonly hash = new SpatialHash(100);
+  readonly sides: [SideState, SideState];
+  readonly objectives: Objective[];
+  /** helipads where helicopters rearm */
+  readonly pads: [{ x: number; z: number }, { x: number; z: number }];
+  events: SimEvent[] = [];
+  winner = -1;
+  /** battle.ts clocks: whole seconds and the 10 s income period */
+  secondAcc = 0;
+  incomeAcc = 0;
+  private repath = new Set<number>();
+
+  constructor(
+    readonly map: GameMap,
+    seed: number,
+  ) {
+    this.rng = new Rng(seed);
+    const side = (): SideState => ({ points: ECONOMY.startPoints, victory: 0, airReadyAt: 60, artyReadyAt: 30, queue: [], groupsMade: 0, platoons: 0, losses: 0, kills: 0, rally: null });
+    this.sides = [side(), side()];
+    this.objectives = map.settlements.filter((s) => s.objective).map((site) => ({ site, owner: -1, control: 0, contested: false }));
+    const padFor = (s: Side) => {
+      const e = map.entries.filter((en) => en.side === s);
+      const z = (e[0]!.z + e[1]!.z) / 2;
+      const x = (s === 0 ? -1 : 1) * 3600;
+      return { x, z };
+    };
+    this.pads = [padFor(0), padFor(1)];
+  }
+
+  spawn(key: UnitKey, side: Side, x: number, z: number, heading: number): Unit {
+    const u = new Unit(this.nextId++, key, side, x, z, heading);
+    u.y = u.prevY = this.map.groundY(x, z);
+    if (u.isAir) u.y = u.prevY = u.y + 1;
+    this.units.set(u.id, u);
+    this.unitList.push(u);
+    return u;
+  }
+
+  /**
+   * A package of vehicles (and the squads riding in them) driving in at one of the side's entry
+   * roads, lined up back along the road. Returns the vehicles.
+   */
+  spawnPackage(pkg: Package, side: Side, entryIndex: number, offsetM = 0): Unit[] {
+    const entries = this.map.entries.filter((e) => e.side === side);
+    const entry = entries[entryIndex % entries.length]!;
+    const out: Unit[] = [];
+    pkg.units.forEach((key, i) => {
+      if (key === 'cobra' || key === 'hind') {
+        const pad = this.pads[side];
+        out.push(this.spawn(key, side, pad.x, pad.z + i * 30, side === 0 ? Math.PI / 2 : -Math.PI / 2));
+        return;
+      }
+      // in column on the entry road, the package's first vehicle furthest in
+      const p = this.map.alongEntryRoad(entry, 650 - offsetM - i * 28);
+      out.push(this.spawn(key, side, p.x, p.z, p.heading));
+    });
+    for (const key of pkg.passengers) {
+      const carrier = out.find((c) => c.passengers.length < c.spec.capacity);
+      if (!carrier) throw new Error(`package ${pkg.id}: no room for ${key}`);
+      const sq = this.spawn(key, side, carrier.x, carrier.z, carrier.heading);
+      sq.carrierId = carrier.id;
+      carrier.passengers.push(sq.id);
+    }
+    if (pkg.grouped) createGroup(this, out, `${++this.sides[side].platoons}. pluton czołgów`);
+    return out;
+  }
+
+  step(): void {
+    const dt = SIM_DT;
+    this.time += dt;
+    this.tick++;
+    for (const u of this.unitList) u.savePrev();
+    this.hash.rebuild(this.unitList);
+    updateSpotting(this, this.tick);
+    for (const g of [...this.groups.values()]) updateGroup(this, g, dt);
+    updateOrders(this, dt);
+    for (const id of this.repath) {
+      const u = this.units.get(id);
+      if (u) this.repathNow(u);
+    }
+    this.repath.clear();
+    for (const u of this.unitList) if (u.onMap) updateMovement(this, u, dt);
+    for (const u of this.unitList) if (u.alive) updateCombat(this, u, dt);
+    updateProjectiles(this, dt);
+    updateAirstrikes(this, dt);
+    updateSupport(this, dt);
+    updateBattle(this, dt);
+    if (this.tick % 300 === 0) this.prune();
+  }
+
+  /** Line of sight over terrain, forest, towns and through no smoke. */
+  clearLine(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+    if (!this.map.lineOfSight(ax, ay, az, bx, by, bz)) return false;
+    return this.smokes.length === 0 || !smokeBlocks(this, ax, ay, az, bx, by, bz);
+  }
+
+  emit(e: SimEvent): void {
+    this.events.push(e);
+  }
+
+  message(side: number, text: string): void {
+    this.emit({ t: 'message', side, text });
+  }
+
+  requestRepath(u: Unit): void {
+    // blocked units ask at most every two seconds
+    if (this.tick % 60 === u.id % 60) this.repath.add(u.id);
+  }
+
+  private repathNow(u: Unit): void {
+    if (u.formationTarget || !u.path) return;
+    const [x, z] = u.path[u.path.length - 1]!;
+    this.setPath(u, x, z);
+  }
+
+  /** Paths a unit to (x, z); false when there is no way there for it. */
+  setPath(u: Unit, x: number, z: number): boolean {
+    if (u.isAir) {
+      u.path = [[x, z]];
+      u.pathIdx = 0;
+      return true;
+    }
+    const cost = this.map.navCost[this.map.navClass(u.spec.mobility, u.spec.amphibious)];
+    const path = this.map.nav.find(cost, u.x, u.z, x, z);
+    u.path = path;
+    u.pathIdx = 0;
+    return path !== null;
+  }
+
+  pathArrived(u: Unit): void {
+    const o = u.orders[0];
+    if (o && o.kind === 'move') {
+      if (o.facing !== undefined && u.orders.length === 1) u.wantHeading = o.facing;
+      u.orders.shift();
+      if (u.orders[0]) this.startOrder(u);
+    }
+  }
+
+  /** Begins the unit's current order: plans the path it needs. */
+  startOrder(u: Unit): void {
+    const o = u.orders[0];
+    if (!o) {
+      u.path = null;
+      return;
+    }
+    if (o.kind === 'move' || o.kind === 'unload' || o.kind === 'rearm') {
+      if (!this.setPath(u, o.x, o.z) && u.side === 0) this.message(u.side, `${u.spec.short}: brak przejazdu`);
+    }
+    // attack and embark re-plan as their targets move (orders.ts)
+  }
+
+  destroy(u: Unit, catastrophic: boolean, killerSide: number): void {
+    if (!u.alive) return;
+    u.alive = false;
+    u.diedAt = this.time;
+    u.speed = 0;
+    u.path = null;
+    u.orders = [];
+    this.sides[u.side as Side].losses++;
+    if (killerSide !== u.side && (killerSide === 0 || killerSide === 1)) this.sides[killerSide].kills++;
+    if (u.groupId >= 0) leaveGroup(this, u);
+    for (const w of u.weapons) w.guiding = -1;
+    // survivors bail out of a dead carrier
+    for (const pid of u.passengers) {
+      const sq = this.units.get(pid);
+      if (!sq) continue;
+      for (const s of sq.soldiers) if (s.alive && this.rng.next() < (catastrophic ? 0.7 : 0.35)) s.alive = false;
+      sq.carrierId = -1;
+      sq.x = sq.prevX = u.x - Math.sin(u.heading) * 8;
+      sq.z = sq.prevZ = u.z - Math.cos(u.heading) * 8;
+      sq.y = sq.prevY = this.map.groundY(sq.x, sq.z);
+      if (sq.men === 0) {
+        sq.alive = false;
+        sq.diedAt = this.time;
+      }
+    }
+    u.passengers = [];
+    this.emit({ t: 'death', unitId: u.id, catastrophic, x: u.x, z: u.z });
+    if (u.side === 0 || u.side === 1) this.message(u.side, `Stracono: ${u.spec.short}`);
+  }
+
+  /** Drops squads killed long ago from the update lists (wrecks of vehicles stay). */
+  private prune(): void {
+    this.unitList = this.unitList.filter((u) => u.alive || !u.isInfantry || this.time - u.diedAt < 30);
+    for (const [id, u] of this.units) if (!u.alive && u.isInfantry && this.time - u.diedAt >= 30) this.units.delete(id);
+  }
+
+  sideUnits(side: number): Unit[] {
+    return this.unitList.filter((u) => u.alive && u.side === side);
+  }
+}

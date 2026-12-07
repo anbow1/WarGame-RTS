@@ -1,0 +1,324 @@
+// Battle effects driven by the simulation's events: muzzle flashes and blast dust, shell tracers
+// and missile flares, small-arms tracer streams, penetration sparks, ground bursts, bomb strikes,
+// and wrecks that burn and smoke for minutes. Two point-sprite systems (additive fire, alpha smoke)
+// and one line buffer carry all of it in three draw calls.
+
+import * as THREE from 'three';
+import type { Side } from '../config';
+import type { Sim, SimEvent } from '../sim/sim';
+import { smokeRadius } from '../sim/support';
+
+const MAX_PARTICLES = 6000;
+const MAX_LINES = 1200;
+
+class Particles {
+  readonly points: THREE.Points;
+  private readonly pos: Float32Array;
+  private readonly col: Float32Array;
+  private readonly size: Float32Array;
+  private readonly vel: Float32Array;
+  private readonly life: Float32Array;
+  private readonly maxLife: Float32Array;
+  private readonly grow: Float32Array;
+  private readonly base: Float32Array;
+  private readonly rise: Float32Array;
+  private count = 0;
+
+  constructor(additive: boolean, readonly scale: { value: number }) {
+    this.pos = new Float32Array(MAX_PARTICLES * 3);
+    this.col = new Float32Array(MAX_PARTICLES * 4);
+    this.size = new Float32Array(MAX_PARTICLES);
+    this.vel = new Float32Array(MAX_PARTICLES * 3);
+    this.life = new Float32Array(MAX_PARTICLES);
+    this.maxLife = new Float32Array(MAX_PARTICLES);
+    this.grow = new Float32Array(MAX_PARTICLES);
+    this.base = new Float32Array(MAX_PARTICLES * 4);
+    this.rise = new Float32Array(MAX_PARTICLES);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('pcolor', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('psize', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { uScale: scale },
+      transparent: true,
+      depthWrite: false,
+      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+      vertexShader: `
+        attribute vec4 pcolor; attribute float psize; uniform float uScale; varying vec4 vColor;
+        void main(){
+          vColor = pcolor;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp(psize * uScale / -mv.z, 1.0, 512.0);
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `
+        varying vec4 vColor;
+        void main(){
+          vec2 d = gl_PointCoord - 0.5;
+          float r = length(d) * 2.0;
+          float a = (1.0 - smoothstep(0.0, 1.0, r)) * (1.0 - smoothstep(0.0, 1.0, r));
+          gl_FragColor = vec4(vColor.rgb, vColor.a * a);
+        }`,
+    });
+    this.points = new THREE.Points(g, mat);
+    this.points.frustumCulled = false;
+  }
+
+  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, grow: number, r: number, g: number, b: number, a: number, rise = 0): void {
+    if (this.count >= MAX_PARTICLES) return;
+    const i = this.count++;
+    this.pos.set([x, y, z], i * 3);
+    this.vel.set([vx, vy, vz], i * 3);
+    this.life[i] = 0;
+    this.maxLife[i] = life;
+    this.size[i] = size;
+    this.grow[i] = grow;
+    this.base.set([r, g, b, a], i * 4);
+    this.rise[i] = rise;
+  }
+
+  update(dt: number): void {
+    let i = 0;
+    while (i < this.count) {
+      this.life[i]! += dt;
+      if (this.life[i]! >= this.maxLife[i]!) {
+        this.move(this.count - 1, i);
+        this.count--;
+        continue;
+      }
+      const t = this.life[i]! / this.maxLife[i]!;
+      const k = i * 3;
+      this.vel[k + 1]! += this.rise[i]! * dt;
+      const drag = Math.exp(-1.6 * dt);
+      this.vel[k]! *= drag;
+      this.vel[k + 1]! *= drag;
+      this.vel[k + 2]! *= drag;
+      this.pos[k]! += this.vel[k]! * dt;
+      this.pos[k + 1]! += this.vel[k + 1]! * dt;
+      this.pos[k + 2]! += this.vel[k + 2]! * dt;
+      this.size[i]! += this.grow[i]! * dt;
+      const c = i * 4;
+      this.col[c] = this.base[c]!;
+      this.col[c + 1] = this.base[c + 1]!;
+      this.col[c + 2] = this.base[c + 2]!;
+      this.col[c + 3] = this.base[c + 3]! * (1 - t) * Math.min(1, t * 12);
+      i++;
+    }
+    const g = this.points.geometry;
+    g.setDrawRange(0, this.count);
+    (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (g.getAttribute('pcolor') as THREE.BufferAttribute).needsUpdate = true;
+    (g.getAttribute('psize') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private move(from: number, to: number): void {
+    if (from === to) return;
+    this.pos.copyWithin(to * 3, from * 3, from * 3 + 3);
+    this.vel.copyWithin(to * 3, from * 3, from * 3 + 3);
+    this.col.copyWithin(to * 4, from * 4, from * 4 + 4);
+    this.base.copyWithin(to * 4, from * 4, from * 4 + 4);
+    this.life[to] = this.life[from]!;
+    this.maxLife[to] = this.maxLife[from]!;
+    this.size[to] = this.size[from]!;
+    this.grow[to] = this.grow[from]!;
+    this.rise[to] = this.rise[from]!;
+  }
+}
+
+interface TracerAnim {
+  x: number;
+  y: number;
+  z: number;
+  tx: number;
+  ty: number;
+  tz: number;
+  start: number;
+  dur: number;
+  side: number;
+}
+
+interface Fire {
+  x: number;
+  y: number;
+  z: number;
+  until: number;
+  big: boolean;
+  unitId: number;
+}
+
+const TRACER_RGB: Record<Side, [number, number, number]> = { 0: [1.0, 0.35, 0.2], 1: [0.45, 1.0, 0.35] };
+
+export class Effects {
+  readonly group = new THREE.Group();
+  readonly scale = { value: 600 };
+  private readonly fire = new Particles(true, this.scale);
+  private readonly smoke = new Particles(false, this.scale);
+  private readonly lines: THREE.LineSegments;
+  private readonly linePos = new Float32Array(MAX_LINES * 6);
+  private readonly lineCol = new Float32Array(MAX_LINES * 6);
+  private tracers: TracerAnim[] = [];
+  private fires: Fire[] = [];
+  private time = 0;
+
+  constructor() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(this.linePos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('color', new THREE.BufferAttribute(this.lineCol, 3).setUsage(THREE.DynamicDrawUsage));
+    this.lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.lines.frustumCulled = false;
+    this.group.add(this.smoke.points, this.fire.points, this.lines);
+  }
+
+  /** Point-sprite scale: pixels per metre at 1 m distance. */
+  setViewport(heightPx: number, fovDeg: number): void {
+    this.scale.value = heightPx / (2 * Math.tan((fovDeg * Math.PI) / 360));
+  }
+
+  handle(sim: Sim, events: SimEvent[]): void {
+    for (const e of events) {
+      switch (e.t) {
+        case 'shot': this.shot(e.x, e.y, e.z, e.kind); break;
+        case 'tracer': this.tracers.push({ ...e, start: this.time + e.delay, dur: Math.hypot(e.tx - e.x, e.ty - e.y, e.tz - e.z) / 850 }); break;
+        case 'hit': this.hit(e.x, e.y, e.z, e.pen); break;
+        case 'impact': this.impact(e.x, e.y, e.z, e.size, e.water); break;
+        case 'bomb': this.bomb(e.x, e.y, e.z); break;
+        case 'smoke':
+          // the burst of a grenade salvo or a smoke shell: white phosphorus streamers
+          for (let i = 0; i < (e.big ? 26 : 16); i++) this.smoke.spawn(e.x + rnd(3), e.y + 1.5, e.z + rnd(3), rnd(14), 2 + Math.random() * 8, rnd(14), 3 + Math.random() * 2, 6, 6, 0.93, 0.93, 0.9, 0.85, 0.2);
+          if (e.big) this.fire.spawn(e.x, e.y + 1, e.z, 0, 0, 0, 0.25, 8, 10, 1, 0.9, 0.7, 0.8);
+          break;
+        case 'death': {
+          const u = sim.units.get(e.unitId);
+          if (u && !u.isInfantry) this.death(u.x, u.y, u.z, e.catastrophic, u.id);
+          break;
+        }
+        default: break;
+      }
+    }
+  }
+
+  update(sim: Sim, dt: number, alpha: number): void {
+    this.time += dt;
+    // burning wrecks and damaged vehicles
+    this.fires = this.fires.filter((f) => f.until > this.time);
+    for (const f of this.fires) {
+      if (Math.random() < dt * (f.big ? 7 : 4)) this.smoke.spawn(f.x + rnd(1.5), f.y + 2, f.z + rnd(1.5), rnd(0.6) + 1.2, 3 + Math.random() * 2, rnd(0.6), 10 + Math.random() * 6, 6, 4, 0.2, 0.19, 0.18, 0.4, 0.6);
+      if (Math.random() < dt * (f.big ? 14 : 5)) this.fire.spawn(f.x + rnd(1.2), f.y + 1.5, f.z + rnd(1.2), rnd(0.3), 2.5, rnd(0.3), 0.6, 2.2, 1, 1.0, 0.45, 0.12, 0.9);
+    }
+    for (const u of sim.unitList) {
+      if (u.alive && u.burning > 0 && u.onMap && Math.random() < dt * 4) this.smoke.spawn(u.x, u.y + 2.5, u.z, rnd(0.4), 2.5, rnd(0.4), 6, 4, 2, 0.1, 0.1, 0.1, 0.5, 0.4);
+    }
+    // smoke screens: keep each cloud filled with slow, dense puffs
+    for (const c of sim.smokes) {
+      const r = smokeRadius(sim, c);
+      if (r < 2) continue;
+      const rate = dt * r * 1.6;
+      const n = Math.floor(rate) + (Math.random() < rate % 1 ? 1 : 0);
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = Math.sqrt(Math.random()) * r * 0.85;
+        const shade = 0.82 + Math.random() * 0.1;
+        this.smoke.spawn(c.x + Math.cos(a) * d, c.y + 1 + Math.random() * r * 0.6, c.z + Math.sin(a) * d, rnd(0.8), 0.4, rnd(0.8), 7 + Math.random() * 3, r * 0.8, r * 0.08, shade, shade, shade * 0.98, 0.75, 0.05);
+      }
+    }
+    // missiles trail smoke
+    for (const p of sim.projectiles) if (p.round.guided || p.round.label.startsWith('PG')) {
+      const x = p.px + (p.x - p.px) * alpha;
+      const y = p.py + (p.y - p.py) * alpha;
+      const z = p.pz + (p.z - p.pz) * alpha;
+      this.smoke.spawn(x, y, z, 0, 0.3, 0, 2.2, 0.8, 1.6, 0.75, 0.74, 0.72, 0.35);
+    }
+    this.fire.update(dt);
+    this.smoke.update(dt);
+    this.updateLines(sim, alpha);
+  }
+
+  private updateLines(sim: Sim, alpha: number): void {
+    let n = 0;
+    const push = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number, g: number, b: number, fade: number) => {
+      if (n >= MAX_LINES) return;
+      this.linePos.set([ax, ay, az, bx, by, bz], n * 6);
+      this.lineCol.set([r * fade * 0.1, g * fade * 0.1, b * fade * 0.1, r * fade, g * fade, b * fade], n * 6);
+      n++;
+    };
+    for (const p of sim.projectiles) {
+      const x = p.px + (p.x - p.px) * alpha;
+      const y = p.py + (p.y - p.py) * alpha;
+      const z = p.pz + (p.z - p.pz) * alpha;
+      const sp = Math.hypot(p.vx, p.vy, p.vz);
+      const tail = Math.min(45, sp * 0.03);
+      const [r, g, b] = p.round.tracer;
+      push(x - (p.vx / sp) * tail, y - (p.vy / sp) * tail, z - (p.vz / sp) * tail, x, y, z, r * 1.6, g * 1.6, b * 1.6, 1);
+    }
+    this.tracers = this.tracers.filter((t) => this.time < t.start + t.dur);
+    for (const t of this.tracers) {
+      if (this.time < t.start) continue;
+      const k = (this.time - t.start) / t.dur;
+      const k0 = Math.max(0, k - 0.12);
+      const [r, g, b] = TRACER_RGB[(t.side === 1 ? 1 : 0) as Side];
+      push(t.x + (t.tx - t.x) * k0, t.y + (t.ty - t.y) * k0, t.z + (t.tz - t.z) * k0, t.x + (t.tx - t.x) * k, t.y + (t.ty - t.y) * k, t.z + (t.tz - t.z) * k, r * 1.5, g * 1.5, b * 1.5, 1);
+    }
+    const g = this.lines.geometry;
+    g.setDrawRange(0, n * 2);
+    (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (g.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private shot(x: number, y: number, z: number, kind: string): void {
+    if (kind === 'smallarms') {
+      this.fire.spawn(x, y, z, 0, 0, 0, 0.08, 1.2, 0, 1, 0.7, 0.3, 0.8);
+      return;
+    }
+    if (kind === 'mortar') {
+      this.fire.spawn(x, y + 1, z, 0, 0, 0, 0.1, 4, 10, 1, 0.75, 0.4, 1);
+      for (let i = 0; i < 6; i++) this.smoke.spawn(x + rnd(1), y + 2, z + rnd(1), rnd(2), 4 + Math.random() * 4, rnd(2), 2.5, 3, 3, 0.7, 0.68, 0.64, 0.4, 0.2);
+      return;
+    }
+    const big = kind === 'gun';
+    const missile = kind === 'atgm' || kind === 'rocket';
+    this.fire.spawn(x, y, z, 0, 0, 0, big ? 0.14 : 0.08, big ? 9 : missile ? 4 : 3, 20, 1.0, 0.7, 0.35, 1);
+    const puffs = big ? 10 : missile ? 6 : 2;
+    for (let i = 0; i < puffs; i++) {
+      this.smoke.spawn(x + rnd(1), y + rnd(0.5), z + rnd(1), rnd(big ? 8 : 3), Math.random() * 2, rnd(big ? 8 : 3), big ? 3.5 : 2, big ? 5 : 3, big ? 4 : 2, 0.62, 0.6, 0.55, big ? 0.45 : 0.3, 0.3);
+    }
+    if (big) {
+      // blast dust kicked up around the tank
+      for (let i = 0; i < 8; i++) this.smoke.spawn(x + rnd(4), y - 1.8, z + rnd(4), rnd(10), 1, rnd(10), 2.5, 4, 5, 0.55, 0.5, 0.4, 0.35);
+    }
+  }
+
+  private hit(x: number, y: number, z: number, pen: boolean): void {
+    for (let i = 0; i < (pen ? 18 : 10); i++) this.fire.spawn(x, y, z, rnd(18), Math.random() * 12, rnd(18), 0.25 + Math.random() * 0.3, 0.7, 0, 1, 0.75, 0.4, 1);
+    if (pen) {
+      this.fire.spawn(x, y, z, 0, 0, 0, 0.3, 6, 10, 1, 0.55, 0.2, 1);
+      for (let i = 0; i < 4; i++) this.smoke.spawn(x, y, z, rnd(2), 2, rnd(2), 3, 3, 3, 0.15, 0.14, 0.13, 0.6, 0.5);
+    }
+  }
+
+  private impact(x: number, y: number, z: number, size: number, water: boolean): void {
+    const n = Math.round(6 + size * 10);
+    for (let i = 0; i < n; i++) {
+      const up = 6 + Math.random() * 14 * size;
+      if (water) this.smoke.spawn(x + rnd(1), y, z + rnd(1), rnd(3), up, rnd(3), 1.4, 2 * size + 1, 3, 0.85, 0.9, 0.92, 0.7);
+      else this.smoke.spawn(x + rnd(1), y, z + rnd(1), rnd(4) * size, up, rnd(4) * size, 2.2, 2.5 * size + 1, 3 * size, 0.33, 0.27, 0.2, 0.75, -2);
+    }
+    if (size > 0.5 && !water) this.fire.spawn(x, y + 1, z, 0, 0, 0, 0.18, 5 * size, 15, 1, 0.6, 0.25, 1);
+  }
+
+  private bomb(x: number, y: number, z: number): void {
+    this.fire.spawn(x, y + 4, z, 0, 0, 0, 0.5, 30, 40, 1, 0.55, 0.2, 1);
+    for (let i = 0; i < 16; i++) this.fire.spawn(x + rnd(5), y + 3, z + rnd(5), rnd(14), Math.random() * 18, rnd(14), 0.7, 7, 6, 1, 0.45, 0.12, 0.9);
+    for (let i = 0; i < 30; i++) this.smoke.spawn(x + rnd(6), y + 2, z + rnd(6), rnd(12), 6 + Math.random() * 20, rnd(12), 4 + Math.random() * 3, 10, 8, 0.28, 0.24, 0.2, 0.8, -1);
+  }
+
+  private death(x: number, y: number, z: number, catastrophic: boolean, unitId: number): void {
+    this.fire.spawn(x, y + 2, z, 0, 0, 0, 0.45, catastrophic ? 22 : 10, 20, 1, 0.55, 0.2, 1);
+    for (let i = 0; i < (catastrophic ? 26 : 10); i++) this.fire.spawn(x + rnd(2), y + 2, z + rnd(2), rnd(10), 5 + Math.random() * 14, rnd(10), 0.8, 4, 3, 1, 0.5, 0.15, 0.9);
+    for (let i = 0; i < 12; i++) this.smoke.spawn(x + rnd(3), y + 2, z + rnd(3), rnd(5), 4 + Math.random() * 6, rnd(5), 5, 8, 5, 0.18, 0.17, 0.16, 0.6, 0.5);
+    this.fires.push({ x, y, z, until: this.time + (catastrophic ? 150 : 70), big: catastrophic, unitId });
+  }
+}
+
+function rnd(s: number): number {
+  return (Math.random() - 0.5) * 2 * s;
+}

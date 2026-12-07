@@ -1,0 +1,149 @@
+// Saving and loading a battle. The map is rebuilt from its seed; everything that changes in play is
+// written as plain JSON: units (their specs, weapons and rounds as keys), battle groups, both
+// sides, objectives, shots, shells and smoke in the air, air strikes, the random generator and
+// the AI's plans. One save slot in the browser's local storage.
+
+import { ARTY_ROUND, PACKAGES, type Round, type Side, SPEC, type UnitKey } from '../config';
+import type { GameMap } from '../map/gameMap';
+import { AiCommander } from './ai';
+import { BattleGroup } from './groups';
+import { Projectile } from './projectiles';
+import { Sim } from './sim';
+import { Unit } from './unit';
+
+export const SAVE_KEY = 'zelazna-kurtyna-save';
+const VERSION = 1;
+
+export interface SaveMeta {
+  seed: number;
+  side: Side;
+  difficulty: number;
+  /** wall-clock time of the save (ms) */
+  savedAt: number;
+  camera: { tx: number; tz: number; dist: number; yaw: number; tilt: number };
+}
+
+export interface SaveData {
+  version: number;
+  meta: SaveMeta;
+  sim: Record<string, unknown>;
+  ai: ReturnType<AiCommander['saveState']>;
+}
+
+type Plain = Record<string, unknown>;
+
+let rounds: Map<string, Round> | null = null;
+/** Every round in the game by its label. */
+function roundByLabel(label: string): Round {
+  if (!rounds) {
+    rounds = new Map();
+    for (const spec of Object.values(SPEC)) for (const w of spec.weapons) for (const r of [w.round, w.roundSoft]) if (r) rounds.set(r.label, r);
+    for (const r of ARTY_ROUND) rounds.set(r.label, r);
+  }
+  const r = rounds.get(label);
+  if (!r) throw new Error(`zapis: nieznany pocisk ${label}`);
+  return r;
+}
+
+const UNIT_SKIP = new Set(['spec', 'key', 'id', 'side', 'weapons', 'los']);
+
+function saveUnit(u: Unit): Plain {
+  const out: Plain = { id: u.id, key: u.key, side: u.side };
+  for (const [k, v] of Object.entries(u)) if (!UNIT_SKIP.has(k)) out[k] = v;
+  out.weapons = u.weapons.map((w) => ({ ...w, spec: undefined }));
+  out.los = [...u.los];
+  return out;
+}
+
+function loadUnit(p: Plain): Unit {
+  const u = new Unit(p.id as number, p.key as UnitKey, p.side as Side, p.x as number, p.z as number, p.heading as number);
+  for (const [k, v] of Object.entries(p)) if (!UNIT_SKIP.has(k)) (u as unknown as Plain)[k] = v;
+  const ws = p.weapons as Plain[];
+  u.weapons = u.spec.weapons.map((spec, i) => ({ spec, ...(ws[i] as object) }) as Unit["weapons"][number]);
+  u.los = new Set(p.los as number[]);
+  return u;
+}
+
+export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
+  const s: Plain = {
+    time: sim.time, tick: sim.tick, nextId: sim.nextId, winner: sim.winner,
+    secondAcc: sim.secondAcc, incomeAcc: sim.incomeAcc, rng: sim.rng.state,
+    units: sim.unitList.map(saveUnit),
+    groups: [...sim.groups.values()].map((g) => ({ ...g })),
+    sides: sim.sides.map((st) => ({ ...st, queue: st.queue.map((q) => ({ pkg: q.pkg.id, eta: q.eta, entry: q.entry })) })),
+    objectives: sim.objectives.map((o) => ({ owner: o.owner, control: o.control, contested: o.contested })),
+    projectiles: sim.projectiles.filter((p) => p.alive).map((p) => ({ ...p, round: p.round.label })),
+    airstrikes: sim.airstrikes,
+    shells: sim.shells.map((sh) => ({ ...sh, round: sh.round ? sh.round.label : null })),
+    smokes: sim.smokes,
+  };
+  return { version: VERSION, meta, sim: JSON.parse(JSON.stringify(s)) as Plain, ai: ai.saveState() };
+}
+
+/** Rebuilds the battle on `map` (made from the saved seed). */
+export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiCommander } {
+  if (data.version !== VERSION) throw new Error('zapis z innej wersji gry');
+  const s = data.sim;
+  const sim = new Sim(map, 1);
+  sim.rng.state = s.rng as number;
+  sim.time = s.time as number;
+  sim.tick = s.tick as number;
+  sim.nextId = s.nextId as number;
+  sim.winner = s.winner as number;
+  sim.secondAcc = s.secondAcc as number;
+  sim.incomeAcc = s.incomeAcc as number;
+  for (const p of s.units as Plain[]) {
+    const u = loadUnit(p);
+    sim.units.set(u.id, u);
+    sim.unitList.push(u);
+  }
+  for (const p of s.groups as Plain[]) {
+    const g = new BattleGroup(p.id as number, p.side as number, p.name as string);
+    for (const [k, v] of Object.entries(p)) if (k !== 'id' && k !== 'side' && k !== 'name') (g as unknown as Plain)[k] = v;
+    sim.groups.set(g.id, g);
+  }
+  (s.sides as Plain[]).forEach((p, i) => {
+    const st = sim.sides[i]!;
+    Object.assign(st, p);
+    st.queue = (p.queue as { pkg: string; eta: number; entry: number }[]).map((q) => ({
+      pkg: PACKAGES[i as Side].find((k) => k.id === q.pkg)!, eta: q.eta, entry: q.entry,
+    })).filter((q) => q.pkg);
+  });
+  (s.objectives as Plain[]).forEach((p, i) => {
+    const o = sim.objectives[i];
+    if (o) Object.assign(o, p);
+  });
+  for (const p of s.projectiles as Plain[]) {
+    const pr = new Projectile(p.id as number, roundByLabel(p.round as string), p.shooterId as number, p.side as number,
+      p.x as number, p.y as number, p.z as number, p.vx as number, p.vy as number, p.vz as number,
+      p.targetId as number, p.guided as boolean, p.maxRange as number);
+    Object.assign(pr, { px: p.px, py: p.py, pz: p.pz, flown: p.flown, age: p.age, alive: true });
+    sim.projectiles.push(pr);
+  }
+  sim.airstrikes = s.airstrikes as Sim['airstrikes'];
+  sim.shells = (s.shells as Plain[]).map((p) => ({ ...p, round: p.round ? roundByLabel(p.round as string) : null }) as Sim['shells'][number]);
+  sim.smokes = s.smokes as Sim['smokes'];
+  const ai = new AiCommander((1 - data.meta.side) as Side, data.meta.difficulty);
+  ai.loadState(data.ai);
+  return { sim, ai };
+}
+
+export function storeSave(data: SaveData): boolean {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function readSave(): SaveData | null {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw) as SaveData;
+    return d.version === VERSION ? d : null;
+  } catch {
+    return null;
+  }
+}
