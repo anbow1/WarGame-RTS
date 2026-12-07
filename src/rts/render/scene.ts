@@ -7,13 +7,22 @@ export interface RtsQuality {
   shadows: boolean;
   shadowMapSize: number;
   pixelRatioCap: number;
+  /** trees closer than this get full branch cards (m) */
+  treeFull: number;
+  /** closer than this: lite cards; beyond: impostors (m) */
+  treeLite: number;
+  /** trees are not drawn beyond this (m) */
   treeDistance: number;
 }
 
 export const RTS_QUALITY: Record<'high' | 'low', RtsQuality> = {
-  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, treeDistance: 4200 },
-  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, treeDistance: 2600 },
+  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, treeFull: 100, treeLite: 380, treeDistance: 4200 },
+  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, treeFull: 50, treeLite: 220, treeDistance: 2600 },
 };
+
+export const SUN_COLOR = 0xfff1dc;
+export const SUN_INTENSITY = 3.1;
+export const SUN_DIR = new THREE.Vector3(-0.45, 0.72, 0.52).normalize();
 
 const SKY_TOP = new THREE.Color(0x5d86b8);
 const SKY_HORIZON = new THREE.Color(0xc9d6df);
@@ -22,10 +31,10 @@ export class RtsScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(40, 1, 2, 30000);
-  readonly sun = new THREE.DirectionalLight(0xfff1dc, 3.1);
+  readonly sun = new THREE.DirectionalLight(SUN_COLOR, SUN_INTENSITY);
   readonly hemi = new THREE.HemisphereLight(0xbcd2ea, 0x55513f, 0.9);
   /** sun direction (towards the sun) */
-  readonly sunDir = new THREE.Vector3(-0.45, 0.72, 0.52).normalize();
+  readonly sunDir = SUN_DIR.clone();
 
   constructor(
     readonly canvas: HTMLCanvasElement,

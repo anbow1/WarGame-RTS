@@ -1,7 +1,6 @@
 // Żelazna Kurtyna — Cold War RTS. Boot: menu → battlefield generation → renderer and scenery →
 // opening forces → fixed-step simulation (SIM_HZ, ×1–×4 speed) with interpolated rendering.
 
-import * as THREE from 'three';
 import { type Side, SIDE_NAME, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
@@ -99,7 +98,7 @@ async function start(saved: SaveData | null): Promise<void> {
   }, keys);
   if (models > 0) console.info(`modele glTF: ${models}`);
   const terrain = new TerrainView(map, ground);
-  const world = new WorldView(map);
+  const world = new WorldView(map, quality);
   const units = new UnitView(side);
   const effects = new Effects();
   view.scene.add(terrain.group, world.group, units.group, effects.group);
@@ -189,7 +188,6 @@ async function start(saved: SaveData | null): Promise<void> {
   let last = performance.now();
   let acc = 0;
   let ended = false;
-  const camTarget = new THREE.Vector3();
   const loop = (now: number) => {
     requestAnimationFrame(loop);
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -215,7 +213,7 @@ async function start(saved: SaveData | null): Promise<void> {
     cam.apply(view.camera);
     view.followTarget(cam.tx, cam.ty, cam.tz, cam.dist);
     terrain.update(view.camera.position);
-    world.update(camTarget.set(cam.tx, 0, cam.tz), view.camera.position.y - cam.ty, quality.treeDistance);
+    world.update(view.camera.position, cam.dist);
     units.update(sim, alpha, now / 1000, view.camera.position);
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
     view.render();
