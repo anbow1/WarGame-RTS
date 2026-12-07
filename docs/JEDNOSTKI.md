@@ -25,7 +25,7 @@ ma już modele przypisane do nowych kluczy (kolumna „model”).
 | `m3a3` | M3A3 Bradley CFV | rozpoznanie | ifv_west |
 | `ah64` | AH-64E Apache | śmigłowiec | heli_warden |
 | — | M109A7 Paladin | artyleria spoza mapy | — |
-| — | F-35A | nalot | jet_west (F-35) |
+| — | F-35A | nalot | jet_west (obecnie F-16) |
 | — | RQ-7 Shadow / Switchblade 600 | dron rozpoznawczy / amunicja krążąca | — |
 
 ### Polska
@@ -45,7 +45,7 @@ ma już modele przypisane do nowych kluczy (kolumna „model”).
 | `rosomakR` | Rosomak rozpoznawczy | rozpoznanie | — |
 | `ah64` | AH-64E Apache | śmigłowiec | heli_warden |
 | — | Krab 155 mm | artyleria spoza mapy | — |
-| — | F-16C | nalot | brak modelu (na razie jet_west) |
+| — | F-16C | nalot | jet_west (F-16) |
 | — | FlyEye / Warmate | dron rozpoznawczy / amunicja krążąca | — |
 
 ### Rosja
@@ -66,7 +66,7 @@ ma już modele przypisane do nowych kluczy (kolumna „model”).
 | `brm3k` | BRM-3K Ryś | rozpoznanie | — |
 | `mi28` | Mi-28NM | śmigłowiec | heli_bulat |
 | — | 2S19 Msta-S | artyleria spoza mapy | — |
-| — | Su-34 / Su-57 | nalot | jet_east (Su-57) |
+| — | Su-34 / Su-25SM3 | nalot | jet_east (Su-25) |
 | — | Orłan-10 / Lancet | dron rozpoznawczy / amunicja krążąca | — |
 
 Usuwane jednostki z 1985 roku: `m1`, `t72`, `bradley`, `bmp2`, `m35`, `ural`, `m35s`, `urals`,
@@ -74,7 +74,7 @@ Usuwane jednostki z 1985 roku: `m1`, `t72`, `bradley`, `bmp2`, `m35`, `ural`, `m
 
 Brakujące modele (do uzupełnienia z własnych plików CC0): K2, Leopard 2PL, Borsuk, Rosomak,
 Stryker, BTR-82A, Jelcz, KamAZ, moździerze (M1129, Rak, Chosta), OPL (M-SHORAD, Poprad,
-Pancyr, Tor), BRM-3K, F-16, drony.
+Pancyr, Tor), BRM-3K, F-35, Su-34, drony.
 
 ## Nowe mechaniki
 
