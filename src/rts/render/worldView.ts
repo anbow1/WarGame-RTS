@@ -3,7 +3,7 @@
 // and the river surface.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash2 } from '../../core/rng';
 import { CELL_M, GRID_N, MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
 import { COVER, type GameMap } from '../map/gameMap';
@@ -26,8 +26,29 @@ export class WorldView {
     this.group.add(buildHouses(map), buildBridges(map), buildWater(), buildApron(map));
   }
 
+  private readonly windTime = { value: 0 };
+
+  /** Subtle sway of the crowns: offset grows with height squared and is phased by the tree's position. */
+  private addWind(mat: THREE.MeshStandardMaterial): void {
+    const t = this.windTime;
+    mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uWind = t;
+      sh.vertexShader = 'uniform float uWind;\n' + sh.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        float ph = uWind * 1.3 + instanceMatrix[3].x * 0.043 + instanceMatrix[3].z * 0.037;
+        float sway = position.y * position.y * 0.0007;
+        transformed.x += sin(ph) * sway;
+        transformed.z += cos(ph * 0.83) * sway * 0.7;
+        #endif`,
+      );
+    };
+  }
+
   /** Woods are drawn only within `distance` of the camera's ground point. */
   update(target: THREE.Vector3, camHeight: number, distance: number): void {
+    this.windTime.value = performance.now() / 1000;
     const far = Math.min(distance, Math.max(1500, camHeight * 1.7));
     for (const c of this.treeChunks) {
       const visible = Math.hypot(c.cx - target.x, c.cz - target.z) < far + CHUNK_M * 0.7;
@@ -36,20 +57,16 @@ export class WorldView {
   }
 
   private buildTrees(map: GameMap): void {
-    const spruce = mergeGeometries([
-      new THREE.CylinderGeometry(0.25, 0.35, 4, 4, 1, true).translate(0, 2, 0),
-      new THREE.ConeGeometry(3.4, 10, 6, 1, true).translate(0, 8, 0),
-      new THREE.ConeGeometry(2.4, 7, 6, 1, true).translate(0, 13, 0),
-    ].map((g) => g.toNonIndexed()))!;
-    const broad = mergeGeometries([
-      new THREE.CylinderGeometry(0.3, 0.45, 6, 4, 1, true).translate(0, 3, 0),
-      new THREE.IcosahedronGeometry(4.6, 0).scale(1, 0.85, 1).translate(0, 9.5, 0),
-      new THREE.IcosahedronGeometry(3.2, 0).translate(1.6, 12, 0.8),
-    ].map((g) => g.toNonIndexed()))!;
-    const spruceMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true });
-    const broadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true });
+    const spruce = buildSpruceGeometry();
+    const broad = buildBroadleafGeometry();
+    // vertex colours carry the shading gradient (dark inside, light at the tips), the instance
+    // colour the species and the per-tree variation
+    const spruceMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, flatShading: true, vertexColors: true });
+    const broadMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, vertexColors: true });
+    for (const mat of [spruceMat, broadMat]) this.addWind(mat);
     const m4 = new THREE.Matrix4();
     const q = new THREE.Quaternion();
+    const eul = new THREE.Euler();
     const s = new THREE.Vector3();
     const p = new THREE.Vector3();
     const col = new THREE.Color();
@@ -76,18 +93,24 @@ export class WorldView {
               const y = map.heightAt(x, z);
               if (y < WATER_LEVEL_M + 0.5) continue;
               const coniferous = cover === COVER.FOREST && map.forestDensity(x, z) + (hx - 0.5) * 0.3 > 0.62;
-              const size = 0.95 + hash2(i + k, j - k, seed + 7) * 0.5;
-              q.setFromAxisAngle(UP, hx * 6.28);
-              s.set(size, size * (0.9 + hz * 0.3), size);
+              const size = 0.8 + hash2(i + k, j - k, seed + 7) * 0.7;
+              const tall = 0.85 + hz * 0.4;
+              // a slight lean so the wood does not look combed
+              eul.set((hash2(i, j + k, seed + 11) - 0.5) * 0.14, hx * 6.28, (hash2(i + k, j, seed + 12) - 0.5) * 0.14);
+              q.setFromEuler(eul);
+              s.set(size * (0.9 + hx * 0.2), size * tall, size * (0.9 + hz * 0.2));
               p.set(x, y - 0.3, z);
               m4.compose(p, q, s);
               const tint = hash2(i - k, j + k, seed + 8);
+              const bright = 0.75 + hash2(i + 2 * k, j - 1, seed + 9) * 0.5;
               if (coniferous) {
                 spruces.push(m4.clone());
-                sc.push(col.setRGB(0.16 + tint * 0.05, 0.25 + tint * 0.06, 0.15, THREE.SRGBColorSpace).clone());
+                sc.push(col.setRGB((0.13 + tint * 0.05) * bright, (0.23 + tint * 0.06) * bright, (0.13 + tint * 0.03) * bright, THREE.SRGBColorSpace).clone());
               } else {
                 broads.push(m4.clone());
-                bc.push(col.setRGB(0.25 + tint * 0.1, 0.36 + tint * 0.1, 0.17 + tint * 0.04, THREE.SRGBColorSpace).clone());
+                // from fresh green to yellowish and dull olive
+                const dry = hash2(i - 1, j + 2 * k, seed + 10);
+                bc.push(col.setRGB((0.22 + tint * 0.08 + dry * 0.05) * bright, (0.36 + tint * 0.08) * bright, (0.14 + tint * 0.04) * bright, THREE.SRGBColorSpace).clone());
               }
             }
           }
@@ -115,6 +138,84 @@ export class WorldView {
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+
+/** Deterministic pseudo-noise in [-1, 1) from a position, so shared vertices move together. */
+function jitter(x: number, y: number, z: number, salt: number): number {
+  return hash2(Math.round(x * 40) * 7 + Math.round(z * 40), Math.round(y * 40), salt) * 2 - 1;
+}
+
+/** Linear vertex colour: `base` scaled by a gradient between `lo` and `hi` over [y0, y1]. */
+function shade(g: THREE.BufferGeometry, y0: number, y1: number, lo: number, hi: number, tint: [number, number, number] = [1, 1, 1]): THREE.BufferGeometry {
+  const pos = g.getAttribute('position');
+  const a = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.max(0, Math.min(1, (pos.getY(i) - y0) / (y1 - y0)));
+    const k = lo + (hi - lo) * t;
+    a[i * 3] = k * tint[0];
+    a[i * 3 + 1] = k * tint[1];
+    a[i * 3 + 2] = k * tint[2];
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return g;
+}
+
+function plain(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const out = g.index ? g.toNonIndexed() : g;
+  for (const k of Object.keys(out.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'color') out.deleteAttribute(k);
+  return out;
+}
+
+const TRUNK_TINT: [number, number, number] = [3.2, 1.9, 1.0];
+
+/** Spruce: a trunk and four irregular, drooping cone tiers (42 triangles). */
+function buildSpruceGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.22, 0.4, 4.5, 5, 1, true).translate(0, 2.25, 0);
+  parts.push(plain(shade(trunk, 0, 4.5, 0.7, 1, TRUNK_TINT)));
+  // base height, radius, height of each tier
+  const tiers: [number, number, number][] = [[2.4, 3.7, 6.2], [5.4, 3.1, 5.6], [8.4, 2.4, 5.0], [11.4, 1.6, 5.2]];
+  tiers.forEach(([base, r, h], n) => {
+    const cone = new THREE.ConeGeometry(r, h, 8, 1, true).translate(0, base + h / 2, 0);
+    const pos = cone.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const rim = y < base + h / 2;
+      const k = rim ? 1 + jitter(x, y, z, 31 + n) * 0.22 : 1;
+      pos.setXYZ(i, rim ? x * k : x + jitter(x, y, z, 41 + n) * 0.25, rim ? y + jitter(x, y, z, 51 + n) * 0.4 : y, rim ? z * k : z + jitter(x, y, z, 61 + n) * 0.25);
+    }
+    // each tier is dark under its skirt and lighter towards its tip; the crown lightens upwards
+    parts.push(plain(shade(cone, base, base + h, 0.55 + n * 0.08, 1.1 + n * 0.05)));
+  });
+  return mergeGeometries(parts)!;
+}
+
+/** Broadleaf: a trunk and three lumpy smooth-shaded lobes (190 triangles). */
+function buildBroadleafGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.3, 0.5, 6.5, 5, 1, true).translate(0, 3.25, 0);
+  parts.push(plain(shade(trunk, 0, 6.5, 0.7, 1, TRUNK_TINT)));
+  // radius, detail, centre
+  const lobes: [number, number, [number, number, number]][] = [
+    [4.6, 1, [0, 9.4, 0]],
+    [3.4, 1, [2.4, 11.4, 1.0]],
+    [3.0, 0, [-2.2, 10.6, -1.5]],
+  ];
+  lobes.forEach(([r, detail, c], n) => {
+    const ico = mergeVertices(new THREE.IcosahedronGeometry(r, detail).deleteAttribute('uv').deleteAttribute('normal'));
+    const pos = ico.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const v = new THREE.Vector3(pos.getX(i), pos.getY(i), pos.getZ(i));
+      const bump = 1 + jitter(v.x, v.y, v.z, 71 + n) * 0.22;
+      v.multiplyScalar(bump);
+      pos.setXYZ(i, c[0] + v.x, c[1] + v.y * 0.85, c[2] + v.z);
+    }
+    ico.computeVertexNormals();
+    parts.push(plain(shade(ico, 5.5, 14.5, 0.5, 1.25)));
+  });
+  return mergeGeometries(parts)!;
+}
 
 /** Every house in one vertex-coloured mesh: plastered or brick walls, tiled or sheet roofs. */
 function buildHouses(map: GameMap): THREE.Mesh {
