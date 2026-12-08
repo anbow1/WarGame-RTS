@@ -5,3 +5,6 @@ dist/
 *.apk
 tools/blender/external/
 __pycache__/
+
+# reference videos (large, local only)
+tools/refernce video/

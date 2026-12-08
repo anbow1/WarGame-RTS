@@ -5,7 +5,7 @@
 // with a glTF model of their own (see glbModels.ts) use it at every distance.
 
 import * as THREE from 'three';
-import { WATER_LEVEL_M, type Side } from '../config';
+import { WATER_LEVEL_M, type Faction, type Side } from '../config';
 import { COVER } from '../map/gameMap';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
@@ -13,7 +13,7 @@ import type { TankModel, TankStyle } from '../../game/tankModel';
 import { INFANTRY_DETAIL_RANGE, PosedInfantry } from './detailInfantry';
 import { DETAIL_TANK, poseTank, TANK_DETAIL_RANGE, TankDetailPool, wreckTank } from './detailTanks';
 import type { Effects } from './effects';
-import { burnGlb, type GlbInstance, glbInstance, glbJet, turnNode } from './glbModels';
+import { burnGlb, type GlbInstance, glbDrone, glbInstance, glbJet, turnNode } from './glbModels';
 import {
   expSmooth, type SpringState, stanceFromHeights, stanceSamplePoints, stepSpring, suspensionBob, suspensionTargets,
 } from './stance';
@@ -429,7 +429,7 @@ export class UnitView {
       aliveIds.add(d.id);
       let dv = this.droneViews.get(d.id);
       if (!dv) {
-        dv = this.createDroneView(d);
+        dv = this.createDroneView(d, sim.factions[d.side]);
         this.droneViews.set(d.id, dv);
       }
       const seen = d.side === this.playerSide || d.visibleTo[this.playerSide] || d.shotDown;
@@ -458,11 +458,20 @@ export class UnitView {
     }
   }
 
-  private createDroneView(d: Drone): DroneView {
+  private createDroneView(d: Drone, faction: Faction): DroneView {
     const root = new THREE.Group();
     const rotors: THREE.Mesh[] = [];
     let prop: THREE.Mesh | null = null;
-    if (d.kind === 'mission') {
+    // Loitering munitions (e.g. Russian ZALA Lancet via glbDrone('drone_lancet')) would be wired here once added.
+    const glb =
+      d.kind === 'fpv'
+        ? glbDrone('drone_fpv')
+        : d.kind === 'mission' && faction === 'ru'
+          ? glbDrone('drone_orlan')
+          : null;
+    if (glb) {
+      root.add(glb);
+    } else if (d.kind === 'mission') {
       const m = missionDroneModel(d.side);
       const body = new THREE.Mesh(m.body, this.material);
       root.add(body);

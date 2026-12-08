@@ -84,6 +84,11 @@ export class Unit {
   /** heading to pivot to once halted (end of a front order) */
   wantHeading: number | null = null;
   groupId = -1;
+  /** infantry: running to a cover spot on its own (no order), and when it may look for cover again */
+  seekingCover = false;
+  coverCheckAt = 0;
+  /** vehicles: seconds spent held up behind a parked friendly vehicle */
+  blockedT = 0;
 
   weapons: WeaponState[];
   holdFire = false;

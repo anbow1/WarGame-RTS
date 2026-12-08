@@ -123,6 +123,43 @@ PRESETS = {
         'triangles': 30000,
         'seed': 606,
     },
+    'poprad': {
+        # Panhard VBL 4x4 with a Mistral twin missile launcher on a roof mount as a stand-in for the Polish Poprad
+        # SHORAD vehicle. `turret` is the roof launcher mount with missiles; there is no gun. Not part of 'all'.
+        'model': 'tools/blender/external/downloads/panhard_vbl_mistral.glb',
+        'out': 'public/models/rts/aa_poprad',
+        'preview': 'tools/blender/out/aa_poprad_preview.png',
+        'length': 5.5,
+        'forward': 'x',
+        'up': 'z',
+        'triangles': 12000,
+        'seed': 707,
+    },
+    'jelcz': {
+        # Tatra 815 6x6 dump truck converted to a military cargo truck (dump body, ram and spare wheels removed;
+        # flat load bed, low side boards and canvas tarp on hoops built in place) as a stand-in for the Polish Jelcz.
+        'model': 'tools/blender/external/downloads/tatra_815_dump_truck.glb',
+        'out': 'public/models/rts/truck_jelcz',
+        'preview': 'tools/blender/out/truck_jelcz_preview.png',
+        'length': 7.4,
+        'forward': '-y',
+        'up': 'z',
+        'triangles': 25000,
+        'seed': 808,
+    },
+    'rak': {
+        # Polish M120K Rak self-propelled 120 mm mortar: KTO Rosomak 8x8 hull (Green variant, without its 30 mm
+        # turret/gun) carrying the 120 mm mortar turret and barrel cut from the 2S31 Vena model. Not part of 'all'.
+        'model': 'tools/blender/external/downloads/kto_rosomak.glb',
+        'turret_model': 'tools/blender/external/downloads/2s31_vena_spm__russian_army_warno_mod.glb',
+        'out': 'public/models/rts/mortar_rak',
+        'preview': 'tools/blender/out/mortar_rak_preview.png',
+        'length': 7.7,
+        'forward': '-y',
+        'up': 'z',
+        'triangles': 32000,
+        'seed': 909,
+    },
 }
 
 # Surface role tags
@@ -133,6 +170,7 @@ ROLE_MUZZLE = 'MUZZLE'
 ROLE_GRILLE = 'GRILLE'
 ROLE_WHEEL_PAINT = 'WHEEL_PAINT'
 ROLE_ROSOMAK_WHEEL = 'ROSOMAK_WHEEL'
+ROLE_CANVAS = 'CANVAS'
 
 
 def srgb_to_linear(c):
@@ -319,7 +357,7 @@ def flatten_and_clean(preset_key=None):
                 bpy.data.objects.remove(ob)
                 continue
             mats = [m.name for m in ob.data.materials if m]
-            if preset_key == 'rosomak':
+            if preset_key in ('rosomak', 'rak'):
                 # kto_rosomak.glb has two identical vehicles side-by-side (Camo and Green).
                 # Keep the single uniform Green variant so old camo blotches don't fight the new scheme.
                 if not mats or any('Camo' in m for m in mats):
@@ -1366,6 +1404,486 @@ def classify_and_decimate_homar(budget):
     return hull_obs, [pod], [], turret_pivot, None
 
 
+def classify_and_decimate_poprad(budget):
+    """Panhard VBL Mistral -> Polish Poprad SHORAD stand-in: hull + roof missile launcher turret, no gun."""
+    hull_obs, turret_obs = [], []
+    for o in list(meshes()):
+        src = o.get('src', o.name)
+        path = o.get('path', '')
+        # Roof Mistral launcher mount + elevating cradle + twin missile canisters live under the /TURRET/ node;
+        # CANTURRET is the separate front-hatch pintle machine gun and stays fixed on the hull.
+        if '/TURRET/' in path or src.startswith(('TURRET_', 'TURRETEL_', 'OBJECT05_')):
+            o['role'] = ROLE_PAINT
+            turret_obs.append(o)
+        elif src.startswith('TIRE'):
+            o['role'] = ROLE_TRACK
+            hull_obs.append(o)
+        elif src.startswith('MESH_0047'):
+            o['role'] = ROLE_OPTICS
+            hull_obs.append(o)
+        elif src.startswith('CANTURRET'):
+            o['role'] = ROLE_TRACK
+            hull_obs.append(o)
+        else:
+            o['role'] = ROLE_PAINT
+            hull_obs.append(o)
+
+    tot = total_tris(hull_obs + turret_obs)
+    if tot > budget:
+        for o in hull_obs + turret_obs:
+            decimate_symmetric(o, max(24, int((budget - 100) * tri_count(o) / tot)))
+
+    ring_ob = next((o for o in turret_obs if o.get('src', '').startswith('TURRET_')), turret_obs[0])
+    rlo, rhi = bounds([ring_ob])
+    bot_zs = [v.co.z for v in ring_ob.data.vertices if v.co.y <= rlo.y + 0.06]
+    ring_z = 0.5 * (min(bot_zs) + max(bot_zs)) if bot_zs else 0.5 * (rlo.z + rhi.z)
+    turret_pivot = Vector((0.0, rlo.y, ring_z))
+    print(f'Poprad: hull {total_tris(hull_obs)} tris, turret {total_tris(turret_obs)} tris, '
+          f'turretPivot {tuple(round(v, 4) for v in turret_pivot)}')
+    return hull_obs, turret_obs, [], turret_pivot, None
+
+
+def prepare_jelcz_source():
+    """Tatra 815 6x6 dump truck (source space: -Y nose, +Z up) -> clean cab + chassis ready for a military cargo bed.
+
+    Removes the yellow tipper box (Object_27), spare wheels sitting on/behind it (Object_41, 43, 45), the hydraulic
+    lifting ram and spare-wheel rack in Object_4, and enclosed civilian cab interior clutter behind the dark glass."""
+    drop_objs = {
+        'Object_27',                              # yellow tipper dump body (Kuzov_Back_6)
+        'Object_41', 'Object_43', 'Object_45',    # 3 spare wheels sitting on the dump body
+        'Object_47', 'Object_49',                 # windshield pennant flags & rod
+        'Object_51', 'Object_53', 'Object_55',    # civilian phone & pillows inside cab
+        'Object_35', 'Object_37', 'Object_39',    # pedals inside sealed cab
+        'Object_9', 'Object_10', 'Object_11',     # seats, dashboard, interior liner behind opaque glass
+        'Object_13', 'Object_16',                 # cab interior accessories & steering wheel
+    }
+    for o in list(meshes()):
+        if o.get('src', o.name) in drop_objs:
+            bpy.data.objects.remove(o)
+
+    for name in ('Object_4', 'Object_5'):
+        ob = bpy.data.objects.get(name)
+        if ob is None or len(ob.data.polygons) == 0:
+            continue
+        fcomp, _, clo, chi = face_components(ob, quant=0.003)
+        cx = (clo[:, 0] + chi[:, 0]) * 0.5
+        # Telescopic hydraulic tipper ram & cradle mid-chassis (y ~ 1.6..2.05)
+        hyd_ram = (clo[:, 1] > 1.50) & (chi[:, 1] < 2.15) & (np.abs(cx) < 0.30) & (chi[:, 2] > 1.25)
+        # Spare-wheel gantry & dump-canopy high equipment behind the cab (y > -2.06, above bed deck z > 1.56)
+        dump_rack = ((clo[:, 1] > -2.06) | (chi[:, 1] > -1.95)) & (chi[:, 2] > 1.56)
+        # Engine upper cylinders hidden inside the closed cab doghouse
+        hidden_eng = (chi[:, 1] < -2.35) & (clo[:, 2] > 1.52) & (np.maximum(np.abs(clo[:, 0]), np.abs(chi[:, 0])) < 0.58)
+        drop_c = hyd_ram | dump_rack | hidden_eng
+        if drop_c.any():
+            cut_faces(ob, drop_c[fcomp])
+
+    # Drop the 4,837-triangle hairline radio whip antenna on the front-left corner of the cab
+    cab = bpy.data.objects.get('Object_8')
+    if cab is not None:
+        fcomp, _, clo, chi = face_components(cab, quant=0.003)
+        whip = (clo[:, 0] > 1.55) & (chi[:, 1] < -4.25) & (clo[:, 2] > 2.55)
+        if whip.any():
+            cut_faces(cab, whip[fcomp])
+
+    # Re-unite the wheel mesh (split by glTF's 65k-vertex primitive limit across Object_19, 20, 21) before radial
+    # tyre/hub splitting so no wheel has an open chunk seam through its rim or sidewall.
+    wheel_chunks = [o for o in list(meshes()) if o.get('src', o.name) in ('Object_19', 'Object_20', 'Object_21')]
+    wheels_all = join_objects(wheel_chunks, 'Jelcz_wheels_src')
+    if wheels_all is not None:
+        wheels_all['src'] = 'Jelcz_wheels_src'
+
+    axles = ((-3.75, 0.575, 0.745), (1.47, 0.615, 0.755), (3.43, 0.615, 0.755))
+    n_tyre = 0
+    for o in list(meshes()):
+        src = o.get('src', o.name)
+        if src == 'Jelcz_wheels_src':
+            c = _face_centres(o)
+            r_norm = np.full(len(c), 99.0, dtype=np.float32)
+            for ay, az, ar in axles:
+                d = np.hypot(c[:, 1] - ay, c[:, 2] - az) / ar
+                r_norm = np.minimum(r_norm, d)
+            tyre_mask = r_norm >= 0.56
+            part = cut_faces(o, tyre_mask, extract_name='Jelcz_tyre_all')
+            if part is not None:
+                part['role'] = ROLE_TRACK
+                n_tyre += len(part.data.polygons)
+            o['role'] = ROLE_WHEEL_PAINT
+        elif src in ('Object_29', 'Object_31', 'Object_33', 'Object_6'):
+            o['role'] = ROLE_OPTICS
+        elif src in ('Object_18', 'Object_23', 'Object_12', 'Object_25'):
+            o['role'] = ROLE_TRACK
+        else:
+            o['role'] = ROLE_PAINT
+
+    for o in list(meshes()):
+        if len(o.data.polygons) == 0:
+            bpy.data.objects.remove(o)
+    print(f'Jelcz source prep: dump body, ram & spare wheels removed; {n_tyre} tyre faces split off')
+
+
+def _add_box_bm(bm, x0, x1, y0, y1, z0, z1):
+    xf = Matrix.Translation(((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)) \
+        @ Matrix.Diagonal((x1 - x0, y1 - y0, z1 - z0, 1.0))
+    bmesh.ops.create_cube(bm, size=1.0, matrix=xf)
+
+
+def build_jelcz_cargo_body(z0, z1, rail_top_y, deck_bot_y):
+    """Build a low-poly military cargo bed (flat load bed + subframe + low side boards, ROLE_PAINT) and a canvas tarp
+    box on 7 steel hoops (~2.4 m wide, ~2.3 m tall above the bed, slightly rounded top, ROLE_CANVAS) in game metres."""
+    bm_bed = bmesh.new()
+    bed_hw = 1.23                  # 2.46 m outer load-bed width
+    deck_top_y = deck_bot_y + 0.09
+    board_top_y = deck_top_y + 0.48
+    board_mid_y = deck_top_y + 0.235
+    bt = 0.055
+
+    # Subframe longitudinal beams resting on the truck's chassis rails + transverse cross-bearers
+    for sx in (-0.45, 0.45):
+        _add_box_bm(bm_bed, sx - 0.06, sx + 0.06, rail_top_y - 0.01, deck_bot_y + 0.01, z0 + 0.08, z1 - 0.12)
+    for cz in np.linspace(z0 + 0.16, z1 - 0.16, 7):
+        _add_box_bm(bm_bed, -bed_hw + 0.02, bed_hw - 0.02, deck_bot_y - 0.07, deck_bot_y + 0.01, float(cz) - 0.035, float(cz) + 0.035)
+
+    # Flat load-bed platform deck
+    _add_box_bm(bm_bed, -bed_hw, bed_hw, deck_bot_y, deck_top_y, z0, z1)
+
+    # Low two-plank drop-side boards (solid inner backing + recessed outer plank groove), headboard, tailgate & posts
+    _add_box_bm(bm_bed, -bed_hw + 0.016, -bed_hw + bt, deck_top_y, board_top_y, z0, z1)
+    _add_box_bm(bm_bed, bed_hw - bt, bed_hw - 0.016, deck_top_y, board_top_y, z0, z1)
+    _add_box_bm(bm_bed, -bed_hw + bt, bed_hw - bt, deck_top_y, board_top_y, z1 - bt, z1 - 0.016)
+    for (ya, yb) in ((deck_top_y, board_mid_y - 0.010), (board_mid_y + 0.010, board_top_y)):
+        _add_box_bm(bm_bed, -bed_hw, -bed_hw + 0.018, ya, yb, z0, z1)
+        _add_box_bm(bm_bed, bed_hw - 0.018, bed_hw, ya, yb, z0, z1)
+        _add_box_bm(bm_bed, -bed_hw + bt, bed_hw - bt, ya, yb, z1 - 0.018, z1)
+    _add_box_bm(bm_bed, -bed_hw + bt, bed_hw - bt, deck_top_y, board_top_y + 0.04, z0, z0 + bt)
+
+    for pz in np.linspace(z0 + 0.04, z1 - 0.04, 7):
+        fz = float(pz)
+        _add_box_bm(bm_bed, -bed_hw - 0.016, -bed_hw + 0.01, deck_bot_y, board_top_y + 0.01, fz - 0.028, fz + 0.028)
+        _add_box_bm(bm_bed, bed_hw - 0.01, bed_hw + 0.016, deck_bot_y, board_top_y + 0.01, fz - 0.028, fz + 0.028)
+    for px in (-0.82, 0.0, 0.82):
+        _add_box_bm(bm_bed, px - 0.028, px + 0.028, deck_bot_y, board_top_y + 0.01, z1 - 0.01, z1 + 0.016)
+
+    bmesh.ops.triangulate(bm_bed, faces=bm_bed.faces)
+    me_bed = bpy.data.meshes.new('Jelcz_cargo_bed')
+    bm_bed.to_mesh(me_bed)
+    bm_bed.free()
+    ob_bed = bpy.data.objects.new('Jelcz_cargo_bed', me_bed)
+    bpy.context.scene.collection.objects.link(ob_bed)
+    ob_bed['src'] = 'Jelcz_cargo_bed'
+    ob_bed['role'] = ROLE_PAINT
+
+    # Canvas tarp box on 7 hoops (~2.4 m wide, ~2.3 m tall above the load bed, rounded eaves + gently arched crown)
+    y_hem = board_top_y - 0.06       # tarp skirt overlaps the top of the low side boards by 6 cm
+    y_crown = deck_bot_y + 2.30      # 2.30 m above the load bed
+    y_eave = y_crown - 0.46
+    profile = [
+        (-1.212, y_hem),
+        (-1.200, y_hem + 0.08),
+        (-1.190, y_eave),
+        (-1.155, y_eave + 0.13),
+        (-1.075, y_eave + 0.24),
+        (-0.935, y_eave + 0.33),
+        (-0.680, y_crown - 0.065),
+        (-0.350, y_crown - 0.018),
+        (0.000, y_crown),
+        (0.350, y_crown - 0.018),
+        (0.680, y_crown - 0.065),
+        (0.935, y_eave + 0.33),
+        (1.075, y_eave + 0.24),
+        (1.155, y_eave + 0.13),
+        (1.190, y_eave),
+        (1.200, y_hem + 0.08),
+        (1.212, y_hem),
+    ]
+    # Outward normal in XY for each profile vertex so hoop ribs push outward cleanly
+    p_arr = np.array(profile, dtype=np.float64)
+    tang = np.zeros_like(p_arr)
+    tang[1:-1] = p_arr[2:] - p_arr[:-2]
+    tang[0] = p_arr[1] - p_arr[0]
+    tang[-1] = p_arr[-1] - p_arr[-2]
+    # Profile goes left-bottom -> up -> right -> down -> right-bottom, so outward 2D normal is (-ty, tx)
+    nrm2 = np.stack([-tang[:, 1], tang[:, 0]], axis=1)
+    nrm2 /= np.maximum(1e-6, np.linalg.norm(nrm2, axis=1, keepdims=True))
+    # Keep bottom hem locked in Y so skirt edge stays horizontal
+    nrm2[0, 1] = 0.0
+    nrm2[-1, 1] = 0.0
+
+    zt0, zt1 = z0 + 0.015, z1 - 0.015
+    hoop_zs = np.linspace(zt0, zt1, 7)
+    z_stations = []   # list of (z, radial_offset_m)
+    for hi_idx, hz in enumerate(hoop_zs):
+        hz = float(hz)
+        if hi_idx == 0:
+            z_stations.append((hz, 0.018))
+            z_stations.append((hz + 0.032, 0.003))
+        elif hi_idx == len(hoop_zs) - 1:
+            z_stations.append((hz - 0.032, 0.003))
+            z_stations.append((hz, 0.018))
+        else:
+            z_stations.append((hz - 0.032, 0.002))
+            z_stations.append((hz, 0.022))
+            z_stations.append((hz + 0.032, 0.002))
+        if hi_idx < len(hoop_zs) - 1:
+            nhz = float(hoop_zs[hi_idx + 1])
+            z_stations.append((hz + (nhz - hz) * 0.34, -0.012))
+            z_stations.append((hz + (nhz - hz) * 0.66, -0.012))
+
+    bm_tarp = bmesh.new()
+    rings = []
+    for zv, roff in z_stations:
+        ring = []
+        for (px, py), (nx, ny) in zip(profile, nrm2):
+            ring.append(bm_tarp.verts.new((px + nx * roff, py + ny * roff, zv)))
+        rings.append(ring)
+
+    n_prof = len(profile)
+    for r in range(len(rings) - 1):
+        ra, rb = rings[r], rings[r + 1]
+        for i in range(n_prof - 1):
+            bm_tarp.faces.new((ra[i], rb[i], rb[i + 1], ra[i + 1]))
+        # Close bottom underside between right and left hem edges
+        bm_tarp.faces.new((ra[n_prof - 1], rb[n_prof - 1], rb[0], ra[0]))
+
+    # Front canvas wall (at zt0)
+    bm_tarp.faces.new(list(rings[0]))
+
+    # Rear recessed canvas curtain (inset 5.5 cm inside the rear hoop frame so the rear opening/flap reads clearly)
+    rear_outer = rings[-1]
+    rear_inner = []
+    z_curtain = zt1 - 0.055
+    for idx, ((px, py), (nx, ny)) in enumerate(zip(profile, nrm2)):
+        inset = 0.045
+        iy = py if idx in (0, n_prof - 1) else (py - ny * inset)
+        rear_inner.append(bm_tarp.verts.new((px - nx * inset, iy, z_curtain)))
+    for i in range(n_prof - 1):
+        bm_tarp.faces.new((rear_outer[i], rear_inner[i], rear_inner[i + 1], rear_outer[i + 1]))
+    bm_tarp.faces.new((rear_outer[n_prof - 1], rear_inner[n_prof - 1], rear_inner[0], rear_outer[0]))
+    bm_tarp.faces.new(list(reversed(rear_inner)))
+
+    # Two vertical rear-curtain roll straps on the back canvas flap
+    for sx in (-0.70, 0.70):
+        _add_box_bm(bm_tarp, sx - 0.025, sx + 0.025, y_hem + 0.03, y_crown - 0.14, z_curtain - 0.005, z_curtain + 0.018)
+
+    bmesh.ops.recalc_face_normals(bm_tarp, faces=bm_tarp.faces)
+    bmesh.ops.triangulate(bm_tarp, faces=bm_tarp.faces)
+    me_tarp = bpy.data.meshes.new('Jelcz_tarp')
+    bm_tarp.to_mesh(me_tarp)
+    bm_tarp.free()
+    ob_tarp = bpy.data.objects.new('Jelcz_tarp', me_tarp)
+    bpy.context.scene.collection.objects.link(ob_tarp)
+    ob_tarp['src'] = 'Jelcz_tarp'
+    ob_tarp['role'] = ROLE_CANVAS
+
+    print(f'Jelcz cargo body built: z={z0:.2f}..{z1:.2f} m (len {z1 - z0:.2f} m), bed {tri_count(ob_bed)} tris, '
+          f'tarp {tri_count(ob_tarp)} tris (width 2.40 m, crown y={y_crown:.2f} m, +{y_crown - deck_bot_y:.2f} m above bed)')
+    return ob_bed, ob_tarp
+
+
+def classify_and_decimate_jelcz(budget):
+    """Tatra 815 -> Polish Jelcz military cargo truck (hull only): build cargo bed + tarp, decimate chassis/cab/wheels."""
+    existing = list(meshes())
+    all_lo, all_hi = bounds(existing)
+
+    # Measure behind-cab exhaust/cab rear Z and chassis rail / tank heights in game metres
+    cab_obs = [o for o in existing if o.get('src', '') in ('Object_8', 'Object_14', 'Object_33')]
+    _, cab_hi = bounds(cab_obs)
+    # Cargo bed starts right behind the cab and vertical exhaust stack (~0.29 m behind cab back wall) to the rear
+    z0 = max(cab_hi.z + 0.22, -1.33)
+    z1 = all_hi.z - 0.02
+    rail_top_y = 1.17
+    deck_bot_y = 1.32
+    ob_bed, ob_tarp = build_jelcz_cargo_body(z0, z1, rail_top_y, deck_bot_y)
+
+    groups = {'tyre': [], 'hub': [], 'dark': [], 'glass': [], 'cab': [], 'chassis': []}
+    for o in existing:
+        src = o.get('src', o.name)
+        role = o.get('role', ROLE_PAINT)
+        if o.name.startswith('Jelcz_tyre_'):
+            groups['tyre'].append(o)
+        elif role == ROLE_WHEEL_PAINT:
+            groups['hub'].append(o)
+        elif role == ROLE_OPTICS:
+            groups['glass'].append(o)
+        elif role == ROLE_TRACK:
+            groups['dark'].append(o)
+        elif src in ('Object_8', 'Object_14'):
+            groups['cab'].append(o)
+        else:
+            groups['chassis'].append(o)
+
+    dropped, dropped_tris = 0, 0
+    for key, dim in (('tyre', 0.14), ('hub', 0.08), ('chassis', 0.06), ('dark', 0.045), ('cab', 0.035)):
+        for o in groups[key]:
+            if tri_count(o) > 40:
+                _, nd, nt = drop_tiny_parts(o, min_dim=dim)
+                dropped += nd
+                dropped_tris += nt
+    print(f'Jelcz cleanup: removed {dropped} bolts/clips ({dropped_tris} tris)')
+
+    fixed_obs = [ob_bed, ob_tarp]
+    glass_j = join_objects(groups['glass'], 'Jelcz_glass')
+    if glass_j is not None:
+        glass_j['role'] = ROLE_OPTICS
+        fixed_obs.append(glass_j)
+
+    avail = max(4000, budget - 400 - total_tris(fixed_obs))
+    shares = {'tyre': 0.30, 'hub': 0.16, 'dark': 0.09, 'cab': 0.26, 'chassis': 0.19}
+    role_map = {
+        'tyre': ROLE_TRACK,
+        'hub': ROLE_WHEEL_PAINT,
+        'dark': ROLE_TRACK,
+        'cab': ROLE_PAINT,
+        'chassis': ROLE_PAINT,
+    }
+    out = list(fixed_obs)
+    for key in ('tyre', 'hub', 'dark', 'cab', 'chassis'):
+        j = join_objects(groups[key], f'Jelcz_{key}')
+        if j is None:
+            continue
+        j['role'] = role_map[key]
+        before = tri_count(j)
+        lo0, hi0 = bounds([j])
+        weld_and_planar(j, weld_dist=0.004 if key in ('tyre', 'hub') else 0.007,
+                        angle_deg=0.0 if key in ('tyre', 'hub') else 3.0)
+        target = max(120, int(avail * shares[key]))
+        collapse_to_budget(j, target)
+        for v in j.data.vertices:
+            v.co.x = min(hi0.x, max(lo0.x, v.co.x))
+            v.co.y = min(hi0.y, max(lo0.y, v.co.y))
+            v.co.z = min(hi0.z, max(lo0.z, v.co.z))
+        print(f'Jelcz {key}: {before} -> {tri_count(j)} tris (target {target})')
+        out.append(j)
+    return out, [], [], None, None
+
+
+def classify_and_decimate_rak(budget, turret_model_path, bone_heads, xform):
+    """M120K Rak: exact Rosomak 8x8 hull (without 30 mm turret/gun) + 2S31 Vena 120 mm mortar turret and barrel."""
+    hull_parts, r_turret, r_gun, r_tp, _ = classify_and_decimate_rosomak(
+        PRESETS['rosomak']['triangles'], bone_heads, xform
+    )
+    roof_y = float(r_tp.y)
+    for o in r_turret + r_gun:
+        bpy.data.objects.remove(o)
+
+    # Import 2S31 Vena and extract only the main turret shell (Object_20) and 120 mm gun assembly (Object_22, Object_24),
+    # dropping the Vena hull/tracks/wheels and the separate Russian commander sight/PKM MG cupola (Tourelle_02_29).
+    pre_obs = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=turret_model_path)
+    vena_raw = [o for o in bpy.data.objects if o not in pre_obs]
+
+    tourelle_node = next(o for o in vena_raw if o.name.startswith('Tourelle_01'))
+    axe_canon_node = next(o for o in vena_raw if o.name.startswith('Axe_Canon_01'))
+    t_src = tourelle_node.matrix_world.translation.copy()
+    g_src = axe_canon_node.matrix_world.translation.copy()
+
+    dg = bpy.context.evaluated_depsgraph_get()
+
+    def extract_vena_flat(raw_ob, new_name):
+        ev = raw_ob.evaluated_get(dg)
+        me = bpy.data.meshes.new_from_object(ev, preserve_all_data_layers=True, depsgraph=dg)
+        me.transform(raw_ob.matrix_world)
+        flat = bpy.data.objects.new(new_name, me)
+        bpy.context.scene.collection.objects.link(flat)
+        flat['src'] = raw_ob.name.split('.')[0]
+        return flat
+
+    vena_hull_raw = next(
+        o for o in vena_raw
+        if o.type == 'MESH' and o.parent and o.parent.name.startswith('Chassis_') and o.name.split('.')[0] == 'Object_4'
+    )
+    vena_hull_tmp = extract_vena_flat(vena_hull_raw, '_vena_hull_measure')
+    vh_lo, vh_hi = bounds([vena_hull_tmp])
+    vena_hull_len = max(1e-6, float(vh_hi.x - vh_lo.x))
+    bpy.data.objects.remove(vena_hull_tmp)
+
+    turret_raw = next(o for o in vena_raw if o.type == 'MESH' and o.parent == tourelle_node)
+    gun_raws = sorted(
+        [
+            o for o in vena_raw
+            if o.type == 'MESH' and (o.parent == axe_canon_node or (o.parent and o.parent.parent == axe_canon_node))
+        ],
+        key=lambda o: o.name,
+    )
+    turret_shell = extract_vena_flat(turret_raw, 'Rak_Turret')
+    gun_obs = [extract_vena_flat(o, f'Rak_Gun_{i}') for i, o in enumerate(gun_raws)]
+
+    for o in vena_raw:
+        if o.name in bpy.data.objects:
+            bpy.data.objects.remove(o)
+
+    # Split magenta-textured optical lens faces on the Vena turret into ROLE_OPTICS so sight windows bake dark glass,
+    # and split the thin rear whip antenna into ROLE_TRACK.
+    turret_extra = []
+    if turret_shell.data.materials and turret_shell.data.uv_layers:
+        b_img, _, _, _ = extract_orig_textures(turret_shell.data.materials[0])
+        if b_img is not None and b_img.size[0] > 0 and b_img.size[1] > 0:
+            px = np.empty(len(b_img.pixels), dtype=np.float32)
+            b_img.pixels.foreach_get(px)
+            rgba = px.reshape(b_img.size[1], b_img.size[0], 4)
+            w_im, h_im = b_img.size[0], b_img.size[1]
+            uv_data = turret_shell.data.uv_layers.active.data
+            optic_mask = np.zeros(len(turret_shell.data.polygons), dtype=bool)
+            for idx, poly in enumerate(turret_shell.data.polygons):
+                u = sum(uv_data[li].uv[0] for li in poly.loop_indices) / len(poly.loop_indices)
+                v = sum(uv_data[li].uv[1] for li in poly.loop_indices) / len(poly.loop_indices)
+                ix = min(w_im - 1, int((u % 1.0) * w_im))
+                iy = min(h_im - 1, int((v % 1.0) * h_im))
+                r_c, g_c, b_c, _ = rgba[iy, ix]
+                if r_c > 0.25 and b_c > 0.25 and (r_c - g_c) > 0.08 and (b_c - g_c) > 0.08:
+                    optic_mask[idx] = True
+            optics_ob = cut_faces(turret_shell, optic_mask, extract_name='Rak_TurretOptics')
+            if optics_ob is not None:
+                optics_ob['role'] = ROLE_OPTICS
+                turret_extra.append(optics_ob)
+
+    fcomp, _, clo, _ = face_components(turret_shell, quant=0.002)
+    whip_comp = clo[:, 2] > 2.90
+    if whip_comp.any():
+        whip_ob = cut_faces(turret_shell, whip_comp[fcomp], extract_name='Rak_TurretAntenna')
+        if whip_ob is not None:
+            whip_ob['role'] = ROLE_TRACK
+            turret_extra.append(whip_ob)
+
+    # Scale Vena uniformly so its 7.435-unit hull corresponds to ~7.4 m real hull length (~2.76 m turret width),
+    # orient Vena (+X forward, +Z up) -> game (-Z forward, +Y up), and seat on the Rosomak roof turret ring.
+    vena_scale = 7.4 / vena_hull_len
+    f_v, u_v = AXES['x'], AXES['z']
+    r_v = f_v.cross(u_v)
+    rot_v = Matrix((r_v, u_v, -f_v)).to_4x4()
+
+    turret_pivot = Vector((0.0, roof_y, 1.05))
+    vena_xform = (
+        Matrix.Translation(turret_pivot)
+        @ Matrix.Scale(vena_scale, 4)
+        @ Matrix.Translation(-(rot_v @ t_src))
+        @ rot_v
+    )
+
+    turret_shell['role'] = ROLE_PAINT
+    turret_obs = [turret_shell] + turret_extra
+    for o in gun_obs:
+        o['role'] = ROLE_PAINT
+    for o in turret_obs + gun_obs:
+        o.data.transform(vena_xform)
+
+    gun_pivot_hull = vena_xform @ g_src
+
+    tot = total_tris(hull_parts + turret_obs + gun_obs)
+    if tot > budget:
+        wheel_grp = [o for o in hull_parts if o.get('role') in (ROLE_TRACK, ROLE_WHEEL_PAINT)]
+        wt = total_tris(wheel_grp)
+        target_wt = max(2000, wt - (tot - budget) - 200)
+        for o in wheel_grp:
+            decimate_symmetric(o, max(100, int(target_wt * tri_count(o) / wt)))
+
+    tlo, thi = bounds(turret_obs)
+    print(
+        f'Rak: Rosomak hull {total_tris(hull_parts)} tris + Vena turret {total_tris(turret_obs)} tris '
+        f'(width {thi.x - tlo.x:.3f} m, scale {vena_scale:.4f}) + gun {total_tris(gun_obs)} tris'
+    )
+    return hull_parts, turret_obs, gun_obs, turret_pivot, gun_pivot_hull
+
+
 def make_szachownica_image():
     """Create a crisp 128x128 Polish Armed Forces checkerboard (szachownica, post-1993 orientation):
     top-left WHITE, top-right RED, bottom-left RED, bottom-right WHITE, with counter-changed border."""
@@ -1829,6 +2347,40 @@ def build_polish_bake_material(name, role, is_hull_paint, seed, muzzle_pos, szac
         links.new(sep_n.outputs['Y'], oramp.inputs['Fac'])
         base_col = oramp.outputs['Color']
 
+    elif role == ROLE_CANVAS:
+        # Matte dark olive military tarp canvas with subtle multi-scale fabric weave and hoop-ridge wear
+        n_coarse = nodes.new('ShaderNodeTexNoise')
+        n_coarse.inputs['Scale'].default_value = 2.4
+        n_coarse.inputs['Detail'].default_value = 3.0
+        n_coarse.inputs['Roughness'].default_value = 0.55
+        links.new(tex_coord.outputs['Object'], n_coarse.inputs['Vector'])
+        r_coarse = nodes.new('ShaderNodeValToRGB')
+        r_coarse.color_ramp.elements[0].position = 0.25
+        r_coarse.color_ramp.elements[0].color = hex_to_linear_rgba('#353D1E')
+        r_coarse.color_ramp.elements[1].position = 0.78
+        r_coarse.color_ramp.elements[1].color = hex_to_linear_rgba('#495227')
+        links.new(n_coarse.outputs['Fac'], r_coarse.inputs['Fac'])
+
+        n_fine = nodes.new('ShaderNodeTexNoise')
+        n_fine.inputs['Scale'].default_value = 26.0
+        n_fine.inputs['Detail'].default_value = 4.0
+        links.new(tex_coord.outputs['Object'], n_fine.inputs['Vector'])
+        r_fine = nodes.new('ShaderNodeValToRGB')
+        r_fine.color_ramp.elements[0].position = 0.20
+        r_fine.color_ramp.elements[0].color = (0.91, 0.91, 0.91, 1.0)
+        r_fine.color_ramp.elements[1].position = 0.80
+        r_fine.color_ramp.elements[1].color = (1.08, 1.08, 1.08, 1.0)
+        links.new(n_fine.outputs['Fac'], r_fine.inputs['Fac'])
+        canvas_col = add_mix_rgb(nodes, links, 'MULTIPLY', 1.0, r_coarse.outputs['Color'], r_fine.outputs['Color'])
+
+        w_ramp = nodes.new('ShaderNodeValToRGB')
+        w_ramp.color_ramp.elements[0].position = 0.508
+        w_ramp.color_ramp.elements[0].color = (0, 0, 0, 1)
+        w_ramp.color_ramp.elements[1].position = 0.565
+        w_ramp.color_ramp.elements[1].color = (0.28, 0.28, 0.28, 1)
+        links.new(geom.outputs['Pointiness'], w_ramp.inputs['Fac'])
+        base_col = add_mix_rgb(nodes, links, 'MIX', w_ramp.outputs['Color'], canvas_col, COL_WEAR)
+
     else:  # ROLE_MUZZLE
         base_col = COL_MUZZLE
 
@@ -2279,6 +2831,8 @@ def process_one(cfg, preset_key=None, tex_size=2048, samples=48, cpu_only=False)
         prepare_narew_source()
     elif preset_key == 'homar':
         prepare_homar_source()
+    elif preset_key == 'jelcz':
+        prepare_jelcz_source()
     xform = orient_and_scale_with_transform(cfg['forward'], cfg['up'], cfg['length'])
 
     if preset_key == 'k2':
@@ -2295,6 +2849,14 @@ def process_one(cfg, preset_key=None, tex_size=2048, samples=48, cpu_only=False)
         hull_obs, turret_obs, gun_obs, turret_pivot, gun_pivot_hull = classify_and_decimate_krab(cfg['triangles'], xform)
     elif preset_key == 'homar':
         hull_obs, turret_obs, gun_obs, turret_pivot, gun_pivot_hull = classify_and_decimate_homar(cfg['triangles'])
+    elif preset_key == 'poprad':
+        hull_obs, turret_obs, gun_obs, turret_pivot, gun_pivot_hull = classify_and_decimate_poprad(cfg['triangles'])
+    elif preset_key == 'jelcz':
+        hull_obs, turret_obs, gun_obs, turret_pivot, gun_pivot_hull = classify_and_decimate_jelcz(cfg['triangles'])
+    elif preset_key == 'rak':
+        hull_obs, turret_obs, gun_obs, turret_pivot, gun_pivot_hull = classify_and_decimate_rak(
+            cfg['triangles'], cfg['turret_model'], bone_heads, xform
+        )
     else:
         # Generic geometric fallback matching prepare_tank.py
         parts = []
@@ -2362,13 +2924,16 @@ def process_one(cfg, preset_key=None, tex_size=2048, samples=48, cpu_only=False)
     if cfg.get('preview'):
         render_preview_composite(obs, cfg['preview'])
 
-    export_game_glb(cfg['out'], os.path.basename(model_path), obs, turret_pivot, gun_pivot_hull, albedo)
+    src_label = os.path.basename(model_path)
+    if cfg.get('turret_model'):
+        src_label = f"{src_label} + {os.path.basename(cfg['turret_model'])}"
+    export_game_glb(cfg['out'], src_label, obs, turret_pivot, gun_pivot_hull, albedo)
 
 
 def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument('model', nargs='?', default=None)
-    ap.add_argument('--preset', choices=['k2', 'borsuk', 'rosomak', 'narew', 'krab', 'homar', 'all'], default=None)
+    ap.add_argument('--preset', choices=['k2', 'borsuk', 'rosomak', 'narew', 'krab', 'homar', 'poprad', 'jelcz', 'rak', 'all'], default=None)
     ap.add_argument('--out', default=None)
     ap.add_argument('--preview', default=None)
     ap.add_argument('--length', type=float, default=7.6)

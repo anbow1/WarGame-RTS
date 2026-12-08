@@ -138,7 +138,7 @@ function spawnForce(sim: Sim, force: ForceDef, side: Side, playerFaction: 'pl' |
     if (spec.mobility !== 'air') {
       const navCls = sim.map.navClass(spec.mobility, spec.amphibious);
       const occupied = sim.unitList.filter((u) => u.onMap);
-      const spot = findFreeSpot(sim.map, tx, tz, navCls, occupied);
+      const spot = findFreeSpot(sim.map, tx, tz, navCls, occupied, spec.cls === 'infantry');
       sx = spot.x;
       sz = spot.z;
     }

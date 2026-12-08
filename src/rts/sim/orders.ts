@@ -54,9 +54,51 @@ export function orderMove(sim: Sim, units: Unit[], x: number, z: number, opts: M
   const dir = Math.atan2(x - cx, z - cz);
   const s = Math.sin(dir);
   const c = Math.cos(dir);
-  for (const slot of rankSlots(ground, (u) => (u.x - cx) * c - (u.z - cz) * s)) {
+  const placed = rankSlots(ground, (u) => (u.x - cx) * c - (u.z - cz) * s).map((slot) => {
     const [tx, tz] = clampToArea(sim, x + slot.lateral * c - slot.depth * s, z - slot.lateral * s - slot.depth * c);
-    giveMove(sim, slot.u, { kind: 'move', x: tx, z: tz, aggressive: opts.aggressive, fast: opts.fast }, opts.queue);
+    return { u: slot.u, x: tx, z: tz };
+  });
+  spreadSlots(sim, placed);
+  for (const p of placed) giveMove(sim, p.u, { kind: 'move', x: p.x, z: p.z, aggressive: opts.aggressive, fast: opts.fast }, opts.queue);
+}
+
+/** Least distance between two places, m: vehicles keep a formation gap, squads a loose one. */
+export function slotGap(a: Unit, b: Unit): number {
+  return a.isInfantry && b.isInfantry ? 15 : 30;
+}
+
+/**
+ * Pushes places that came out too close (a clamp to the area edge squeezes them) apart again, so
+ * no two vehicles are given the same spot to stop on.
+ */
+function spreadSlots(sim: Sim, slots: { u: Unit; x: number; z: number }[]): void {
+  for (let pass = 0; pass < 8; pass++) {
+    let moved = false;
+    for (let i = 0; i < slots.length; i++) {
+      for (let j = i + 1; j < slots.length; j++) {
+        const a = slots[i]!;
+        const b = slots[j]!;
+        const gap = slotGap(a.u, b.u);
+        let dx = b.x - a.x;
+        let dz = b.z - a.z;
+        let d = Math.hypot(dx, dz);
+        if (d >= gap) continue;
+        if (d < 1e-3) {
+          dx = 1;
+          dz = 0;
+          d = 1;
+        }
+        const k = (gap - d) / 2 / d;
+        const pa = clampToArea(sim, a.x - dx * k, a.z - dz * k);
+        const pb = clampToArea(sim, b.x + dx * k, b.z + dz * k);
+        a.x = pa[0];
+        a.z = pa[1];
+        b.x = pb[0];
+        b.z = pb[1];
+        moved = true;
+      }
+    }
+    if (!moved) return;
   }
 }
 

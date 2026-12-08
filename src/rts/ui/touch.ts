@@ -9,8 +9,29 @@ import type { Controls } from './controls';
 const TAP_MOVE_PX = 12;
 const TAP_MS = 350;
 const LONG_PRESS_MS = 330;
-const DOUBLE_TAP_MS = 350;
-const DOUBLE_TAP_PX = 30;
+export const DOUBLE_TAP_MS = 350;
+export const DOUBLE_TAP_PX = 30;
+
+export interface TapState {
+  x: number;
+  y: number;
+  t: number;
+  count: number;
+}
+
+/** Advances tap count (1 -> 2 -> 3 -> 1) within the double-tap window and distance. */
+export function nextTapState(
+  prev: TapState,
+  x: number,
+  y: number,
+  now: number,
+  maxMs = DOUBLE_TAP_MS,
+  maxPx = DOUBLE_TAP_PX,
+): TapState {
+  const chained = prev.count > 0 && prev.count < 3 && now - prev.t < maxMs && Math.hypot(x - prev.x, y - prev.y) < maxPx;
+  const count = chained ? prev.count + 1 : 1;
+  return { x, y, t: count >= 3 ? 0 : now, count };
+}
 
 interface Finger {
   x: number;
@@ -26,7 +47,7 @@ export class TouchInput {
   private mode: 'none' | 'pan' | 'pinch' | 'front' | 'press' = 'none';
   private longTimer = 0;
   private pinch: { d: number; a: number } | null = null;
-  private lastTap = { x: 0, y: 0, t: 0 };
+  private lastTap: TapState = { x: 0, y: 0, t: 0, count: 0 };
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -120,10 +141,8 @@ export class TouchInput {
       return;
     }
     if (this.mode === 'press' && e.timeStamp - f.t0 < TAP_MS + LONG_PRESS_MS) {
-      const now = performance.now();
-      const double = now - this.lastTap.t < DOUBLE_TAP_MS && Math.hypot(f.x - this.lastTap.x, f.y - this.lastTap.y) < DOUBLE_TAP_PX;
-      this.lastTap = { x: f.x, y: f.y, t: double ? 0 : now };
-      this.controls.tap(f.x, f.y, double);
+      this.lastTap = nextTapState(this.lastTap, f.x, f.y, performance.now());
+      this.controls.tap(f.x, f.y, this.lastTap.count);
     }
     if (this.fingers.size === 0) {
       this.mode = 'none';

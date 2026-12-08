@@ -74,9 +74,18 @@ interface Template {
 const JET_KEYS: Record<string, Side> = { jet_west: 0, jet_east: 1 };
 const JET_LENGTH: Record<string, number> = { jet_west: 16, jet_east: 20 };
 
+/** Drone models have no unit key: models.json lists them as drone_fpv / drone_orlan / drone_lancet. */
+export type DroneModelKey = 'drone_fpv' | 'drone_orlan' | 'drone_lancet';
+const DRONE_LENGTH: Record<DroneModelKey, number> = {
+  drone_fpv: 1.25,
+  drone_orlan: 2.3,
+  drone_lancet: 1.65,
+};
+
 const BASE = `${import.meta.env.BASE_URL}models/rts/`;
 const templates = new Map<string, Template>();
 const jetTemplates = new Map<Side, THREE.Group>();
+const droneTemplates = new Map<DroneModelKey, THREE.Group>();
 
 /** Fit, turn and lift a loaded scene: the result faces +z with its base on y = 0. */
 export function fitModel(scene: THREE.Object3D, entry: GlbEntry, length: number): THREE.Group {
@@ -336,10 +345,20 @@ function rescaleMaterials(root: THREE.Object3D, factor: number): void {
   }
 }
 
+/** Flying craft pitch/roll about their centre, not their belly. */
+function centreFlying(fitted: THREE.Group): THREE.Group {
+  fitted.updateMatrixWorld(true);
+  const h = new THREE.Box3().setFromObject(fitted).getSize(new THREE.Vector3()).y;
+  const wrap = new THREE.Group();
+  fitted.position.y = -h / 2;
+  wrap.add(fitted);
+  return wrap;
+}
+
 /**
  * Loads every model listed in models.json; `lengthOf` gives the length to fit a model to.
  * `keys` are the unit keys the game knows: others in the file are skipped (a stale or future key
- * must not break anything), except the jets. The renderer is needed to pick KTX2 texture formats.
+ * must not break anything), except the jets and drones. The renderer is needed to pick KTX2 texture formats.
  */
 export async function loadUnitModels(
   renderer: THREE.WebGLRenderer,
@@ -382,7 +401,8 @@ export async function loadUnitModels(
   await Promise.all(
     Object.entries(manifest).map(async ([key, entry]) => {
       const jet = JET_KEYS[key];
-      if (!entry?.file || (jet === undefined && !known.has(key))) {
+      const droneKey = key in DRONE_LENGTH ? (key as DroneModelKey) : undefined;
+      if (!entry?.file || (jet === undefined && droneKey === undefined && !known.has(key))) {
         skipped.push(key);
         return;
       }
@@ -395,14 +415,9 @@ export async function loadUnitModels(
         rig(copy, entry, side);
         if (jet !== undefined) {
           hideGear(copy);
-          const fitted = fitModel(copy, entry, entry.length ?? JET_LENGTH[key]!);
-          fitted.updateMatrixWorld(true);
-          // a jet flies about its centre, not its belly
-          const h = new THREE.Box3().setFromObject(fitted).getSize(new THREE.Vector3()).y;
-          const wrap = new THREE.Group();
-          fitted.position.y = -h / 2;
-          wrap.add(fitted);
-          jetTemplates.set(jet, wrap);
+          jetTemplates.set(jet, centreFlying(fitModel(copy, entry, entry.length ?? JET_LENGTH[key]!)));
+        } else if (droneKey !== undefined) {
+          droneTemplates.set(droneKey, centreFlying(fitModel(copy, entry, entry.length ?? DRONE_LENGTH[droneKey])));
         } else {
           const fitted = fitModel(copy, entry, entry.length ?? lengthOf(key));
           templates.set(key, { root: fitted, entry });
@@ -414,7 +429,7 @@ export async function loadUnitModels(
   );
   ktx2.dispose();
   if (skipped.length > 0 && import.meta.env.DEV) console.debug(`models.json: skipped keys the game does not know: ${skipped.join(', ')}`);
-  return templates.size + jetTemplates.size;
+  return templates.size + jetTemplates.size + droneTemplates.size;
 }
 
 export function hasGlb(key: string): boolean {
@@ -424,6 +439,11 @@ export function hasGlb(key: string): boolean {
 /** A copy of the glTF jet for a side, or null while it has none. */
 export function glbJet(side: Side): THREE.Group | null {
   return jetTemplates.get(side)?.clone(true) ?? null;
+}
+
+/** A copy of a loaded glTF drone model, or null when missing. */
+export function glbDrone(key: DroneModelKey): THREE.Group | null {
+  return droneTemplates.get(key)?.clone(true) ?? null;
 }
 
 function findNode(root: THREE.Object3D, words: string[], not: string[] = []): THREE.Object3D | null {

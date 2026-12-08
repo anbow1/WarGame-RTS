@@ -21,6 +21,8 @@ const $ = <T extends HTMLElement>(id: string) => {
   return el as T;
 };
 
+const GROUP_LONG_PRESS_MS = 500;
+
 interface Msg {
   text: string;
   time: number;
@@ -38,6 +40,10 @@ export class Hud {
   private lastSelectionKey = '';
   private lastShopKey = '';
   private lastMissionKey = '';
+  private lastGroupsStructKey = '';
+  private groupAddBtn: HTMLButtonElement | null = null;
+  private readonly groupButtons = new Map<number, HTMLButtonElement>();
+  private groupPressTimer = 0;
 
   constructor(
     private readonly sim: Sim,
@@ -205,6 +211,7 @@ export class Hud {
     const key = sel.map((u) => `${u.id}:${this.sim.groups.get(u.groupId)?.formation ?? ''}:${Math.round(u.strength() * 20)}:${u.passengers.length}:${u.groupId}:${u.weapons.map((w) => w.ammo).join('.')}:${u.smokeLeft}:${u.reconDrones}:${u.fpvDrones}:${Math.round(u.supplyLeft / 10)}:${u.orders[0]?.kind ?? ''}`).join('|') + (enemy ? `e${enemy.id}` : '');
     $('commands').style.display = sel.length > 0 ? '' : 'none';
     $('selpanel').classList.toggle('empty', sel.length === 0 && !enemy);
+    this.updateCommandGroups(sel);
     if (key === this.lastSelectionKey) return;
     this.lastSelectionKey = key;
     if (sel.length === 0) {
@@ -226,6 +233,100 @@ export class Hud {
     panel.querySelectorAll<HTMLElement>('.card').forEach((el) => {
       el.onclick = (e) => this.controls.select([Number(el.dataset.id)], e.shiftKey);
     });
+  }
+
+  private updateCommandGroups(sel: Unit[]): void {
+    const row = $('ctrl-groups');
+    const groups = this.controls.commandGroups();
+    const hasSel = sel.length > 0;
+    const visible = groups.length > 0 || hasSel;
+    row.style.display = visible ? '' : 'none';
+    if (!visible) return;
+
+    if (!this.groupAddBtn) {
+      const add = document.createElement('button');
+      add.id = 'cmd-group-add';
+      add.textContent = '+ Oddział';
+      add.title = 'Zapisz zaznaczenie jako nowy oddział (Ctrl+1…9)';
+      add.addEventListener('contextmenu', (e) => e.preventDefault());
+      add.onclick = () => this.controls.saveNextCommandGroup();
+      this.groupAddBtn = add;
+    }
+    this.groupAddBtn.disabled = !hasSel;
+
+    const structKey = groups.map((g) => g.n).join(',');
+    if (structKey !== this.lastGroupsStructKey) {
+      this.lastGroupsStructKey = structKey;
+      clearTimeout(this.groupPressTimer);
+      this.groupPressTimer = 0;
+      this.groupButtons.clear();
+      const frag = document.createDocumentFragment();
+      frag.append(this.groupAddBtn);
+      for (const g of groups) {
+        const btn = this.makeGroupButton(g.n);
+        this.groupButtons.set(g.n, btn);
+        frag.append(btn);
+      }
+      row.replaceChildren(frag);
+    }
+
+    const selSet = this.controls.selected;
+    for (const g of groups) {
+      const btn = this.groupButtons.get(g.n);
+      if (!btn) continue;
+      const label = `${g.n} (${g.count})`;
+      if (btn.textContent !== label) btn.textContent = label;
+      const active = hasSel && g.ids.length === sel.length && g.ids.every((id) => selSet.has(id));
+      btn.classList.toggle('active', active);
+    }
+  }
+
+  private makeGroupButton(n: number): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.dataset.group = String(n);
+    btn.title = `Oddział ${n}: kliknij/stuknij — zaznacz, 2× — wycentruj kamerę, przytrzymaj — usuń`;
+    let press: { id: number; x: number; y: number; fired: boolean } | null = null;
+    let handledPointer = false;
+    const cancel = () => {
+      clearTimeout(this.groupPressTimer);
+      this.groupPressTimer = 0;
+      press = null;
+    };
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      handledPointer = false;
+      cancel();
+      press = { id: e.pointerId, x: e.clientX, y: e.clientY, fired: false };
+      this.groupPressTimer = window.setTimeout(() => {
+        if (!press) return;
+        press.fired = true;
+        handledPointer = true;
+        navigator.vibrate?.(25);
+        this.controls.deleteCommandGroup(n);
+      }, GROUP_LONG_PRESS_MS);
+    });
+    btn.addEventListener('pointermove', (e) => {
+      if (!press || e.pointerId !== press.id) return;
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 12) cancel();
+    });
+    btn.addEventListener('pointerup', (e) => {
+      if (!press || e.pointerId !== press.id) return;
+      const fired = press.fired;
+      cancel();
+      if (fired) return;
+      handledPointer = true;
+      this.controls.recallCommandGroup(n);
+    });
+    btn.addEventListener('pointercancel', () => cancel());
+    btn.addEventListener('click', () => {
+      if (handledPointer) {
+        handledPointer = false;
+        return;
+      }
+      this.controls.recallCommandGroup(n);
+    });
+    return btn;
   }
 
   private unitDetail(u: Unit, own: boolean): string {

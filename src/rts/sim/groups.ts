@@ -5,6 +5,7 @@
 
 import type { Unit } from './unit';
 import type { Sim } from './sim';
+import { pathRole } from './threat';
 import { coverSpeedFactor, COVER, type NavClass } from '../map/gameMap';
 import { isEngaging } from './combat';
 import { MARCH_PACE, wrapPi } from './movement';
@@ -55,7 +56,8 @@ export class BattleGroup {
 
 /** Members in formation order: tanks lead, then IFVs, AA, infantry, trucks. */
 function ordered(units: Unit[]): Unit[] {
-  return [...units].sort((a, b) => CLASS_ORDER[a.spec.cls]! - CLASS_ORDER[b.spec.cls]! || a.id - b.id);
+  // stable: within a class the members keep their order in the group (see groupMove)
+  return [...units].sort((a, b) => CLASS_ORDER[a.spec.cls]! - CLASS_ORDER[b.spec.cls]!);
 }
 
 export function groupNavClass(units: Unit[]): NavClass {
@@ -122,10 +124,25 @@ export interface GroupMoveOptions {
 export function groupMove(sim: Sim, g: BattleGroup, x: number, z: number, opts: GroupMoveOptions = {}): void {
   const units = g.units(sim);
   if (units.length === 0) return;
-  const path = sim.map.nav.find(sim.map.navCost[groupNavClass(units)], g.ax, g.az, x, z);
+  const path = sim.findPath(groupNavClass(units), g.side, pathRole(units), g.ax, g.az, x, z, opts.fast === true);
   if (!path) {
     sim.message(g.side, `${g.name}: brak przejazdu`);
     return;
+  }
+  if (!g.path && path.length > 0) {
+    // setting off from a halt: within a class the member nearest the way out leads, so the
+    // members do not cross each other on their way to their places
+    const [fx, fz] = path[Math.min(1, path.length - 1)]!;
+    const bx = fx - g.ax;
+    const bz = fz - g.az;
+    const along = (u: Unit) => (u.x - g.ax) * bx + (u.z - g.az) * bz;
+    const byId = new Map(units.map((u) => [u.id, u]));
+    g.members.sort((p, q) => {
+      const a = byId.get(p);
+      const b = byId.get(q);
+      if (!a || !b) return 0;
+      return CLASS_ORDER[a.spec.cls]! - CLASS_ORDER[b.spec.cls]! || along(b) - along(a);
+    });
   }
   g.path = path;
   g.pathIdx = 0;

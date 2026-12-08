@@ -68,6 +68,8 @@ export class GameMap {
   readonly buildings: Building[];
   readonly nav: NavGrid;
   readonly navCost: Record<NavClass, Float32Array>;
+  /** nav costs with the road discount removed (tactical movement under threat); built on first use */
+  private readonly tacticalCost: Partial<Record<NavClass, Float32Array>> = {};
   private readonly noise: Simplex2;
   private readonly noise2: Simplex2;
 
@@ -132,6 +134,32 @@ export class GameMap {
   }
 
   // --- queries --------------------------------------------------------------------------------
+
+  /** Navigation cost for a class with roads priced like open ground (bridges keep their price). */
+  tacticalNavCost(cls: NavClass): Float32Array {
+    return (this.tacticalCost[cls] ??= this.buildNavCost(cls, true));
+  }
+
+  /**
+   * How well a man at (x, z) is covered, 0..1: houses and their yards 0.65, woods 0.45, open
+   * ground along a tree line 0.25 (the same ordering as the hit-chance cover in combat).
+   */
+  infantryCoverAt(x: number, z: number): number {
+    const i = Math.min(COVER_N - 1, Math.max(0, Math.floor((x + MAP_HALF_M) / CELL_M)));
+    const j = Math.min(COVER_N - 1, Math.max(0, Math.floor((z + MAP_HALF_M) / CELL_M)));
+    const c = this.cover[j * COVER_N + i]!;
+    if (c === COVER.TOWN) return 0.65;
+    if (c === COVER.FOREST) return 0.45;
+    if (c !== COVER.OPEN) return 0;
+    for (let dj = -1; dj <= 1; dj++) {
+      for (let di = -1; di <= 1; di++) {
+        const ii = i + di;
+        const jj = j + dj;
+        if (ii >= 0 && jj >= 0 && ii < COVER_N && jj < COVER_N && this.cover[jj * COVER_N + ii] === COVER.FOREST) return 0.25;
+      }
+    }
+    return 0;
+  }
 
   /** Bilinear terrain height (riverbed included, bridges excluded). */
   heightAt(x: number, z: number): number {
@@ -461,7 +489,7 @@ export class GameMap {
     }
   }
 
-  private buildNavCost(cls: NavClass): Float32Array {
+  private buildNavCost(cls: NavClass, tactical = false): Float32Array {
     const n = NAV_N;
     const per = NAV_CELL_M / CELL_M;
     const out = new Float32Array(n * n);
@@ -474,7 +502,9 @@ export class GameMap {
         for (let b = 0; b < per; b++) for (let a = 0; a < per; a++) counts[this.cover[(j * per + b) * COVER_N + i * per + a]!]!++;
         const x = this.nav.centreX(j * n + i);
         const z = this.nav.centreZ(j * n + i);
-        if (counts[COVER.ROAD]! + counts[COVER.BRIDGE]! >= 2) {
+        const onRoad = counts[COVER.ROAD]! + counts[COVER.BRIDGE]! >= 2;
+        // tactical: a road cell costs what the ground beside it does (bridges and impassable ground keep the road price)
+        if (onRoad && (!tactical || counts[COVER.BRIDGE]! > 0)) {
           out[j * n + i] = 1 / roadV;
           continue;
         }
@@ -483,7 +513,7 @@ export class GameMap {
         // any deep water in the cell decides it: half a river is still a river
         if (counts[COVER.WATER]! >= 3) dominant = COVER.WATER;
         const f = coverSpeedFactor(mobility, cls === 'amphib', dominant, this.slopeAt(x, z));
-        out[j * n + i] = f > 0 ? 1 / (offV * f) : Infinity;
+        out[j * n + i] = f > 0 ? 1 / (offV * f) : onRoad ? 1 / roadV : Infinity;
       }
     }
     return out;

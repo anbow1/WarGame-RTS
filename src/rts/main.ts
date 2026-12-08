@@ -271,6 +271,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     ai = new AiCommander(enemy, difficulty);
   }
 
+  sim.playerSide = side;
   const cam = new RtsCamera(map, sim.area);
   if (saved) {
     const c = saved.meta.camera;

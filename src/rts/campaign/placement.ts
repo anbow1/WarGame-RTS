@@ -57,8 +57,14 @@ export function findFreeSpot(
   z: number,
   navClass: NavClass,
   occupied: readonly { x: number; z: number }[] = [],
+  /** infantry: take a spot in cover (houses, woods) within 60 m when there is one */
+  preferCover = false,
 ): { x: number; z: number } {
   const mobility: Mobility = navClass === 'foot' ? 'foot' : navClass === 'wheeled' ? 'wheeled' : 'tracked';
+  if (preferCover) {
+    const spot = findCoverSpot(map, x, z, navClass, mobility, occupied);
+    if (spot) return spot;
+  }
   if (isSpotValid(map, x, z, navClass, mobility, occupied)) return { x, z };
   for (let r = STEP_M; r <= MAX_RADIUS_M; r += STEP_M) {
     const steps = Math.max(8, Math.ceil((2 * Math.PI * r) / STEP_M));
@@ -70,4 +76,30 @@ export function findFreeSpot(
     }
   }
   return { x, z };
+}
+
+const COVER_SEARCH_M = 60;
+const GOOD_COVER = 0.4;
+
+/** Nearest free spot within 60 m that is in good cover (the point itself first), or null. */
+function findCoverSpot(
+  map: GameMap,
+  x: number,
+  z: number,
+  navClass: NavClass,
+  mobility: Mobility,
+  occupied: readonly { x: number; z: number }[],
+): { x: number; z: number } | null {
+  const ok = (cx: number, cz: number) => map.infantryCoverAt(cx, cz) >= GOOD_COVER && isSpotValid(map, cx, cz, navClass, mobility, occupied);
+  if (ok(x, z)) return { x, z };
+  for (let r = STEP_M; r <= COVER_SEARCH_M; r += STEP_M) {
+    const steps = Math.max(8, Math.ceil((2 * Math.PI * r) / STEP_M));
+    for (let k = 0; k < steps; k++) {
+      const ang = (k / steps) * Math.PI * 2;
+      const cx = x + Math.cos(ang) * r;
+      const cz = z + Math.sin(ang) * r;
+      if (ok(cx, cz)) return { x: cx, z: cz };
+    }
+  }
+  return null;
 }

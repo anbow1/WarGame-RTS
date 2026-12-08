@@ -37,10 +37,13 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #btn-air, #btn-recon-drone, #cmd-rally { width: 100%; margin-bottom: 4px; }
 
 #bottom { position: fixed; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 8px; align-items: flex-end; pointer-events: none; }
-#bottom > * { pointer-events: auto; }
+#minimap, #ctrl-groups, #selpanel { pointer-events: auto; }
 #minimap { width: 232px; height: 232px; border: 1px solid #3c4636; border-radius: 4px; cursor: crosshair; image-rendering: auto; }
-#selpanel { flex: 1; max-width: 760px; padding: 8px; }
-#selpanel.empty { flex: 0 1 auto; }
+#bottom-right { flex: 1; max-width: 760px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+#ctrl-groups { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; max-width: 100%; }
+#ctrl-groups button { min-height: 44px; min-width: 44px; padding: 6px 12px; font-size: 13px; font-weight: 600; touch-action: manipulation; }
+#selpanel { width: 100%; padding: 8px; }
+#selpanel.empty { width: auto; max-width: 100%; }
 
 .sel-head { font-weight: 600; margin-bottom: 6px; }
 .sel-head small { display: block; font-weight: 400; color: #b8c4a4; }

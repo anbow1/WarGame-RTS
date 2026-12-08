@@ -17,6 +17,92 @@ import type { RtsCamera } from './camera';
 import { type PickCandidate, pickNearest } from './pick';
 import type { ScreenCache } from './overlay';
 
+export const DESELECT_AFTER_ORDER_TOUCH = true;
+
+export interface SelectableUnit {
+  id: number;
+  key: string;
+}
+
+/**
+ * Resolves which own units get selected on a tap/click:
+ * 1 -> only the picked unit, 2 -> all on-screen own units of the same type, 3+ -> all on-screen own units.
+ */
+export function resolveOwnUnitSelection(
+  picked: SelectableUnit,
+  onScreenOwn: ReadonlyArray<SelectableUnit>,
+  count: number,
+): number[] {
+  if (count <= 1) return [picked.id];
+  if (count === 2) {
+    const same = onScreenOwn.filter((u) => u.key === picked.key).map((u) => u.id);
+    return same.includes(picked.id) ? same : [picked.id, ...same];
+  }
+  const all = onScreenOwn.map((u) => u.id);
+  return all.includes(picked.id) ? all : [picked.id, ...all];
+}
+
+export interface CommandGroupSummary {
+  n: number;
+  ids: number[];
+  count: number;
+}
+
+/** Drops dead units from every command group and deletes groups with no living units left. */
+export function pruneCommandGroups(groups: Map<number, number[]>, isAlive: (id: number) => boolean): void {
+  for (const [n, ids] of [...groups.entries()]) {
+    const alive = ids.filter(isAlive);
+    if (alive.length === 0) groups.delete(n);
+    else if (alive.length !== ids.length) groups.set(n, alive);
+  }
+}
+
+/** Returns the lowest unused command group number in 1..9, or null when all are taken. */
+export function nextFreeGroupNumber(groups: ReadonlyMap<number, number[]>): number | null {
+  for (let n = 1; n <= 9; n++) {
+    if (!groups.has(n)) return n;
+  }
+  return null;
+}
+
+/** Stores `unitIds` in the next free group 1..9 (after pruning dead units); returns the number or null. */
+export function addCommandGroup(
+  groups: Map<number, number[]>,
+  unitIds: ReadonlyArray<number>,
+  isAlive: (id: number) => boolean = () => true,
+): number | null {
+  pruneCommandGroups(groups, isAlive);
+  const alive = [...new Set(unitIds)].filter(isAlive);
+  if (alive.length === 0) return null;
+  const n = nextFreeGroupNumber(groups);
+  if (n === null) return null;
+  groups.set(n, alive);
+  return n;
+}
+
+/** Assigns `unitIds` to slot `n`, deleting the slot if empty. */
+export function setCommandGroup(groups: Map<number, number[]>, n: number, unitIds: ReadonlyArray<number>): void {
+  const unique = [...new Set(unitIds)];
+  if (unique.length === 0) groups.delete(n);
+  else groups.set(n, unique);
+}
+
+/** Removes command group `n`; returns true if it existed. */
+export function removeCommandGroup(groups: Map<number, number[]>, n: number): boolean {
+  return groups.delete(n);
+}
+
+/** Prunes dead units and returns surviving command groups sorted 1..9 (and 0 last if present). */
+export function listCommandGroups(
+  groups: Map<number, number[]>,
+  isAlive: (id: number) => boolean,
+): CommandGroupSummary[] {
+  pruneCommandGroups(groups, isAlive);
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a === 0 ? 10 : a) - (b === 0 ? 10 : b))
+    .map(([n, ids]) => ({ n, ids, count: ids.length }));
+}
+
 export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'reconMission' | 'droneRecon' | 'droneFpv' | 'rally' | 'fireMission' | 'fireSmoke';
 
 export interface Marker {
@@ -46,6 +132,7 @@ export class Controls {
   private readonly hotkeys = new Map<number, number[]>();
   private lastHotkey = { n: -1, time: 0 };
   private lastRight = { x: 0, y: 0, time: 0 };
+  private lastTouchMove: { ids: number[]; time: number } | null = null;
   private readonly views = new Map<number, { tx: number; tz: number; dist: number; yaw: number; tilt: number }>();
   private middle: { x: number; y: number } | null = null;
   private readonly ray = new THREE.Raycaster();
@@ -64,7 +151,6 @@ export class Controls {
     canvas.addEventListener('mousedown', (e) => this.down(e));
     window.addEventListener('mouseup', (e) => this.up(e));
     window.addEventListener('mousemove', (e) => this.move(e));
-    canvas.addEventListener('dblclick', (e) => this.doubleClick(e));
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       this.cam.zoom(Math.sign(e.deltaY), this.groundAt(e.clientX, e.clientY));
@@ -305,40 +391,50 @@ export class Controls {
     this.drag = null;
     const remove = e.ctrlKey || e.metaKey;
     if (Math.abs(d.x1 - d.x0) + Math.abs(d.y1 - d.y0) > 8) this.boxSelect(d, e.shiftKey, e.altKey, remove);
-    else this.clickSelect(e.clientX, e.clientY, e.shiftKey, e.altKey, remove);
-  }
-
-  private doubleClick(e: MouseEvent): void {
-    if (performance.now() < this.ignoreMouseUntil) return;
-    this.selectSameType(e.clientX, e.clientY);
+    else this.clickSelect(e.clientX, e.clientY, e.shiftKey, remove, Math.max(1, Math.min(3, e.detail || 1)));
   }
 
   // --- touch (called by TouchInput) -------------------------------------------------------------
 
   /**
-   * A tap: in a command mode it applies the mode; on an own unit it toggles it in the selection
-   * (twice: every unit of that type on screen); on an enemy it attacks with the selection or shows
-   * the enemy; on open ground it sends the selection there (twice: at full speed).
+   * A tap: in a command mode it applies the mode; on an own unit 1× selects only that unit,
+   * 2× every unit of that type on screen, 3× all own units on screen; on an enemy it attacks with
+   * the selection or shows the enemy; on open ground it sends the selection there (2× at full speed).
    */
-  tap(x: number, y: number, double: boolean): void {
+  tap(x: number, y: number, tapCount = 1): void {
     if (this.mode !== 'none') {
-      this.applyMode(x, y, false);
+      const applied = this.applyMode(x, y, false);
+      if (applied && DESELECT_AFTER_ORDER_TOUCH) this.clearSelection();
+      this.lastTouchMove = null;
       return;
     }
     const u = this.pick(x, y);
     const sel = this.selection();
     if (u && u.side === this.side) {
-      if (double) this.selectSameType(x, y);
-      else if (this.selected.has(u.id)) this.selected.delete(u.id);
-      else this.selected.add(u.id);
+      this.lastTouchMove = null;
+      this.select(resolveOwnUnitSelection(u, this.onScreenOwnUnits(), tapCount));
       return;
     }
     if (u && sel.length === 0) {
-      this.selected.clear();
-      this.selected.add(u.id);
+      this.lastTouchMove = null;
+      this.select([u.id]);
       return;
     }
-    if (sel.length > 0) this.command(x, y, false, this.run || double);
+    if (sel.length > 0) {
+      const ordered = this.command(x, y, false, this.run || tapCount >= 2);
+      if (ordered && DESELECT_AFTER_ORDER_TOUCH) {
+        this.lastTouchMove = !u ? { ids: sel.map((s) => s.id), time: performance.now() } : null;
+        this.clearSelection();
+      }
+      return;
+    }
+    if (!u && tapCount >= 2 && this.lastTouchMove && performance.now() - this.lastTouchMove.time < 500) {
+      const units = this.lastTouchMove.ids
+        .map((id) => this.sim.units.get(id))
+        .filter((unit): unit is Unit => Boolean(unit && unit.alive && unit.side === this.side && unit.carrierId < 0));
+      if (units.length > 0) this.commandUnits(units, x, y, false, true);
+      this.lastTouchMove = null;
+    }
   }
 
   /** Long press with a selection: start dragging a front from here. */
@@ -367,6 +463,7 @@ export class Controls {
     if (front && sel.length > 0) {
       orderFront(this.sim, sel, front.ax, front.az, front.bx, front.bz, front.heading, { fast: this.run });
       this.marker((front.ax + front.bx) / 2, (front.az + front.bz) / 2, 'move');
+      if (DESELECT_AFTER_ORDER_TOUCH) this.clearSelection();
     }
   }
 
@@ -374,34 +471,35 @@ export class Controls {
     this.selected.clear();
   }
 
-  private selectSameType(x: number, y: number): void {
-    const u = this.pick(x, y);
-    if (!u || u.side !== this.side) return;
-    // every unit of the same type on screen
-    for (const o of this.sim.unitList) {
-      if (o.onMap && o.side === this.side && o.key === u.key && this.screen.onScreen(o.id)) this.selected.add(o.id);
-    }
+  private onScreenOwnUnits(): Unit[] {
+    return this.sim.unitList.filter((u) => u.onMap && u.side === this.side && this.screen.onScreen(u.id));
   }
 
-  private clickSelect(x: number, y: number, add: boolean, single: boolean, remove = false): void {
+  private clickSelect(x: number, y: number, add: boolean, remove = false, clickCount = 1): void {
     const u = this.pick(x, y);
     if (remove) {
-      if (u) for (const id of !single && u.groupId >= 0 ? this.sim.groups.get(u.groupId)?.members ?? [u.id] : [u.id]) this.selected.delete(id);
+      if (u) this.selected.delete(u.id);
       return;
     }
-    if (!add) this.selected.clear();
-    if (!u) return;
+    if (!u) {
+      if (!add) this.selected.clear();
+      return;
+    }
     if (u.side !== this.side) {
       this.selected.clear();
       this.selected.add(u.id);
       return;
     }
-    const ids = !single && u.groupId >= 0 ? this.sim.groups.get(u.groupId)?.members ?? [u.id] : [u.id];
-    const all = ids.every((id) => this.selected.has(id));
-    for (const id of ids) {
-      if (add && all) this.selected.delete(id);
-      else this.selected.add(id);
+    if (clickCount <= 1) {
+      if (add) {
+        if (this.selected.has(u.id)) this.selected.delete(u.id);
+        else this.selected.add(u.id);
+      } else {
+        this.select([u.id]);
+      }
+      return;
     }
+    this.select(resolveOwnUnitSelection(u, this.onScreenOwnUnits(), clickCount), add);
   }
 
   private boxSelect(d: { x0: number; y0: number; x1: number; y1: number }, add: boolean, single: boolean, remove = false): void {
@@ -446,25 +544,29 @@ export class Controls {
     return hit ? [hit[0], hit[2]] : null;
   }
 
-  /** Right click: attack an enemy, board a friendly carrier, or move. */
-  private command(x: number, y: number, queue: boolean, fast: boolean): void {
+  /** Right click / touch order: attack an enemy, board a friendly carrier, or move. */
+  private command(x: number, y: number, queue: boolean, fast: boolean): boolean {
     const sel = this.selection();
-    if (sel.length === 0) return;
+    if (sel.length === 0) return false;
+    return this.commandUnits(sel, x, y, queue, fast);
+  }
+
+  private commandUnits(sel: Unit[], x: number, y: number, queue: boolean, fast: boolean): boolean {
     const target = this.pick(x, y);
     if (target && target.side !== this.side) {
       orderAttack(this.sim, sel, target);
       this.marker(target.x, target.z, 'attack');
-      return;
+      return true;
     }
     if (target && target.spec.capacity > 0 && sel.some((u) => u.isInfantry)) {
       const squads = sel.filter((u) => u.isInfantry);
       orderEmbark(this.sim, squads, target);
       const rest = sel.filter((u) => !u.isInfantry && u !== target);
       if (rest.length > 0) orderMove(this.sim, rest, target.x, target.z, { queue, fast });
-      return;
+      return true;
     }
     const g = this.groundAt(x, y);
-    if (!g) return;
+    if (!g) return false;
     if (sel.every((u) => u.spec.cls === 'artillery')) {
       const gy = this.sim.map.heightAt(g[0], g[1]) + 1.5;
       const indirectShot = sel.some((u) => {
@@ -476,16 +578,17 @@ export class Controls {
       });
       if (indirectShot && orderFireMission(this.sim, sel, g[0], g[1], false) > 0) {
         this.marker(g[0], g[1], 'attack');
-        return;
+        return true;
       }
     }
     orderMove(this.sim, sel, g[0], g[1], { queue, fast });
     this.marker(g[0], g[1], fast ? 'run' : 'move');
+    return true;
   }
 
-  private applyMode(x: number, y: number, keep: boolean): void {
+  private applyMode(x: number, y: number, keep: boolean): boolean {
     const g = this.groundAt(x, y);
-    if (!g) return;
+    if (!g) return false;
     const sel = this.selection();
     switch (this.mode) {
       case 'attackMove':
@@ -547,6 +650,7 @@ export class Controls {
         break;
     }
     if (!keep) this.mode = 'none';
+    return true;
   }
 
   private marker(x: number, z: number, kind: Marker['kind']): void {
@@ -636,17 +740,51 @@ export class Controls {
     c.tilt = v.tilt;
   }
 
-  private hotkey(n: number, assign: boolean): void {
-    if (assign) {
-      this.hotkeys.set(n, this.selection().map((u) => u.id));
-      this.sim.message(this.side, `Grupa ${n}: ${this.hotkeys.get(n)!.length} jedn.`);
-      return;
+  private readonly isUnitAlive = (id: number): boolean => Boolean(this.sim.units.get(id)?.alive);
+
+  commandGroups(): CommandGroupSummary[] {
+    return listCommandGroups(this.hotkeys, this.isUnitAlive);
+  }
+
+  saveNextCommandGroup(): number | null {
+    const sel = this.selection();
+    if (sel.length === 0) {
+      this.sim.message(this.side, 'Brak zaznaczonych jednostek');
+      return null;
     }
+    const n = addCommandGroup(this.hotkeys, sel.map((u) => u.id), this.isUnitAlive);
+    if (n === null) {
+      this.sim.message(this.side, 'Wszystkie oddziały (1–9) są zajęte');
+      return null;
+    }
+    this.sim.message(this.side, `Oddział ${n}: ${this.hotkeys.get(n)!.length} jedn.`);
+    return n;
+  }
+
+  recallCommandGroup(n: number, now = performance.now()): void {
+    pruneCommandGroups(this.hotkeys, this.isUnitAlive);
     const ids = this.hotkeys.get(n);
-    if (!ids) return;
-    this.select(ids.filter((id) => this.sim.units.get(id)?.alive));
-    const now = performance.now();
+    if (!ids || ids.length === 0) return;
+    this.select(ids);
     if (this.lastHotkey.n === n && now - this.lastHotkey.time < 350) this.centreOnSelection();
     this.lastHotkey = { n, time: now };
+  }
+
+  deleteCommandGroup(n: number): boolean {
+    if (!removeCommandGroup(this.hotkeys, n)) return false;
+    if (this.lastHotkey.n === n) this.lastHotkey = { n: -1, time: 0 };
+    this.sim.message(this.side, `Usunięto oddział ${n}`);
+    return true;
+  }
+
+  private hotkey(n: number, assign: boolean): void {
+    if (assign) {
+      const ids = this.selection().map((u) => u.id);
+      setCommandGroup(this.hotkeys, n, ids);
+      if (ids.length > 0) this.sim.message(this.side, `Oddział ${n}: ${ids.length} jedn.`);
+      else this.sim.message(this.side, `Usunięto oddział ${n}`);
+      return;
+    }
+    this.recallCommandGroup(n);
   }
 }

@@ -7,8 +7,8 @@ import type { Area } from '../campaign/types';
 import { MAP_HALF_M } from '../config';
 import type { GameMap } from '../map/gameMap';
 
-const MIN_DIST = 60;
-const MAX_DIST = 9500;
+export const MIN_DIST = 18;
+export const MAX_DIST = 9500;
 const AREA_MARGIN_M = 150;
 
 /** Clamps the camera look-at target to the map (and to `bounds` + 150 m margin when set). */
@@ -41,7 +41,8 @@ export class RtsCamera {
   /** Pitch above the horizon: ~38° close in, ~72° when zoomed far out. */
   get pitch(): number {
     const t = Math.log(this.dist / MIN_DIST) / Math.log(MAX_DIST / MIN_DIST);
-    return Math.min(1.5, Math.max(0.25, 0.66 + t * 0.6 + this.tilt));
+    const minPitch = Math.max(0.25, Math.min(0.45, 5.5 / this.dist));
+    return Math.min(1.5, Math.max(minPitch, 0.66 + t * 0.6 + this.tilt));
   }
 
   forward(): [number, number] {
@@ -86,14 +87,20 @@ export class RtsCamera {
     let x = this.tx - fx * horiz;
     let z = this.tz - fz * horiz;
     let y = this.ty + Math.sin(p) * this.dist;
-    const ground = Math.max(this.map.heightAt(x, z), 0) + 12;
+    const clearance = Math.min(12, Math.max(5, this.dist * 0.22));
+    const nearGround = Math.max(
+      this.map.heightAt(x, z),
+      this.map.heightAt(x + fx * 3, z + fz * 3),
+      0,
+    );
+    const ground = nearGround + clearance;
     if (y < ground) y = ground;
     x = Math.max(-MAP_HALF_M * 1.6, Math.min(MAP_HALF_M * 1.6, x));
     z = Math.max(-MAP_HALF_M * 1.6, Math.min(MAP_HALF_M * 1.6, z));
     camera.position.set(x, y, z);
     camera.lookAt(this.tx, this.ty, this.tz);
     camera.far = Math.max(12000, this.dist * 4);
-    camera.near = Math.max(1, this.dist / 400);
+    camera.near = Math.max(0.5, this.dist / 400);
     camera.updateProjectionMatrix();
   }
 

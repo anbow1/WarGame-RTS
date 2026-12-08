@@ -6,7 +6,7 @@ import { Rng } from '../../core/rng';
 import type { MissionState } from '../campaign/mission';
 import type { Area, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
-import type { GameMap } from '../map/gameMap';
+import type { GameMap, NavClass } from '../map/gameMap';
 import type { Settlement } from '../map/mapgen';
 import { type Airstrike, updateAirstrikes } from './air';
 import { updateBattle } from './battle';
@@ -17,6 +17,8 @@ import { updateMovement } from './movement';
 import { updateOrders } from './orders';
 import { updateProjectiles, type Projectile } from './projectiles';
 import { SpatialHash } from './spatial';
+import { updateInfantryCover } from './cover';
+import { type PathRole, pathRole, ThreatMap } from './threat';
 import { type Shell, type SmokeCloud, smokeBlocks, updateSupport } from './support';
 import { updateSpotting } from './spotting';
 import { Unit } from './unit';
@@ -31,6 +33,9 @@ export type SimEvent =
   | { t: 'incoming'; x: number; z: number; size: number }
   | { t: 'death'; unitId: number; catastrophic: boolean; x: number; z: number }
   | { t: 'message'; side: number; text: string };
+
+/** known enemy guns this close to a route make a combat vehicle plan tactically */
+const TACTICAL_RANGE_M = 1500;
 
 export interface SideState {
   points: number;
@@ -70,6 +75,10 @@ export class Sim {
   shells: Shell[] = [];
   smokes: SmokeCloud[] = [];
   readonly hash = new SpatialHash(100);
+  /** known enemy guns per side (cached, rebuilt every few seconds; not saved) */
+  readonly threat = new ThreatMap();
+  /** the human player's side (not saved; set by the game screen). Its idle squads only shuffle a short way to cover. */
+  playerSide: Side | null = null;
   readonly sides: [SideState, SideState];
   readonly objectives: Objective[];
   /** helipads where helicopters rearm */
@@ -162,6 +171,7 @@ export class Sim {
     updateSpotting(this, this.tick);
     for (const g of [...this.groups.values()]) updateGroup(this, g, dt);
     updateOrders(this, dt);
+    updateInfantryCover(this);
     for (const id of this.repath) {
       const u = this.units.get(id);
       if (u) this.repathNow(u);
@@ -209,11 +219,26 @@ export class Sim {
       u.pathIdx = 0;
       return true;
     }
-    const cost = this.map.navCost[this.map.navClass(u.spec.mobility, u.spec.amphibious)];
-    const path = this.map.nav.find(cost, u.x, u.z, x, z);
+    const o = u.orders[0];
+    const fast = o?.kind === 'move' && o.fast === true;
+    const path = this.findPath(this.map.navClass(u.spec.mobility, u.spec.amphibious), u.side, pathRole([u]), u.x, u.z, x, z, fast);
     u.path = path;
     u.pathIdx = 0;
     return path !== null;
+  }
+
+  /**
+   * Path for a navigation class. Combat vehicles that have known anti-armour guns within 1500 m of
+   * the route plan without the road discount and keep out of the guns' reach; supply vehicles keep
+   * the roads but also keep out of reach. A fast (run) move uses the plain costs.
+   */
+  findPath(cls: NavClass, side: number, role: PathRole, ax: number, az: number, bx: number, bz: number, fast: boolean): [number, number][] | null {
+    let cost = this.map.navCost[cls];
+    if (role !== 'other' && this.threat.hasThreat(this, side)) {
+      if (role === 'logistic') cost = this.threat.costFor(this, side, cls, false);
+      else if (!fast && this.threat.nearRoute(this, side, ax, az, bx, bz, TACTICAL_RANGE_M)) cost = this.threat.costFor(this, side, cls, true);
+    }
+    return this.map.nav.find(cost, ax, az, bx, bz);
   }
 
   pathArrived(u: Unit): void {

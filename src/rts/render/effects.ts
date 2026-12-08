@@ -24,6 +24,10 @@ class Particles {
   private readonly rise: Float32Array;
   private count = 0;
 
+  get fill(): number {
+    return this.count / MAX_PARTICLES;
+  }
+
   constructor(additive: boolean, readonly scale: { value: number }) {
     this.pos = new Float32Array(MAX_PARTICLES * 3);
     this.col = new Float32Array(MAX_PARTICLES * 4);
@@ -146,6 +150,27 @@ interface Fire {
   unitId: number;
 }
 
+/** Lingering ground haze left by a heavy impact (howitzer, MLRS, bomb); none for small rounds. */
+export function impactCloud(size: number, highQuality: boolean): { puffs: number; life: number; radius: number } {
+  if (size < 2.5) return { puffs: 0, life: 0, radius: 0 };
+  const s = Math.min(size, 8);
+  const puffs = Math.round((3 + s * 1.2) * (highQuality ? 1 : 0.5));
+  return { puffs, life: 18 + Math.min(10, s * 1.5), radius: 5 + s * 2 };
+}
+
+/** Metres of flight between two puffs of a rocket's smoke trail. */
+export function trailSpacing(highQuality: boolean): number {
+  return highQuality ? 3.5 : 7;
+}
+
+/** True for rockets and missiles that leave a long white trail. */
+export function isRocketRound(round: { guided: boolean; label: string }): boolean {
+  return round.guided || round.label.startsWith('PG') || /MLRS|Homar|9M544|Carl-Gustaf/i.test(round.label);
+}
+
+/** Smoke pool fill above which optional lingering puffs are skipped. */
+const SOFT_LIMIT = 0.8;
+
 const TRACER_RGB: Record<Side, [number, number, number]> = { 0: [1.0, 0.35, 0.2], 1: [0.45, 1.0, 0.35] };
 
 export class Effects {
@@ -159,6 +184,8 @@ export class Effects {
   private tracers: TracerAnim[] = [];
   private fires: Fire[] = [];
   private time = 0;
+  /** distance flown since the last trail puff, per projectile */
+  private readonly trailAcc = new WeakMap<object, number>();
 
   constructor(private readonly highQuality = true) {
     const g = new THREE.BufferGeometry();
@@ -177,11 +204,12 @@ export class Effects {
   /** Kick up a low dust puff behind a moving ground vehicle on open ground. */
   dustPuff(x: number, y: number, z: number, vx = 0, vz = 0): void {
     if (!this.highQuality) return;
+    if (this.smoke.fill > SOFT_LIMIT) return;
     this.smoke.spawn(
-      x + rnd(0.8), y + 0.35, z + rnd(0.8),
-      vx + rnd(1.2), 0.6 + Math.random() * 0.8, vz + rnd(1.2),
-      1.4 + Math.random() * 0.6, 2.2, 2.4,
-      0.55, 0.5, 0.4, 0.26, 0.15,
+      x + rnd(0.9), y + 0.3, z + rnd(0.9),
+      vx * 0.6 + rnd(1.0), 0.3 + Math.random() * 0.5, vz * 0.6 + rnd(1.0),
+      3 + Math.random() * 2, 2.4, 3.2,
+      0.68, 0.6, 0.47, 0.2, 0.05,
     );
   }
 
@@ -213,8 +241,8 @@ export class Effects {
     // burning wrecks and damaged vehicles
     this.fires = this.fires.filter((f) => f.until > this.time);
     for (const f of this.fires) {
-      if (Math.random() < dt * (f.big ? 7 : 4)) this.smoke.spawn(f.x + rnd(1.5), f.y + 2, f.z + rnd(1.5), rnd(0.6) + 1.2, 3 + Math.random() * 2, rnd(0.6), 10 + Math.random() * 6, 6, 4, 0.2, 0.19, 0.18, 0.4, 0.6);
-      if (Math.random() < dt * (f.big ? 14 : 5)) this.fire.spawn(f.x + rnd(1.2), f.y + 1.5, f.z + rnd(1.2), rnd(0.3), 2.5, rnd(0.3), 0.6, 2.2, 1, 1.0, 0.45, 0.12, 0.9);
+      if (Math.random() < dt * (f.big ? 7 : 4)) this.smoke.spawn(f.x + rnd(0.7), f.y + 2, f.z + rnd(0.7), rnd(0.4) + 1.0, 6 + Math.random() * 3, rnd(0.4), (this.highQuality ? 14 : 10) + Math.random() * 6, 3, f.big ? 3.2 : 2.4, 0.16, 0.15, 0.14, 0.45, 1.6);
+      if (Math.random() < dt * (f.big ? 8 : 3)) this.fire.spawn(f.x + rnd(0.8), f.y + 1.5, f.z + rnd(0.8), rnd(0.3), 2.5, rnd(0.3), 0.5, 1.6, 0.6, 1.0, 0.45, 0.12, 0.9);
     }
     for (const u of sim.unitList) {
       if (u.alive && u.burning > 0 && u.onMap && Math.random() < dt * 4) this.smoke.spawn(u.x, u.y + 2.5, u.z, rnd(0.4), 2.5, rnd(0.4), 6, 4, 2, 0.1, 0.1, 0.1, 0.5, 0.4);
@@ -243,12 +271,23 @@ export class Effects {
         this.smoke.spawn(c.x + Math.cos(a) * d, c.y + 1 + Math.random() * r * 0.6, c.z + Math.sin(a) * d, rnd(0.8), 0.4, rnd(0.8), 7 + Math.random() * 3, r * 0.8, r * 0.08, shade, shade, shade * 0.98, 0.75, 0.05);
       }
     }
-    // missiles trail smoke
-    for (const p of sim.projectiles) if (p.round.guided || p.round.label.startsWith('PG')) {
-      const x = p.px + (p.x - p.px) * alpha;
-      const y = p.py + (p.y - p.py) * alpha;
-      const z = p.pz + (p.z - p.pz) * alpha;
-      this.smoke.spawn(x, y, z, 0, 0.3, 0, 2.2, 0.8, 1.6, 0.75, 0.74, 0.72, 0.35);
+    // rockets and missiles leave a long white trail, one puff per few metres flown
+    const spacing = trailSpacing(this.highQuality);
+    for (const p of sim.projectiles) {
+      if (!isRocketRound(p.round)) continue;
+      const dx = p.x - p.px, dy = p.y - p.py, dz = p.z - p.pz;
+      const len = Math.hypot(dx, dy, dz);
+      let acc = (this.trailAcc.get(p) ?? 0) + len;
+      let k = 0;
+      while (acc >= spacing && len > 0) {
+        acc -= spacing;
+        k++;
+        const f = Math.min(1, 1 - acc / len);
+        const t = (alpha < 1 ? Math.min(f, alpha) : f);
+        if (this.smoke.fill < 0.9) this.smoke.spawn(p.px + dx * t, p.py + dy * t, p.pz + dz * t, rnd(0.2), 0.15, rnd(0.2), 6 + Math.random() * 4, 0.9, 1.1, 0.92, 0.92, 0.9, 0.4, 0.02);
+        if (k > 12) { acc = 0; break; }
+      }
+      this.trailAcc.set(p, acc);
     }
     this.fire.update(dt);
     this.smoke.update(dt);
@@ -338,12 +377,30 @@ export class Effects {
       else this.smoke.spawn(x + rnd(1), y, z + rnd(1), rnd(4) * size, up, rnd(4) * size, 2.2, 2.5 * size + 1, 3 * size, 0.33, 0.27, 0.2, 0.75, -2);
     }
     if (size > 0.5 && !water) this.fire.spawn(x, y + 1, z, 0, 0, 0, 0.18, 5 * size, 15, 1, 0.6, 0.25, 1);
+    if (!water) this.lingeringCloud(x, y, z, size);
+  }
+
+  /** Wide, low, slow dust haze that hangs over the impact area for 20 to 30 s. */
+  private lingeringCloud(x: number, y: number, z: number, size: number): void {
+    const c = impactCloud(size, this.highQuality);
+    if (c.puffs === 0 || this.smoke.fill > SOFT_LIMIT) return;
+    for (let i = 0; i < c.puffs; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const d = Math.sqrt(Math.random()) * c.radius * 0.5;
+      this.smoke.spawn(
+        x + Math.cos(a) * d, y + 1 + Math.random() * 3, z + Math.sin(a) * d,
+        0.5 + rnd(0.4), 0.15 + Math.random() * 0.3, 0.3 + rnd(0.4),
+        c.life * (0.75 + Math.random() * 0.25), c.radius * 0.6, c.radius * 0.05,
+        0.58, 0.52, 0.43, 0.13, 0.01,
+      );
+    }
   }
 
   private bomb(x: number, y: number, z: number): void {
     this.fire.spawn(x, y + 4, z, 0, 0, 0, 0.5, 30, 40, 1, 0.55, 0.2, 1);
     for (let i = 0; i < 16; i++) this.fire.spawn(x + rnd(5), y + 3, z + rnd(5), rnd(14), Math.random() * 18, rnd(14), 0.7, 7, 6, 1, 0.45, 0.12, 0.9);
     for (let i = 0; i < 30; i++) this.smoke.spawn(x + rnd(6), y + 2, z + rnd(6), rnd(12), 6 + Math.random() * 20, rnd(12), 4 + Math.random() * 3, 10, 8, 0.28, 0.24, 0.2, 0.8, -1);
+    this.lingeringCloud(x, y, z, 8);
   }
 
   private death(x: number, y: number, z: number, catastrophic: boolean, unitId: number): void {

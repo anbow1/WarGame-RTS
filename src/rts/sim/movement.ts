@@ -4,6 +4,7 @@
 import { EDGE_MARGIN_M, MAP_HALF_M, WATER_LEVEL_M } from '../config';
 import { COVER, coverSpeedFactor } from '../map/gameMap';
 import { isEngaging } from './combat';
+import { PINNED } from './cover';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
 
@@ -62,7 +63,9 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     const dx = goal.x - u.x;
     const dz = goal.z - u.z;
     const dist = Math.hypot(dx, dz);
-    const want = Math.atan2(dx, dz);
+    // own vehicles close by: steer away from them and keep a gap behind the one in front
+    const sep = u.isInfantry ? null : separation(sim, u, goal.final ? dist : Infinity, dt);
+    const want = sep && dist > 1e-3 ? Math.atan2(dx / dist + sep.sx * 1.5, dz / dist + sep.sz * 1.5) : Math.atan2(dx, dz);
     const err = wrapPi(want - u.heading);
     // wheeled vehicles steer with their speed, tracks and feet pivot
     const pivot = u.spec.mobility === 'wheeled' ? Math.min(1, 0.25 + Math.abs(u.speed) / 5) : 1;
@@ -71,7 +74,9 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     targetSpeed = Math.min(maxV, goal.cap);
     if (Math.abs(err) > 0.5) targetSpeed *= u.spec.mobility === 'wheeled' ? 0.45 : 0.2;
     if (goal.final) targetSpeed = Math.min(targetSpeed, Math.sqrt(2 * DECEL * dist) * 0.8);
-    if (u.isInfantry && u.suppression > 0.7) targetSpeed *= 0.35;
+    if (sep) targetSpeed = Math.min(targetSpeed, sep.cap);
+    // pinned down: crawl; a squad dashing for cover on its own only slows (hard pinned it crawls too)
+    if (u.isInfantry && u.suppression > 0.7) targetSpeed *= u.seekingCover && u.orders.length === 0 && u.suppression < PINNED ? 0.7 : 0.35;
     u.wantHeading = null;
   } else if (u.wantHeading !== null && !u.immobilized) {
     // halted at the end of a front order: pivot (tracks, feet) or creep round (wheels) to face it
@@ -98,16 +103,21 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     if (u.path || u.formationTarget) sim.requestRepath(u);
   }
   if (!u.isInfantry) {
-    sim.hash.query(nx, nz, 16, (o) => {
+    sim.hash.query(nx, nz, 24, (o) => {
       if (o === u || o.isAir || o.isInfantry) return;
-      const minD = (u.spec.size.w + o.spec.size.w) * 0.5 + 2.5;
+      const minD = hullRadius(u) + hullRadius(o) + 1.5;
       const ox = nx - o.x;
       const oz = nz - o.z;
       const d = Math.hypot(ox, oz);
-      if (d < minD && d > 1e-3) {
-        const push = ((minD - d) / d) * 0.35;
-        nx += ox * push;
-        nz += oz * push;
+      if (d < minD) {
+        // never overlap: both vehicles give way half of the overlap each tick
+        const push = d > 1e-3 ? (minD - d) / d : 0;
+        if (d > 1e-3) {
+          nx += ox * push * 0.5;
+          nz += oz * push * 0.5;
+        } else {
+          nx += (u.id % 2 === 0 ? 1 : -1) * minD * 0.5;
+        }
       }
     });
   }
@@ -117,6 +127,65 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   const ground = map.groundY(u.x, u.z);
   // swimming hulls ride low in the water
   u.y = ground < WATER_LEVEL_M - 0.8 && !u.isInfantry ? WATER_LEVEL_M - u.spec.size.hullH * 0.55 : ground;
+}
+
+/** Radius of the circle a hull takes up on the ground, m. */
+function hullRadius(u: Unit): number {
+  return Math.max(u.spec.size.l, u.spec.size.w) * 0.45;
+}
+
+/** The gap a column keeps between vehicles, m (centre to centre). */
+export const COLUMN_GAP_M = 25;
+
+/**
+ * Local steering between vehicles. Returns a push-away vector from friendly vehicles closer than
+ * two vehicle lengths (added to the heading wanted), and a speed cap: behind a friendly vehicle
+ * that moves the same way the gap is held at COLUMN_GAP_M by slowing; behind a parked one the
+ * vehicle slows to a stop just short of it (and after a few seconds creeps past, so one parked
+ * vehicle cannot block a street for ever). `goalDist` is the distance left when the point is the
+ * final one: a vehicle already at its place is never held back by one that is still arriving.
+ */
+function separation(sim: Sim, u: Unit, goalDist: number, dt: number): { sx: number; sz: number; cap: number } | null {
+  let sx = 0;
+  let sz = 0;
+  let cap = Infinity;
+  let held = false;
+  const fx = Math.sin(u.heading);
+  const fz = Math.cos(u.heading);
+  sim.hash.query(u.x, u.z, 48, (o) => {
+    if (o === u || o.isAir || o.isInfantry || o.side !== u.side) return;
+    const dx = o.x - u.x;
+    const dz = o.z - u.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1e-3) {
+      sx += u.id % 2 === 0 ? 0.5 : -0.5;
+      return;
+    }
+    const sepR = u.spec.size.l + o.spec.size.l;
+    if (d < sepR) {
+      const w = (sepR - d) / sepR;
+      sx -= (dx / d) * w;
+      sz -= (dz / d) * w;
+    }
+    const ahead = (dx * fx + dz * fz) / d;
+    if (ahead < 0.5 || d > 45) return;
+    const side = Math.abs(dx * fz - dz * fx);
+    if (side > (u.spec.size.w + o.spec.size.w) * 0.5 + 4) return;
+    const same = Math.cos(o.heading - u.heading) > 0.3;
+    if (o.speed > 0.8 && same) {
+      // the unit in front moves our way: keep the column gap
+      cap = Math.min(cap, Math.max(0, o.speed + (d - COLUMN_GAP_M) * 0.5));
+    } else if (o.speed <= 0.8) {
+      const stop = hullRadius(u) + hullRadius(o) + 4;
+      if (goalDist > d) {
+        held = true;
+        cap = Math.min(cap, Math.max(0, (d - stop) * 0.5));
+      }
+    }
+  });
+  u.blockedT = held && cap < 0.5 ? u.blockedT + dt : 0;
+  if (u.blockedT > 4) cap = Math.max(cap, 1.5);
+  return sx === 0 && sz === 0 && cap === Infinity ? null : { sx, sz, cap };
 }
 
 function updateHeli(sim: Sim, u: Unit, dt: number): void {

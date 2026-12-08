@@ -1,6 +1,7 @@
+import { existsSync, readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { cloneTrackMaterials, fitModel, normaliseMaterials } from '../src/rts/render/glbModels';
+import { cloneTrackMaterials, fitModel, glbDrone, normaliseMaterials } from '../src/rts/render/glbModels';
 
 describe('glTF unit models', () => {
   it('fit to the unit length, face +z and stand on the ground', () => {
@@ -117,5 +118,37 @@ describe('glTF unit models', () => {
     expect(matsA[1]).not.toBe(trackMat);
     expect(matsA[1]).not.toBe(matsB[1]);
     expect(matsA[1]!.map).toBe(tracksA[0]);
+  });
+
+  it('ships drone GLBs within triangle budgets and lists them in models.json', () => {
+    const modelsDir = new URL('../public/models/rts/', import.meta.url);
+    const manifest = JSON.parse(readFileSync(new URL('models.json', modelsDir), 'utf8')) as Record<
+      string,
+      { file?: string; rotY?: number; length?: number; scale?: number }
+    >;
+
+    const expected: Array<{ key: 'drone_orlan' | 'drone_fpv' | 'drone_lancet'; file: string; maxTris: number }> = [
+      { key: 'drone_orlan', file: 'drone_orlan.glb', maxTris: 3000 },
+      { key: 'drone_fpv', file: 'drone_fpv.glb', maxTris: 2000 },
+      { key: 'drone_lancet', file: 'drone_lancet.glb', maxTris: 3000 },
+    ];
+
+    for (const { key, file, maxTris } of expected) {
+      expect(manifest[key]?.file).toBe(file);
+      expect(existsSync(new URL(file, modelsDir))).toBe(true);
+
+      const sidecarUrl = new URL(file.replace(/\.glb$/, '.json'), modelsDir);
+      expect(existsSync(sidecarUrl)).toBe(true);
+      const sidecar = JSON.parse(readFileSync(sidecarUrl, 'utf8')) as {
+        source: string;
+        size: [number, number, number];
+        triangles: number;
+      };
+      expect(sidecar.source).toBeTruthy();
+      expect(sidecar.size).toHaveLength(3);
+      expect(sidecar.triangles).toBeGreaterThan(0);
+      expect(sidecar.triangles).toBeLessThanOrEqual(maxTris);
+      expect(glbDrone(key)).toBeNull();
+    }
   });
 });

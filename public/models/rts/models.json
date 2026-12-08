@@ -100,12 +100,12 @@
   "scale": 1
  },
  "jelcz": {
-  "file": "cargo_truck.glb",
+  "file": "truck_jelcz.glb",
   "rotY": 180,
   "scale": 1
  },
  "jelczS": {
-  "file": "cargo_truck.glb",
+  "file": "truck_jelcz.glb",
   "rotY": 180,
   "scale": 1
  },
@@ -125,12 +125,12 @@
   "scale": 1
  },
  "kamaz": {
-  "file": "cargo_truck.glb",
+  "file": "truck_kamaz.glb",
   "rotY": 180,
   "scale": 1
  },
  "kamazS": {
-  "file": "cargo_truck.glb",
+  "file": "truck_kamaz.glb",
   "rotY": 180,
   "scale": 1
  },
@@ -176,6 +176,61 @@
  },
  "homar": {
   "file": "mlrs_homar.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "drone_fpv": {
+  "file": "drone_fpv.glb",
+  "rotY": 180,
+  "length": 1.25
+ },
+ "drone_orlan": {
+  "file": "drone_orlan.glb",
+  "rotY": 180,
+  "length": 2.3
+ },
+ "drone_lancet": {
+  "file": "drone_lancet.glb",
+  "rotY": 180,
+  "length": 1.65
+ },
+ "msta": {
+  "file": "art_msta.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "chosta": {
+  "file": "art_chosta.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "paladin": {
+  "file": "art_paladin.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "tornado": {
+  "file": "mlrs_tornado.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "m1129": {
+  "file": "apc_stryker.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "mshorad": {
+  "file": "apc_stryker.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "poprad": {
+  "file": "aa_poprad.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "rak": {
+  "file": "mortar_rak.glb",
   "rotY": 180,
   "scale": 1
  }
