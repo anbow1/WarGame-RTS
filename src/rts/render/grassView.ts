@@ -1,0 +1,322 @@
+// Grass blades around the camera focus. Blades are instanced in fixed 8 m tiles laid out on a
+// grid that follows the focus in whole tiles (so nothing swims); each tile repeats the same
+// low-discrepancy pattern with a per-tile shift. Everything about a blade is worked out in the
+// vertex shader: its height comes from a height texture, whether it exists from the splat map
+// (grass full, dry crops sparse and tall, forest floor very sparse, rock / mud / roads / water /
+// buildings none), its colour from the terrain colour map under it. Blades shrink to nothing
+// towards the outer radius and when the camera is high. Three rings keep the vertex count down:
+// near blades are thin and dense, far rings hold fewer, wider blades.
+
+import * as THREE from 'three';
+import { G } from '../../render/shaderPatch';
+import { CELL_M, GRID_N, MAP_HALF_M, MAP_SIZE_M } from '../config';
+import { COVER, type GameMap } from '../map/gameMap';
+import { SUN_COLOR, SUN_DIR, SUN_INTENSITY } from './scene';
+
+export interface GrassQuality {
+  /** outer radius of the grass around the focus (m) */
+  radius: number;
+  /** blades per m2 in the nearest ring */
+  density: number;
+}
+
+export const GRASS_TILE_M = 8;
+/** camera height above the ground: full below the first, gone above the second (m) */
+export const GRASS_FADE_LOW_M = 60;
+export const GRASS_FADE_HIGH_M = 140;
+
+/** Share of full density by splat weights [grass, dry, forest floor, rock]; mirrors the shader. */
+export function grassDensity(w: readonly [number, number, number, number], mask = 1): { density: number; dry: number } {
+  const g = Math.max(0, w[0]);
+  const d = Math.max(0, w[1]);
+  const f = Math.max(0, w[2]);
+  const density = Math.min(1, g + 0.6 * d + 0.22 * f) * mask;
+  const total = g + d + f;
+  return { density, dry: total > 1e-4 ? d / total : 0 };
+}
+
+/** 0..1 by camera height above the ground: how much of the grass is shown. */
+export function grassFade(heightAboveGround: number): number {
+  const t = Math.min(1, Math.max(0, (heightAboveGround - GRASS_FADE_LOW_M) / (GRASS_FADE_HIGH_M - GRASS_FADE_LOW_M)));
+  return 1 - t * t * (3 - 2 * t);
+}
+
+/** One ring of tiles: blades per tile, blade width factor, and where the ring starts and ends (share of the radius). */
+const RINGS = [
+  { from: 0, to: 0.3, density: 1, width: 1 },
+  { from: 0.3, to: 0.6, density: 1 / 3, width: 1.7 },
+  { from: 0.6, to: 1, density: 1 / 9, width: 2.8 },
+];
+/** the fade between rings, as a share of the radius */
+const BAND = 0.07;
+
+const VERT = /* glsl */ `
+precision highp sampler2D;
+uniform sampler2D uHeight;
+uniform sampler2D uSplat;
+uniform sampler2D uColour;
+uniform sampler2D uMask;
+uniform vec2 uFocus;
+uniform float uTime;
+uniform vec2 uWind;
+uniform float uTile;
+uniform int uBpt;
+uniform float uWidth;
+uniform float uFade;
+uniform vec4 uWin; // inner fade (from, to), outer fade (from, to) in metres from the focus
+attribute vec2 aTile;
+varying vec3 vN;
+varying vec3 vCol;
+varying float vT;
+varying vec3 vWorld;
+
+const float HALF = ${MAP_HALF_M.toFixed(1)};
+const float SIZE = ${MAP_SIZE_M.toFixed(1)};
+const float CELL = ${CELL_M.toFixed(1)};
+const int GRID = ${GRID_N};
+
+float hash11(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+float groundY(vec2 p) {
+  vec2 g = clamp((p + HALF) / CELL, 0.0, float(GRID) - 1.001);
+  ivec2 i = ivec2(floor(g));
+  vec2 f = g - vec2(i);
+  float a = texelFetch(uHeight, i, 0).r;
+  float b = texelFetch(uHeight, i + ivec2(1, 0), 0).r;
+  float c = texelFetch(uHeight, i + ivec2(0, 1), 0).r;
+  float d = texelFetch(uHeight, i + ivec2(1, 1), 0).r;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+void main() {
+  int k = gl_InstanceID % uBpt;
+  float tileH = fract(sin(dot(aTile, vec2(12.9898, 78.233))) * 43758.5453);
+  float tileH2 = fract(tileH * 91.7 + 0.37);
+  float fk = float(k + 1);
+  // low-discrepancy (R2) offsets, shifted per tile so repeats do not line up
+  vec2 off = fract(vec2(0.5) + fk * vec2(0.7548776662, 0.5698402909) + vec2(tileH, tileH2));
+  vec2 xz = aTile + off * uTile;
+  float sd = fk * 0.137 + tileH * 53.1;
+  float r0 = hash11(sd);
+  float r1 = hash11(sd + 7.7);
+  float r2 = hash11(sd + 13.1);
+  float r3 = hash11(sd + 19.3);
+  float r4 = hash11(sd + 23.9);
+
+  vec2 uv = (xz + HALF) / SIZE;
+  vec4 sp = textureLod(uSplat, uv, 0.0);
+  float mask = textureLod(uMask, uv, 0.0).r;
+  float tot = sp.r + sp.g + sp.b;
+  float dens = min(1.0, sp.r + 0.6 * sp.g + 0.22 * sp.b) * mask;
+  float dry = sp.g / max(tot, 1e-4);
+
+  float d = distance(xz, uFocus);
+  float scale = smoothstep(uWin.x, uWin.y, d) * (1.0 - smoothstep(uWin.z, uWin.w, d)) * uFade;
+  scale *= smoothstep(r0, r0 + 0.12, dens);
+
+  float H = mix(0.35, 0.8, r1) * (1.0 + 0.45 * dry) * mix(0.7, 1.0, smoothstep(0.0, 0.5, dens));
+  float W = mix(0.05, 0.085, r2) * uWidth;
+  float lean = 0.12 + 0.5 * r3;
+  float yaw = r4 * 6.2831853;
+  vec2 side = vec2(cos(yaw), sin(yaw));
+  float sgn = r0 > 0.5 ? 1.0 : -1.0;
+  vec2 bendDir = vec2(-side.y, side.x) * sgn;
+
+  float t = position.y;
+  float gust = sin(uTime * 1.6 + xz.x * 0.11 + xz.y * 0.07) * 0.6 + sin(uTime * 3.1 + xz.x * 0.31 - xz.y * 0.23) * 0.25;
+  vec2 disp = bendDir * (lean * H * t * t) + uWind * (0.55 + gust) * 0.16 * H * t * t;
+  float y = H * t * (1.0 - 0.3 * lean * t);
+  float gy = groundY(xz) - 0.06;
+  vec3 world = vec3(xz.x, gy, xz.y) + scale * vec3(side.x * position.x * W + disp.x, y, side.y * position.x * W + disp.y);
+
+  vec3 tang = normalize(vec3(bendDir.x * 2.0 * lean * t, 1.0, bendDir.y * 2.0 * lean * t));
+  vec3 n = normalize(cross(vec3(side.x, 0.0, side.y), tang));
+  vN = normalize(mix(n, vec3(0.0, 1.0, 0.0), 0.5));
+  vT = t;
+  vWorld = world;
+
+  vec3 ground = textureLod(uColour, uv, 1.0).rgb;
+  vec3 tint = mix(vec3(0.9, 1.1, 0.78), vec3(1.2, 1.02, 0.68), dry);
+  float shade = mix(0.42, 1.2, t) * (0.82 + 0.36 * r1);
+  vCol = ground * tint * shade;
+
+  gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+  if (scale < 0.02) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+
+const FRAG = /* glsl */ `
+uniform vec3 uSunDir;
+uniform vec3 uSunCol;
+uniform vec3 uAmbient;
+varying vec3 vN;
+varying vec3 vCol;
+varying float vT;
+varying vec3 vWorld;
+
+void main() {
+  vec3 n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
+  float ndl = max(dot(n, uSunDir), 0.0);
+  vec3 view = normalize(vWorld - cameraPosition);
+  float back = pow(max(dot(view, uSunDir), 0.0), 3.0);
+  vec3 light = uSunCol * (0.12 + 0.88 * ndl + 0.55 * back * vT) + uAmbient;
+  gl_FragColor = vec4(vCol * light, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+export class GrassField {
+  readonly group = new THREE.Group();
+  /** blade instances drawn at the last update (all rings) */
+  drawnBlades = 0;
+  private readonly rings: { mesh: THREE.Mesh; geo: THREE.InstancedBufferGeometry; tiles: THREE.InstancedBufferAttribute; bpt: number; mat: THREE.ShaderMaterial; from: number; to: number }[] = [];
+  private readonly shared: { uFocus: THREE.IUniform<THREE.Vector2>; uFade: THREE.IUniform<number> };
+  private readonly textures: THREE.Texture[] = [];
+  private readonly geo: THREE.BufferGeometry;
+
+  constructor(map: GameMap, splat: THREE.Texture, colour: THREE.Texture, q: GrassQuality) {
+    const height = new THREE.DataTexture(map.heights, GRID_N, GRID_N, THREE.RedFormat, THREE.FloatType);
+    height.minFilter = height.magFilter = THREE.NearestFilter;
+    height.generateMipmaps = false;
+    height.needsUpdate = true;
+    const mask = new THREE.DataTexture(makeMaskData(map), GRID_N - 1, GRID_N - 1, THREE.RedFormat, THREE.UnsignedByteType);
+    mask.minFilter = mask.magFilter = THREE.LinearFilter;
+    mask.generateMipmaps = false;
+    mask.needsUpdate = true;
+    this.textures.push(height, mask);
+
+    this.geo = bladeGeometry();
+    const focus = { value: new THREE.Vector2() };
+    const fade = { value: 1 };
+    this.shared = { uFocus: focus, uFade: fade };
+    const sunCol = new THREE.Color(SUN_COLOR).multiplyScalar(SUN_INTENSITY / Math.PI);
+    for (const ring of RINGS) {
+      const bpt = Math.max(1, Math.round(GRASS_TILE_M * GRASS_TILE_M * q.density * ring.density));
+      const outer = q.radius * ring.to;
+      const inner = q.radius * ring.from;
+      const band = q.radius * BAND;
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: VERT,
+        fragmentShader: FRAG,
+        side: THREE.DoubleSide,
+        uniforms: {
+          uHeight: { value: height },
+          uSplat: { value: splat },
+          uColour: { value: colour },
+          uMask: { value: mask },
+          uFocus: focus,
+          uTime: G.uTime,
+          uWind: G.uWind,
+          uTile: { value: GRASS_TILE_M },
+          uBpt: { value: bpt },
+          uWidth: { value: ring.width },
+          uFade: fade,
+          uWin: { value: new THREE.Vector4(inner - band, inner, outer - band, outer) },
+          uSunDir: { value: SUN_DIR },
+          uSunCol: { value: new THREE.Vector3(sunCol.r, sunCol.g, sunCol.b) },
+          uAmbient: { value: new THREE.Vector3(0.36, 0.4, 0.44) },
+        },
+      });
+      // tiles of this ring: those whose centre is within the ring (plus the tile's half diagonal)
+      const reach = outer + GRASS_TILE_M;
+      const maxTiles = Math.ceil((Math.PI * reach * reach) / (GRASS_TILE_M * GRASS_TILE_M)) + 8;
+      const tiles = new THREE.InstancedBufferAttribute(new Float32Array(maxTiles * 2), 2, false, bpt);
+      tiles.setUsage(THREE.DynamicDrawUsage);
+      const geo = new THREE.InstancedBufferGeometry();
+      geo.index = this.geo.index;
+      geo.setAttribute('position', this.geo.getAttribute('position'));
+      geo.setAttribute('aTile', tiles);
+      geo.instanceCount = 0;
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      mesh.visible = false;
+      this.group.add(mesh);
+      this.rings.push({ mesh, geo, tiles, bpt, mat, from: inner - band, to: outer + band });
+    }
+  }
+
+  /**
+   * Moves the tile window to the focus (the ground point the camera looks at) and sets the fade
+   * from the camera's height above the ground there.
+   */
+  update(cam: THREE.Vector3, focusX: number, focusZ: number, groundY: number): void {
+    const fade = grassFade(cam.y - groundY);
+    G.uTime.value = performance.now() / 1000;
+    this.shared.uFade.value = fade;
+    if (fade <= 0.001) {
+      this.group.visible = false;
+      this.drawnBlades = 0;
+      return;
+    }
+    this.group.visible = true;
+    this.shared.uFocus.value.set(focusX, focusZ);
+    const T = GRASS_TILE_M;
+    const ci = Math.floor(focusX / T);
+    const cj = Math.floor(focusZ / T);
+    let blades = 0;
+    for (const r of this.rings) {
+      const span = Math.ceil((r.to + T) / T);
+      const arr = r.tiles.array as Float32Array;
+      let n = 0;
+      const max = arr.length / 2;
+      for (let dj = -span; dj <= span && n < max; dj++) {
+        for (let di = -span; di <= span && n < max; di++) {
+          // distance from the focus to the nearest and furthest point of the tile
+          const x0 = (ci + di) * T;
+          const z0 = (cj + dj) * T;
+          const nx = Math.max(x0 - focusX, 0, focusX - (x0 + T));
+          const nz = Math.max(z0 - focusZ, 0, focusZ - (z0 + T));
+          const fx = Math.max(Math.abs(x0 - focusX), Math.abs(x0 + T - focusX));
+          const fz = Math.max(Math.abs(z0 - focusZ), Math.abs(z0 + T - focusZ));
+          if (Math.hypot(nx, nz) > r.to || Math.hypot(fx, fz) < r.from) continue;
+          arr[n * 2] = x0;
+          arr[n * 2 + 1] = z0;
+          n++;
+        }
+      }
+      r.geo.instanceCount = n * r.bpt;
+      r.mesh.visible = n > 0;
+      r.tiles.needsUpdate = true;
+      blades += n * r.bpt;
+    }
+    this.drawnBlades = blades;
+  }
+
+  dispose(): void {
+    for (const r of this.rings) {
+      r.geo.dispose();
+      r.mat.dispose();
+    }
+    this.geo.dispose();
+    for (const t of this.textures) t.dispose();
+    this.group.clear();
+  }
+}
+
+/** A tapered, three-segment strip: x is the side (-0.5..0.5 of the width), y the height 0..1. */
+export function bladeGeometry(): THREE.BufferGeometry {
+  const rows = [
+    [0, 0.5],
+    [1 / 3, 0.42],
+    [2 / 3, 0.28],
+  ];
+  const pos: number[] = [];
+  for (const [t, w] of rows) pos.push(-w!, t!, 0, w!, t!, 0);
+  pos.push(0, 1, 0);
+  const idx = [0, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4, 4, 5, 6];
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  return g;
+}
+
+/** 255 where grass may grow, 0 on roads, bridges, water and under buildings (one texel per 8 m cover cell). */
+export function makeMaskData(map: GameMap): Uint8Array {
+  const n = GRID_N - 1;
+  const out = new Uint8Array(n * n);
+  for (let k = 0; k < n * n; k++) {
+    const c = map.cover[k]!;
+    const blocked = c === COVER.ROAD || c === COVER.BRIDGE || c === COVER.WATER || c === COVER.SHALLOW || map.buildingH[k]! > 0;
+    out[k] = blocked ? 0 : 255;
+  }
+  return out;
+}

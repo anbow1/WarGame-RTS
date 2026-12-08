@@ -117,6 +117,8 @@ export class Unit {
   /** smoke grenade salvos left, and when the last went off */
   smokeLeft: number;
   smokeAt = -100;
+  /** active protection (ASOP) interceptions left */
+  apsLeft: number;
   /** supply vehicles: ammunition left (loadout-percent points) */
   supplyLeft: number;
   /** infantry squads: squad-level recon and FPV strike drone charges */
@@ -138,6 +140,7 @@ export class Unit {
     this.heading = this.prevHeading = heading;
     this.hp = this.spec.hp;
     this.smokeLeft = this.spec.smoke ?? 0;
+    this.apsLeft = this.spec.aps?.charges ?? 0;
     this.supplyLeft = this.spec.supply ?? 0;
     this.reconDrones = this.spec.reconDrones ?? 0;
     this.fpvDrones = this.spec.fpvDrones ?? 0;

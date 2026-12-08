@@ -3,9 +3,19 @@
 
 import { CAMPAIGN_LAYOUT } from './campaign/campaignMap';
 import { setupMission } from './campaign/mission';
-import { describeMissionForces, formatClock, objectiveStatusMark } from './campaign/missionUi';
+import {
+  campaignAiDifficulty,
+  campaignDifficultyLabel,
+  decodeRetryFlag,
+  describeMissionForces,
+  encodeRetryFlag,
+  formatClock,
+  missionBriefing,
+  objectiveStatusMark,
+  parseCampaignDifficulty,
+} from './campaign/missionUi';
 import { missionById, MISSIONS } from './campaign/missions';
-import type { MissionDef } from './campaign/types';
+import type { CampaignDifficulty, MissionDef } from './campaign/types';
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
@@ -13,6 +23,7 @@ import { loadUnitModels } from './render/glbModels';
 import { makeGroundCanvas } from './render/groundColor';
 import { RTS_QUALITY, RtsScene } from './render/scene';
 import { BattleSound } from './render/sound';
+import { GrassField } from './render/grassView';
 import { TerrainView } from './render/terrainView';
 import { UnitView } from './render/unitView';
 import { unitModel } from './render/unitModels';
@@ -24,6 +35,7 @@ import { RtsCamera } from './ui/camera';
 import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
 import { Overlay, ScreenCache } from './ui/overlay';
+import { cycleSpeedIdx, DEFAULT_SPEED_IDX, drainSteps, SPEEDS, stepSpeedIdx } from './ui/speed';
 import { startOffline } from './ui/offline';
 import { TouchInput } from './ui/touch';
 
@@ -33,7 +45,6 @@ const $ = <T extends HTMLElement>(id: string) => {
   return el as T;
 };
 
-const SPEEDS = [1, 2, 3, 4];
 
 const status = $('status');
 const briefingStatus = $('briefing-status');
@@ -76,13 +87,31 @@ const syncFactionMenu = () => {
 factionSel.onchange = syncFactionMenu;
 syncFactionMenu();
 
+const DIFF_KEY = 'zelazna-kurtyna-camp-diff';
+const campDiffSel = $<HTMLSelectElement>('camp-difficulty');
+try {
+  campDiffSel.value = parseCampaignDifficulty(localStorage.getItem(DIFF_KEY));
+} catch {
+  // storage unavailable: keep the default
+}
+campDiffSel.onchange = () => {
+  try {
+    localStorage.setItem(DIFF_KEY, parseCampaignDifficulty(campDiffSel.value));
+  } catch {
+    // ignore
+  }
+};
+/** difficulty of the mission currently running (kept for the retry flag) */
+let activeDifficulty: CampaignDifficulty = 'normal';
+
 function openBriefing(def: MissionDef, faction: 'pl' | 'nato'): void {
+  const difficulty = parseCampaignDifficulty(campDiffSel.value);
   $('briefing-title').textContent = def.title;
-  $('briefing-faction').textContent = `Frakcja: ${FACTION_NAME[faction]}`;
+  $('briefing-faction').textContent = `Frakcja: ${FACTION_NAME[faction]} | Poziom: ${campaignDifficultyLabel(difficulty)}`;
 
   const textBox = $('briefing-text');
   textBox.replaceChildren();
-  for (const para of def.briefing) {
+  for (const para of missionBriefing(def, difficulty)) {
     const p = document.createElement('p');
     p.textContent = para;
     textBox.append(p);
@@ -112,7 +141,7 @@ function openBriefing(def: MissionDef, faction: 'pl' | 'nato'): void {
     : '';
   briefingStatus.textContent = '';
 
-  briefingStartBtn.onclick = () => launch(null, { id: def.id, faction });
+  briefingStartBtn.onclick = () => launch(null, { id: def.id, faction, difficulty });
   briefingBackBtn.onclick = () => {
     $('briefing').style.display = 'none';
     $('menu').style.display = '';
@@ -150,6 +179,7 @@ function describeSave(d: SaveData): string {
 interface MissionLaunch {
   id: string;
   faction: 'pl' | 'nato';
+  difficulty: CampaignDifficulty;
 }
 
 function launch(saved: SaveData | null, missionOpt?: MissionLaunch): void {
@@ -177,14 +207,14 @@ if (sessionStorage.getItem(LOAD_FLAG)) {
 } else if (sessionStorage.getItem(RETRY_FLAG)) {
   const raw = sessionStorage.getItem(RETRY_FLAG);
   sessionStorage.removeItem(RETRY_FLAG);
-  try {
-    const parsed = JSON.parse(raw ?? '') as { missionId?: string; faction?: string };
-    if (parsed.missionId && missionById(parsed.missionId) && (parsed.faction === 'pl' || parsed.faction === 'nato')) {
-      launch(null, { id: parsed.missionId, faction: parsed.faction });
-    }
-  } catch {
-    // ignore malformed retry flag
+  const retry = decodeRetryFlag(raw);
+  if (retry && missionById(retry.missionId)) {
+    launch(null, { id: retry.missionId, faction: retry.faction, difficulty: retry.difficulty });
   }
+}
+
+function qualityKey(v: string): keyof typeof RTS_QUALITY {
+  return v === 'low' || v === 'minimal' ? v : 'high';
 }
 
 async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promise<void> {
@@ -213,7 +243,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       : [playerFaction, 'ru'];
   }
   const difficulty = saved ? saved.meta.difficulty : Number($<HTMLSelectElement>('set-diff').value);
-  const quality = RTS_QUALITY[$<HTMLSelectElement>('set-quality').value === 'low' ? 'low' : 'high'];
+  const quality = RTS_QUALITY[qualityKey($<HTMLSelectElement>('set-quality').value)];
   const seed = saved
     ? saved.meta.seed
     : missionOpt
@@ -244,11 +274,14 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     return g.boundingBox!.max.z - g.boundingBox!.min.z;
   }, keys, view.scene);
   if (models > 0) console.info(`modele glTF: ${models}`);
-  const terrain = new TerrainView(map, ground);
+  const terrain = new TerrainView(map, ground, quality.ground);
   const world = new WorldView(map, quality);
+  // 3D grass needs the terrain's splat map, so it exists only on the photo-ground presets
+  const grass = quality.grass && terrain.splatTexture ? new GrassField(map, terrain.splatTexture, terrain.colourTexture, quality.grass) : null;
   const effects = new Effects(quality === RTS_QUALITY.high);
   const units = new UnitView(side, effects);
   view.scene.add(terrain.group, world.group, units.group, effects.group);
+  if (grass) view.scene.add(grass.group);
 
   const enemy = (1 - side) as Side;
   let sim: Sim;
@@ -257,10 +290,12 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     setStatus('Wczytywanie zapisu…');
     await nextFrame();
     ({ sim, ai } = loadGame(saved, map));
+    activeDifficulty = parseCampaignDifficulty(saved.meta.mission?.difficulty);
   } else if (missionOpt && missionDef) {
     sim = new Sim(map, CAMPAIGN_LAYOUT.seed * 31 + 7, factions, missionDef);
-    setupMission(sim, missionDef, missionOpt.faction);
-    ai = new AiCommander(enemy, difficulty, {
+    activeDifficulty = missionOpt.difficulty;
+    setupMission(sim, missionDef, missionOpt.faction, missionOpt.difficulty);
+    ai = new AiCommander(enemy, campaignAiDifficulty(missionOpt.difficulty), {
       posture: missionDef.enemy.posture,
       buy: missionDef.enemy.buy,
       defendSites: missionDef.enemy.defendSites,
@@ -308,7 +343,8 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
 
   let paused = false;
   let menuOpen = false;
-  let speedIdx = 0;
+  let speedIdx = DEFAULT_SPEED_IDX;
+  $('clock').addEventListener('click', () => (speedIdx = cycleSpeedIdx(speedIdx)));
   controls.onPause = () => (paused = !paused);
   const igStatus = $('ig-status');
   const setMenu = (open: boolean) => {
@@ -326,7 +362,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     const data = saveGame(sim, ai, {
       seed, side, factions, difficulty, savedAt: Date.now(),
       camera: { tx: cam.tx, tz: cam.tz, dist: cam.dist, yaw: cam.yaw, tilt: cam.tilt },
-      ...(sim.mission ? { mission: { id: sim.mission.defId, faction: sim.mission.playerFaction } } : {}),
+      ...(sim.mission ? { mission: { id: sim.mission.defId, faction: sim.mission.playerFaction, difficulty: activeDifficulty } } : {}),
     });
     igStatus.textContent = storeSave(data) ? 'Zapisano' : 'Przeglądarka nie przyjęła zapisu';
     const save = readSave();
@@ -339,7 +375,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   };
   $('ig-restart').onclick = () => location.reload();
   $<HTMLSelectElement>('ig-volume').onchange = (e) => sound.setVolume(Number((e.target as HTMLSelectElement).value));
-  controls.onSpeed = (d) => (speedIdx = Math.max(0, Math.min(SPEEDS.length - 1, speedIdx + d)));
+  controls.onSpeed = (d) => (speedIdx = stepSpeedIdx(speedIdx, d));
   window.addEventListener('resize', () => {
     view.resize();
     overlay.resize();
@@ -369,14 +405,12 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     controls.update(dt);
     if (!paused && !menuOpen && sim.winner < 0) {
       acc += dt * SPEEDS[speedIdx]!;
-      let steps = 0;
-      while (acc >= SIM_DT && steps < 12) {
+      const { steps, rest } = drainSteps(acc, SIM_DT);
+      for (let i = 0; i < steps; i++) {
         sim.step();
         ai.update(sim);
-        acc -= SIM_DT;
-        steps++;
       }
-      if (steps === 12) acc = 0;
+      acc = rest;
     }
     const alpha = paused || menuOpen ? 1 : Math.min(1, acc / SIM_DT);
     for (const e of sim.events) if (e.t === 'message' && e.side === side) hud.log(e.text);
@@ -389,6 +423,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     view.followTarget(cam.tx, cam.ty, cam.tz, cam.dist);
     terrain.update(view.camera.position);
     world.update(view.camera.position, cam.dist);
+    grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
     units.update(sim, alpha, now / 1000, view.camera.position);
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
     view.render();
@@ -431,7 +466,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
         const retryBtn = $<HTMLButtonElement>('btn-end-retry');
         retryBtn.style.display = '';
         retryBtn.onclick = () => {
-          sessionStorage.setItem(RETRY_FLAG, JSON.stringify({ missionId: mState.defId, faction: mState.playerFaction }));
+          sessionStorage.setItem(RETRY_FLAG, encodeRetryFlag({ missionId: mState.defId, faction: mState.playerFaction, difficulty: activeDifficulty }));
           location.reload();
         };
         $('btn-end-menu').style.display = '';

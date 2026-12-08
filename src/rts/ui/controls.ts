@@ -16,6 +16,7 @@ import type { Unit } from '../sim/unit';
 import type { RtsCamera } from './camera';
 import { type PickCandidate, pickNearest } from './pick';
 import type { ScreenCache } from './overlay';
+import { availableOrders, type OrderId } from './orderAvailability';
 
 export const DESELECT_AFTER_ORDER_TOUCH = true;
 
@@ -171,6 +172,11 @@ export class Controls {
       else this.selected.delete(id);
     }
     return out;
+  }
+
+  /** True when at least one selected unit can carry out `order` (the HUD uses the same rules). */
+  can(order: OrderId): boolean {
+    return availableOrders(this.selection()).has(order);
   }
 
   /** Camera keys and screen-edge panning. */
@@ -686,22 +692,28 @@ export class Controls {
         else if (this.selected.size > 0) this.selected.clear();
         else this.onMenu();
         break;
-      case 'KeyH': case 'KeyX': this.stop(); break;
-      case 'KeyO': this.toggleHoldFire(); break;
+      case 'KeyH': case 'KeyX': if (this.can('stop')) this.stop(); break;
+      case 'KeyO': if (this.can('hold')) this.toggleHoldFire(); break;
       case 'KeyB': this.togglePace(); break;
       case 'KeyN': this.setMode('airstrike'); break;
       case 'KeyK': this.reconMissionMode(); break;
-      case 'KeyI': this.droneReconMode(); break;
-      case 'KeyL': this.droneFpvMode(); break;
-      case 'KeyJ': this.fireMode(e.shiftKey); break;
-      case 'KeyM': this.smoke(); break;
-      case 'KeyF': this.setMode('attackMove'); break;
-      case 'KeyU': if (e.shiftKey) this.setMode('unloadAt'); else this.unload(); break;
-      case 'KeyG': if (e.shiftKey) this.disband(); else this.group(); break;
-      case 'KeyZ': this.formation('column'); break;
-      case 'KeyC': this.formation('line'); break;
-      case 'KeyV': this.formation('wedge'); break;
-      case 'KeyR': this.rearm(); break;
+      case 'KeyI': if (this.can('drone-recon')) this.droneReconMode(); break;
+      case 'KeyL': if (this.can('drone-fpv')) this.droneFpvMode(); break;
+      case 'KeyJ': if (this.can(e.shiftKey ? 'fire-smoke' : 'fire')) this.fireMode(e.shiftKey); break;
+      case 'KeyM': if (this.can('smoke')) this.smoke(); break;
+      case 'KeyF': if (this.can('attack')) this.setMode('attackMove'); break;
+      case 'KeyU':
+        if (e.shiftKey) { if (this.can('unload-at')) this.setMode('unloadAt'); }
+        else if (this.can('unload')) this.unload();
+        break;
+      case 'KeyG':
+        if (e.shiftKey) { if (this.can('disband')) this.disband(); }
+        else if (this.can('group')) this.group();
+        break;
+      case 'KeyZ': if (this.can('column')) this.formation('column'); break;
+      case 'KeyC': if (this.can('line')) this.formation('line'); break;
+      case 'KeyV': if (this.can('wedge')) this.formation('wedge'); break;
+      case 'KeyR': if (this.can('rearm')) this.rearm(); break;
       case 'KeyT': this.setMode('rally'); break;
       case 'Home': this.centreOnSelection(); break;
       case 'Space': e.preventDefault(); this.onPause(); break;

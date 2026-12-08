@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { stepShell } from '../../game/ballistics';
 import { segmentBox } from '../../game/damage';
 import { MAP_HALF_M, type Round, WATER_LEVEL_M } from '../config';
+import { tryApsIntercept } from './aps';
 import { applyBlast, applyPenetration, resolveHit } from './damage';
 import { popSmoke } from './support';
 import type { Sim } from './sim';
@@ -160,6 +161,7 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
     const hz = p.pz + (p.z - p.pz) * bestT;
     p.alive = false;
     releaseLauncher(sim.units.get(p.shooterId), p.id);
+    if (tryApsIntercept(sim, p.round, u, p.side, hx, hy, hz, _bestDir.x, _bestDir.y, _bestDir.z)) return;
     const res = resolveHit(p.round, u.spec.armour, bestPart, _bestN, _bestDir, p.flown, sim.rng.next());
     if (res.outcome === 'pen') {
       sim.emit({ t: 'hit', x: hx, y: hy, z: hz, pen: true });

@@ -513,6 +513,13 @@ function droneGroundFire(sim: Sim, d: Drone): void {
         hitP = 0.22 * (1 - 0.55 * (dist3 / effRange));
         tracerCount = 2;
         ammoUse = Math.min(w.ammo, w.spec.burst);
+      } else if (k === 'smallarms' && w.spec.hmg && d.kind !== 'mission') {
+        effRange = DRONE.hmgRange;
+        if (horiz > effRange) continue;
+        const scale = u.isInfantry ? u.men / u.spec.hp : 1;
+        hitP = 0.12 * scale * (1 - 0.5 * (horiz / effRange)) * (u.moving ? 0.4 : 1) * (1 - u.suppression * 0.6);
+        tracerCount = 3;
+        ammoUse = 0;
       } else if (k === 'smallarms' && d.kind !== 'mission') {
         if (horiz > DRONE.smallArmsRange) continue;
         const scale = u.isInfantry ? u.men / u.spec.hp : 1;
@@ -546,7 +553,11 @@ function droneGroundFire(sim: Sim, d: Drone): void {
         });
       }
 
+      const fireKey = w.spec.hmg ? 'hmg' : k;
+      const fs = (sim.droneFire[fireKey] ??= { shots: 0, hits: 0 });
+      fs.shots++;
       if (sim.rng.next() < hitP) {
+        fs.hits++;
         d.hp = 0;
         d.shotDown = true;
         d.vx *= 0.45;

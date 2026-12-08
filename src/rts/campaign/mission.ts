@@ -7,7 +7,7 @@ import type { Unit } from '../sim/unit';
 import { missionById } from './missions';
 import { findFreeSpot } from './placement';
 import { PLAYER_PKG } from './roles';
-import type { ForceDef, MissionDef } from './types';
+import type { CampaignDifficulty, ForceDef, MissionDef } from './types';
 
 export type ObjectiveStatus = 'active' | 'done' | 'failed';
 
@@ -160,7 +160,12 @@ function spawnForce(sim: Sim, force: ForceDef, side: Side, playerFaction: 'pl' |
 }
 
 /** Spawns mission forces, sets starting command points, mission area and MissionState on `sim`. */
-export function setupMission(sim: Sim, def: MissionDef, playerFaction: 'pl' | 'nato'): MissionState {
+export function setupMission(
+  sim: Sim,
+  def: MissionDef,
+  playerFaction: 'pl' | 'nato',
+  difficulty: CampaignDifficulty = 'normal',
+): MissionState {
   const playerSide = def.playerSide;
   const enemySide = (1 - playerSide) as Side;
 
@@ -200,6 +205,9 @@ export function setupMission(sim: Sim, def: MissionDef, playerFaction: 'pl' | 'n
 
   for (const f of def.enemy.forces) {
     spawnForce(sim, f, enemySide, playerFaction);
+  }
+  if (difficulty === 'hard') {
+    for (const f of def.enemy.hardForces ?? []) spawnForce(sim, f, enemySide, playerFaction);
   }
 
   const objectives: ObjectiveProgress[] = def.objectives.map((o) => ({

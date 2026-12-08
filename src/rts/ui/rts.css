@@ -15,7 +15,7 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 .bar { width: 160px; height: 9px; background: #222820; border: 1px solid #444; position: relative; }
 .bar i { position: absolute; top: 0; bottom: 0; left: 0; background: #5ab4ff; }
 .bar.enemy i { left: auto; right: 0; background: #ff5a5a; }
-#clock { font: 600 14px monospace; min-width: 120px; text-align: center; }
+#clock { font: 600 14px monospace; min-width: 120px; text-align: center; cursor: pointer; padding: 6px 4px; user-select: none; touch-action: manipulation; }
 #points { position: fixed; top: 44px; left: 50%; transform: translateX(-50%); font-weight: 600; color: #ffe38a; text-shadow: 0 1px 2px #000; }
 #topleft { position: fixed; top: 10px; left: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; z-index: 5; }
 #hud.mission #topleft { top: 48px; left: 8px; }
@@ -36,12 +36,22 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #queue { font-size: 11px; color: #c8d0b8; margin: 4px 0; }
 #btn-air, #btn-recon-drone, #cmd-rally { width: 100%; margin-bottom: 4px; }
 
-#bottom { position: fixed; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 8px; align-items: flex-end; pointer-events: none; }
-#minimap, #ctrl-groups, #selpanel { pointer-events: auto; }
+#bottom { position: fixed; left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end; pointer-events: none; }
+#minimap, #ctrl-groups, #selpanel, #unit-bar { pointer-events: auto; }
 #minimap { width: 232px; height: 232px; border: 1px solid #3c4636; border-radius: 4px; cursor: crosshair; image-rendering: auto; }
-#bottom-right { flex: 1; max-width: 760px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+#bottom-right { flex: 1; max-width: min(760px, calc(100vw - 520px)); /* clear of the minimap (left) and the shop (right) */ min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
 #ctrl-groups { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; max-width: 100%; }
 #ctrl-groups button { min-height: 44px; min-width: 44px; padding: 6px 12px; font-size: 13px; font-weight: 600; touch-action: manipulation; }
+#unit-bar { width: 100%; height: 72px; flex: none; display: flex; align-items: stretch; gap: 4px; padding: 5px; overflow-x: auto; overflow-y: hidden; touch-action: pan-x; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+#unit-bar:empty { display: none; }
+.ub-item { position: relative; flex: none; width: 56px; min-height: 56px; padding: 3px 2px 6px; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 1px; background: #263022; touch-action: pan-x; }
+.ub-item.gap { margin-left: 8px; }
+.ub-item.sel { background: #6b4a1e; border-color: #ffe38a; box-shadow: 0 0 0 1px #ffe38a inset; }
+.ub-item svg { display: block; }
+.ub-name { max-width: 100%; font-size: 10px; line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ub-state { position: absolute; top: 1px; right: 3px; font-size: 9px; font-weight: 700; color: #ffe38a; text-shadow: 0 0 2px #000; pointer-events: none; }
+.ub-hp { position: absolute; left: 4px; right: 4px; bottom: 3px; height: 3px; background: rgba(0, 0, 0, 0.55); }
+.ub-hp b { display: block; height: 100%; }
 #selpanel { width: 100%; padding: 8px; }
 #selpanel.empty { width: auto; max-width: 100%; }
 
@@ -53,7 +63,8 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 .weapons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 12px; font-size: 12px; color: #d0d8c0; }
 .hint { color: #9aa58c; }
 #commands { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
-#commands button { font-size: 12px; padding: 3px 6px; }
+#commands button { font-size: 12px; padding: 3px 6px; min-height: 30px; }
+#commands button[hidden] { display: none; }
 
 #ingame { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(5, 6, 5, 0.6); z-index: 20; }
 .box.small { width: min(360px, 92vw); }
@@ -106,6 +117,7 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
 /* touch screens: bigger targets, no key hints, smaller side panels */
 @media (pointer: coarse) {
   #commands button, #shop button { padding: 7px 9px; font-size: 13px; }
+  #commands button { min-height: 40px; }
   #commands kbd, #shop kbd { display: none; }
   #btn-menu { padding: 9px 14px; }
 }
@@ -116,6 +128,7 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
 @media (max-width: 900px) {
   #shop { width: 190px; top: 56px; max-height: calc(100vh - 300px); overflow-y: auto; }
   #minimap { width: 150px; height: 150px; }
+  #bottom-right { max-width: calc(100vw - 372px); }
   #log { max-width: 240px; font-size: 11px; }
   #mission-panel { width: 210px; font-size: 11px; }
 }
@@ -124,6 +137,9 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
   #selection { max-height: 58px; overflow-y: auto; }
   #shop { top: 50px; max-height: calc(100vh - 215px); overflow-y: auto; }
   #minimap { width: 120px; height: 120px; }
+  #bottom-right { max-width: calc(100vw - 340px); }
+  #unit-bar { height: 64px; }
+  .ub-item { min-height: 48px; }
 }
 
 /* Offline play status, version footer, and update banner (src/rts/ui/offline.ts). */

@@ -46,7 +46,7 @@ describe('AI against AI', () => {
       return s && Math.hypot(u.x - s[0], u.z - s[1]) > 300;
     }).length;
     const owned = sim.objectives.filter((o) => o.owner >= 0).length;
-    const plAllowed = new Set(['k2', 'm1a2pl', 'narew', 'borsuk', 'rosomak', 'plInf', 'jelcz', 'jelczS', 'rak', 'krab', 'homar', 'poprad', 'ah64']);
+    const plAllowed = new Set(['k2', 'm1a2pl', 'narew', 'borsuk', 'rosomak', 'plInf', 'jelcz', 'jelczS', 'rak', 'krab', 'homar', 'poprad', 'plAaInf', 'ah64']);
     const side0Keys = new Set(sim.unitList.filter((u) => u.side === 0).map((u) => u.key));
     expect(moved).toBeGreaterThan(10);
     expect(owned).toBeGreaterThan(0);

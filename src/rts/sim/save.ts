@@ -26,7 +26,7 @@ export interface SaveMeta {
   /** wall-clock time of the save (ms) */
   savedAt: number;
   camera: { tx: number; tz: number; dist: number; yaw: number; tilt: number };
-  mission?: { id: string; faction: 'pl' | 'nato' };
+  mission?: { id: string; faction: 'pl' | 'nato'; difficulty?: 'normal' | 'hard' };
 }
 
 /** Builds the map matching a saved game (campaign layout for missions, else random seed). */

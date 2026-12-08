@@ -13,11 +13,18 @@ export interface RtsQuality {
   treeLite: number;
   /** trees are not drawn beyond this (m) */
   treeDistance: number;
+  /** ground look: photo textures + normals, photo at 512 px, or the colour map only */
+  ground: 'full' | 'lite' | 'flat';
+  /** 3D grass around the camera focus (radius m, blades per m2 nearest), or null for none */
+  grass: { radius: number; density: number } | null;
+  /** bushes: draw distance (m) and share of the high-preset count */
+  bushes: { distance: number; density: number };
 }
 
-export const RTS_QUALITY: Record<'high' | 'low', RtsQuality> = {
-  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, treeFull: 100, treeLite: 380, treeDistance: 4200 },
-  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, treeFull: 50, treeLite: 220, treeDistance: 2600 },
+export const RTS_QUALITY: Record<'high' | 'low' | 'minimal', RtsQuality> = {
+  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, treeFull: 100, treeLite: 380, treeDistance: 4200, ground: 'full', grass: { radius: 70, density: 22 }, bushes: { distance: 1500, density: 1 } },
+  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, treeFull: 50, treeLite: 220, treeDistance: 2600, ground: 'lite', grass: { radius: 35, density: 11 }, bushes: { distance: 800, density: 0.7 } },
+  minimal: { shadows: false, shadowMapSize: 1024, pixelRatioCap: 0.75, treeFull: 25, treeLite: 120, treeDistance: 1500, ground: 'flat', grass: null, bushes: { distance: 400, density: 0.35 } },
 };
 
 export const SUN_COLOR = 0xfff1dc;

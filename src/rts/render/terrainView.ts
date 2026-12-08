@@ -4,9 +4,10 @@
 
 import * as THREE from 'three';
 import { tileableFbm } from '../../core/noise';
-import { Rng } from '../../core/rng';
 import { CELL_M, MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
 import type { GameMap } from '../map/gameMap';
+import { makeSplatData, SPLAT_TEX } from './groundColor';
+import { type GroundMode, loadGroundTextures, makePlaceholderArray } from './groundTextures';
 
 const CHUNK_M = 512;
 const CHUNKS = MAP_SIZE_M / CHUNK_M;
@@ -28,11 +29,15 @@ interface Chunk {
 export class TerrainView {
   readonly group = new THREE.Group();
   readonly material: THREE.MeshStandardMaterial;
+  /** colour map (sRGB, flipY off) and splat map (null on the flat preset), shared with the grass */
+  readonly colourTexture: THREE.Texture;
+  splatTexture: THREE.DataTexture | null = null;
   private readonly chunks: Chunk[] = [];
 
   constructor(
     private readonly map: GameMap,
     groundCanvas: HTMLCanvasElement,
+    ground: GroundMode = 'flat',
   ) {
     const colour = new THREE.CanvasTexture(groundCanvas);
     colour.colorSpace = THREE.SRGBColorSpace;
@@ -40,46 +45,72 @@ export class TerrainView {
     colour.anisotropy = 8;
     colour.generateMipmaps = true;
     colour.minFilter = THREE.LinearMipmapLinearFilter;
-    this.material = new THREE.MeshStandardMaterial({ map: colour, roughness: 0.96, metalness: 0 });
+    this.colourTexture = colour;
+    // little sky reflection: at grazing angles the blue sky sheen turned grey roads and dark soil lavender
+    this.material = new THREE.MeshStandardMaterial({ map: colour, roughness: 1, metalness: 0, envMapIntensity: 0.25 });
+    const photo = ground !== 'flat';
+    const full = ground === 'full';
+    // shared with the shader: updated in place when the photo textures arrive
+    const uniforms = {
+      detailMap: { value: makeDetailTexture() },
+      tkReady: { value: 0 },
+      tkSplat: { value: null as THREE.Texture | null },
+      tkColA: { value: null as THREE.DataArrayTexture | null },
+      tkNrmA: { value: null as THREE.DataArrayTexture | null },
+      tkMean: { value: Array.from({ length: 6 }, () => new THREE.Vector3(0.2, 0.2, 0.2)) },
+    };
+    if (photo) {
+      const splat = new THREE.DataTexture(makeSplatData(map), SPLAT_TEX, SPLAT_TEX, THREE.RGBAFormat);
+      splat.magFilter = THREE.LinearFilter;
+      splat.minFilter = THREE.LinearFilter;
+      splat.generateMipmaps = false;
+      splat.needsUpdate = true;
+      uniforms.tkSplat.value = splat;
+      this.splatTexture = splat;
+      uniforms.tkColA.value = makePlaceholderArray();
+      uniforms.tkNrmA.value = makePlaceholderArray();
+      loadGroundTextures(ground as 'full' | 'lite')
+        .then((t) => {
+          uniforms.tkColA.value = t.col;
+          if (t.nrm) uniforms.tkNrmA.value = t.nrm;
+          uniforms.tkMean.value = t.mean;
+          uniforms.tkReady.value = 1;
+        })
+        .catch((e) => console.warn('ground textures failed, using the colour map only', e));
+    }
     this.material.onBeforeCompile = (shader) => {
-      shader.uniforms.detailMap = { value: makeDetailTexture() };
-      shader.uniforms.grassMap = { value: makeGrassDetail() };
+      shader.uniforms.detailMap = uniforms.detailMap;
+      if (photo) Object.assign(shader.uniforms, { tkReady: uniforms.tkReady, tkSplat: uniforms.tkSplat, tkColA: uniforms.tkColA, tkMean: uniforms.tkMean });
+      if (full) shader.uniforms.tkNrmA = uniforms.tkNrmA;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWorldXZ;')
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vWorldXZ;\nuniform sampler2D detailMap;\nuniform sampler2D grassMap;\nfloat tkGrassH; float tkNearW;')
-        .replace(
-          '#include <normal_fragment_maps>',
-          `#include <normal_fragment_maps>
-          {
-            vec2 tkdH = vec2(dFdx(tkGrassH), dFdy(tkGrassH)) * 2.2 * tkNearW;
-            vec3 tkSx = normalize(dFdx(-vViewPosition));
-            vec3 tkSy = normalize(dFdy(-vViewPosition));
-            vec3 tkR1 = cross(tkSy, normal);
-            vec3 tkR2 = cross(normal, tkSx);
-            float tkDet = dot(tkSx, tkR1);
-            normal = normalize(abs(tkDet) * normal - sign(tkDet) * (tkdH.x * tkR1 + tkdH.y * tkR2));
-          }`,
-        )
+        .replace('#include <common>', `#include <common>\nvarying vec3 vWorldXZ;\nuniform sampler2D detailMap;\n${photo ? photoDecl(full) : ''}`)
         .replace(
           '#include <map_fragment>',
-          `#include <map_fragment>
+          `// colour map read through a small noise warp, so field and wood edges are not 4 m stair steps
+          {
+            vec2 tkWp = vec2(texture2D(detailMap, vWorldXZ.xz / 29.0).r, texture2D(detailMap, vWorldXZ.xz / 29.0 + 0.43).r) - 0.5;
+            // a finer second warp breaks up the 4 m texel steps along field edges
+            tkWp += 0.45 * (vec2(texture2D(detailMap, vWorldXZ.xz / 6.1 + 0.27).r, texture2D(detailMap, vWorldXZ.xz / 6.1 + 0.71).r) - 0.5);
+            diffuseColor *= texture2D(map, vMapUv + tkWp * ${(12 / MAP_SIZE_M).toFixed(7)});
+          }
+          vec3 tkMapC = diffuseColor.rgb;
           float dA = texture2D(detailMap, vWorldXZ.xz / 41.0).r;
           float dB = texture2D(detailMap, vWorldXZ.xz / 233.0 + 0.37).r;
           diffuseColor.rgb *= 0.78 + 0.26 * dA + 0.18 * dB;
-          // close-range blades and soil grain: two scales, fading out with distance
-          float tkDist = length(vViewPosition);
-          float tkNear = 1.0 - smoothstep(40.0, 420.0, tkDist);
-          vec4 gA = texture2D(grassMap, vWorldXZ.xz / 5.3);
-          vec4 gB = texture2D(grassMap, vWorldXZ.xz / 1.7 + 0.5);
-          tkGrassH = gA.a * 0.65 + gB.a * 0.35;
-          tkNearW = tkNear;
-          vec3 tkTone = mix(vec3(1.0), (gA.rgb * 0.62 + gB.rgb * 0.38) * 2.0, tkNear);
-          diffuseColor.rgb *= tkTone;
+          ${photo ? photoBody(full) : ''}
           // wet, dark banks just above the water line
           diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(${(WATER_LEVEL_M + 0.2).toFixed(2)}, ${(WATER_LEVEL_M + 1.6).toFixed(2)}, vWorldXZ.y));`,
         );
+      if (full) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          normal = normalize(normal + (viewMatrix * vec4(tkNrmOff, 0.0)).xyz);`,
+        );
+      }
     };
     for (let cj = 0; cj < CHUNKS; cj++) {
       for (let ci = 0; ci < CHUNKS; ci++) {
@@ -200,55 +231,117 @@ function makeDetailTexture(): THREE.DataTexture {
   return t;
 }
 
-/**
- * Tileable close-range ground grain, centred on neutral grey: blades and tufts seen from above
- * (light and dark strokes over soft clumps). rgb = tone / 2 (so 0.5 leaves the colour as it is),
- * alpha = blade height for a cheap bump.
- */
-function makeGrassDetail(): THREE.DataTexture {
-  const S = 512;
-  const rng = new Rng(777);
-  const base = tileableFbm(S, 6, 4, 515);
-  const tone = new Float32Array(S * S);
-  const height = new Float32Array(S * S);
-  for (let i = 0; i < S * S; i++) {
-    tone[i] = 0.82 + 0.3 * base[i]!;
-    height[i] = 0.2 * base[i]!;
-  }
-  const wrap = (v: number) => ((v % S) + S) % S;
-  for (let n = 0; n < 30000; n++) {
-    const x0 = rng.next() * S;
-    const y0 = rng.next() * S;
-    const a = -Math.PI / 2 + rng.range(-1.2, 1.2) + (rng.next() < 0.5 ? 0 : Math.PI);
-    const len = rng.range(5, 13);
-    const k = rng.next() < 0.45 ? rng.range(0.62, 0.86) : rng.range(1.12, 1.4);
-    const ht = rng.range(0.5, 1);
-    for (let t = 0; t < len; t += 0.7) {
-      const x = wrap(Math.round(x0 + Math.cos(a) * t));
-      const y = wrap(Math.round(y0 + Math.sin(a) * t));
-      const i = y * S + x;
-      const h = ht * (1 - (t / len) * 0.4);
-      if (h > height[i]!) {
-        height[i] = h;
-        tone[i] = k * (0.85 + 0.3 * (t / len));
-      }
-    }
-  }
-  const data = new Uint8Array(S * S * 4);
-  for (let i = 0; i < S * S; i++) {
-    const v = Math.max(0, Math.min(255, tone[i]! * 127.5));
-    data[i * 4] = v;
-    data[i * 4 + 1] = v;
-    data[i * 4 + 2] = v;
-    data[i * 4 + 3] = Math.max(0, Math.min(255, height[i]! * 255));
-  }
-  const t = new THREE.DataTexture(data, S, S);
-  t.wrapS = THREE.RepeatWrapping;
-  t.wrapT = THREE.RepeatWrapping;
-  t.magFilter = THREE.LinearFilter;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true;
-  t.anisotropy = 8;
-  t.needsUpdate = true;
-  return t;
+const LAYER_FN = (full: boolean) => `
+// one photo layer without visible repetition: a slow noise picks between shifted copies of the
+// tile and blends them (after Inigo Quilez, "texture repetition", technique 3)
+vec3 tkTex(float L, vec2 uv, vec2 dx, vec2 dy, vec2 p) {
+  float k = texture2D(detailMap, p / 67.0 + 0.11).r * 6.0;
+  float i = floor(k);
+  float f = fract(k);
+  vec2 oa = sin(vec2(3.0, 7.0) * i);
+  vec2 ob = sin(vec2(3.0, 7.0) * (i + 1.0));
+  vec3 ca = textureGrad(tkColA, vec3(uv + oa, L), dx, dy).rgb;
+  vec3 cb = textureGrad(tkColA, vec3(uv + ob, L), dx, dy).rgb;
+  vec3 d = ca - cb;
+  return mix(ca, cb, smoothstep(0.2, 0.8, f - 0.1 * (d.x + d.y + d.z)));
+}
+vec3 tkLay(float L, vec2 p, vec2 dx, vec2 dy, float far) {
+  vec3 a = far < 0.999 ? tkTex(L, p / 1.6, dx / 1.6, dy / 1.6, p) : vec3(0.0);
+${full ? `  if (far > 0.001) {
+    vec2 q = tkRot * p; vec2 qx = tkRot * dx; vec2 qy = tkRot * dy;
+    a = mix(a, tkTex(L, q / 5.5 + 0.31, qx / 5.5, qy / 5.5, q + 37.0), far);
+  }` : ''}
+  return a;
+}`;
+
+function photoDecl(full: boolean): string {
+  return `precision highp sampler2DArray;
+uniform float tkReady;
+uniform sampler2D tkSplat;
+uniform sampler2DArray tkColA;
+${full ? 'uniform sampler2DArray tkNrmA;\nvec3 tkNrmOff = vec3(0.0);' : ''}
+uniform vec3 tkMean[6];
+const mat2 tkRot = mat2(0.8, 0.6, -0.6, 0.8);
+${LAYER_FN(full)}`;
+}
+
+/** Photo grain on top of the colour map: final = macro colour * (photo / layer average). */
+function photoBody(full: boolean): string {
+  const far = full ? 'smoothstep(45.0, 170.0, tkDist)' : '0.0';
+  return `
+          float tkDist = length(vViewPosition);
+          float tkStr = mix(1.0, 0.3, smoothstep(60.0, 900.0, tkDist));
+          if (tkReady > 0.5 && tkStr > 0.01) {
+            vec2 tkP = vWorldXZ.xz;
+            vec2 tkDx = dFdx(tkP);
+            vec2 tkDy = dFdy(tkP);
+            vec4 tkSp = texture(tkSplat, tkP / ${MAP_SIZE_M.toFixed(1)} + 0.5);
+            float tkBank = 1.0 - smoothstep(${(WATER_LEVEL_M + 0.2).toFixed(2)}, ${(WATER_LEVEL_M + 1.4).toFixed(2)}, vWorldXZ.y);
+            // roads and bridges are the grey, unsaturated part of the colour map: plain worn surface there
+            float tkMx = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
+            float tkSat = (tkMx - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b)) / max(tkMx, 0.001);
+            float tkRoad = 1.0 - smoothstep(0.12, 0.2, tkSat);
+            tkBank = max(tkBank, tkRoad);
+            float tkKeep = 1.0 - tkBank;
+            float tkW[5];
+            tkW[0] = tkSp.r * tkKeep;
+            tkW[1] = tkSp.g * tkKeep;
+            tkW[2] = tkSp.b * tkKeep;
+            tkW[4] = tkSp.a * tkKeep;
+            tkW[3] = max(0.0, 1.0 - tkSp.r - tkSp.g - tkSp.b - tkSp.a) * tkKeep + tkBank;
+            float tkFar = ${far};
+            // close up the photos are the ground itself (crisp, their own colour); far out they only add
+            // grain to the colour map, which keeps the patchwork readable
+            float tkClose = (1.0 - smoothstep(70.0, 380.0, tkDist)) * tkKeep;
+            float tkSharp = mix(1.0, 6.0, tkClose);
+            vec3 tkRatio = vec3(0.0);
+            vec3 tkAbs = vec3(0.0);
+            vec3 tkMB = vec3(0.0);
+            float tkWs = 0.0;
+            for (int i = 0; i < 5; i++) {
+              if (tkW[i] > 0.02) {
+                vec3 c = tkLay(float(i), tkP, tkDx, tkDy, tkFar);
+                // height blend: where two grounds meet, the higher-standing detail (lighter grain) wins,
+                // so the border is a crisp, ragged line rather than a wide smear
+                float h = dot(c, vec3(0.333)) / max(dot(tkMean[i], vec3(0.333)), 0.001);
+                float w = pow(tkW[i] * (0.55 + 0.45 * h), tkSharp);
+                tkRatio += w * c / tkMean[i];
+                tkAbs += w * c;
+                tkMB += w * tkMean[i];
+                tkWs += w;
+              }
+            }
+            tkRatio /= max(tkWs, 1e-6);
+            tkAbs /= max(tkWs, 1e-6);
+            tkMB /= max(tkWs, 1e-6);
+            float tkGd = tkW[0] + tkW[1];
+            if (tkGd > 0.02) {
+              vec3 tkM = tkTex(5.0, tkRot * tkP / 14.0 + 0.17, tkRot * tkDx / 14.0, tkRot * tkDy / 14.0, tkP * 1.7 + 11.0) / tkMean[5];
+              vec3 tkMv = mix(vec3(1.0), tkM, 0.45 * tkGd);
+              tkRatio *= tkMv;
+              tkAbs *= tkMv;
+            }
+            tkRatio = clamp(tkRatio, 0.15, 3.0);
+            // far: mostly brightness, the colour map keeps the hue (roads stay grey)
+            tkRatio = mix(vec3(dot(tkRatio, vec3(0.299, 0.587, 0.114))), tkRatio, 0.4 * tkKeep);
+            vec3 tkFarC = diffuseColor.rgb * mix(vec3(1.0), tkRatio, tkStr);
+            // near: the photo, nudged toward the colour map's hue so crop types still differ
+            vec3 tkTint = clamp(tkMapC / max(tkMB, vec3(0.001)), vec3(0.25), vec3(4.0));
+            vec3 tkNearC = tkAbs * mix(vec3(1.0), tkTint, 0.92);
+            diffuseColor.rgb = mix(tkFarC, tkNearC, tkClose);
+${full ? `            float tkNs = 1.0 - smoothstep(60.0, 500.0, tkDist);
+            if (tkNs > 0.01) {
+              vec2 tkN = vec2(0.0);
+              float tkNw = 0.0;
+              for (int i = 0; i < 5; i++) {
+                if (tkW[i] > 0.02) {
+                  vec2 tkT = textureGrad(tkNrmA, vec3(tkP / 1.6, float(i)), tkDx / 1.6, tkDy / 1.6).xy * 2.0 - 1.0;
+                  tkN += tkW[i] * tkT;
+                  tkNw += tkW[i];
+                }
+              }
+              tkN /= max(tkNw, 0.001);
+              tkNrmOff = vec3(tkN.x, 0.0, -tkN.y) * tkNs * (0.6 - 0.4 * tkBank);
+            }` : ''}
+          }`;
 }

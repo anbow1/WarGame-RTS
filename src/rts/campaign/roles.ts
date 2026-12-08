@@ -9,4 +9,5 @@ export const PLAYER_PKG: Record<PlayerRole, Record<'pl' | 'nato', string>> = {
   mortar: { pl: 'p-mortar', nato: 'n-mortar' },
   supply: { pl: 'p-supply', nato: 'n-supply' },
   aa: { pl: 'p-aa', nato: 'n-aa' },
+  aaTeam: { pl: 'p-aainf', nato: 'n-aainf' },
 };

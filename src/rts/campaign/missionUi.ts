@@ -5,7 +5,47 @@ import type { Sim } from '../sim/sim';
 import { type ObjectiveStatus } from './mission';
 import { missionById } from './missions';
 import { PLAYER_PKG } from './roles';
-import type { Area, MissionDef } from './types';
+import type { Area, CampaignDifficulty, MissionDef } from './types';
+
+/** Normalises a stored value (select, localStorage, old save) to a campaign difficulty. */
+export function parseCampaignDifficulty(v: unknown): CampaignDifficulty {
+  return v === 'hard' ? 'hard' : 'normal';
+}
+
+export function campaignDifficultyLabel(d: CampaignDifficulty): string {
+  return d === 'hard' ? 'trudny' : 'normalny';
+}
+
+/** AI commander difficulty multiplier used for a campaign mission. */
+export function campaignAiDifficulty(d: CampaignDifficulty): number {
+  return d === 'hard' ? 1.35 : 1;
+}
+
+/** Briefing paragraphs for the chosen difficulty (hard overrides selected paragraphs). */
+export function missionBriefing(def: MissionDef, d: CampaignDifficulty): string[] {
+  return def.briefing.map((p, i) => (d === 'hard' ? def.briefingHard?.[i] : undefined) ?? p);
+}
+
+export interface RetryInfo {
+  missionId: string;
+  faction: 'pl' | 'nato';
+  difficulty: CampaignDifficulty;
+}
+
+export function encodeRetryFlag(info: RetryInfo): string {
+  return JSON.stringify(info);
+}
+
+/** Parses the retry flag; returns null when malformed. A missing difficulty means normal. */
+export function decodeRetryFlag(raw: string | null): RetryInfo | null {
+  try {
+    const p = JSON.parse(raw ?? '') as { missionId?: unknown; faction?: unknown; difficulty?: unknown };
+    if (typeof p.missionId !== 'string' || (p.faction !== 'pl' && p.faction !== 'nato')) return null;
+    return { missionId: p.missionId, faction: p.faction, difficulty: parseCampaignDifficulty(p.difficulty) };
+  } catch {
+    return null;
+  }
+}
 
 export interface MissionPanelLine {
   text: string;

@@ -152,12 +152,13 @@ function resupply(sim: Sim, dt: number): void {
       let missing = 0;
       for (const w of u.weapons) if (w.spec.ammo < 9999) missing += 1 - w.ammo / w.spec.ammo;
       const smokeMissing = (u.spec.smoke ?? 0) - u.smokeLeft;
+      const apsMissing = (u.spec.aps?.charges ?? 0) - u.apsLeft;
       const reconMissing = (u.spec.reconDrones ?? 0) - u.reconDrones;
       const fpvMissing = (u.spec.fpvDrones ?? 0) - u.fpvDrones;
-      if (missing <= 0.001 && smokeMissing <= 0 && reconMissing <= 0 && fpvMissing <= 0) return;
+      if (missing <= 0.001 && smokeMissing <= 0 && apsMissing <= 0 && reconMissing <= 0 && fpvMissing <= 0) return;
       const n = u.weapons.filter((w) => w.spec.ammo < 9999).length || 1;
       // percent points of the unit's loadout this second
-      const pts = Math.min(SUPPLY.ratePerSec * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0) + (reconMissing + fpvMissing) * 8);
+      const pts = Math.min(SUPPLY.ratePerSec * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0) + (apsMissing > 0 ? 5 : 0) + (reconMissing + fpvMissing) * 8);
       if (pts <= 0) return;
       s.supplyLeft -= pts;
       for (const w of u.weapons) {
@@ -165,6 +166,7 @@ function resupply(sim: Sim, dt: number): void {
         w.ammo = Math.min(w.spec.ammo, w.ammo + Math.max(1, Math.round((w.spec.ammo * pts) / 100)));
       }
       if (smokeMissing > 0 && sim.rng.next() < 0.3) u.smokeLeft++;
+      if (apsMissing > 0 && sim.rng.next() < 0.3) u.apsLeft++;
       if (reconMissing > 0 && sim.rng.next() < 0.3) u.reconDrones++;
       if (fpvMissing > 0 && sim.rng.next() < 0.3) u.fpvDrones++;
     });

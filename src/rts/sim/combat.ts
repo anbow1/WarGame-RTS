@@ -201,6 +201,8 @@ function pickTarget(sim: Sim, u: Unit, w: WeaponState, forced: number): number {
     let score = targetValue(w, t) / (1 + d / 800);
     // finish off what is already hurt, and answer whoever is shooting at us
     score *= 1 + (1 - t.strength()) * 0.5;
+    // a missile or rocket is likely to be shot down by an active protection system
+    if (t.apsLeft > 0 && w.spec.round?.apsKillable) score *= 0.8;
     if (t.id === forced) score *= 100;
     if (score > bestScore) {
       bestScore = score;

@@ -9,6 +9,7 @@ import { ECONOMY, type Side, type UnitClass } from '../config';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import type { Controls } from './controls';
+import { aimAngle, unitRanges } from './rangeDisplay';
 
 export interface ScreenPos {
   x: number;
@@ -63,6 +64,10 @@ export class ScreenCache {
   }
 }
 
+const MAX_RANGE_UNITS = 12;
+const RING_SEGMENTS = 64;
+const WEDGE_SEGMENTS = 14;
+const WEDGE_ANGLE = Math.PI / 3;
 const FRIEND = { fill: 'rgba(128, 200, 255, 0.85)', line: '#0c2a44' };
 const HOSTILE = { fill: 'rgba(255, 128, 128, 0.85)', line: '#4a0b0b' };
 
@@ -96,6 +101,7 @@ export class Overlay {
     this.drawGhosts(sim, camera);
     const sel = new Set(controls.selection().map((u) => u.id));
     for (const id of sel) this.drawOrders(sim, sim.units.get(id)!, camera);
+    this.drawRanges(sim, camera, sel);
     // symbols get smaller the closer the camera is, so they do not hide the vehicles
     const scale = camDist < 400 ? 0.75 : 1;
     for (const u of sim.unitList) {
@@ -295,6 +301,83 @@ export class Overlay {
       ctx.fillText('?', s[0] + 16, s[1] - 22);
       ctx.globalAlpha = 1;
     }
+  }
+
+  /** Dashed range rings (and an aim wedge) on the ground for selected units that shoot. */
+  private drawRanges(sim: Sim, camera: THREE.Camera, sel: Set<number>): void {
+    if (sel.size === 0) return;
+    const many = sel.size > MAX_RANGE_UNITS;
+    const seen = many ? new Set<string>() : null;
+    for (const id of sel) {
+      const u = sim.units.get(id);
+      if (!u || !u.onMap || u.isAir) continue;
+      if (seen) {
+        if (seen.has(u.spec.key)) continue;
+        seen.add(u.spec.key);
+      }
+      const r = unitRanges(u);
+      if (r.direct <= 0 && r.indirectMax <= 0) continue;
+      const own = u.side === this.side;
+      const rgb = own ? '128, 200, 255' : '255, 128, 128';
+      const ctx = this.ctx;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([7, 6]);
+      ctx.strokeStyle = `rgba(${rgb}, 0.35)`;
+      if (r.direct > 0) this.ring(sim, camera, u.x, u.z, r.direct);
+      if (r.indirectMax > 0) {
+        this.ring(sim, camera, u.x, u.z, r.indirectMax);
+        if (r.indirectMin > 0) this.ring(sim, camera, u.x, u.z, r.indirectMin);
+      }
+      ctx.setLineDash([]);
+      const a = aimAngle(u, sim);
+      const reach = r.direct > 0 ? r.direct : r.indirectMax;
+      if (a !== null && reach > 0) this.wedge(sim, camera, u.x, u.z, reach, a, `rgba(${rgb}, 0.1)`);
+    }
+  }
+
+  private ring(sim: Sim, camera: THREE.Camera, cx: number, cz: number, radius: number): void {
+    const ctx = this.ctx;
+    const n = RING_SEGMENTS;
+    let pen = false;
+    ctx.beginPath();
+    for (let i = 0; i <= n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      const x = cx + Math.sin(a) * radius;
+      const z = cz + Math.cos(a) * radius;
+      this.v.set(x, sim.map.groundY(x, z) + 1.5, z).project(camera);
+      if (this.v.z > 1) { pen = false; continue; }
+      const sx = (this.v.x * 0.5 + 0.5) * window.innerWidth;
+      const sy = (-this.v.y * 0.5 + 0.5) * window.innerHeight;
+      if (pen) ctx.lineTo(sx, sy);
+      else ctx.moveTo(sx, sy);
+      pen = true;
+    }
+    ctx.stroke();
+  }
+
+  private wedge(sim: Sim, camera: THREE.Camera, cx: number, cz: number, radius: number, aim: number, fill: string): void {
+    const ctx = this.ctx;
+    const n = WEDGE_SEGMENTS;
+    ctx.beginPath();
+    let ok = true;
+    for (let i = -1; i <= n; i++) {
+      // i = -1 is the apex, then the arc across WEDGE_ANGLE
+      const apex = i < 0;
+      const a = aim + (apex ? 0 : (i / n - 0.5) * WEDGE_ANGLE);
+      const rr = apex ? 0 : radius;
+      const x = cx + Math.sin(a) * rr;
+      const z = cz + Math.cos(a) * rr;
+      this.v.set(x, sim.map.groundY(x, z) + 1.5, z).project(camera);
+      if (this.v.z > 1) { ok = false; break; }
+      const sx = (this.v.x * 0.5 + 0.5) * window.innerWidth;
+      const sy = (-this.v.y * 0.5 + 0.5) * window.innerHeight;
+      if (apex) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    if (!ok) return;
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
   }
 
   private drawOrders(sim: Sim, u: Unit | undefined, camera: THREE.Camera): void {

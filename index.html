@@ -22,7 +22,7 @@
     <div id="hud" style="display: none">
       <div id="topbar">
         <div class="vp"><div class="bar own"><i id="vp-own"></i></div><span id="vp-own-txt"></span></div>
-        <div id="clock"></div>
+        <div id="clock" title="Prędkość gry: stuknij, by zmienić (×0.5 / ×1 / ×2 / ×3) [ / ]"></div>
         <div class="vp enemy"><span id="vp-enemy-txt"></span><div class="bar enemy"><i id="vp-enemy"></i></div></div>
       </div>
       <div id="points"></div>
@@ -46,6 +46,7 @@
         <canvas id="minimap" width="232" height="232"></canvas>
         <div id="bottom-right">
           <div id="ctrl-groups" class="panel" style="display: none"></div>
+          <div id="unit-bar" class="panel" aria-label="Jednostki"></div>
           <div id="selpanel" class="panel">
           <div id="selection"></div>
           <div id="commands">
@@ -105,6 +106,7 @@
                 <select id="set-quality">
                   <option value="high">wysoka (cienie)</option>
                   <option value="low">niska</option>
+                  <option value="minimal">minimalna</option>
                 </select>
               </label>
               <label>Mapa (ziarno)
@@ -120,6 +122,12 @@
               <select id="camp-faction">
                 <option value="pl" selected>Polska</option>
                 <option value="nato">NATO (USA)</option>
+              </select>
+            </label>
+            <label>Poziom trudności kampanii
+              <select id="camp-difficulty">
+                <option value="normal" selected>normalny</option>
+                <option value="hard">trudny</option>
               </select>
             </label>
             <div id="campaign-list"></div>
@@ -179,7 +187,7 @@
             <tr><td>M</td><td>granaty dymne (zaznaczone pojazdy); J / Shift+J — moździerze i artyleria: ostrzał / dym w punkt</td></tr>
             <tr><td>I / L / K</td><td>drony: I — dron rozpoznawczy drużyny (do 3 km); L — dron FPV na wykryty cel (do 5 km); K — misja rozpoznania dronem ze wsparcia</td></tr>
             <tr><td>Dotyk</td><td>1× na swojej — zaznacz jedną (2× — ten typ, 3× — wszystkie na ekranie); stuknięcie w cel/teren — rozkaz (2× — bieg) i odznaczenie; przytrzymaj i przeciągnij — front; jeden palec — przesuń mapę; dwa palce — przybliż i obróć; „+ Oddział” — grupy (przytrzymaj — usuń)</td></tr>
-            <tr><td>Spacja</td><td>aktywna pauza; Esc bez zaznaczenia — menu (zapis, wczytanie); [ / ] — prędkość gry; Home — kamera na zaznaczone</td></tr>
+            <tr><td>Spacja</td><td>aktywna pauza; Esc bez zaznaczenia — menu (zapis, wczytanie); [ / ] lub , / . — prędkość gry ×0.5 / ×1 / ×2 / ×3 (stuknięcie w zegar — kolejna); Home — kamera na zaznaczone</td></tr>
           </table>
         </details>
         <p id="build-version" class="build-version"></p>

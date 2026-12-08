@@ -17,6 +17,8 @@ export interface MapLayout {
   entries: { side: Side; z: number }[];
 }
 
+export type CampaignDifficulty = 'normal' | 'hard';
+
 export interface Area {
   x0: number;
   z0: number;
@@ -29,7 +31,7 @@ export type Place =
   | { site: string; dx: number; dz: number }
   | { x: number; z: number };
 
-export type PlayerRole = 'tank' | 'ifv' | 'truck' | 'mortar' | 'supply' | 'aa';
+export type PlayerRole = 'tank' | 'ifv' | 'truck' | 'mortar' | 'supply' | 'aa' | 'aaTeam';
 
 export interface ForceDef {
   pkg?: string;
@@ -50,6 +52,8 @@ export interface MissionDef {
   index: number;
   title: string;
   briefing: string[];
+  /** replaces briefing[i] on the 'hard' difficulty (index -> text) */
+  briefingHard?: Record<number, string>;
   debriefWin: string;
   debriefLose: string;
   playerSide: Side;
@@ -59,6 +63,8 @@ export interface MissionDef {
   enemy: {
     faction: Faction;
     forces: ForceDef[];
+    /** extra enemy forces spawned only on the 'hard' campaign difficulty */
+    hardForces?: ForceDef[];
     posture: 'defend' | 'attack';
     buy: boolean;
     points: number;

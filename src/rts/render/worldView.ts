@@ -7,20 +7,23 @@ import { hash2 } from '../../core/rng';
 import { MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
 import type { GameMap } from '../map/gameMap';
 import { buildGlbBuildings, gableRoof, paintGeometry } from './buildingModels';
+import { BushView } from './bushView';
 import { ForestView, type ForestQuality } from './forestView';
 import type { RtsQuality } from './scene';
 
 export class WorldView {
   readonly group = new THREE.Group();
   readonly forest: ForestView;
+  readonly bushes: BushView;
   private houses: THREE.Object3D;
   private shadows: boolean;
 
   constructor(map: GameMap, quality: RtsQuality) {
     this.shadows = quality.shadows;
     this.forest = new ForestView(map, forestQuality(quality));
+    this.bushes = new BushView(map, { ...quality.bushes, shadows: quality.shadows });
     this.houses = buildHouses(map, this.shadows);
-    this.group.add(this.forest.group, this.houses, buildBridges(map), buildWater(), buildApron(map));
+    this.group.add(this.forest.group, this.bushes.group, this.houses, buildBridges(map), buildWater(), buildApron(map));
     void this.loadBuildingModels(map);
   }
 
@@ -33,6 +36,7 @@ export class WorldView {
   /** Streams the woods' levels of detail around the camera; `distance` is the camera's view distance. */
   update(cam: THREE.Vector3, viewDist: number): void {
     this.forest.update(cam, viewDist);
+    this.bushes.update(cam);
   }
 
   private async loadBuildingModels(map: GameMap): Promise<void> {

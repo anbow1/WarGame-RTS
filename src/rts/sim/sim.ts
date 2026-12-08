@@ -30,6 +30,7 @@ export type SimEvent =
   | { t: 'impact'; x: number; y: number; z: number; size: number; water: boolean }
   | { t: 'bomb'; x: number; y: number; z: number }
   | { t: 'smoke'; x: number; y: number; z: number; big: boolean }
+  | { t: 'aps'; x: number; y: number; z: number; unitId: number }
   | { t: 'incoming'; x: number; z: number; size: number }
   | { t: 'death'; unitId: number; catastrophic: boolean; x: number; z: number }
   | { t: 'message'; side: number; text: string };
@@ -72,6 +73,8 @@ export class Sim {
   projectiles: Projectile[] = [];
   airstrikes: Airstrike[] = [];
   drones: Drone[] = [];
+  /** counter-drone fire per weapon kind: shots taken and drones brought down (diagnostics, not saved) */
+  droneFire: Record<string, { shots: number; hits: number }> = {};
   shells: Shell[] = [];
   smokes: SmokeCloud[] = [];
   readonly hash = new SpatialHash(100);

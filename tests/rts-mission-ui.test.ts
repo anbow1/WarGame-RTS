@@ -39,6 +39,7 @@ describe('mission UI helpers', () => {
       '2× Drużyna piechoty',
       '2× Moździerz M120K Rak',
       'Jelcz z amunicją',
+      'Plot. Poprad',
     ]);
     expect(describeMissionForces(m1, 'nato')).toEqual([
       '3× Czołg M1A2 SEPv3',
@@ -46,6 +47,7 @@ describe('mission UI helpers', () => {
       '2× Drużyna piechoty zmech.',
       '2× Moździerz Stryker M1129 120 mm',
       'HEMTT z amunicją',
+      'Plot. M-SHORAD',
     ]);
   });
 

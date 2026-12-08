@@ -52,7 +52,11 @@ class Particles {
         void main(){
           vColor = pcolor;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = clamp(psize * uScale / -mv.z, 1.0, 512.0);
+          float px = psize * uScale / -mv.z;
+          // a puff right at the lens would cover the screen (and its size is capped, so it would look
+          // wrong too): fade puffs out as they come close to the camera or outgrow the cap
+          vColor.a *= smoothstep(3.0, 22.0, -mv.z) * (1.0 - smoothstep(260.0, 512.0, px));
+          gl_PointSize = clamp(px, 1.0, 512.0);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
@@ -221,6 +225,12 @@ export class Effects {
         case 'hit': this.hit(e.x, e.y, e.z, e.pen); break;
         case 'impact': this.impact(e.x, e.y, e.z, e.size, e.water); break;
         case 'bomb': this.bomb(e.x, e.y, e.z); break;
+        case 'aps':
+          // ASOP intercept: a small bright flash, a puff of dark grey smoke and a few sparks
+          this.fire.spawn(e.x, e.y, e.z, 0, 0, 0, 0.15, 3, 6, 1, 0.95, 0.7, 1);
+          for (let i = 0; i < 5; i++) this.smoke.spawn(e.x + rnd(1), e.y + rnd(1), e.z + rnd(1), rnd(4), 1 + Math.random() * 2, rnd(4), 1.6, 1.2, 3, 0.2, 0.2, 0.2, 0.55, 0.3);
+          for (let i = 0; i < 6; i++) this.fire.spawn(e.x, e.y, e.z, rnd(14), Math.random() * 8, rnd(14), 0.2 + Math.random() * 0.2, 0.5, 0, 1, 0.85, 0.5, 1);
+          break;
         case 'smoke':
           // the burst of a grenade salvo or a smoke shell: white phosphorus streamers
           for (let i = 0; i < (e.big ? 26 : 16); i++) this.smoke.spawn(e.x + rnd(3), e.y + 1.5, e.z + rnd(3), rnd(14), 2 + Math.random() * 8, rnd(14), 3 + Math.random() * 2, 6, 6, 0.93, 0.93, 0.9, 0.85, 0.2);

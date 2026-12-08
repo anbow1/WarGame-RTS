@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { CAMPAIGN_LAYOUT } from '../src/rts/campaign/campaignMap';
 import { missionPackages, setupMission, updateMission } from '../src/rts/campaign/mission';
+import {
+  campaignAiDifficulty,
+  decodeRetryFlag,
+  encodeRetryFlag,
+  missionBriefing,
+  parseCampaignDifficulty,
+} from '../src/rts/campaign/missionUi';
 import { MISSIONS } from '../src/rts/campaign/missions';
 import { type Faction, type Side } from '../src/rts/config';
 import { COVER, GameMap } from '../src/rts/map/gameMap';
@@ -55,10 +62,10 @@ describe('campaign mission engine', () => {
 
       const playerUnits = sim.unitList.filter((u) => u.side === 0);
       const enemyUnits = sim.unitList.filter((u) => u.side === 1);
-      expect(playerUnits).toHaveLength(10);
-      expect(state.startIds).toHaveLength(10);
-      expect(state.startVehicleIds).toHaveLength(8);
-      expect(enemyUnits).toHaveLength(11);
+      expect(playerUnits).toHaveLength(11);
+      expect(state.startIds).toHaveLength(11);
+      expect(state.startVehicleIds).toHaveLength(9);
+      expect(enemyUnits).toHaveLength(6);
 
       for (const u of sim.unitList) {
         if (!u.onMap || u.isAir) continue;
@@ -75,9 +82,40 @@ describe('campaign mission engine', () => {
 
       const shop = missionPackages(sim, 0);
       expect(shop.map((p) => p.id)).toEqual(
-        faction === 'pl' ? ['p-ifv', 'p-truck', 'p-supply'] : ['n-ifv', 'n-truck', 'n-supply'],
+        faction === 'pl' ? ['p-ifv', 'p-truck', 'p-supply', 'p-aa', 'p-aainf'] : ['n-ifv', 'n-truck', 'n-supply', 'n-aa', 'n-aainf'],
       );
     }
+  });
+
+  it('hard difficulty adds the hardForces (5 more enemy units) and normal does not', () => {
+    const normal = new Sim(map, 101, ['pl', m1.enemy.faction], m1);
+    setupMission(normal, m1, 'pl');
+    expect(normal.unitList.filter((u) => u.side === 1)).toHaveLength(6);
+
+    const hard = new Sim(map, 101, ['pl', m1.enemy.faction], m1);
+    setupMission(hard, m1, 'pl', 'hard');
+    expect(hard.unitList.filter((u) => u.side === 1)).toHaveLength(11);
+    expect(hard.unitList.filter((u) => u.side === 0)).toHaveLength(11);
+  });
+
+  it('difficulty helpers: briefing variant, AI factor, retry flag round trip', () => {
+    expect(parseCampaignDifficulty('hard')).toBe('hard');
+    expect(parseCampaignDifficulty('x')).toBe('normal');
+    expect(parseCampaignDifficulty(null)).toBe('normal');
+    expect(campaignAiDifficulty('normal')).toBe(1);
+    expect(campaignAiDifficulty('hard')).toBe(1.35);
+    const n = missionBriefing(m1, 'normal');
+    const h = missionBriefing(m1, 'hard');
+    expect(n).toHaveLength(m1.briefing.length);
+    expect(h[1]).not.toBe(n[1]);
+    expect(h[0]).toBe(n[0]);
+    expect(h[1]).toContain('posterunek');
+
+    const raw = encodeRetryFlag({ missionId: 'm1-lipnik', faction: 'nato', difficulty: 'hard' });
+    expect(decodeRetryFlag(raw)).toEqual({ missionId: 'm1-lipnik', faction: 'nato', difficulty: 'hard' });
+    expect(decodeRetryFlag('{"missionId":"m1-lipnik","faction":"pl"}')?.difficulty).toBe('normal');
+    expect(decodeRetryFlag('nonsense')).toBeNull();
+    expect(decodeRetryFlag(null)).toBeNull();
   });
 
   it('tracks capture and clear objectives (including 20 s hold timer and reset)', () => {
