@@ -1,13 +1,17 @@
 // Terrain as 16 × 16 chunks of 512 m with four levels of detail (8 / 16 / 32 / 64 m between
 // vertices), skirts against cracks between levels, the colour map over everything and a
-// tiled detail noise in the shader so the ground does not look flat close up.
+// tiled detail noise in the shader so the ground does not look flat close up. The shader also
+// draws the strip fields analytically (exact borders, grass headlands, furrows), and the roads
+// from a distance field (groundRoads.ts), so their edges stay crisp at any zoom.
 
 import * as THREE from 'three';
 import { tileableFbm } from '../../core/noise';
 import { CELL_M, MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
 import type { GameMap } from '../map/gameMap';
-import { makeSplatData, SPLAT_TEX } from './groundColor';
-import { type GroundMode, loadGroundTextures, makePlaceholderArray } from './groundTextures';
+import { GROUND_TEX, makeSplatData, SPLAT_TEX } from './groundColor';
+import { CROP_FAMILY, CROP_PLOUGHED, CROPS, FIELD_GLSL } from './groundField';
+import { makeAuxData, ROAD_MAX_D } from './groundRoads';
+import { GROUND_LAYERS, type GroundMode, loadGroundTextures, makePlaceholderArray } from './groundTextures';
 
 const CHUNK_M = 512;
 const CHUNKS = MAP_SIZE_M / CHUNK_M;
@@ -38,6 +42,8 @@ export class TerrainView {
     private readonly map: GameMap,
     groundCanvas: HTMLCanvasElement,
     ground: GroundMode = 'flat',
+    /** cultivated field mask from makeGroundCanvas (GROUND_TEX squared bytes) */
+    field: Uint8Array = new Uint8Array(GROUND_TEX * GROUND_TEX),
   ) {
     const colour = new THREE.CanvasTexture(groundCanvas);
     colour.colorSpace = THREE.SRGBColorSpace;
@@ -57,7 +63,10 @@ export class TerrainView {
       tkSplat: { value: null as THREE.Texture | null },
       tkColA: { value: null as THREE.DataArrayTexture | null },
       tkNrmA: { value: null as THREE.DataArrayTexture | null },
-      tkMean: { value: Array.from({ length: 6 }, () => new THREE.Vector3(0.2, 0.2, 0.2)) },
+      tkMean: { value: Array.from({ length: GROUND_LAYERS.length }, () => new THREE.Vector3(0.2, 0.2, 0.2)) },
+      tkAux: { value: makeAuxTexture(map, field, ground) },
+      tkSeed: { value: map.seed | 0 },
+      tkCrops: { value: CROPS.map(([r, g, b]) => new THREE.Vector3(toLinear(r), toLinear(g), toLinear(b))) },
     };
     if (photo) {
       const splat = new THREE.DataTexture(makeSplatData(map), SPLAT_TEX, SPLAT_TEX, THREE.RGBAFormat);
@@ -80,27 +89,26 @@ export class TerrainView {
     }
     this.material.onBeforeCompile = (shader) => {
       shader.uniforms.detailMap = uniforms.detailMap;
+      shader.uniforms.tkAux = uniforms.tkAux;
+      shader.uniforms.tkSeed = uniforms.tkSeed;
+      shader.uniforms.tkCrops = uniforms.tkCrops;
       if (photo) Object.assign(shader.uniforms, { tkReady: uniforms.tkReady, tkSplat: uniforms.tkSplat, tkColA: uniforms.tkColA, tkMean: uniforms.tkMean });
       if (full) shader.uniforms.tkNrmA = uniforms.tkNrmA;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWorldXZ;')
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vWorldXZ;\nuniform sampler2D detailMap;\n${photo ? photoDecl(full) : ''}`)
+        .replace('#include <common>', `#include <common>\nvarying vec3 vWorldXZ;\nuniform sampler2D detailMap;\n${fieldDecl()}\n${photo ? photoDecl(full) : ''}`)
         .replace(
           '#include <map_fragment>',
-          `// colour map read through a small noise warp, so field and wood edges are not 4 m stair steps
+          `// colour map read through a small noise warp, so forest and meadow edges are not 4 m stair steps
           {
             vec2 tkWp = vec2(texture2D(detailMap, vWorldXZ.xz / 29.0).r, texture2D(detailMap, vWorldXZ.xz / 29.0 + 0.43).r) - 0.5;
-            // a finer second warp breaks up the 4 m texel steps along field edges
+            // a finer second warp breaks up the 4 m texel steps
             tkWp += 0.45 * (vec2(texture2D(detailMap, vWorldXZ.xz / 6.1 + 0.27).r, texture2D(detailMap, vWorldXZ.xz / 6.1 + 0.71).r) - 0.5);
-            diffuseColor *= texture2D(map, vMapUv + tkWp * ${(12 / MAP_SIZE_M).toFixed(7)});
+            diffuseColor *= texture2D(map, vMapUv + tkWp * ${(8 / MAP_SIZE_M).toFixed(7)});
           }
-          vec3 tkMapC = diffuseColor.rgb;
-          float dA = texture2D(detailMap, vWorldXZ.xz / 41.0).r;
-          float dB = texture2D(detailMap, vWorldXZ.xz / 233.0 + 0.37).r;
-          diffuseColor.rgb *= 0.78 + 0.26 * dA + 0.18 * dB;
-          ${photo ? photoBody(full) : ''}
+          ${groundBody(photo, full)}
           // wet, dark banks just above the water line
           diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(${(WATER_LEVEL_M + 0.2).toFixed(2)}, ${(WATER_LEVEL_M + 1.6).toFixed(2)}, vWorldXZ.y));`,
         );
@@ -252,7 +260,49 @@ ${full ? `  if (far > 0.001) {
     a = mix(a, tkTex(L, q / 5.5 + 0.31, qx / 5.5, qy / 5.5, q + 37.0), far);
   }` : ''}
   return a;
-}`;
+}
+${full ? `// the same no-repeat scheme for the detail normals (same cell offsets and blend as tkTex, far tile
+// rotated back), so no 1.6 m period shows in the bumps either
+vec2 tkNrmTex(float L, vec2 uv, vec2 dx, vec2 dy, vec2 p) {
+  float k = texture2D(detailMap, p / 67.0 + 0.11).r * 6.0;
+  float i = floor(k);
+  float f = fract(k);
+  vec2 oa = sin(vec2(3.0, 7.0) * i);
+  vec2 ob = sin(vec2(3.0, 7.0) * (i + 1.0));
+  vec2 na = textureGrad(tkNrmA, vec3(uv + oa, L), dx, dy).xy * 2.0 - 1.0;
+  vec2 nb = textureGrad(tkNrmA, vec3(uv + ob, L), dx, dy).xy * 2.0 - 1.0;
+  return mix(na, nb, smoothstep(0.2, 0.8, f));
+}
+vec2 tkNrmLay(float L, vec2 p, vec2 dx, vec2 dy, float far) {
+  vec2 a = far < 0.999 ? tkNrmTex(L, p / 1.6, dx / 1.6, dy / 1.6, p) : vec2(0.0);
+  if (far > 0.001) {
+    vec2 q = tkRot * p; vec2 qx = tkRot * dx; vec2 qy = tkRot * dy;
+    vec2 b = tkNrmTex(L, q / 5.5 + 0.31, qx / 5.5, qy / 5.5, q + 37.0) * tkRot;
+    a = mix(a, b, far);
+  }
+  return a;
+}` : ''}`;
+
+function toLinear(v: number): number {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+/** Road distance + kind, field mask and bridge mask in one RGBA texture (see groundRoads.ts). */
+function makeAuxTexture(map: GameMap, field: Uint8Array, ground: GroundMode): THREE.DataTexture {
+  const t = new THREE.DataTexture(makeAuxData(map, field, GROUND_TEX), GROUND_TEX, GROUND_TEX, THREE.RGBAFormat);
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = ground === 'full' ? 4 : 2;
+  t.needsUpdate = true;
+  return t;
+}
+
+function fieldDecl(): string {
+  return `uniform sampler2D tkAux;
+${FIELD_GLSL}`;
+}
 
 function photoDecl(full: boolean): string {
   return `precision highp sampler2DArray;
@@ -260,28 +310,120 @@ uniform float tkReady;
 uniform sampler2D tkSplat;
 uniform sampler2DArray tkColA;
 ${full ? 'uniform sampler2DArray tkNrmA;\nvec3 tkNrmOff = vec3(0.0);' : ''}
-uniform vec3 tkMean[6];
+uniform vec3 tkMean[${GROUND_LAYERS.length}];
 const mat2 tkRot = mat2(0.8, 0.6, -0.6, 0.8);
 ${LAYER_FN(full)}`;
+}
+
+/** GLSL vec4 of photo-layer weights [grass, dry, forest, rock] for the crop in `tkCrop`. */
+function cropFamilyExpr(): string {
+  const w = (f: number) => (f === 0 ? 'vec4(1.0, 0.0, 0.0, 0.0)' : f === 1 ? 'vec4(0.0, 1.0, 0.0, 0.0)' : 'vec4(0.0)');
+  return CROP_FAMILY.map((f, i) => `tkCrop == ${i} ? ${w(f)} : `).join('') + 'vec4(0.0)';
+}
+
+/**
+ * Everything the ground shader does after the colour map is read: crisp analytic fields with
+ * grass headlands, road distance field, then (photo presets) the photo layers on top.
+ */
+function groundBody(photo: boolean, full: boolean): string {
+  const far = full ? 'smoothstep(45.0, 170.0, tkDist)' : '0.0';
+  return `
+          vec2 tkP = vWorldXZ.xz;
+          vec2 tkDx = dFdx(tkP);
+          vec2 tkDy = dFdy(tkP);
+          float tkPx = max(length(tkDx), length(tkDy));
+          float tkDist = length(vViewPosition);
+          vec4 tkAx = texture2D(tkAux, tkP / ${MAP_SIZE_M.toFixed(1)} + 0.5);
+          float tkBr = smoothstep(0.35, 0.65, tkAx.a);
+
+          // fields: the crop and its border come from the field geometry itself (exact, straight),
+          // only the cultivated / not-cultivated edge comes from the mask
+          float tkFmW = max(fwidth(tkAx.b), 0.04);
+          float tkFld = smoothstep(0.5 - tkFmW, 0.5 + tkFmW, tkAx.b) * (1.0 - tkBr);
+          float tkCropW = 0.0;
+          float tkHlW = 0.0;
+          float tkFurr = 1.0;
+          vec4 tkFam = vec4(0.0);
+          int tkCrop = 0;
+          if (tkFld > 0.002) {
+            float tkFd; float tkHw; float tkVin; float tkSh;
+            tkField(tkP, tkSeed, tkCrop, tkFd, tkHw, tkVin, tkSh);
+            // far out the colour map (the same crops) takes over: no aliasing on 3 m headlands
+            float tkAn = 1.0 - smoothstep(1200.0, 2600.0, tkDist);
+            float tkHf = 1.0 - smoothstep(500.0, 1600.0, tkDist);
+            float tkAa = max(tkPx * 0.75, 0.02);
+            float tkHl = 1.0 - smoothstep(tkHw - tkAa, tkHw + tkAa, tkFd);
+            tkCropW = tkFld * (1.0 - tkHl) * tkAn;
+            tkHlW = tkFld * tkHl * tkHf * tkAn;
+            diffuseColor.rgb = mix(diffuseColor.rgb, tkCrops[tkCrop], tkCropW);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.107, 0.202, 0.032), tkHlW);
+            tkFam = ${cropFamilyExpr()};
+${full ? `            if (tkPx < 0.6) {
+              if (tkCrop == ${CROP_PLOUGHED}) {
+                // furrows every 0.8 m along the strip
+                float tkFa = 1.0 - smoothstep(0.1, 0.35, tkPx);
+                tkFurr = 1.0 - 0.18 * (0.5 + 0.5 * cos(tkVin * 7.853982)) * tkFa;
+              } else {
+                // tractor tramlines: two thin lines 1.8 m apart every 18-24 m
+                float tkPer = 18.0 + 6.0 * tkSh;
+                float tkVm = mod(tkVin + tkSh * tkPer * 7.0, tkPer) - tkPer * 0.5;
+                float tkLa = max(tkPx * 0.6, 0.02);
+                float tkTl = 1.0 - smoothstep(0.11 - tkLa, 0.11 + tkLa, abs(abs(tkVm) - 0.9));
+                tkFurr = 1.0 - 0.15 * tkTl * (1.0 - smoothstep(0.12, 0.5, tkPx));
+              }
+            }` : ''}
+          }
+
+          // roads from the distance field: country road 5 m of dirt with a worn verge, town street
+          // 7 m of asphalt with a light pavement strip and faint edge lines
+          float tkRd = tkAx.r * ${ROAD_MAX_D.toFixed(1)};
+          float tkKd = tkAx.g;
+          float tkStreet = smoothstep(0.35, 0.65, tkKd);
+          float tkHwR = mix(2.5, 3.5, tkKd);
+          float tkRhw = max(tkHwR, min(tkPx * 0.5, 6.0));
+          float tkRaa = max(tkPx * 0.6, 0.03);
+          float tkRoadW = (1.0 - smoothstep(tkRhw - tkRaa, tkRhw + tkRaa, tkRd)) * (1.0 - tkBr);
+          float tkPaveW = (1.0 - smoothstep(tkHwR + 1.6 - tkRaa, tkHwR + 1.6 + tkRaa, tkRd)) * tkStreet * (1.0 - smoothstep(1.0, 4.0, tkPx)) * (1.0 - tkBr);
+          float tkPaveRing = tkPaveW * (1.0 - tkRoadW);
+          float tkRoadMask = tkRoadW + tkPaveRing;
+          float tkVerge = (1.0 - smoothstep(tkHwR, tkHwR + 1.5, tkRd)) * (1.0 - tkStreet) * (1.0 - tkRoadW) * (1.0 - smoothstep(2.0, 10.0, tkPx)) * (1.0 - tkBr);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.13, 0.075), 0.5 * tkVerge);
+
+          vec3 tkMapC = diffuseColor.rgb;
+          float dA = texture2D(detailMap, vWorldXZ.xz / 41.0).r;
+          float dB = texture2D(detailMap, vWorldXZ.xz / 233.0 + 0.37).r;
+          diffuseColor.rgb *= 0.78 + 0.26 * dA + 0.18 * dB;
+          ${photo ? photoBody(full) : ''}
+          diffuseColor.rgb *= mix(1.0, tkFurr, tkCropW);
+
+          if (tkRoadMask > 0.002) {
+            vec3 tkRoadBase = mix(vec3(0.18, 0.14, 0.085), vec3(0.061, 0.061, 0.069), tkStreet);
+            vec3 tkRc = (tkRoadBase * tkRoadW + vec3(0.30, 0.29, 0.255) * tkPaveRing) / tkRoadMask;
+            tkRc *= 0.88 + 0.24 * dA;
+${photo ? `            if (tkReady > 0.5) {
+              int tkRi = tkStreet > 0.5 ? 7 : 6;
+              vec3 tkRp = tkLay(float(tkRi), tkP, tkDx, tkDy, ${far});
+              tkRc *= mix(vec3(1.0), clamp(tkRp / tkMean[tkRi], 0.3, 3.0), 1.0 - smoothstep(60.0, 700.0, tkDist));
+            }` : ''}
+            float tkLine = (1.0 - smoothstep(0.07 - tkRaa, 0.07 + tkRaa, abs(tkRd - (tkHwR - 0.45)))) * tkStreet * (1.0 - smoothstep(0.15, 0.6, tkPx));
+            tkRc = mix(tkRc, vec3(0.5), 0.3 * tkLine * tkRoadW);
+            diffuseColor.rgb = mix(diffuseColor.rgb, tkRc, tkRoadMask);
+          }`;
 }
 
 /** Photo grain on top of the colour map: final = macro colour * (photo / layer average). */
 function photoBody(full: boolean): string {
   const far = full ? 'smoothstep(45.0, 170.0, tkDist)' : '0.0';
   return `
-          float tkDist = length(vViewPosition);
           float tkStr = mix(1.0, 0.3, smoothstep(60.0, 900.0, tkDist));
           if (tkReady > 0.5 && tkStr > 0.01) {
-            vec2 tkP = vWorldXZ.xz;
-            vec2 tkDx = dFdx(tkP);
-            vec2 tkDy = dFdy(tkP);
             vec4 tkSp = texture(tkSplat, tkP / ${MAP_SIZE_M.toFixed(1)} + 0.5);
+            // fields: the crop's own photo family, grass on the headland
+            tkSp = mix(tkSp, tkFam, tkCropW);
+            tkSp = mix(tkSp, vec4(1.0, 0.0, 0.0, 0.0), tkHlW);
             float tkBank = 1.0 - smoothstep(${(WATER_LEVEL_M + 0.2).toFixed(2)}, ${(WATER_LEVEL_M + 1.4).toFixed(2)}, vWorldXZ.y);
-            // roads and bridges are the grey, unsaturated part of the colour map: plain worn surface there
-            float tkMx = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b);
-            float tkSat = (tkMx - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b)) / max(tkMx, 0.001);
-            float tkRoad = 1.0 - smoothstep(0.12, 0.2, tkSat);
-            tkBank = max(tkBank, tkRoad);
+            // bridges: plain worn surface
+            tkBank = max(tkBank, tkBr);
             float tkKeep = 1.0 - tkBank;
             float tkW[5];
             tkW[0] = tkSp.r * tkKeep;
@@ -322,7 +464,7 @@ function photoBody(full: boolean): string {
               tkAbs *= tkMv;
             }
             tkRatio = clamp(tkRatio, 0.15, 3.0);
-            // far: mostly brightness, the colour map keeps the hue (roads stay grey)
+            // far: mostly brightness, the colour map keeps the hue
             tkRatio = mix(vec3(dot(tkRatio, vec3(0.299, 0.587, 0.114))), tkRatio, 0.4 * tkKeep);
             vec3 tkFarC = diffuseColor.rgb * mix(vec3(1.0), tkRatio, tkStr);
             // near: the photo, nudged toward the colour map's hue so crop types still differ
@@ -335,13 +477,17 @@ ${full ? `            float tkNs = 1.0 - smoothstep(60.0, 500.0, tkDist);
               float tkNw = 0.0;
               for (int i = 0; i < 5; i++) {
                 if (tkW[i] > 0.02) {
-                  vec2 tkT = textureGrad(tkNrmA, vec3(tkP / 1.6, float(i)), tkDx / 1.6, tkDy / 1.6).xy * 2.0 - 1.0;
+                  vec2 tkT = tkNrmLay(float(i), tkP, tkDx, tkDy, tkFar);
                   tkN += tkW[i] * tkT;
                   tkNw += tkW[i];
                 }
               }
               tkN /= max(tkNw, 0.001);
-              tkNrmOff = vec3(tkN.x, 0.0, -tkN.y) * tkNs * (0.6 - 0.4 * tkBank);
+              if (tkRoadMask > 0.002) {
+                vec2 tkRn = tkNrmLay(tkStreet > 0.5 ? 7.0 : 6.0, tkP, tkDx, tkDy, tkFar);
+                tkN = mix(tkN, tkRn, tkRoadMask);
+              }
+              tkNrmOff = vec3(tkN.x, 0.0, -tkN.y) * tkNs * (mix(0.6, 0.35, tkRoadMask) - 0.4 * tkBank);
             }` : ''}
           }`;
 }

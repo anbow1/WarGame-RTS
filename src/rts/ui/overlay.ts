@@ -64,7 +64,7 @@ export class ScreenCache {
   }
 }
 
-const MAX_RANGE_UNITS = 12;
+const MAX_RANGE_UNITS = 6;
 const RING_SEGMENTS = 64;
 const WEDGE_SEGMENTS = 14;
 const WEDGE_ANGLE = Math.PI / 3;
@@ -101,7 +101,8 @@ export class Overlay {
     this.drawGhosts(sim, camera);
     const sel = new Set(controls.selection().map((u) => u.id));
     for (const id of sel) this.drawOrders(sim, sim.units.get(id)!, camera);
-    this.drawRanges(sim, camera, sel);
+    const rangeKind = controls.showRanges();
+    if (rangeKind) this.drawRanges(sim, camera, sel, rangeKind);
     // symbols get smaller the closer the camera is, so they do not hide the vehicles
     const scale = camDist < 400 ? 0.75 : 1;
     for (const u of sim.unitList) {
@@ -303,35 +304,38 @@ export class Overlay {
     }
   }
 
-  /** Dashed range rings (and an aim wedge) on the ground for selected units that shoot. */
-  private drawRanges(sim: Sim, camera: THREE.Camera, sel: Set<number>): void {
+  /**
+   * Dashed range rings on the ground for the selected units that fit the order being given.
+   * Direct fire: one ring and an aim wedge. Indirect fire: the max and min rings only, no wedge
+   * (a 20 km wedge would cover the whole map). One unit per type, so a platoon draws one ring.
+   */
+  private drawRanges(sim: Sim, camera: THREE.Camera, sel: Set<number>, kind: 'direct' | 'indirect'): void {
     if (sel.size === 0) return;
-    const many = sel.size > MAX_RANGE_UNITS;
-    const seen = many ? new Set<string>() : null;
+    const seen = new Set<string>();
     for (const id of sel) {
       const u = sim.units.get(id);
       if (!u || !u.onMap || u.isAir) continue;
-      if (seen) {
-        if (seen.has(u.spec.key)) continue;
-        seen.add(u.spec.key);
-      }
+      if (seen.has(u.spec.key)) continue;
       const r = unitRanges(u);
-      if (r.direct <= 0 && r.indirectMax <= 0) continue;
+      if (kind === 'direct' ? r.direct <= 0 : r.indirectMax <= 0) continue;
+      seen.add(u.spec.key);
+      if (seen.size > MAX_RANGE_UNITS) break;
       const own = u.side === this.side;
       const rgb = own ? '128, 200, 255' : '255, 128, 128';
       const ctx = this.ctx;
       ctx.lineWidth = 1;
       ctx.setLineDash([7, 6]);
-      ctx.strokeStyle = `rgba(${rgb}, 0.35)`;
-      if (r.direct > 0) this.ring(sim, camera, u.x, u.z, r.direct);
-      if (r.indirectMax > 0) {
+      ctx.strokeStyle = `rgba(${rgb}, 0.28)`;
+      if (kind === 'indirect') {
         this.ring(sim, camera, u.x, u.z, r.indirectMax);
         if (r.indirectMin > 0) this.ring(sim, camera, u.x, u.z, r.indirectMin);
+        ctx.setLineDash([]);
+        continue;
       }
+      this.ring(sim, camera, u.x, u.z, r.direct);
       ctx.setLineDash([]);
       const a = aimAngle(u, sim);
-      const reach = r.direct > 0 ? r.direct : r.indirectMax;
-      if (a !== null && reach > 0) this.wedge(sim, camera, u.x, u.z, reach, a, `rgba(${rgb}, 0.1)`);
+      if (a !== null) this.wedge(sim, camera, u.x, u.z, r.direct, a, `rgba(${rgb}, 0.06)`);
     }
   }
 

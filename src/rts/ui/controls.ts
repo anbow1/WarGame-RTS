@@ -116,6 +116,8 @@ export interface Marker {
 export class Controls {
   selected = new Set<number>();
   mode: Mode = 'none';
+  /** weapon ranges are shown until this time (performance.now ms), after the fire (Ogień) order */
+  showRangesUntil = 0;
   drag: { x0: number; y0: number; x1: number; y1: number } | null = null;
   mouseX = -1;
   mouseY = -1;
@@ -231,6 +233,26 @@ export class Controls {
     const sel = this.selection();
     const hold = !sel.every((u) => u.holdFire);
     for (const u of sel) u.holdFire = hold;
+    this.showRangesUntil = performance.now() + 5000;
+  }
+
+  /**
+   * Which weapon range rings to draw, only while a fire order is being given (not on every selection):
+   * 'indirect' for a fire mission (mortars, guns, rockets), 'direct' for attack-move or right after "Ogień".
+   */
+  showRanges(): 'direct' | 'indirect' | null {
+    if (this.mode === 'fireMission' || this.mode === 'fireSmoke') return 'indirect';
+    if (this.mode === 'attackMove' || performance.now() < this.showRangesUntil) return 'direct';
+    return null;
+  }
+
+  /** Automatic smoke on/off for the selected vehicles with grenades: any on -> all off, else all on. */
+  toggleAutoSmoke(): void {
+    const sel = this.selection().filter((u) => u.hasSmoke);
+    if (sel.length === 0) return;
+    const on = !sel.some((u) => u.autoSmoke);
+    for (const u of sel) u.autoSmoke = on;
+    this.sim.message(this.side, on ? 'Dym automatyczny: włączony' : 'Dym automatyczny: wyłączony');
   }
 
   /** Smoke grenades: every selected vehicle that has a salvo left. */
@@ -700,7 +722,11 @@ export class Controls {
       case 'KeyI': if (this.can('drone-recon')) this.droneReconMode(); break;
       case 'KeyL': if (this.can('drone-fpv')) this.droneFpvMode(); break;
       case 'KeyJ': if (this.can(e.shiftKey ? 'fire-smoke' : 'fire')) this.fireMode(e.shiftKey); break;
-      case 'KeyM': if (this.can('smoke')) this.smoke(); break;
+      case 'KeyM':
+        if (e.shiftKey) {
+          if (this.can('smoke-auto')) this.toggleAutoSmoke();
+        } else if (this.can('smoke')) this.smoke();
+        break;
       case 'KeyF': if (this.can('attack')) this.setMode('attackMove'); break;
       case 'KeyU':
         if (e.shiftKey) { if (this.can('unload-at')) this.setMode('unloadAt'); }

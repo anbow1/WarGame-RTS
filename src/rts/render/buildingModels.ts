@@ -1,10 +1,9 @@
 // Real glTF building models for towns and villages: loads rural/brown/down sets and their
 // JSON catalogs asynchronously, chooses a deterministic size-matched variant per building, and
-// renders each primitive with an InstancedMesh. Churches (kind 5) stay procedural.
+// renders each primitive with an InstancedMesh. Churches (kind 5) use the downloaded church_pl.glb.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash2 } from '../../core/rng';
 import type { GameMap } from '../map/gameMap';
 import type { Building, Polyline } from '../map/mapgen';
@@ -451,67 +450,64 @@ function minCornerTerrainY(map: GameMap, b: Pick<Building, 'x' | 'z' | 'w' | 'd'
   return minY;
 }
 
-function buildChurches(map: GameMap, shadows: boolean): THREE.Mesh | null {
+// Church model (Old Church in Poland, LukaszKmak, CC BY 4.0): metres, origin at footprint centre on
+// the ground, length along +Z with the tower towards +Z.
+const CHURCH_URL = `${BASE}church_pl.glb`;
+const CHURCH_W = 13.82;
+const CHURCH_D = 18.85;
+
+async function buildChurches(map: GameMap, shadows: boolean, loader: GLTFLoader): Promise<THREE.Group | null> {
   const churches = map.buildings.filter((b) => b.kind === 5);
   if (churches.length === 0) return null;
-
-  const plaster = new THREE.Color(0xe3dccb);
-  const roofCol = new THREE.Color(0x6f3a2c);
-  const parts: THREE.BufferGeometry[] = [];
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const one = new THREE.Vector3(1, 1, 1);
-
-  for (const b of churches) {
-    const y = minCornerTerrainY(map, b) - 0.3;
-    const wallH = b.h * 0.6;
-    const roofH = b.h - wallH;
-    const towerH = b.tower ?? b.h * 2;
-    const towerW = Math.min(b.w * 0.48, 6.4);
-    const towerWallH = Math.max(b.h + 2, towerH * 0.72);
-    const spireH = Math.max(3, towerH - towerWallH);
-    const towerZ = b.d * 0.5 - towerW * 0.45;
-
-    q.setFromAxisAngle(UP, b.rot);
-    m.compose(new THREE.Vector3(b.x, y, b.z), q, one);
-
-    const nave = new THREE.BoxGeometry(b.w, wallH + 0.5, b.d).translate(0, wallH / 2 - 0.25, 0).toNonIndexed();
-    paintGeometry(nave, plaster);
-    nave.applyMatrix4(m);
-    parts.push(nave);
-
-    const naveRoof = gableRoof(b.w + 0.8, b.d + 0.8, roofH).translate(0, wallH, 0);
-    paintGeometry(naveRoof, roofCol);
-    naveRoof.applyMatrix4(m);
-    parts.push(naveRoof);
-
-    const tower = new THREE.BoxGeometry(towerW, towerWallH + 0.5, towerW).translate(0, towerWallH / 2 - 0.25, towerZ).toNonIndexed();
-    paintGeometry(tower, plaster);
-    tower.applyMatrix4(m);
-    parts.push(tower);
-
-    const spire = new THREE.ConeGeometry((towerW + 0.5) * Math.SQRT1_2, spireH, 4)
-      .rotateY(Math.PI / 4)
-      .translate(0, towerWallH + spireH / 2, towerZ)
-      .toNonIndexed();
-    paintGeometry(spire, roofCol);
-    spire.applyMatrix4(m);
-    parts.push(spire);
+  let gltf;
+  try {
+    gltf = await loader.loadAsync(CHURCH_URL);
+  } catch (err) {
+    console.warn('Church model failed to load; churches not shown', err);
+    return null;
   }
+  normaliseMaterials(gltf.scene, { hasEnv: false });
+  gltf.scene.updateMatrixWorld(true);
+  const prims: Primitive[] = [];
+  gltf.scene.traverse((child) => {
+    if (!(child as THREE.Mesh).isMesh) return;
+    const mesh = child as THREE.Mesh;
+    const mat = Array.isArray(mesh.material) ? mesh.material[0]! : mesh.material;
+    let geo = mesh.geometry;
+    if (!child.matrixWorld.equals(IDENTITY)) {
+      geo = geo.clone();
+      geo.applyMatrix4(child.matrixWorld);
+    }
+    prims.push({ geometry: geo, material: mat });
+  });
 
-  const mesh = new THREE.Mesh(
-    mergeGeometries(parts)!,
-    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 }),
-  );
-  mesh.castShadow = shadows;
-  mesh.receiveShadow = shadows;
-  return mesh;
+  const q = new THREE.Quaternion();
+  const matrices = churches.map((b) => {
+    const s = Math.min(1.3, Math.max(0.6, Math.min(b.w / CHURCH_W, b.d / CHURCH_D)));
+    q.setFromAxisAngle(UP, b.rot);
+    return new THREE.Matrix4().compose(
+      new THREE.Vector3(b.x, minCornerTerrainY(map, b) - 0.3, b.z),
+      q,
+      new THREE.Vector3(s, s, s),
+    );
+  });
+  const group = new THREE.Group();
+  for (const prim of prims) {
+    const inst = new THREE.InstancedMesh(prim.geometry, prim.material, matrices.length);
+    for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]!);
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    inst.castShadow = shadows;
+    inst.receiveShadow = shadows;
+    group.add(inst);
+  }
+  return group;
 }
 
 /**
  * Loads the three glTF building sets and builds InstancedMeshes for all non-church buildings,
- * plus a procedural mesh for churches (kind 5). Throws if loading fails so callers can keep the
- * procedural fallback.
+ * plus the downloaded church model (kind 5). Throws if a building set fails to load so callers can
+ * keep their fallback; a missing church model just shows no churches.
  */
 export async function buildGlbBuildings(map: GameMap, shadows: boolean): Promise<THREE.Group> {
   const loader = new GLTFLoader();
@@ -585,8 +581,8 @@ export async function buildGlbBuildings(map: GameMap, shadows: boolean): Promise
     group.add(plinths);
   }
 
-  const churchMesh = buildChurches(map, shadows);
-  if (churchMesh) group.add(churchMesh);
+  const churches = await buildChurches(map, shadows, loader);
+  if (churches) group.add(churches);
 
   return group;
 }

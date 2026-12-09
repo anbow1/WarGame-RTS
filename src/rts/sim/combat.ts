@@ -4,7 +4,7 @@
 
 import { aimDirection, timeOfFlight } from '../../game/ballistics';
 import { isIndirectWeapon, type Round } from '../config';
-import { fireIndirect, popSmoke } from './support';
+import { fireIndirect, noteThreat, popSmoke } from './support';
 import { coverProtection } from './damage';
 import { wrapPi } from './movement';
 import { Projectile } from './projectiles';
@@ -251,8 +251,22 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   w.ammo--;
   const mh = u.isInfantry ? 1.4 : u.isAir ? -0.5 : u.spec.size.h * 0.8;
   const from = { x: u.x, y: u.y + mh, z: u.z };
-  const aimY = t.isInfantry ? t.y + 0.3 : t.y + t.spec.size.hullH * 0.55;
-  const dist = Math.hypot(t.x - from.x, t.z - from.z);
+  const aimY = t.isInfantry ? t.y + 0.7 : t.y + t.spec.size.hullH * 0.55;
+  // a squad is a string of men: the gunner lays on one of the living ones, not on the squad's centre
+  // (which is a single man's spot, and empty once he is down)
+  let tx = t.x;
+  let tz = t.z;
+  if (t.isInfantry) {
+    const alive = t.soldiers.filter((m) => m.alive);
+    const man = alive[Math.floor(sim.rng.next() * alive.length)];
+    if (man) {
+      const c = Math.cos(t.heading);
+      const sn = Math.sin(t.heading);
+      tx = t.x + man.ox * c + man.oz * sn;
+      tz = t.z - man.ox * sn + man.oz * c;
+    }
+  }
+  const dist = Math.hypot(tx - from.x, tz - from.z);
 
   if (round.guided) {
     const d = Math.max(1, Math.hypot(t.x - from.x, aimY - from.y, t.z - from.z));
@@ -265,7 +279,8 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
     if (!round.fireAndForget) w.guiding = p.id;
     sim.projectiles.push(p);
     // a crew that sees the launch pops smoke to break the gunner's sight
-    if (t.smokeLeft > 0 && t.los.has(u.id) && sim.rng.next() < 0.7) popSmoke(sim, t);
+    if (t.los.has(u.id)) noteThreat(sim, t, u.x, u.z);
+    if (t.autoSmoke && t.smokeLeft > 0 && t.los.has(u.id) && sim.rng.next() < 0.7) popSmoke(sim, t);
     sim.emit({ t: 'shot', x: from.x, y: from.y, z: from.z, kind: w.spec.kind, side: u.side, unitId: u.id });
     return;
   }
@@ -274,9 +289,9 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   const tof = timeOfFlight(round, dist, aimY - from.y);
   const judged = t.speed * (1 + sim.rng.gauss() * 0.15);
   const to = {
-    x: t.x + Math.sin(t.heading) * judged * tof,
+    x: tx + Math.sin(t.heading) * judged * tof,
     y: aimY,
-    z: t.z + Math.cos(t.heading) * judged * tof,
+    z: tz + Math.cos(t.heading) * judged * tof,
   };
   if (t.isAir) to.y = t.y;
   const dir = { x: 0, y: 0, z: 1 };
@@ -311,7 +326,7 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   if (firers === 0) return;
   const d = Math.max(30, Math.hypot(t.x - u.x, t.z - u.z, t.y - u.y));
   const rounds = Math.round(firers * (spec.roundsPerSec ?? 1) * spec.reload);
-  let p = (spec.hitAt100 ?? 0.05) * Math.min(1.5, (100 / d) ** 1.5);
+  let p = (spec.hitAt100 ?? 0.05) * Math.min(1.5, (100 / d) ** 1.2);
   p *= u.moving ? 0.35 : 1;
   p *= 1 - u.suppression * 0.6;
   if (t.isInfantry) p *= coverProtection(sim.map.coverAt(t.x, t.z)) * (t.moving ? 1 : 0.6);
@@ -320,7 +335,7 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   if (t.isInfantry) {
     t.suppression = Math.min(1, t.suppression + 0.08 + hits * 0.12);
     for (let i = 0; i < hits; i++) {
-      if (sim.rng.next() > 0.55) continue;
+      if (sim.rng.next() > 0.6) continue;
       const alive = t.soldiers.filter((s) => s.alive);
       if (alive.length === 0) break;
       alive[Math.floor(sim.rng.next() * alive.length)]!.alive = false;
@@ -328,6 +343,7 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
     if (t.men === 0) sim.destroy(t, false, u.side);
   } else if (!t.armoured || t.isAir) {
     t.hitAt = sim.time;
+    noteThreat(sim, t, u.x, u.z);
     t.hp -= hits * (t.isAir ? 0.004 : 0.012);
     if (t.hp <= 0) sim.destroy(t, sim.rng.next() < 0.3, u.side);
   }

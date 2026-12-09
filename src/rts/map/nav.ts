@@ -44,7 +44,7 @@ export class NavGrid {
    * after string pulling, ending exactly at the goal, or null when the goal is unreachable.
    * If the goal cell itself is impassable the nearest passable cell around it is used instead.
    */
-  find(cost: Float32Array, ax: number, az: number, bx: number, bz: number): [number, number][] | null {
+  find(cost: Float32Array, ax: number, az: number, bx: number, bz: number, clear?: (ax: number, az: number, bx: number, bz: number) => boolean): [number, number][] | null {
     const n = this.n;
     const start = this.cellOf(ax, az);
     let goal = this.cellOf(bx, bz);
@@ -87,7 +87,8 @@ export class NavGrid {
       this.closed[cur] = gen;
       const ci = cur % n;
       const cj = Math.floor(cur / n);
-      const cCost = cost[cur]!;
+      // a vehicle that ended up in a blocked (built-up) cell still needs a way out: price its own cell as the cheapest
+      const cCost = Number.isFinite(cost[cur]!) ? cost[cur]! : minCost;
       for (let k = 0; k < 8; k++) {
         const ni = ci + DI[k]!;
         const nj = cj + DJ[k]!;
@@ -115,7 +116,7 @@ export class NavGrid {
     const cells: number[] = [];
     for (let c = goal; c >= 0; c = this.from[c]!) cells.push(c);
     cells.reverse();
-    const pulled = this.stringPull(cost, cells);
+    const pulled = this.stringPull(cost, cells, clear);
     const out: [number, number][] = [];
     for (let k = 1; k < pulled.length - 1; k++) out.push([this.centreX(pulled[k]!), this.centreZ(pulled[k]!)]);
     out.push(exactGoal ? [bx, bz] : [this.centreX(goal), this.centreZ(goal)]);
@@ -170,7 +171,7 @@ export class NavGrid {
    * Drops intermediate cells while the straight line stays on cells no dearer than the ones the
    * path itself used, so a path that follows a road is not pulled across the field beside it.
    */
-  private stringPull(cost: Float32Array, cells: number[]): number[] {
+  private stringPull(cost: Float32Array, cells: number[], clear?: (ax: number, az: number, bx: number, bz: number) => boolean): number[] {
     if (cells.length <= 2) return cells;
     const out = [cells[0]!];
     let i = 0;
@@ -181,6 +182,8 @@ export class NavGrid {
         maxAlong = Math.max(maxAlong, cost[cells[j]!]!);
         if (this.lineWithin(cost, cells[i]!, cells[j]!, maxAlong * 1.02)) best = j;
       }
+      // the caller's own check (e.g. houses in the way): fall back to a nearer cell until the line is clear
+      while (clear && best > i + 1 && !clear(this.centreX(cells[i]!), this.centreZ(cells[i]!), this.centreX(cells[best]!), this.centreZ(cells[best]!))) best--;
       out.push(cells[best]!);
       i = best;
     }

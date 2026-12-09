@@ -67,5 +67,6 @@ Credit lines (CC BY requires them):
 > This work is based on "Orlan-10" by FLIGHTCLUB, licensed under CC BY 4.0.
 > This work is based on "FPV Drone" by PinaPipe, licensed under CC BY 4.0.
 > This work is based on "ZALA LANCET" by RotodrelloCompamy, licensed under CC BY 4.0.
+> This work is based on "Old Church in Poland" by LukaszKmak, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/old-church-in-poland-e53fe371c92f4d278c202eb2ab3046b4).
 
 The 2S34 Khosta and 2S31 Vena models by rran81 are used under the Sketchfab Standard licence.

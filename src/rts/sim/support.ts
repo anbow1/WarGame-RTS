@@ -71,12 +71,20 @@ export function smokeBlocks(sim: Sim, ax: number, ay: number, az: number, bx: nu
   return false;
 }
 
-/** A vehicle fires a smoke grenade salvo towards where its turret points. */
+/** Remembers where enemy fire at `u` came from (smoke is then laid towards it). */
+export function noteThreat(sim: Sim, u: Unit, x: number, z: number): void {
+  u.threatX = x;
+  u.threatZ = z;
+  u.threatAt = sim.time;
+}
+
+/** A vehicle fires a smoke grenade salvo towards the latest threat (under 20 s old), else the turret. */
 export function popSmoke(sim: Sim, u: Unit): boolean {
   if (!u.onMap || u.smokeLeft <= 0 || sim.time - u.smokeAt < 8) return false;
   u.smokeLeft--;
   u.smokeAt = sim.time;
-  const a = u.heading + u.turretYaw;
+  let a = u.heading + u.turretYaw;
+  if (sim.time - u.threatAt < 20 && Math.hypot(u.threatX - u.x, u.threatZ - u.z) > 1) a = Math.atan2(u.threatX - u.x, u.threatZ - u.z);
   const x = u.x + Math.sin(a) * SMOKE.salvoAhead;
   const z = u.z + Math.cos(a) * SMOKE.salvoAhead;
   addSmoke(sim, x, z, SMOKE.salvoRadius, SMOKE.salvoLife);

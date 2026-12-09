@@ -1,11 +1,11 @@
 // Photo ground textures (CC0, Poly Haven) loaded into two texture arrays: colour and normals.
-// Layer order: grass, dry, forest, mud, rock, meadow.
+// Layer order: grass, dry, forest, mud, rock, meadow, track (country roads), asphalt (town streets).
 
 import * as THREE from 'three';
 
 export type GroundMode = 'full' | 'lite' | 'flat';
 
-export const GROUND_LAYERS = ['grass', 'dry', 'forest', 'mud', 'rock', 'meadow'] as const;
+export const GROUND_LAYERS = ['grass', 'dry', 'forest', 'mud', 'rock', 'meadow', 'track', 'asphalt'] as const;
 
 export interface GroundTextures {
   col: THREE.DataArrayTexture;

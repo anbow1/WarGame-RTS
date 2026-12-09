@@ -7,8 +7,8 @@ import { stepShell } from '../../game/ballistics';
 import { segmentBox } from '../../game/damage';
 import { MAP_HALF_M, type Round, WATER_LEVEL_M } from '../config';
 import { tryApsIntercept } from './aps';
-import { applyBlast, applyPenetration, resolveHit } from './damage';
-import { popSmoke } from './support';
+import { applyBlast, coverProtection, applyPenetration, resolveHit } from './damage';
+import { noteThreat, popSmoke } from './support';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
 
@@ -41,6 +41,11 @@ export class Projectile {
     this.pz = z;
   }
 }
+
+/** a round passing this close to a man (m) hits him */
+const MAN_HIT_M = 1.0;
+/** chance factor for a man lying still (small target) before cover is applied */
+const MAN_HIT_STILL = 0.12;
 
 const _p0 = new THREE.Vector3();
 const _p1 = new THREE.Vector3();
@@ -140,6 +145,36 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
     }
   });
 
+  // enemy soldiers on foot: a round that passes within a metre of a man hits him
+  let manT = 2;
+  let manAt: { x: number; y: number; z: number } | null = null;
+  let manOf: Unit | null = null;
+  let manIdx = -1;
+  sim.hash.query(mx, mz, seg / 2 + 30, (u) => {
+    if (!u.isInfantry || !u.alive || u.side === p.side) return;
+    const c = Math.cos(u.heading);
+    const sn = Math.sin(u.heading);
+    const sx = p.x - p.px;
+    const sy = p.y - p.py;
+    const sz = p.z - p.pz;
+    const len2 = sx * sx + sy * sy + sz * sz;
+    if (len2 < 1e-9) return;
+    u.soldiers.forEach((man, k) => {
+      if (!man.alive) return;
+      const qx = u.x + man.ox * c + man.oz * sn;
+      const qz = u.z - man.ox * sn + man.oz * c;
+      const qy = u.y + 0.7;
+      const t = Math.max(0, Math.min(1, ((qx - p.px) * sx + (qy - p.py) * sy + (qz - p.pz) * sz) / len2));
+      const d = Math.hypot(p.px + sx * t - qx, p.py + sy * t - qy, p.pz + sz * t - qz);
+      if (d < MAN_HIT_M && t < manT && sim.rng.next() < coverProtection(sim.map.coverAt(qx, qz)) * (u.moving ? 1 : MAN_HIT_STILL)) {
+        manT = t;
+        manAt = { x: p.px + sx * t, y: p.py + sy * t, z: p.pz + sz * t };
+        manOf = u;
+        manIdx = k;
+      }
+    });
+  });
+
   // terrain (and the water surface) along the step
   let groundT = 2;
   const steps = Math.max(1, Math.ceil(seg / 8));
@@ -154,6 +189,22 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
     }
   }
 
+  if (manAt && manOf && manT < bestT && manT < groundT) {
+    const at = manAt as { x: number; y: number; z: number };
+    const sq = manOf as Unit;
+    p.alive = false;
+    releaseLauncher(sim.units.get(p.shooterId), p.id);
+    sim.emit({ t: 'impact', x: at.x, y: at.y, z: at.z, size: p.round.effect === 'ke' ? 0.4 : Math.max(0.6, p.round.blastRadius / 4), water: false });
+    if (p.round.effect === 'ke') {
+      // a solid round through a man
+      sq.suppression = Math.min(1, sq.suppression + 0.3);
+      if (sim.rng.next() < 0.7) sq.soldiers[manIdx]!.alive = false;
+      if (sq.men === 0) sim.destroy(sq, false, p.side);
+    } else {
+      applyBlast(sim, at.x, at.y, at.z, p.round, p.side);
+    }
+    return;
+  }
   if (best && bestT < groundT) {
     const u = best as Unit;
     const hx = p.px + (p.x - p.px) * bestT;
@@ -172,7 +223,13 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
       if (u.isInfantry) u.suppression = 1;
     }
     // a crew that survives a hit hides behind its smoke
-    if (u.alive && u.smokeLeft > 0 && sim.rng.next() < 0.6) popSmoke(sim, u);
+    const shooter = sim.units.get(p.shooterId);
+    if (shooter) noteThreat(sim, u, shooter.x, shooter.z);
+    else {
+      const sp = Math.hypot(p.vx, p.vz) || 1;
+      noteThreat(sim, u, hx - (p.vx / sp) * 200, hz - (p.vz / sp) * 200);
+    }
+    if (u.alive && u.autoSmoke && u.smokeLeft > 0 && sim.rng.next() < 0.6) popSmoke(sim, u);
     if (p.round.effect !== 'ke') applyBlast(sim, hx, hy, hz, p.round, p.side);
     return;
   }

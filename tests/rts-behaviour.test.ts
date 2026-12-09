@@ -106,6 +106,12 @@ describe('tactical roads', () => {
     return best;
   }
 
+  /** The path keeps to the road path (a house beside the road may add a small detour waypoint). */
+  function expectFollows(path: [number, number][], road: [number, number][], ax: number, az: number): void {
+    expect(path[path.length - 1]).toEqual(road[road.length - 1]);
+    for (const [x, z] of path) expect(minDist(road, ax, az, x, z)).toBeLessThan(12);
+  }
+
   function scene() {
     const sim = new Sim(map, 21);
     const r = roadRun();
@@ -136,14 +142,14 @@ describe('tactical roads', () => {
     const { sim, r, tank } = scene();
     const roadPath = map.nav.find(map.navCost.tracked, r.ax, r.az, r.bx, r.bz)!;
     orderMove(sim, [tank], r.bx, r.bz, { fast: true });
-    expect(tank.path).toEqual(roadPath);
+    expectFollows(tank.path!, roadPath, r.ax, r.az);
     // an enemy 5 km from the route changes nothing
     const sim2 = new Sim(map, 22);
     const t2 = sim2.spawn('m1a2', 0, r.ax, r.az, 0);
     const far = sim2.spawn('t72b3m', 1, r.mid[0], r.mid[1] > 0 ? r.mid[1] - 5000 : r.mid[1] + 5000, 0);
     far.ghost[0] = { x: far.x, z: far.z, time: 0 };
     orderMove(sim2, [t2], r.bx, r.bz);
-    expect(t2.path).toEqual(roadPath);
+    expectFollows(t2.path!, roadPath, r.ax, r.az);
   });
 
   it('trucks keep the roads but spend less of the route within reach of the guns', () => {

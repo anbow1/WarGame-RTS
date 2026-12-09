@@ -19,6 +19,7 @@ export type OrderId =
   | 'hold'
   | 'rearm'
   | 'smoke'
+  | 'smoke-auto'
   | 'fire'
   | 'fire-smoke'
   | 'drone-recon'
@@ -26,7 +27,7 @@ export type OrderId =
 
 export const ALL_ORDERS: readonly OrderId[] = [
   'deselect', 'stop', 'pace', 'attack', 'unload', 'unload-at', 'group', 'disband',
-  'column', 'line', 'wedge', 'hold', 'rearm', 'smoke', 'fire', 'fire-smoke', 'drone-recon', 'drone-fpv',
+  'column', 'line', 'wedge', 'hold', 'rearm', 'smoke', 'smoke-auto', 'fire', 'fire-smoke', 'drone-recon', 'drone-fpv',
 ];
 
 /** The parts of a Unit the rules read (so tests can pass plain objects). */
@@ -37,6 +38,9 @@ export interface OrderUnit {
   groupId: number;
   passengers: ReadonlyArray<unknown>;
   smokeLeft: number;
+  /** vehicles with smoke grenades (spec.smoke > 0) */
+  hasSmoke?: boolean;
+  autoSmoke?: boolean;
   reconDrones: number;
   fpvDrones: number;
   weapons: ReadonlyArray<{ spec: { kind: WeaponKind }; ammo: number }>;
@@ -71,6 +75,7 @@ export function availableOrders(units: ReadonlyArray<OrderUnit>): Set<OrderId> {
   if (sel.some((u) => u.weapons.length > 0)) out.add('hold');
   if (sel.some((u) => u.isAir)) out.add('rearm');
   if (sel.some((u) => u.smokeLeft > 0)) out.add('smoke');
+  if (sel.some((u) => u.hasSmoke ?? u.smokeLeft > 0)) out.add('smoke-auto');
   if (sel.some((u) => hasAmmoWeapon(u, isIndirectWeapon))) out.add('fire');
   if (sel.some((u) => hasAmmoWeapon(u, (k) => k === 'mortar' || k === 'howitzer'))) out.add('fire-smoke');
   if (sel.some((u) => u.isInfantry && u.reconDrones > 0)) out.add('drone-recon');

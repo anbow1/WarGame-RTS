@@ -179,6 +179,7 @@ export function updateGroup(sim: Sim, g: BattleGroup, dt: number): void {
   let lag = 0;
   for (let i = 0; i < units.length; i++) {
     const s = slot(g, i, units);
+    if (units[i]!.immobilized) continue;
     lag = Math.max(lag, Math.hypot(s[0] - units[i]!.x, s[1] - units[i]!.z));
   }
   // an attack-moving group stops while any member is fighting
@@ -226,6 +227,7 @@ export function updateGroup(sim: Sim, g: BattleGroup, dt: number): void {
     }
   }
 
+  const taken: [number, number][] = [];
   for (let i = 0; i < units.length; i++) {
     const u = units[i]!;
     let [sx, sz] = slot(g, i, units);
@@ -234,11 +236,57 @@ export function updateGroup(sim: Sim, g: BattleGroup, dt: number): void {
     if (!roadSlot && coverSpeedFactor(u.spec.mobility, u.spec.amphibious, c, sim.map.slopeAt(sx, sz)) === 0) {
       [sx, sz] = trailPoint(g, i * 30);
     }
+    if (!u.isInfantry) {
+      const free = sim.map.pushOutOfBuildings(sx, sz, Math.max(u.spec.size.l, u.spec.size.w) * 0.45 + 2);
+      if (free) [sx, sz] = [free.x, free.z];
+      // two vehicles moved to the same free spot would shove each other for ever: spread them back along the track
+      for (let k = 1; k <= 5 && taken.some((t) => Math.hypot(t[0] - sx, t[1] - sz) < 9); k++) {
+        [sx, sz] = trailPoint(g, i * 30 + k * 14);
+        const f2 = sim.map.pushOutOfBuildings(sx, sz, Math.max(u.spec.size.l, u.spec.size.w) * 0.45 + 2);
+        if (f2) [sx, sz] = [f2.x, f2.z];
+      }
+      taken.push([sx, sz]);
+      [sx, sz] = detourSlot(sim, u, sx, sz);
+    }
     u.formationTarget = { x: sx, z: sz, speed: g.speed };
     u.marching = !g.fast;
     // halted in place: face the way the group faces
     u.wantHeading = !g.path && g.finalHeading === null && g.formation !== 'column' ? g.heading : null;
   }
+}
+
+/** True when a straight drive from a to b would cross a house (cover grid check). */
+function houseBetween(sim: Sim, ax: number, az: number, bx: number, bz: number): boolean {
+  const d = Math.hypot(bx - ax, bz - az);
+  const n = Math.ceil(d / 6);
+  for (let k = 1; k < n; k++) {
+    const t = k / n;
+    if (sim.map.buildingHeightAt(ax + (bx - ax) * t, az + (bz - az) * t) > 0) return true;
+  }
+  return false;
+}
+
+/**
+ * A vehicle far from its slot with a house in the way steers along a path round the houses
+ * (waypoint by waypoint) instead of driving into the wall.
+ */
+function detourSlot(sim: Sim, u: Unit, sx: number, sz: number): [number, number] {
+  const d = Math.hypot(sx - u.x, sz - u.z);
+  if (d < 20 || !houseBetween(sim, u.x, u.z, sx, sz)) {
+    u.slotPath = null;
+    return [sx, sz];
+  }
+  if (!u.slotPath || sim.time - u.slotPathAt > 6) {
+    const path = sim.findPath(sim.map.navClass(u.spec.mobility, u.spec.amphibious), u.side, pathRole([u]), u.x, u.z, sx, sz, true);
+    if (!path) return [sx, sz];
+    u.slotPath = path;
+    u.slotPathIdx = 0;
+    u.slotPathAt = sim.time;
+  }
+  const sp = u.slotPath;
+  while (u.slotPathIdx < sp.length - 1 && Math.hypot(sp[u.slotPathIdx]![0] - u.x, sp[u.slotPathIdx]![1] - u.z) < 14) u.slotPathIdx++;
+  const [wx, wz] = sp[u.slotPathIdx]!;
+  return [wx, wz];
 }
 
 /** World position of member i's slot. */

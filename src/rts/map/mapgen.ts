@@ -283,6 +283,10 @@ export interface TownPlan {
   indX: number;
   indZ: number;
   indR: number;
+  /** access street into the industrial zone (towns) */
+  indStreet?: Polyline | null;
+  /** cul-de-sac of the housing estate (towns) */
+  estateStreet?: Polyline | null;
 }
 
 interface RoadSeg {
@@ -386,86 +390,382 @@ function clipStreetToLand(
   return out;
 }
 
-/** Generates side streets for small towns and a street grid for medium towns. */
+function makeSeg(ax: number, az: number, bx: number, bz: number): RoadSeg {
+  const len = Math.hypot(bx - ax, bz - az) || 1;
+  return {
+    ax, az, bx, bz, dx: (bx - ax) / len, dz: (bz - az) / len, len,
+    minX: Math.min(ax, bx), maxX: Math.max(ax, bx), minZ: Math.min(az, bz), maxZ: Math.max(az, bz),
+  };
+}
+
+/** Parameter t along a->b where it crosses c->d (both as 0..1 segments), or -1. */
+function segCross(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number): number {
+  const rx = bx - ax;
+  const rz = bz - az;
+  const sx = dx - cx;
+  const sz = dz - cz;
+  const den = rx * sz - rz * sx;
+  if (Math.abs(den) < 1e-9) return -1;
+  const t = ((cx - ax) * sz - (cz - az) * sx) / den;
+  const u = ((cx - ax) * rz - (cz - az) * rx) / den;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
+}
+
+function nearestOnSegs(segs: RoadSeg[], x: number, z: number): { x: number; z: number; d: number } | null {
+  let best: { x: number; z: number; d: number } | null = null;
+  for (const g of segs) {
+    const t = Math.max(0, Math.min(1, ((x - g.ax) * g.dx + (z - g.az) * g.dz) / g.len));
+    const qx = g.ax + g.dx * t * g.len;
+    const qz = g.az + g.dz * t * g.len;
+    const d = Math.hypot(x - qx, z - qz);
+    if (!best || d < best.d) best = { x: qx, z: qz, d };
+  }
+  return best;
+}
+
+const STREET_STEP = 22;
+
+/**
+ * Grows one street from (x0, z0): a gentle random bend per step, stopping at water, the town edge, a
+ * crossing (joins the street it meets) or when it would run alongside another street.
+ */
+function growStreet(
+  rng: Rng, river: River, cx: number, cz: number, maxR: number, all: RoadSeg[],
+  x0: number, z0: number, heading: number, maxLen: number, bendy: number,
+): Polyline | null {
+  const pts: Polyline = [[x0, z0]];
+  let x = x0;
+  let z = z0;
+  let h = heading;
+  const drift = rng.range(-0.06, 0.06) * bendy;
+  let trav = 0;
+  while (trav < maxLen) {
+    h += drift + rng.range(-0.05, 0.05) * bendy;
+    const hx = Math.cos(h);
+    const hz = Math.sin(h);
+    const nx = x + hx * STREET_STEP;
+    const nz = z + hz * STREET_STEP;
+    if (Math.hypot(nx - cx, nz - cz) > maxR || river.distance(nx, nz) < river.halfWidth(nz) + 22 || Math.abs(nx) > MAP_HALF_M - 40 || Math.abs(nz) > MAP_HALF_M - 40) break;
+    let joinT = -1;
+    let stop = false;
+    if (trav >= 30) {
+      for (const g of all) {
+        if (g.maxX + 24 < Math.min(x, nx) || g.minX - 24 > Math.max(x, nx) || g.maxZ + 24 < Math.min(z, nz) || g.minZ - 24 > Math.max(z, nz)) continue;
+        const t = segCross(x, z, nx, nz, g.ax, g.az, g.bx, g.bz);
+        if (t >= 0 && (joinT < 0 || t < joinT)) joinT = t;
+        if (joinT < 0) {
+          const d = segDist(nx, nz, g.ax, g.az, g.bx, g.bz);
+          if (d < 20 && Math.abs(g.dx * hx + g.dz * hz) > 0.8) { stop = true; break; }
+        }
+      }
+    }
+    if (stop && joinT < 0) break;
+    if (joinT >= 0) {
+      pts.push([x + (nx - x) * joinT, z + (nz - z) * joinT]);
+      trav += STREET_STEP * joinT;
+      break;
+    }
+    pts.push([nx, nz]);
+    x = nx;
+    z = nz;
+    trav += STREET_STEP;
+  }
+  return trav >= 50 ? pts : null;
+}
+
+/**
+ * Generates the streets of small and medium towns: a ring round the market square, 2-4 gently bent
+ * streets radiating from it, then short side streets (dead ends or links, one quarter laid out as a
+ * small grid). Streets nobody built along are cut away later by pruneEmptyStreets.
+ */
 export function placeTownStreets(
-  rng: Rng, settlements: Settlement[], roads: Polyline[], river: River,
+  rng: Rng, settlements: Settlement[], roads: Polyline[], river: River, variant = 0,
 ): { streets: Polyline[]; plans: Map<Settlement, TownPlan> } {
   const segs = toRoadSegs(roads);
   const streets: Polyline[] = [];
   const plans = new Map<Settlement, TownPlan>();
+  // `variant` skips that many draws first: a different (equally valid) layout for the same seed
+  for (let skip = variant; skip > 0; skip--) rng.next();
 
   for (const s of settlements) {
     if (s.kind === 'village') continue;
-    const [ux, uz] = mainRoadDir(segs, s.x, s.z, s.kind === 'town');
+    const town = s.kind === 'town';
+    const [ux, uz] = mainRoadDir(segs, s.x, s.z, town);
     const px = -uz;
     const pz = ux;
-    const pt = (ox: number, oy: number, u: number, v: number): [number, number] => [ox + ux * u + px * v, oy + uz * u + pz * v];
+    let sqX: number;
+    let sqZ: number;
+    let sqHalf: number;
+    let indX = s.x;
+    let indZ = s.z;
+    let indR = 0;
 
-    if (s.kind === 'smallTown') {
-      const sqHalf = rng.range(22, 28);
+    if (!town) {
+      sqHalf = rng.range(22, 28);
       const sqSide = rng.next() < 0.5 ? 1 : -1;
-      const sqX = s.x + px * sqSide * (sqHalf + 5);
-      const sqZ = s.z + pz * sqSide * (sqHalf + 5);
-      plans.set(s, { settlement: s, ux, uz, px, pz, sqX, sqZ, sqHalf, indX: s.x, indZ: s.z, indR: 0 });
-
-      const crossU = sqHalf + 5;
-      const lines: [[number, number], [number, number]][] = [
-        [pt(s.x, s.z, -crossU, -115), pt(s.x, s.z, -crossU, 145)],
-        [pt(s.x, s.z, crossU, -115), pt(s.x, s.z, crossU, 145)],
-        [pt(s.x, s.z, -125, sqSide * (sqHalf * 2 + 10)), pt(s.x, s.z, 125, sqSide * (sqHalf * 2 + 10))],
-        [pt(s.x, s.z, -110, -sqSide * 75), pt(s.x, s.z, 110, -sqSide * 75)],
-      ];
-      for (const [a, b] of lines) streets.push(...clipStreetToLand(a[0], a[1], b[0], b[1], s.x, s.z, s.r * 0.9, river, segs));
-      continue;
-    }
-
-    // medium town: 70-90 m block street grid aligned to the main road, square on one bank, industrial zone at an edge
-    const block = rng.range(72, 88);
-    const sqHalf = rng.range(24, 29);
-    const bank = rng.next() < 0.5 ? -1 : 1;
-    let [bxDir, bzDir] = Math.abs(ux) >= Math.abs(px) ? [ux, uz] : [px, pz];
-    if (bxDir * bank < 0) { bxDir = -bxDir; bzDir = -bzDir; }
-    let sqX = s.x;
-    let sqZ = s.z;
-    for (let mult = 1.5; mult <= 3.5; mult += 0.5) {
-      const tx = s.x + bxDir * block * mult + px * block * 0.5;
-      const tz = s.z + bzDir * block * mult + pz * block * 0.5;
-      if (river.distance(tx, tz) >= river.halfWidth(tz) + block * 0.9) {
-        sqX = tx;
-        sqZ = tz;
-        break;
+      sqX = s.x + px * sqSide * (sqHalf + 5);
+      sqZ = s.z + pz * sqSide * (sqHalf + 5);
+    } else {
+      const block = rng.range(72, 88);
+      sqHalf = rng.range(24, 29);
+      const bank = rng.next() < 0.5 ? -1 : 1;
+      let [bxDir, bzDir] = Math.abs(ux) >= Math.abs(px) ? [ux, uz] : [px, pz];
+      if (bxDir * bank < 0) { bxDir = -bxDir; bzDir = -bzDir; }
+      sqX = s.x;
+      sqZ = s.z;
+      for (let mult = 1.5; mult <= 3.5; mult += 0.5) {
+        let tx = s.x + bxDir * block * mult;
+        let tz = s.z + bzDir * block * mult;
+        // pull the square onto the main road: it sits on the road's side nearest the target
+        const n = nearestOnSegs(segs, tx, tz);
+        if (n && n.d < 140) {
+          const nx = n.d > 1 ? (tx - n.x) / n.d : px;
+          const nz = n.d > 1 ? (tz - n.z) / n.d : pz;
+          tx = n.x + nx * (sqHalf + 8);
+          tz = n.z + nz * (sqHalf + 8);
+        }
+        if (river.distance(tx, tz) >= river.halfWidth(tz) + block * 0.9) {
+          sqX = tx;
+          sqZ = tz;
+          break;
+        }
       }
-    }
-
-    const baseAng = Math.atan2(s.z - sqZ, s.x - sqX);
-    let indX = s.x - bxDir * s.r * 0.65;
-    let indZ = s.z - bzDir * s.r * 0.65;
-    for (const off of [0, 0.35, -0.35, 0.7, -0.7, 2.2, -2.2]) {
-      const ix = s.x + Math.cos(baseAng + off) * s.r * 0.65;
-      const iz = s.z + Math.sin(baseAng + off) * s.r * 0.65;
-      if (river.distance(ix, iz) >= river.halfWidth(iz) + 185 && Math.hypot(ix - sqX, iz - sqZ) >= 310) {
-        indX = ix;
-        indZ = iz;
-        break;
+      const baseAng = Math.atan2(s.z - sqZ, s.x - sqX);
+      indX = s.x - bxDir * s.r * 0.65;
+      indZ = s.z - bzDir * s.r * 0.65;
+      for (const off of [0, 0.35, -0.35, 0.7, -0.7, 2.2, -2.2]) {
+        const ix = s.x + Math.cos(baseAng + off) * s.r * 0.65;
+        const iz = s.z + Math.sin(baseAng + off) * s.r * 0.65;
+        if (river.distance(ix, iz) >= river.halfWidth(iz) + 185 && Math.hypot(ix - sqX, iz - sqZ) >= 310) {
+          indX = ix;
+          indZ = iz;
+          break;
+        }
       }
+      indR = 165;
     }
-    plans.set(s, { settlement: s, ux, uz, px, pz, sqX, sqZ, sqHalf, indX, indZ, indR: 165 });
+    const plan: TownPlan = { settlement: s, ux, uz, px, pz, sqX, sqZ, sqHalf, indX, indZ, indR };
+    plans.set(s, plan);
 
-    const maxSpan = s.r * 0.88;
-    for (let k = -7; k <= 7; k++) {
-      const u = (k + 0.5) * block;
-      const a = pt(sqX, sqZ, u, -maxSpan);
-      const b = pt(sqX, sqZ, u, maxSpan);
-      streets.push(...clipStreetToLand(a[0], a[1], b[0], b[1], s.x, s.z, maxSpan, river, segs));
+    const maxR = s.r * 0.88;
+    const all = segs.filter((g) => g.maxX >= s.x - s.r - 120 && g.minX <= s.x + s.r + 120 && g.maxZ >= s.z - s.r - 120 && g.minZ <= s.z + s.r + 120);
+    const junctions: [number, number][] = [];
+    const add = (pl: Polyline): void => {
+      streets.push(pl);
+      for (let k = 1; k < pl.length; k++) all.push(makeSeg(pl[k - 1]![0], pl[k - 1]![1], pl[k]![0], pl[k]![1]));
+    };
+
+    // ring round the market square
+    const ringH = sqHalf + 5;
+    const corner = (a: number, b: number): [number, number] => [sqX + ux * a + px * b, sqZ + uz * a + pz * b];
+    const ringPts = [corner(-ringH, -ringH), corner(ringH, -ringH), corner(ringH, ringH), corner(-ringH, ringH)];
+    for (let k = 0; k < 4; k++) {
+      const a = ringPts[k]!;
+      const b = ringPts[(k + 1) % 4]!;
+      for (const run of clipStreetToLand(a[0], a[1], b[0], b[1], s.x, s.z, maxR, river, segs)) add(run);
     }
-    for (let m = -6; m <= 6; m++) {
-      const v = (m + 0.5) * block;
-      const a = pt(sqX, sqZ, -maxSpan, v);
-      const b = pt(sqX, sqZ, maxSpan, v);
-      streets.push(...clipStreetToLand(a[0], a[1], b[0], b[1], s.x, s.z, maxSpan, river, segs));
+
+    // radial streets from the square, bending gently
+    const radialCount = town ? rng.int(3, 4) : rng.int(2, 3);
+    const baseAng = Math.atan2(uz, ux) + (rng.next() < 0.5 ? 0 : Math.PI);
+    const radials: Polyline[] = [];
+    const slots = [0, 1, 2, 3].map((k) => ({ k, r: rng.next() })).sort((p, q) => p.r - q.r).slice(0, radialCount);
+    for (const { k } of slots) {
+      const ang = baseAng + (k * Math.PI) / 2 + rng.range(-0.45, 0.45);
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      // exit the ring box along the heading
+      const lx = ca * ux + sa * uz;
+      const lz = ca * px + sa * pz;
+      const edge = ringH / Math.max(Math.abs(lx), Math.abs(lz), 0.2);
+      const pl = growStreet(rng, river, s.x, s.z, maxR, all, sqX + ca * edge, sqZ + sa * edge, ang, town ? rng.range(230, 400) : rng.range(130, 230), 1);
+      if (pl) { add(pl); radials.push(pl); junctions.push(pl[0]!); }
+    }
+
+    // side streets: from the through roads, then from the radials, then short lanes off those
+    const gridAng = rng.range(0, Math.PI * 2);
+    const inGrid = (x: number, z: number): boolean => {
+      if (!town || Math.hypot(x - s.x, z - s.z) > s.r * 0.8) return false;
+      let d = Math.atan2(z - s.z, x - s.x) - gridAng;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      return Math.abs(d) < Math.PI / 4;
+    };
+    const created: Polyline[] = [];
+    const branchFrom = (parents: Polyline[], total: number, lenMin: number, lenMax: number, spaceMin: number, spaceMax: number, perParent: number): Polyline[] => {
+      const made: Polyline[] = [];
+      const order = parents.map((pl) => ({ pl, r: rng.next() })).sort((p, q) => p.r - q.r).map((o) => o.pl);
+      for (const pl of order) {
+        let produced = 0;
+        let acc = rng.range(15, spaceMax);
+        for (let k = 1; k < pl.length && made.length < total && produced < perParent; k++) {
+          const [ax, az] = pl[k - 1]!;
+          const [bx, bz] = pl[k]!;
+          const len = Math.hypot(bx - ax, bz - az);
+          if (len < 1) continue;
+          const tx = (bx - ax) / len;
+          const tz = (bz - az) / len;
+          while (acc < len && made.length < total && produced < perParent) {
+            const x = ax + tx * acc;
+            const z = az + tz * acc;
+            const grid = inGrid(x, z);
+            acc += grid ? rng.range(70, 90) : rng.range(spaceMin, spaceMax);
+            if (Math.hypot(x - s.x, z - s.z) > maxR * 0.95) continue;
+            if (junctions.some((j) => Math.hypot(j[0] - x, j[1] - z) < 40)) continue;
+            if (Math.hypot(x - sqX, z - sqZ) < sqHalf + 30) continue;
+            const both = rng.next() < 0.35;
+            const first = rng.next() < 0.5 ? 1 : -1;
+            for (const side of both ? [first, -first] : [first]) {
+              const turn = grid ? 0 : rng.range(-0.4, 0.4);
+              const heading = Math.atan2(tz, tx) + side * (Math.PI / 2 + turn);
+              const sl = grid ? rng.range(90, 150) : rng.range(lenMin, lenMax);
+              const pl2 = growStreet(rng, river, s.x, s.z, maxR, all, x, z, heading, sl, grid ? 0 : 1);
+              if (pl2) {
+                add(pl2);
+                made.push(pl2);
+                junctions.push([x, z]);
+                produced++;
+              }
+            }
+          }
+          acc -= len;
+        }
+      }
+      return made;
+    };
+    const through: Polyline[] = segs
+      .filter((g) => g.maxX >= s.x - maxR && g.minX <= s.x + maxR && g.maxZ >= s.z - maxR && g.minZ <= s.z + maxR && Math.hypot((g.ax + g.bx) * 0.5 - s.x, (g.az + g.bz) * 0.5 - s.z) < maxR)
+      .map((g) => [[g.ax, g.az], [g.bx, g.bz]] as Polyline);
+    created.push(...branchFrom(through, town ? 7 : 3, 70, 200, 70, 140, 3));
+    const lvl1 = branchFrom(radials, town ? 12 : 4, 60, 190, 55, 120, 4);
+    created.push(...lvl1);
+    if (town) created.push(...branchFrom([...created], 9, 50, 120, 50, 110, 2));
+
+    if (town) {
+      // industrial zone: a spur from the nearest road or street, running on into the hall cluster
+      let nr: { x: number; z: number; d: number } | null = null;
+      for (const g of all) {
+        const q = nearestOnSegs([g], indX, indZ)!;
+        if (nr && q.d >= nr.d) continue;
+        let dry = river.distance(q.x, q.z) >= river.halfWidth(q.z) + 45;
+        for (let k = 1; k <= 12 && dry; k++) {
+          const x = q.x + ((indX - q.x) * k) / 12;
+          const z = q.z + ((indZ - q.z) * k) / 12;
+          if (river.distance(x, z) < river.halfWidth(z) + 22) dry = false;
+        }
+        if (dry) nr = q;
+      }
+      if (nr) {
+        const toZone = Math.hypot(indX - nr.x, indZ - nr.z);
+        const spur = growStreet(rng, river, s.x, s.z, s.r * 1.02, all, nr.x, nr.z, Math.atan2(indZ - nr.z, indX - nr.x), Math.max(70, toZone + indR * 0.7), 0.5);
+        if (spur) { add(spur); plan.indStreet = spur; }
+      }
+      // housing estate: a cul-de-sac off a street near the town edge, away from the zone and the square
+      const cands: [number, number, number][] = [];
+      for (const pl of created) {
+        for (const [x, z] of pl) {
+          const d = Math.hypot(x - s.x, z - s.z);
+          if (d < s.r * 0.4 || d > s.r * 0.8) continue;
+          if (Math.hypot(x - indX, z - indZ) < indR + 60 || Math.hypot(x - sqX, z - sqZ) < 200) continue;
+          cands.push([x, z, Math.atan2(z - s.z, x - s.x)]);
+        }
+      }
+      for (let t = 0; t < 14 && cands.length > 0 && !plan.estateStreet; t++) {
+        const [x, z, out] = cands[rng.int(0, cands.length - 1)]!;
+        const lane = growStreet(rng, river, s.x, s.z, s.r * 0.98, all, x, z, out + rng.range(-0.5, 0.5), rng.range(150, 230), 0.6);
+        if (lane) { add(lane); plan.estateStreet = lane; }
+      }
     }
   }
   return { streets, plans };
+}
+
+/**
+ * Cuts away town streets nobody built along: a street with building frontage (a building centre
+ * within 25 m) along too little of its length is dropped, and dead-end tails are cut back to the last house.
+ */
+export function pruneEmptyStreets(streets: Polyline[], buildings: Building[], countryRoads: Polyline[]): Polyline[] {
+  const CELL = 30;
+  const grid = new Map<string, Building[]>();
+  for (const b of buildings) {
+    const key = `${Math.floor(b.x / CELL)},${Math.floor(b.z / CELL)}`;
+    const list = grid.get(key);
+    if (list) list.push(b);
+    else grid.set(key, [b]);
+  }
+  const served = (x: number, z: number): boolean => {
+    const ci = Math.floor(x / CELL);
+    const cj = Math.floor(z / CELL);
+    for (let j = cj - 1; j <= cj + 1; j++) {
+      for (let i = ci - 1; i <= ci + 1; i++) {
+        for (const b of grid.get(`${i},${j}`) ?? []) if (Math.hypot(b.x - x, b.z - z) <= 25 + 0.25 * Math.max(b.w, b.d)) return true;
+      }
+    }
+    return false;
+  };
+  const SAMPLE = 8;
+  interface Info { pl: Polyline; flags: boolean[]; keep: boolean; cum: number[] }
+  const infos: Info[] = streets.map((pl) => {
+    const cum = [0];
+    for (let k = 1; k < pl.length; k++) cum.push(cum[k - 1]! + Math.hypot(pl[k]![0] - pl[k - 1]![0], pl[k]![1] - pl[k - 1]![1]));
+    const total = cum[cum.length - 1]!;
+    const flags: boolean[] = [];
+    for (let d = 0; d <= total; d += SAMPLE) {
+      const p = pointAtLength(pl, cum, d);
+      flags.push(served(p[0], p[1]));
+    }
+    const frac = flags.filter(Boolean).length / Math.max(1, flags.length);
+    return { pl, flags, keep: frac >= 0.45, cum };
+  });
+  const others = toRoadSegs([...countryRoads, ...infos.filter((i) => i.keep).map((i) => i.pl)]);
+  const out: Polyline[] = [];
+  for (const info of infos) {
+    if (!info.keep) continue;
+    const { pl, flags, cum } = info;
+    const total = cum[cum.length - 1]!;
+    // does an end join another street? then it stays (a junction is not a dead end)
+    const first = flags.indexOf(true);
+    const last = flags.lastIndexOf(true);
+    let from = 0;
+    let to = total;
+    const s0 = pl[0]!;
+    const s1 = pl[pl.length - 1]!;
+    // an end counts as joined when another kept street (not this one) passes within 3 m
+    const joined = (pt: [number, number]): boolean => {
+      for (const g of others) {
+        if (segDist(pt[0], pt[1], g.ax, g.az, g.bx, g.bz) < 3) {
+          let own = false;
+          for (let k = 1; k < pl.length; k++) {
+            if (Math.abs(pl[k - 1]![0] - g.ax) < 1e-6 && Math.abs(pl[k - 1]![1] - g.az) < 1e-6 && Math.abs(pl[k]![0] - g.bx) < 1e-6 && Math.abs(pl[k]![1] - g.bz) < 1e-6) own = true;
+          }
+          if (!own) return true;
+        }
+      }
+      return false;
+    };
+    if (!joined(s0)) from = Math.max(0, first * SAMPLE - 10);
+    if (!joined(s1)) to = Math.min(total, (last + 1) * SAMPLE + 10);
+    if (to - from < 40) continue;
+    out.push(sliceByLength(pl, cum, from, to));
+  }
+  return out;
+}
+
+function pointAtLength(pl: Polyline, cum: number[], d: number): [number, number] {
+  for (let k = 1; k < pl.length; k++) {
+    if (d <= cum[k]! || k === pl.length - 1) {
+      const seg = cum[k]! - cum[k - 1]!;
+      const t = seg > 0 ? Math.min(1, Math.max(0, (d - cum[k - 1]!) / seg)) : 0;
+      return [pl[k - 1]![0] + (pl[k]![0] - pl[k - 1]![0]) * t, pl[k - 1]![1] + (pl[k]![1] - pl[k - 1]![1]) * t];
+    }
+  }
+  return pl[0]!;
+}
+
+function sliceByLength(pl: Polyline, cum: number[], from: number, to: number): Polyline {
+  const out: Polyline = [pointAtLength(pl, cum, from)];
+  for (let k = 1; k < pl.length - 1; k++) if (cum[k]! > from && cum[k]! < to) out.push(pl[k]!);
+  out.push(pointAtLength(pl, cum, to));
+  return out;
 }
 
 interface Obb {
@@ -558,6 +858,7 @@ export function placeBuildings(
     );
     const localObbs: Obb[] = [];
     const plan = townPlans.get(s);
+    const nearRoad = (x: number, z: number): boolean => localSegs.some((g) => segDist(x, z, g.ax, g.az, g.bx, g.bz) < 30);
     const sqObb = plan ? makeObb(plan.sqX, plan.sqZ, plan.sqHalf * 2, plan.sqHalf * 2, Math.atan2(plan.ux, plan.uz)) : null;
 
     const tryAdd = (
@@ -689,6 +990,7 @@ export function placeBuildings(
         const r = rng.range(s.r * 0.35, s.r * 0.78);
         const x = s.x + Math.cos(a) * r;
         const z = s.z + Math.sin(a) * r;
+        if (!nearRoad(x, z)) continue;
         const [w, d, h] = spec(2);
         if (tryAdd(x, z, w, d, h, nearestRoadRot(localSegs, x, z, 0), 2, undefined, 4.0, 1.5)) flats++;
       }
@@ -705,6 +1007,7 @@ export function placeBuildings(
         const r = rng.range(s.r * 0.18, s.r * 0.95);
         const x = s.x + Math.cos(a) * r;
         const z = s.z + Math.sin(a) * r;
+        if (!nearRoad(x, z)) continue;
         const kind = r < s.r * 0.45 ? (rng.next() < 0.6 ? 7 : 3) : (rng.next() < 0.85 ? 0 : 1);
         const [w, d, h] = spec(kind);
         if (tryAdd(x, z, w, d, h, nearestRoadRot(localSegs, x, z, 0), kind, undefined, 3.8, 1.2)) placed++;
@@ -721,11 +1024,16 @@ export function placeBuildings(
       // industrial area at one edge: warehouses (4) + sheds/garages (1)
       const whTarget = rng.int(5, 8);
       let whPlaced = 0;
+      if (plan.indStreet) {
+        const spurSegs = toRoadSegs([plan.indStreet]).filter((g) => Math.hypot((g.ax + g.bx) * 0.5 - plan.indX, (g.az + g.bz) * 0.5 - plan.indZ) < plan.indR * 1.2);
+        whPlaced += walkSegs(spurSegs.length > 0 ? spurSegs : toRoadSegs([plan.indStreet]), 42, 58, whTarget, () => 4, 3.5, 5.0);
+      }
       for (let tries = 0; whPlaced < whTarget && tries < 400; tries++) {
         const a = rng.range(0, Math.PI * 2);
         const r = rng.range(0, plan.indR * 0.92);
         const x = plan.indX + Math.cos(a) * r;
         const z = plan.indZ + Math.sin(a) * r;
+        if (!nearRoad(x, z)) continue;
         const [w, d, h] = spec(4);
         if (tryAdd(x, z, w, d, h, nearestRoadRot(localSegs, x, z, fallbackRot), 4, undefined, 4.5, 2.0)) whPlaced++;
       }
@@ -735,6 +1043,7 @@ export function placeBuildings(
         const r = rng.range(15, plan.indR * 0.9);
         const x = plan.indX + Math.cos(a) * r;
         const z = plan.indZ + Math.sin(a) * r;
+        if (!nearRoad(x, z)) continue;
         const [w, d, h] = spec(1);
         if (tryAdd(x, z, w, d, h, nearestRoadRot(localSegs, x, z, fallbackRot), 1, undefined, 4.0, 1.5)) {
           i++;
@@ -745,12 +1054,14 @@ export function placeBuildings(
       // 4-8 tower blocks (6) in the mid-outer ring
       const towerTarget = rng.int(5, 7);
       let towers = 0;
+      const estateSegs = plan.estateStreet ? toRoadSegs([plan.estateStreet]) : [];
+      if (estateSegs.length > 0) towers += walkSegs(estateSegs, 52, 70, towerTarget, () => 6, 6, 9);
       for (let tries = 0; towers < towerTarget && tries < 500; tries++) {
         const a = rng.range(0, Math.PI * 2);
         const r = rng.range(180, 410);
         const x = s.x + Math.cos(a) * r;
         const z = s.z + Math.sin(a) * r;
-        if (inIndustrial(x, z) || Math.hypot(x - plan.sqX, z - plan.sqZ) < 110) continue;
+        if (inIndustrial(x, z) || Math.hypot(x - plan.sqX, z - plan.sqZ) < 110 || !nearRoad(x, z)) continue;
         const [w, d, h] = spec(6);
         if (tryAdd(x, z, w, d, h, nearestRoadRot(localSegs, x, z, fallbackRot), 6, undefined, 4.5, 2.5)) towers++;
       }
@@ -763,7 +1074,8 @@ export function placeBuildings(
         return da - db;
       });
       const flatTarget = rng.int(18, 26);
-      let flats = walkSegs(byCenter, 36, 52, Math.floor(flatTarget * 0.65), (x, z) => {
+      let flats = estateSegs.length > 0 ? walkSegs(estateSegs, 36, 50, Math.floor(flatTarget * 0.3), () => 2, 5, 7) : 0;
+      flats += walkSegs(byCenter, 36, 52, Math.floor(flatTarget * 0.65), (x, z) => {
         if (inIndustrial(x, z)) return null;
         const dist = Math.hypot(x - s.x, z - s.z);
         return dist > 220 && dist < 430 ? 2 : null;
@@ -773,7 +1085,7 @@ export function placeBuildings(
         const r = rng.range(220, 440);
         const x = s.x + Math.cos(a) * r;
         const z = s.z + Math.sin(a) * r;
-        if (inIndustrial(x, z) || Math.hypot(x - plan.sqX, z - plan.sqZ) < 130) continue;
+        if (inIndustrial(x, z) || Math.hypot(x - plan.sqX, z - plan.sqZ) < 130 || !nearRoad(x, z)) continue;
         const [w, d, h] = spec(2);
         if (tryAdd(x, z, w, d, h, nearestRoadRot(localSegs, x, z, fallbackRot), 2, undefined, 4.2, 2.0)) flats++;
       }
@@ -801,7 +1113,7 @@ export function placeBuildings(
         const r = rng.range(60, s.r * 0.96);
         const x = s.x + Math.cos(a) * r;
         const z = s.z + Math.sin(a) * r;
-        if (inIndustrial(x, z)) continue;
+        if (inIndustrial(x, z) || !nearRoad(x, z)) continue;
         const nearCentre = Math.hypot(x - plan.sqX, z - plan.sqZ) < 210;
         const kind = nearCentre ? (rng.next() < 0.6 ? 7 : 3) : (rng.next() < 0.88 ? 0 : 1);
         const [w, d, h] = spec(kind);

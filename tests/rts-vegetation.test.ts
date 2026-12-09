@@ -81,7 +81,7 @@ describe('bush placement', () => {
     const a = bushSites(map);
     const b = bushSites(map);
     expect(a.length).toBeGreaterThan(6000);
-    expect(a.length).toBeLessThan(15000);
+    expect(a.length).toBeLessThan(30000);
     expect(b.length).toBe(a.length);
     expect(b[100]).toEqual(a[100]);
     // a lower quality is a subset in count

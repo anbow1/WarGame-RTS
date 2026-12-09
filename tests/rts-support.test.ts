@@ -97,9 +97,15 @@ describe('indirect fire, smoke and supply', () => {
 
   it('a howitzer fire mission at 6 km lands near the target and hurts units there', () => {
     const sim = new Sim(map, 8);
-    const [, z] = openSpot();
+    // the target men stand on open ground (houses or woods around them would shield them)
+    let [, z] = openSpot();
+    for (let zz = -2800; zz <= 2800; zz += 100) {
+      let open = true;
+      for (let dx = -300; dx <= 300 && open; dx += 50) for (let dz = -300; dz <= 300 && open; dz += 50) if (map.coverAt(3000 + dx, zz + dz) !== COVER.OPEN) open = false;
+      if (open) { z = zz; break; }
+    }
     const howitzer = sim.spawn('paladin', 0, -3000, z, Math.PI / 2);
-    const squads = [0, 1, 2].map((i) => sim.spawn('ruInf', 1, 3000 + i * 25, z, 0));
+    const squads = [0, 1, 2, 3, 4, 5].map((i) => sim.spawn('ruInf', 1, 3000 + (i % 3) * 25, z + Math.floor(i / 3) * 25, 0));
     expect(orderFireMission(sim, [howitzer], 3000, z, false, 3)).toBe(1);
     const hits: number[] = [];
     for (let i = 0; i < 30 * 100; i++) {
@@ -110,7 +116,7 @@ describe('indirect fire, smoke and supply', () => {
     expect(hits.length).toBe(9);
     expect(hits.filter((d) => d < 140).length).toBeGreaterThanOrEqual(7);
     const men = squads.reduce((a, s) => a + s.men, 0);
-    expect(men).toBeLessThan(24);
+    expect(men).toBeLessThan(48);
     expect(howitzer.weapons[0]!.ammo).toBe(21);
     expect(howitzer.orders.length).toBe(0);
   });

@@ -50,7 +50,17 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   const order = u.orders[0];
   // an attack-move halts to fight whatever it has in its sights
   const halt = u.immobilized || (order?.kind === 'move' && order.aggressive === true && isEngaging(sim, u));
-  const goal = halt ? null : steerGoal(sim, u);
+  let goal = halt ? null : steerGoal(sim, u);
+  const detouring = u.detourPts.length > 0;
+  if (detouring && !u.isInfantry) {
+    const pts = u.detourPts;
+    while (u.detourIdx < pts.length - 1 && Math.hypot(pts[u.detourIdx]![0] - u.x, pts[u.detourIdx]![1] - u.z) < 5) u.detourIdx++;
+    const [wx, wz] = pts[u.detourIdx]!;
+    if (!goal || sim.time > u.detourUntil || (u.detourIdx === pts.length - 1 && Math.hypot(wx - u.x, wz - u.z) < 5)) {
+      u.detourPts = [];
+      u.detourStuck = 0;
+    } else goal = { x: wx, z: wz, final: false, cap: goal.cap };
+  }
   let targetSpeed = 0;
   const cover = map.coverAt(u.x, u.z);
   const onRoad = cover === COVER.ROAD || cover === COVER.BRIDGE;
@@ -65,7 +75,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     const dist = Math.hypot(dx, dz);
     // own vehicles close by: steer away from them and keep a gap behind the one in front
     const sep = u.isInfantry ? null : separation(sim, u, goal.final ? dist : Infinity, dt);
-    const want = sep && dist > 1e-3 ? Math.atan2(dx / dist + sep.sx * 1.5, dz / dist + sep.sz * 1.5) : Math.atan2(dx, dz);
+    const want = sep && !detouring && dist > 1e-3 ? Math.atan2(dx / dist + sep.sx * 1.5, dz / dist + sep.sz * 1.5) : Math.atan2(dx, dz);
     const err = wrapPi(want - u.heading);
     // wheeled vehicles steer with their speed, tracks and feet pivot
     const pivot = u.spec.mobility === 'wheeled' ? Math.min(1, 0.25 + Math.abs(u.speed) / 5) : 1;
@@ -120,6 +130,26 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
         }
       }
     });
+  }
+  if (!u.isInfantry) {
+    // vehicles never overlap a house: slide along the wall and look for another way round
+    const out = map.pushOutOfBuildings(nx, nz, hullRadius(u) * 0.8);
+    if (out) {
+      nx = out.x;
+      nz = out.z;
+      if (u.path || u.formationTarget) sim.requestRepath(u);
+      // pressed against a wall for a while: plan a way out on the exact footprints
+      u.detourStuck += dt;
+      if (u.detourStuck > 1 && u.detourPts.length === 0 && goal) {
+        const route = map.routeAroundBuildings(u.x, u.z, goal.x, goal.z, hullRadius(u) * 0.8 + 0.15);
+        if (route && route.length > 0) {
+          u.detourPts = route;
+          u.detourIdx = 0;
+          u.detourUntil = sim.time + 20;
+        }
+        u.detourStuck = 0;
+      }
+    } else u.detourStuck = Math.max(0, u.detourStuck - dt);
   }
   const lim = MAP_HALF_M - EDGE_MARGIN_M;
   u.x = Math.max(-lim, Math.min(lim, nx));

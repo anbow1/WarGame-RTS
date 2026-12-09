@@ -20,7 +20,8 @@ import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
 import { loadUnitModels } from './render/glbModels';
-import { makeGroundCanvas } from './render/groundColor';
+import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
+import { makeMinimapCanvas } from './render/groundRoads';
 import { RTS_QUALITY, RtsScene } from './render/scene';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
@@ -259,7 +260,8 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       : new GameMap(seed);
   setStatus('Malowanie terenu…');
   await nextFrame();
-  const ground = makeGroundCanvas(map);
+  const field = new Uint8Array(GROUND_TEX * GROUND_TEX);
+  const ground = makeGroundCanvas(map, field);
   setStatus('Sadzenie lasów, budowa wsi…');
   await nextFrame();
   setStatus('Wczytywanie modeli…');
@@ -274,7 +276,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     return g.boundingBox!.max.z - g.boundingBox!.min.z;
   }, keys, view.scene);
   if (models > 0) console.info(`modele glTF: ${models}`);
-  const terrain = new TerrainView(map, ground, quality.ground);
+  const terrain = new TerrainView(map, ground, quality.ground, field);
   const world = new WorldView(map, quality);
   // 3D grass needs the terrain's splat map, so it exists only on the photo-ground presets
   const grass = quality.grass && terrain.splatTexture ? new GrassField(map, terrain.splatTexture, terrain.colourTexture, quality.grass) : null;
@@ -338,7 +340,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   const screen = new ScreenCache();
   const overlay = new Overlay($<HTMLCanvasElement>('overlay'), screen, side);
   const controls = new Controls(view.canvas, sim, cam, view.camera, screen, side);
-  const hud = new Hud(sim, controls, cam, side, ground);
+  const hud = new Hud(sim, controls, cam, side, makeMinimapCanvas(map, ground));
   new TouchInput(view.canvas, controls, cam);
 
   let paused = false;

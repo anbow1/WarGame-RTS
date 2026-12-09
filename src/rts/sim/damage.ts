@@ -102,7 +102,7 @@ export function applyBlast(sim: Sim, x: number, y: number, z: number, round: Rou
         const d = Math.hypot(mx - x, mz - z, (u.y - y) * 0.5);
         if (d >= L) continue;
         const exposure = coverProtection(sim.map.coverAt(mx, mz)) * (u.moving ? 1 : 0.6);
-        if (rng.next() < 0.85 * (1 - d / L) ** 1.3 * exposure) man.alive = false;
+        if (rng.next() < 0.45 * (1 - d / L) ** 1.3 * exposure) man.alive = false;
       }
       if (u.men === 0) sim.destroy(u, false, shooterSide);
       continue;

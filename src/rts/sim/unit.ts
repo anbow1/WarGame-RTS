@@ -87,6 +87,15 @@ export class Unit {
   /** infantry: running to a cover spot on its own (no order), and when it may look for cover again */
   seekingCover = false;
   coverCheckAt = 0;
+  /** vehicles wedged among houses: a short exact route out (movement.ts), when it ends, and seconds pressed against a wall */
+  detourPts: [number, number][] = [];
+  detourIdx = 0;
+  detourUntil = 0;
+  detourStuck = 0;
+  /** vehicle far from its formation slot with a house in between: a path round the houses (groups.ts) */
+  slotPath: [number, number][] | null = null;
+  slotPathIdx = 0;
+  slotPathAt = 0;
   /** vehicles: seconds spent held up behind a parked friendly vehicle */
   blockedT = 0;
 
@@ -117,6 +126,12 @@ export class Unit {
   /** smoke grenade salvos left, and when the last went off */
   smokeLeft: number;
   smokeAt = -100;
+  /** automatic smoke (ATGM launch seen, survived hit); the player can switch it off per unit */
+  autoSmoke = true;
+  /** where the latest enemy fire came from, and when (plain numbers so saves keep it) */
+  threatX = 0;
+  threatZ = 0;
+  threatAt = -100;
   /** active protection (ASOP) interceptions left */
   apsLeft: number;
   /** supply vehicles: ammunition left (loadout-percent points) */
@@ -161,6 +176,10 @@ export class Unit {
 
   get isAir(): boolean {
     return this.spec.mobility === 'air';
+  }
+
+  get hasSmoke(): boolean {
+    return (this.spec.smoke ?? 0) > 0;
   }
 
   get isInfantry(): boolean {

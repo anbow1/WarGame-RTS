@@ -1,29 +1,26 @@
 // The terrain's colour map (4 m per texel over the whole 8 km map): a patchwork of strip fields
-// in late summer, meadows in the river valley, woodland floor, village gardens, then roads and
-// bridges stroked on top. Also serves as the minimap's base picture.
+// in late summer, meadows in the river valley, woodland floor, village gardens and bridges. Roads
+// are not in it: the terrain shader draws them from a distance field (groundRoads.ts), and the
+// minimap gets its own roads. It is also the base of the minimap picture.
 
 import { hash2 } from '../../core/rng';
 import { MAP_HALF_M, MAP_SIZE_M } from '../config';
 import { COVER, type GameMap } from '../map/gameMap';
+import { CROP_FAMILY, CROPS } from './groundField';
 
 export const GROUND_TEX = 2048;
 
-// sRGB colours, late August in Central Europe
-const CROPS: [number, number, number][] = [
-  [178, 160, 98], // ripe wheat
-  [160, 146, 96], // stubble
-  [112, 132, 64], // maize / beet, green
-  [128, 146, 72], // second-cut clover
-  [104, 88, 64], // ploughed
-  [150, 138, 84], // barley stubble
-  [96, 124, 60], // potatoes
-];
 const MEADOW: [number, number, number] = [104, 132, 66];
 const FOREST_FLOOR: [number, number, number] = [52, 66, 38];
 const GARDEN: [number, number, number] = [98, 116, 70];
 const MUD: [number, number, number] = [92, 84, 64];
 
-export function makeGroundCanvas(map: GameMap): HTMLCanvasElement {
+/**
+ * `fieldOut` (GROUND_TEX * GROUND_TEX bytes), when given, receives the cultivated field mask:
+ * 255 on open land that is not river valley, not steeper than 0.3, and not town, forest, water or
+ * road; softly blurred so the shader can cut a clean edge at 0.5.
+ */
+export function makeGroundCanvas(map: GameMap, fieldOut?: Uint8Array): HTMLCanvasElement {
   const n = GROUND_TEX;
   const canvas = document.createElement('canvas');
   canvas.width = n;
@@ -57,7 +54,7 @@ export function makeGroundCanvas(map: GameMap): HTMLCanvasElement {
         if (slope > 0.3) {
           c = MEADOW;
           shade *= 0.85;
-        }
+        } else if (fieldOut && cover === COVER.OPEN && !valley) fieldOut[j * n + i] = 255;
       }
       const k = (j * n + i) * 4;
       px[k] = Math.min(255, c[0] * shade);
@@ -68,21 +65,11 @@ export function makeGroundCanvas(map: GameMap): HTMLCanvasElement {
   }
   ctx.putImageData(img, 0, 0);
 
-  // roads and bridges as smooth strokes
+  if (fieldOut) blurMask(fieldOut, n);
+
+  // bridges as smooth strokes (roads are drawn by the terrain shader)
   const toPx = (v: number) => ((v + MAP_HALF_M) / MAP_SIZE_M) * n;
   ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  const stroke = (width: number, colour: string) => {
-    ctx.strokeStyle = colour;
-    ctx.lineWidth = width / texel;
-    for (const road of map.roads) {
-      ctx.beginPath();
-      road.forEach(([x, z], k) => (k === 0 ? ctx.moveTo(toPx(x), toPx(z)) : ctx.lineTo(toPx(x), toPx(z))));
-      ctx.stroke();
-    }
-  };
-  stroke(13, 'rgb(118, 110, 90)');
-  stroke(8, 'rgb(96, 90, 78)');
   ctx.strokeStyle = 'rgb(150, 148, 140)';
   ctx.lineWidth = 9 / texel;
   for (const b of map.bridges) {
@@ -92,6 +79,24 @@ export function makeGroundCanvas(map: GameMap): HTMLCanvasElement {
     ctx.stroke();
   }
   return canvas;
+}
+
+/** [1 2 1] blur in both directions, in place: a binary mask gets a ramp a few texels wide. */
+export function blurMask(m: Uint8Array, n: number): void {
+  const tmp = new Uint8Array(n);
+  for (let pass = 0; pass < 2; pass++) {
+    const along = pass === 0 ? 1 : n;
+    const across = pass === 0 ? n : 1;
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < n; b++) {
+        const k = a * across + b * along;
+        const lo = b > 0 ? m[k - along]! : m[k]!;
+        const hi = b < n - 1 ? m[k + along]! : m[k]!;
+        tmp[b] = (lo + 2 * m[k]! + hi + 2) >> 2;
+      }
+      for (let b = 0; b < n; b++) m[a * across + b * along] = tmp[b]!;
+    }
+  }
 }
 
 /**
@@ -118,9 +123,6 @@ export function cropIndexAt(x: number, z: number, seed: number): number {
   const h = hash2(strip * 7 + piece, ri * 131 + rj, seed + 5);
   return Math.floor(h * CROPS.length);
 }
-
-// which photo layer family each crop (index into CROPS) gets: 0 grass, 1 dry, 3 mud
-const CROP_FAMILY = [1, 1, 0, 0, 3, 1, 0];
 
 export const SPLAT_TEX = 1024;
 

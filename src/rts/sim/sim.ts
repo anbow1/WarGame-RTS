@@ -222,6 +222,14 @@ export class Sim {
       u.pathIdx = 0;
       return true;
     }
+    if (!u.isInfantry) {
+      // a point inside a house becomes the nearest free spot beside it
+      const free = this.map.pushOutOfBuildings(x, z, Math.max(u.spec.size.l, u.spec.size.w) * 0.45 + 2);
+      if (free) {
+        x = free.x;
+        z = free.z;
+      }
+    }
     const o = u.orders[0];
     const fast = o?.kind === 'move' && o.fast === true;
     const path = this.findPath(this.map.navClass(u.spec.mobility, u.spec.amphibious), u.side, pathRole([u]), u.x, u.z, x, z, fast);
@@ -241,7 +249,9 @@ export class Sim {
       if (role === 'logistic') cost = this.threat.costFor(this, side, cls, false);
       else if (!fast && this.threat.nearRoute(this, side, ax, az, bx, bz, TACTICAL_RANGE_M)) cost = this.threat.costFor(this, side, cls, true);
     }
-    return this.map.nav.find(cost, ax, az, bx, bz);
+    // vehicles do not cut corners through houses: a shortcut is only taken when the line clears every footprint
+    const clear = cls === 'foot' ? undefined : (px: number, pz: number, qx: number, qz: number) => this.map.segmentClearOfBuildings(px, pz, qx, qz, 4);
+    return this.map.nav.find(cost, ax, az, bx, bz, clear);
   }
 
   pathArrived(u: Unit): void {

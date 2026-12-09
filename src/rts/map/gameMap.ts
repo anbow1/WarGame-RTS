@@ -6,7 +6,7 @@ import { Rng } from '../../core/rng';
 import type { MapLayout } from '../campaign/types';
 import { CELL_M, FOREST_HEIGHT_M, GRID_N, MAP_HALF_M, type Mobility, NAV_CELL_M, NAV_N, WATER_LEVEL_M } from '../config';
 import {
-  type Bridge, type Building, type EntryPoint, findBridges, placeBuildings, placeEntries, placeFords,
+  type Bridge, type Building, type EntryPoint, findBridges, placeBuildings, placeEntries, pruneEmptyStreets, placeFords,
   placeSettlements, placeTownStreets, planRoadEdges, type Polyline, River, routeRoads, type Settlement,
 } from './mapgen';
 import { NavGrid } from './nav';
@@ -64,6 +64,8 @@ export class GameMap {
   readonly settlements: Settlement[];
   readonly entries: EntryPoint[];
   readonly roads: Polyline[];
+  /** index in `roads` where the town streets start (the polylines before it are country roads); render only */
+  readonly streetStart: number;
   readonly bridges: Bridge[];
   readonly buildings: Building[];
   readonly nav: NavGrid;
@@ -121,9 +123,14 @@ export class GameMap {
     this.bridges = findBridges(this.roads, this.river);
     placeFords(rng, this.river, this.bridges);
     this.buildHeights();
-    const { streets, plans } = placeTownStreets(rng, this.settlements, this.roads, this.river);
+    const { streets, plans } = placeTownStreets(rng, this.settlements, this.roads, this.river, layout ? 5 : 11);
+    this.streetStart = this.roads.length;
     this.roads.push(...streets);
     this.buildings = placeBuildings(rng, this.settlements, this.roads, this.river, plans);
+    // drop or trim town streets that no house fronts
+    const keptStreets = pruneEmptyStreets(streets, this.buildings, this.roads.slice(0, this.streetStart));
+    this.roads.length = this.streetStart;
+    this.roads.push(...keptStreets);
     this.rasteriseCover();
     this.navCost = {
       tracked: this.buildNavCost('tracked'),
@@ -193,6 +200,217 @@ export class GameMap {
     const i = Math.min(COVER_N - 1, Math.max(0, Math.floor((x + MAP_HALF_M) / CELL_M)));
     const j = Math.min(COVER_N - 1, Math.max(0, Math.floor((z + MAP_HALF_M) / CELL_M)));
     return this.buildingH[j * COVER_N + i]!;
+  }
+
+  private buildingBuckets: Map<number, number[]> | null = null;
+
+  private bucketsOf(): Map<number, number[]> {
+    if (this.buildingBuckets) return this.buildingBuckets;
+    const m = new Map<number, number[]>();
+    const B = 64;
+    this.buildings.forEach((b, idx) => {
+      const r = Math.hypot(b.w, b.d) * 0.5 + 12;
+      for (let j = Math.floor((b.z - r) / B); j <= Math.floor((b.z + r) / B); j++) {
+        for (let i = Math.floor((b.x - r) / B); i <= Math.floor((b.x + r) / B); i++) {
+          const k = j * 4096 + i;
+          const l = m.get(k);
+          if (l) l.push(idx);
+          else m.set(k, [idx]);
+        }
+      }
+    });
+    this.buildingBuckets = m;
+    return m;
+  }
+
+  /**
+   * Moves (x, z) out of any building footprint grown by `r` metres (sliding along the nearest wall).
+   * Returns the new point, or null when (x, z) was already clear.
+   */
+  pushOutOfBuildings(x: number, z: number, r: number): { x: number; z: number } | null {
+    // cheap reject: building cells are marked on the 8 m cover grid (footprint plus half a cell)
+    const rc = Math.ceil(r / CELL_M) + 1;
+    let near = false;
+    for (let dj = -rc; dj <= rc && !near; dj++) {
+      for (let di = -rc; di <= rc; di++) {
+        if (this.buildingHeightAt(x + di * CELL_M, z + dj * CELL_M) > 0) {
+          near = true;
+          break;
+        }
+      }
+    }
+    if (!near) return null;
+    const m = this.bucketsOf();
+    let moved = false;
+    for (let pass = 0; pass < 4; pass++) {
+      const list = m.get(Math.floor(z / 64) * 4096 + Math.floor(x / 64));
+      if (!list) break;
+      let changed = false;
+      for (const idx of list) {
+        const b = this.buildings[idx]!;
+        const cos = Math.cos(b.rot);
+        const sin = Math.sin(b.rot);
+        const dx = x - b.x;
+        const dz = z - b.z;
+        const px = dx * cos - dz * sin;
+        const pz = dx * sin + dz * cos;
+        const ex = b.w * 0.5 + r;
+        const ez = b.d * 0.5 + r;
+        if (Math.abs(px) >= ex || Math.abs(pz) >= ez) continue;
+        let qx = px;
+        let qz = pz;
+        if (ex - Math.abs(px) < ez - Math.abs(pz)) qx = (px < 0 ? -1 : 1) * (ex + 0.05);
+        else qz = (pz < 0 ? -1 : 1) * (ez + 0.05);
+        x = b.x + qx * cos + qz * sin;
+        z = b.z - qx * sin + qz * cos;
+        changed = moved = true;
+      }
+      if (!changed) break;
+    }
+    return moved ? { x, z } : null;
+  }
+
+  private houseCellNear(x: number, z: number): boolean {
+    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) if (this.buildingHeightAt(x + di * CELL_M, z + dj * CELL_M) > 0) return true;
+    return false;
+  }
+
+  /** True when a straight drive from a to b keeps `r` metres clear of every house footprint. */
+  segmentClearOfBuildings(ax: number, az: number, bx: number, bz: number, r: number): boolean {
+    const d = Math.hypot(bx - ax, bz - az);
+    const n = Math.max(1, Math.ceil(d / 4));
+    for (let k = 0; k <= n; k++) {
+      const t = k / n;
+      const x = ax + (bx - ax) * t;
+      const z = az + (bz - az) * t;
+      // cheap reject first: no house cell within one grid cell means nothing within 8 m
+      if (r <= CELL_M && !this.houseCellNear(x, z)) continue;
+      if (this.pushOutOfBuildings(x, z, r)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Short exact route (3 m grid, houses only) for a vehicle that is wedged among houses. Heads for
+   * the goal, or for a point 100 m towards it when it is farther. Null when no way out was found.
+   */
+  routeAroundBuildings(ax: number, az: number, gx: number, gz: number, r: number): [number, number][] | null {
+    const STEP = 3;
+    const R = 40;
+    const d = Math.hypot(gx - ax, gz - az);
+    if (d < 1) return null;
+    const reach = Math.min(d, 100);
+    let tx = ax + ((gx - ax) / d) * reach;
+    let tz = az + ((gz - az) / d) * reach;
+    const free = this.pushOutOfBuildings(tx, tz, r);
+    if (free) {
+      tx = free.x;
+      tz = free.z;
+    }
+    const x0 = Math.min(ax, tx) - R;
+    const z0 = Math.min(az, tz) - R;
+    const w = Math.ceil((Math.max(ax, tx) + R - x0) / STEP) + 1;
+    const h = Math.ceil((Math.max(az, tz) + R - z0) / STEP) + 1;
+    if (w * h > 12000) return null;
+    const idx = (x: number, z: number) => Math.round((z - z0) / STEP) * w + Math.round((x - x0) / STEP);
+    const start = idx(ax, az);
+    const goal = idx(tx, tz);
+    const open = new Uint8Array(w * h); // 0 unknown, 1 free, 2 blocked
+    const isFree = (c: number): boolean => {
+      if (open[c] === 0) {
+        const x = x0 + (c % w) * STEP;
+        const z = z0 + Math.floor(c / w) * STEP;
+        open[c] = this.pushOutOfBuildings(x, z, r) ? 2 : 1;
+      }
+      return open[c] === 1;
+    };
+    const g = new Float32Array(w * h).fill(Infinity);
+    const from = new Int32Array(w * h).fill(-1);
+    const done = new Uint8Array(w * h);
+    const heap: [number, number][] = [];
+    const push = (c: number, f: number) => {
+      heap.push([f, c]);
+      let i = heap.length - 1;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (heap[p]![0] <= heap[i]![0]) break;
+        [heap[p], heap[i]] = [heap[i]!, heap[p]!];
+        i = p;
+      }
+    };
+    const pop = (): number => {
+      const top = heap[0]![1];
+      const last = heap.pop()!;
+      if (heap.length > 0) {
+        heap[0] = last;
+        let i = 0;
+        for (;;) {
+          const l = 2 * i + 1;
+          const rr = l + 1;
+          let m = i;
+          if (l < heap.length && heap[l]![0] < heap[m]![0]) m = l;
+          if (rr < heap.length && heap[rr]![0] < heap[m]![0]) m = rr;
+          if (m === i) break;
+          [heap[m], heap[i]] = [heap[i]!, heap[m]!];
+          i = m;
+        }
+      }
+      return top;
+    };
+    const hx = (c: number) => Math.hypot((c % w) - (goal % w), Math.floor(c / w) - Math.floor(goal / w));
+    g[start] = 0;
+    push(start, hx(start));
+    let found = false;
+    while (heap.length > 0) {
+      const c = pop();
+      if (done[c]) continue;
+      done[c] = 1;
+      if (c === goal) {
+        found = true;
+        break;
+      }
+      const ci = c % w;
+      const cj = Math.floor(c / w);
+      for (let dj = -1; dj <= 1; dj++) {
+        for (let di = -1; di <= 1; di++) {
+          if (di === 0 && dj === 0) continue;
+          const ni = ci + di;
+          const nj = cj + dj;
+          if (ni < 0 || nj < 0 || ni >= w || nj >= h) continue;
+          const nc = nj * w + ni;
+          if (done[nc] || !isFree(nc)) continue;
+          const t = g[c]! + (di !== 0 && dj !== 0 ? 1.414 : 1);
+          if (t < g[nc]!) {
+            g[nc] = t;
+            from[nc] = c;
+            push(nc, t + hx(nc));
+          }
+        }
+      }
+    }
+    if (!found) return null;
+    const pts: [number, number][] = [];
+    for (let c = goal; c >= 0 && c !== start; c = from[c]!) pts.push([x0 + (c % w) * STEP, z0 + Math.floor(c / w) * STEP]);
+    pts.reverse();
+    // pull the route straight where the line is clear
+    const out: [number, number][] = [];
+    let px = ax;
+    let pz = az;
+    let i = 0;
+    while (i < pts.length) {
+      let best = i;
+      for (let j = pts.length - 1; j > i; j--) {
+        if (this.segmentClearOfBuildings(px, pz, pts[j]![0], pts[j]![1], r)) {
+          best = j;
+          break;
+        }
+      }
+      out.push(pts[best]!);
+      px = pts[best]![0];
+      pz = pts[best]![1];
+      i = best + 1;
+    }
+    return out;
   }
 
   /** Steepest rise over run around (x, z). */
@@ -502,10 +720,19 @@ export class GameMap {
         for (let b = 0; b < per; b++) for (let a = 0; a < per; a++) counts[this.cover[(j * per + b) * COVER_N + i * per + a]!]!++;
         const x = this.nav.centreX(j * n + i);
         const z = this.nav.centreZ(j * n + i);
+        let houses = 0;
+        if (cls !== 'foot') {
+          for (let b = 0; b < per; b++) for (let a = 0; a < per; a++) if (this.buildingH[(j * per + b) * COVER_N + i * per + a]! > 0) houses++;
+        }
         const onRoad = counts[COVER.ROAD]! + counts[COVER.BRIDGE]! >= 2;
         // tactical: a road cell costs what the ground beside it does (bridges and impassable ground keep the road price)
         if (onRoad && (!tactical || counts[COVER.BRIDGE]! > 0)) {
           out[j * n + i] = 1 / roadV;
+          continue;
+        }
+        // vehicles keep out of built-up cells that are not streets
+        if (houses >= 2) {
+          out[j * n + i] = Infinity;
           continue;
         }
         let dominant = 0;

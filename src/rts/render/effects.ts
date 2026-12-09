@@ -1,6 +1,6 @@
 // Battle effects driven by the simulation's events: muzzle flashes and blast dust, shell tracers
 // and missile flares, small-arms tracer streams, penetration sparks, ground bursts, bomb strikes,
-// and wrecks that burn and smoke for minutes. Two point-sprite systems (additive fire, alpha smoke)
+// and wrecks that burn and smoke for minutes. Two billboard-quad systems (additive fire, alpha smoke)
 // and one line buffer carry all of it in three draw calls.
 
 import * as THREE from 'three';
@@ -12,7 +12,7 @@ const MAX_PARTICLES = 6000;
 const MAX_LINES = 1200;
 
 class Particles {
-  readonly points: THREE.Points;
+  readonly points: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private readonly pos: Float32Array;
   private readonly col: Float32Array;
   private readonly size: Float32Array;
@@ -22,6 +22,7 @@ class Particles {
   private readonly grow: Float32Array;
   private readonly base: Float32Array;
   private readonly rise: Float32Array;
+  private readonly rnd: Float32Array;
   private count = 0;
 
   get fill(): number {
@@ -38,37 +39,66 @@ class Particles {
     this.grow = new Float32Array(MAX_PARTICLES);
     this.base = new Float32Array(MAX_PARTICLES * 4);
     this.rise = new Float32Array(MAX_PARTICLES);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('pcolor', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
-    g.setAttribute('psize', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    this.rnd = new Float32Array(MAX_PARTICLES);
+    const g = new THREE.InstancedBufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    g.setAttribute('pcenter', new THREE.InstancedBufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('pcolor', new THREE.InstancedBufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('psize', new THREE.InstancedBufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    g.setAttribute('prand', new THREE.InstancedBufferAttribute(this.rnd, 1));
+    g.instanceCount = 0;
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uScale: scale },
+      defines: { ADDITIVE: additive ? 1 : 0 },
       transparent: true,
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       vertexShader: `
-        attribute vec4 pcolor; attribute float psize; uniform float uScale; varying vec4 vColor;
+        attribute vec3 pcenter; attribute vec4 pcolor; attribute float psize; attribute float prand;
+        varying vec4 vColor; varying vec2 vUv; varying float vRand;
         void main(){
+          vec4 mv = modelViewMatrix * vec4(pcenter, 1.0);
+          float depth = -mv.z;
           vColor = pcolor;
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          float px = psize * uScale / -mv.z;
-          // a puff right at the lens would cover the screen (and its size is capped, so it would look
-          // wrong too): fade puffs out as they come close to the camera or outgrow the cap
-          vColor.a *= smoothstep(3.0, 22.0, -mv.z) * (1.0 - smoothstep(260.0, 512.0, px));
-          gl_PointSize = clamp(px, 1.0, 512.0);
+          // no screen-size fade: only fade a puff when the camera is inside or very near it,
+          // relative to its own size, so a puff at the lens cannot cover the screen
+          vColor.a *= smoothstep(0.3 * psize, 1.2 * psize, depth) * smoothstep(1.8, 2.4, depth);
+          vUv = position.xy;
+          vRand = prand;
+          mv.xy += position.xy * psize * 0.5;
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
-        varying vec4 vColor;
+        varying vec4 vColor; varying vec2 vUv; varying float vRand;
+        float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)) + vRand * 91.7) * 43758.5453); }
+        float vnoise(vec2 p){
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
         void main(){
-          vec2 d = gl_PointCoord - 0.5;
-          float r = length(d) * 2.0;
-          float a = (1.0 - smoothstep(0.0, 1.0, r)) * (1.0 - smoothstep(0.0, 1.0, r));
-          gl_FragColor = vec4(vColor.rgb, vColor.a * a);
+          float ang = vRand * 6.2831;
+          mat2 rot = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+          vec2 p = rot * vUv;
+          float n = vnoise(p * 2.2) * 0.55 + vnoise(p * 4.7 + 7.0) * 0.3 + vnoise(p * 9.5 + 3.0) * 0.15;
+          float r = length(vUv);
+          #if ADDITIVE
+            float r2 = r + (n - 0.5) * 0.35;
+          #else
+            float r2 = r + (n - 0.5) * (0.7 + 0.3 * fract(vRand * 7.0));
+          #endif
+          float a = 1.0 - smoothstep(0.1, 1.0, r2);
+          a *= a;
+          vec3 rgb = vColor.rgb;
+          #if !ADDITIVE
+            // lighter on top, darker underneath, slightly grey
+            rgb *= mix(0.78, 1.05, vUv.y * 0.5 + 0.5) * (0.92 + 0.12 * n);
+            rgb = mix(rgb, vec3(dot(rgb, vec3(0.333))), 0.15);
+          #endif
+          gl_FragColor = vec4(rgb, vColor.a * a);
         }`,
     });
-    this.points = new THREE.Points(g, mat);
+    this.points = new THREE.Mesh(g, mat);
     this.points.frustumCulled = false;
   }
 
@@ -83,6 +113,7 @@ class Particles {
     this.grow[i] = grow;
     this.base.set([r, g, b, a], i * 4);
     this.rise[i] = rise;
+    this.rnd[i] = Math.random();
   }
 
   update(dt: number): void {
@@ -113,10 +144,11 @@ class Particles {
       i++;
     }
     const g = this.points.geometry;
-    g.setDrawRange(0, this.count);
-    (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    g.instanceCount = this.count;
+    (g.getAttribute('pcenter') as THREE.BufferAttribute).needsUpdate = true;
     (g.getAttribute('pcolor') as THREE.BufferAttribute).needsUpdate = true;
     (g.getAttribute('psize') as THREE.BufferAttribute).needsUpdate = true;
+    (g.getAttribute('prand') as THREE.BufferAttribute).needsUpdate = true;
   }
 
   private move(from: number, to: number): void {
@@ -130,6 +162,7 @@ class Particles {
     this.size[to] = this.size[from]!;
     this.grow[to] = this.grow[from]!;
     this.rise[to] = this.rise[from]!;
+    this.rnd[to] = this.rnd[from]!;
   }
 }
 
@@ -233,7 +266,7 @@ export class Effects {
           break;
         case 'smoke':
           // the burst of a grenade salvo or a smoke shell: white phosphorus streamers
-          for (let i = 0; i < (e.big ? 26 : 16); i++) this.smoke.spawn(e.x + rnd(3), e.y + 1.5, e.z + rnd(3), rnd(14), 2 + Math.random() * 8, rnd(14), 3 + Math.random() * 2, 6, 6, 0.93, 0.93, 0.9, 0.85, 0.2);
+          for (let i = 0; i < (e.big ? 26 : 16); i++) this.smoke.spawn(e.x + rnd(3), e.y + 1.5, e.z + rnd(3), rnd(14), 2 + Math.random() * 8, rnd(14), 3 + Math.random() * 2, 6, 6, 0.93, 0.93, 0.9, 0.55, 0.2);
           if (e.big) this.fire.spawn(e.x, e.y + 1, e.z, 0, 0, 0, 0.25, 8, 10, 1, 0.9, 0.7, 0.8);
           break;
         case 'death': {
@@ -278,7 +311,7 @@ export class Effects {
         const a = Math.random() * Math.PI * 2;
         const d = Math.sqrt(Math.random()) * r * 0.85;
         const shade = 0.82 + Math.random() * 0.1;
-        this.smoke.spawn(c.x + Math.cos(a) * d, c.y + 1 + Math.random() * r * 0.6, c.z + Math.sin(a) * d, rnd(0.8), 0.4, rnd(0.8), 7 + Math.random() * 3, r * 0.8, r * 0.08, shade, shade, shade * 0.98, 0.75, 0.05);
+        this.smoke.spawn(c.x + Math.cos(a) * d, c.y + 1 + Math.random() * r * 0.6, c.z + Math.sin(a) * d, rnd(0.8), 0.4, rnd(0.8), 7 + Math.random() * 3, r * 0.8, r * 0.08, shade, shade, shade * 0.98, 0.5, 0.05);
       }
     }
     // rockets and missiles leave a long white trail, one puff per few metres flown

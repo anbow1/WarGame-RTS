@@ -127,8 +127,8 @@ describe('RTS battlefield', () => {
     const tower = map.buildings.find((b) => b.kind === 6 && b.h >= 27)!;
     const house = map.buildings.find((b) => {
       if (b.kind !== 0 || b.h > 8.5) return false;
-      // pick an isolated outer house without taller buildings within 25 m
-      return !map.buildings.some((o) => o !== b && Math.hypot(o.x - b.x, o.z - b.z) < 25 && Math.max(o.h, o.tower ?? 0) > 10);
+      // pick an isolated outer house without taller buildings within 60 m
+      return !map.buildings.some((o) => o !== b && Math.hypot(o.x - b.x, o.z - b.z) < 60 && Math.max(o.h, o.tower ?? 0) > 10);
     })!;
     expect(tower).toBeDefined();
     expect(house).toBeDefined();
