@@ -23,7 +23,7 @@ import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys } from './render
 import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } from './render/infantryModels';
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
-import { qualityForDevice, RtsScene } from './render/scene';
+import { qualityForDevice, resolveInitialQuality, RtsScene } from './render/scene';
 import { computeTextureBudget, logTextureMemory } from './render/textureBudget';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
@@ -83,12 +83,43 @@ const factionSel = $<HTMLSelectElement>('set-faction');
 const enemyFactionSel = $<HTMLSelectElement>('set-enemy-faction');
 const enemyFactionWrap = $('wrap-enemy-faction');
 const campFactionSel = $<HTMLSelectElement>('camp-faction');
+const CAMP_FACTION_KEY = 'zelazna-kurtyna-camp-faction';
+const QUALITY_KEY = 'zelazna-kurtyna-quality';
 const syncFactionMenu = () => {
   enemyFactionWrap.style.display = factionSel.value === 'ru' ? '' : 'none';
-  campFactionSel.value = factionSel.value === 'nato' ? 'nato' : 'pl';
 };
 factionSel.onchange = syncFactionMenu;
 syncFactionMenu();
+
+try {
+  const storedCampFaction = localStorage.getItem(CAMP_FACTION_KEY);
+  campFactionSel.value = storedCampFaction === 'nato' || storedCampFaction === 'pl' ? storedCampFaction : 'pl';
+} catch {
+  campFactionSel.value = 'pl';
+}
+campFactionSel.onchange = () => {
+  try {
+    localStorage.setItem(CAMP_FACTION_KEY, campFactionSel.value === 'nato' ? 'nato' : 'pl');
+  } catch {
+    // ignore
+  }
+};
+
+const qualitySel = $<HTMLSelectElement>('set-quality');
+let storedQuality: string | null = null;
+try {
+  storedQuality = localStorage.getItem(QUALITY_KEY);
+} catch {
+  // storage unavailable: keep the device default
+}
+qualitySel.value = resolveInitialQuality(storedQuality);
+qualitySel.onchange = () => {
+  try {
+    localStorage.setItem(QUALITY_KEY, qualityKey(qualitySel.value));
+  } catch {
+    // ignore
+  }
+};
 
 const DIFF_KEY = 'zelazna-kurtyna-camp-diff';
 const campDiffSel = $<HTMLSelectElement>('camp-difficulty');
@@ -266,6 +297,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   await nextFrame();
   const field = new Uint8Array(GROUND_TEX * GROUND_TEX);
   const ground = makeGroundCanvas(map, field);
+  const minimapCanvas = makeMinimapCanvas(map, ground);
   setStatus('Sadzenie lasów, budowa wsi…');
   await nextFrame();
   setStatus('Wczytywanie modeli…');
@@ -363,7 +395,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   const screen = new ScreenCache();
   const overlay = new Overlay($<HTMLCanvasElement>('overlay'), screen, side);
   const controls = new Controls(view.canvas, sim, cam, view.camera, screen, side);
-  const hud = new Hud(sim, controls, cam, side, makeMinimapCanvas(map, ground));
+  const hud = new Hud(sim, controls, cam, side, minimapCanvas);
+  minimapCanvas.width = 0;
+  minimapCanvas.height = 0;
   new TouchInput(view.canvas, controls, cam);
 
   let paused = false;
@@ -401,12 +435,19 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   $('ig-restart').onclick = () => location.reload();
   $<HTMLSelectElement>('ig-volume').onchange = (e) => sound.setVolume(Number((e.target as HTMLSelectElement).value));
   controls.onSpeed = (d) => (speedIdx = stepSpeedIdx(speedIdx, d));
-  window.addEventListener('resize', () => {
+  const onResize = () => {
     view.resize();
     overlay.resize();
-    effects.setViewport(window.innerHeight, view.camera.fov);
+    effects.setViewport(window.visualViewport?.height || window.innerHeight, view.camera.fov);
+  };
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', () => {
+    onResize();
+    requestAnimationFrame(onResize);
+    setTimeout(onResize, 150);
   });
-  effects.setViewport(window.innerHeight, view.camera.fov);
+  window.visualViewport?.addEventListener('resize', onResize);
+  onResize();
 
   // compile every material before the first frame of play
   cam.apply(view.camera);
@@ -514,7 +555,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     });
   void world.ready.finally(() => mem());
   requestAnimationFrame(loop);
-  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, mem };
+  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, mem };
 }
 
 function nextFrame(): Promise<void> {

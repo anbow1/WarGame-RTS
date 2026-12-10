@@ -50,6 +50,62 @@ function capIosQuality(q: RtsQuality, isIos: boolean): RtsQuality {
   };
 }
 
+export interface CanvasMetrics {
+  cssWidth: number;
+  cssHeight: number;
+  pixelRatio: number;
+  bufferWidth: number;
+  bufferHeight: number;
+}
+
+/** Computes CSS size, effective pixel ratio, and integer WebGL backing-buffer dimensions. */
+export function computeCanvasMetrics(
+  viewportWidth: number,
+  viewportHeight: number,
+  devicePixelRatio: number,
+  pixelRatioCap: number,
+): CanvasMetrics {
+  const cssWidth = Math.max(1, Math.round(viewportWidth));
+  const cssHeight = Math.max(1, Math.round(viewportHeight));
+  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const cap = Number.isFinite(pixelRatioCap) && pixelRatioCap > 0 ? pixelRatioCap : 1;
+  const pixelRatio = Math.min(dpr, cap);
+  return {
+    cssWidth,
+    cssHeight,
+    pixelRatio,
+    bufferWidth: Math.max(1, Math.floor(cssWidth * pixelRatio)),
+    bufferHeight: Math.max(1, Math.floor(cssHeight * pixelRatio)),
+  };
+}
+
+/** True on touch devices whose primary pointer is coarse and that have no fine pointer. */
+export function isCoarseTouchDevice(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  const hasTouch = (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0) || 'ontouchstart' in window;
+  if (!hasTouch) return false;
+  const coarse = window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(any-pointer: coarse)').matches;
+  const fine = window.matchMedia('(pointer: fine)').matches || window.matchMedia('(any-pointer: fine)').matches;
+  return coarse && !fine;
+}
+
+/** Chooses the initial graphics preset: stored choice wins, else 'minimal' on iOS/coarse-touch tablets. */
+export function resolveInitialQuality(
+  stored: string | null | undefined,
+  device: DeviceInfo = detectDeviceInfo(),
+  coarseNoFine: boolean = isCoarseTouchDevice(),
+): QualityPreset {
+  if (stored === 'high' || stored === 'low' || stored === 'minimal') return stored;
+  return isIosDevice(device) || coarseNoFine ? 'minimal' : 'high';
+}
+
+function viewportSize(): { width: number; height: number; dpr: number } {
+  const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const width = vv?.width && vv.width > 0 ? vv.width : window.innerWidth;
+  const height = vv?.height && vv.height > 0 ? vv.height : window.innerHeight;
+  return { width, height, dpr: window.devicePixelRatio || 1 };
+}
+
 export const SUN_COLOR = 0xfff1dc;
 export const SUN_INTENSITY = 3.1;
 export const SUN_DIR = new THREE.Vector3(-0.45, 0.72, 0.52).normalize();
@@ -67,12 +123,24 @@ export class RtsScene {
   readonly sunDir = SUN_DIR.clone();
 
   private readonly isIos = isIosDevice(detectDeviceInfo());
+  private lastViewportW = 0;
+  private lastViewportH = 0;
+  private lastDpr = 0;
+  private lastCap = 0;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
     public quality: RtsQuality,
   ) {
     this.quality = capIosQuality(quality, this.isIos);
+    const vp = viewportSize();
+    const initial = computeCanvasMetrics(vp.width, vp.height, vp.dpr, this.quality.pixelRatioCap);
+    // Size the canvas before WebGL context creation so Safari does not lock a 300x150 backing store.
+    canvas.width = initial.bufferWidth;
+    canvas.height = initial.bufferHeight;
+    canvas.style.width = `${initial.cssWidth}px`;
+    canvas.style.height = `${initial.cssHeight}px`;
+
     const antialias = this.quality.antialias ?? this.quality.shadows;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -80,6 +148,7 @@ export class RtsScene {
     this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = this.quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.resize();
 
     this.scene.background = this.makeSkyTexture();
     this.scene.fog = new THREE.Fog(SKY_HORIZON.clone(), 6000, 22000);
@@ -91,7 +160,6 @@ export class RtsScene {
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.6;
     this.scene.add(this.sun, this.sun.target, this.hemi);
-    this.resize();
   }
 
   setQuality(q: RtsQuality): void {
@@ -106,11 +174,18 @@ export class RtsScene {
   }
 
   resize(): void {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.quality.pixelRatioCap));
-    this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
+    const { width, height, dpr } = viewportSize();
+    const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap);
+    this.lastViewportW = m.cssWidth;
+    this.lastViewportH = m.cssHeight;
+    this.lastDpr = dpr;
+    this.lastCap = this.quality.pixelRatioCap;
+    this.renderer.setPixelRatio(m.pixelRatio);
+    this.renderer.setSize(m.cssWidth, m.cssHeight, true);
+    this.renderer.setViewport(0, 0, m.cssWidth, m.cssHeight);
+    this.renderer.setScissor(0, 0, m.cssWidth, m.cssHeight);
+    this.renderer.setScissorTest(false);
+    this.camera.aspect = m.cssWidth / m.cssHeight;
     this.camera.updateProjectionMatrix();
   }
 
@@ -135,6 +210,17 @@ export class RtsScene {
   }
 
   render(): void {
+    const { width, height, dpr } = viewportSize();
+    const cssW = Math.max(1, Math.round(width));
+    const cssH = Math.max(1, Math.round(height));
+    if (
+      cssW !== this.lastViewportW ||
+      cssH !== this.lastViewportH ||
+      dpr !== this.lastDpr ||
+      this.quality.pixelRatioCap !== this.lastCap
+    ) {
+      this.resize();
+    }
     this.renderer.render(this.scene, this.camera);
   }
 

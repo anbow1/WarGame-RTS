@@ -11,6 +11,32 @@ import { smokeRadius } from '../sim/support';
 const MAX_PARTICLES = 6000;
 const MAX_LINES = 1200;
 
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Near-camera alpha factor from view depth and particle size.
+ * Small puffs (<= 6 m) keep the tight near fade; huge puffs fade over a larger depth multiple
+ * so overlapping clouds do not turn into a full-screen grey veil when zoomed in.
+ */
+export function particleDepthAlpha(depth: number, psize: number): number {
+  const big = smoothstep(6, 10, psize);
+  const nearStart = (0.3 + 0.55 * big) * psize;
+  const nearEnd = (1.2 + 1.6 * big) * psize;
+  return smoothstep(nearStart, nearEnd, depth) * smoothstep(1.8, 2.4, depth);
+}
+
+/**
+ * Per-particle alpha cap for non-additive smoke puffs so a single huge puff cannot darken the
+ * screen. Small puffs (<= 6 m) are uncapped.
+ */
+export function smokeSizeAlphaCap(psize: number): number {
+  return 1 - 0.7 * smoothstep(6, 20, psize);
+}
+
 class Particles {
   readonly points: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private readonly pos: Float32Array;
@@ -23,6 +49,7 @@ class Particles {
   private readonly base: Float32Array;
   private readonly rise: Float32Array;
   private readonly rnd: Float32Array;
+  private readonly baseY: Float32Array;
   private count = 0;
 
   get fill(): number {
@@ -40,6 +67,7 @@ class Particles {
     this.base = new Float32Array(MAX_PARTICLES * 4);
     this.rise = new Float32Array(MAX_PARTICLES);
     this.rnd = new Float32Array(MAX_PARTICLES);
+    this.baseY = new Float32Array(MAX_PARTICLES);
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);
@@ -47,6 +75,7 @@ class Particles {
     g.setAttribute('pcolor', new THREE.InstancedBufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('psize', new THREE.InstancedBufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('prand', new THREE.InstancedBufferAttribute(this.rnd, 1));
+    g.setAttribute('pbasey', new THREE.InstancedBufferAttribute(this.baseY, 1).setUsage(THREE.DynamicDrawUsage));
     g.instanceCount = 0;
     const mat = new THREE.ShaderMaterial({
       defines: { ADDITIVE: additive ? 1 : 0 },
@@ -54,22 +83,44 @@ class Particles {
       depthWrite: false,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       vertexShader: `
-        attribute vec3 pcenter; attribute vec4 pcolor; attribute float psize; attribute float prand;
-        varying vec4 vColor; varying vec2 vUv; varying float vRand;
+        attribute vec3 pcenter; attribute vec4 pcolor; attribute float psize; attribute float prand; attribute float pbasey;
+        varying vec4 vColor; varying vec2 vUv; varying float vRand; varying vec4 vGround;
         void main(){
-          vec4 mv = modelViewMatrix * vec4(pcenter, 1.0);
+          vec3 center = pcenter;
+          float camUpY = max(0.0, viewMatrix[1][1]);
+          #if !ADDITIVE
+            // Lift ground-based puffs so their bottom stays mostly above the spawn ground height
+            // instead of slicing horizontally through the terrain.
+            float groundMask = step(-1e4, pbasey);
+            float minCenterY = pbasey + psize * (0.42 * camUpY + 0.08);
+            center.y = mix(center.y, max(center.y, minCenterY), groundMask);
+          #endif
+          vec4 mv = modelViewMatrix * vec4(center, 1.0);
           float depth = -mv.z;
           vColor = pcolor;
-          // no screen-size fade: only fade a puff when the camera is inside or very near it,
-          // relative to its own size, so a puff at the lens cannot cover the screen
-          vColor.a *= smoothstep(0.3 * psize, 1.2 * psize, depth) * smoothstep(1.8, 2.4, depth);
+          // Fade puffs near the camera relative to their own size, more strongly for big (>6 m) clouds
+          float big = smoothstep(6.0, 10.0, psize);
+          float nearStart = (0.3 + 0.55 * big) * psize;
+          float nearEnd = (1.2 + 1.6 * big) * psize;
+          float depthFade = smoothstep(nearStart, nearEnd, depth) * smoothstep(1.8, 2.4, depth);
+          #if !ADDITIVE
+            float alphaCap = 1.0 - 0.70 * smoothstep(6.0, 20.0, psize);
+            vColor.a = min(vColor.a, alphaCap) * depthFade;
+            float worldY = (modelMatrix * vec4(center, 1.0)).y
+              + (viewMatrix[1][0] * position.x + viewMatrix[1][1] * position.y) * psize * 0.5;
+            vGround = vec4(worldY, pbasey, psize, camUpY);
+            mv.z += min(depth * 0.08, 0.08 * psize) * groundMask;
+          #else
+            vColor.a *= depthFade;
+            vGround = vec4(0.0, -1e5, psize, camUpY);
+          #endif
           vUv = position.xy;
           vRand = prand;
           mv.xy += position.xy * psize * 0.5;
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: `
-        varying vec4 vColor; varying vec2 vUv; varying float vRand;
+        varying vec4 vColor; varying vec2 vUv; varying float vRand; varying vec4 vGround;
         float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)) + vRand * 91.7) * 43758.5453); }
         float vnoise(vec2 p){
           vec2 i = floor(p), f = fract(p);
@@ -89,6 +140,13 @@ class Particles {
           #endif
           float a = 1.0 - smoothstep(0.1, 1.0, r2);
           a *= a;
+          #if !ADDITIVE
+            float groundMask = step(-1e4, vGround.y);
+            float hFade = smoothstep(vGround.y, vGround.y + max(0.5, 0.22 * vGround.z * max(0.25, vGround.w)), vGround.x);
+            float nearGround = 1.0 - smoothstep(0.4 * vGround.z, 1.0 * vGround.z, vGround.x - vGround.y);
+            float bottomFade = mix(1.0, smoothstep(-1.0, -0.42, vUv.y), smoothstep(4.0, 8.0, vGround.z) * smoothstep(0.2, 0.5, vGround.w) * nearGround);
+            a *= mix(1.0, hFade * bottomFade, groundMask);
+          #endif
           vec3 rgb = vColor.rgb;
           #if !ADDITIVE
             // lighter on top, darker underneath, slightly grey
@@ -102,7 +160,7 @@ class Particles {
     this.points.frustumCulled = false;
   }
 
-  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, grow: number, r: number, g: number, b: number, a: number, rise = 0): void {
+  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, grow: number, r: number, g: number, b: number, a: number, rise = 0, groundY = y): void {
     if (this.count >= MAX_PARTICLES) return;
     const i = this.count++;
     this.pos.set([x, y, z], i * 3);
@@ -114,6 +172,7 @@ class Particles {
     this.base.set([r, g, b, a], i * 4);
     this.rise[i] = rise;
     this.rnd[i] = Math.random();
+    this.baseY[i] = groundY;
   }
 
   update(dt: number): void {
@@ -149,6 +208,7 @@ class Particles {
     (g.getAttribute('pcolor') as THREE.BufferAttribute).needsUpdate = true;
     (g.getAttribute('psize') as THREE.BufferAttribute).needsUpdate = true;
     (g.getAttribute('prand') as THREE.BufferAttribute).needsUpdate = true;
+    (g.getAttribute('pbasey') as THREE.BufferAttribute).needsUpdate = true;
   }
 
   private move(from: number, to: number): void {
@@ -163,6 +223,7 @@ class Particles {
     this.grow[to] = this.grow[from]!;
     this.rise[to] = this.rise[from]!;
     this.rnd[to] = this.rnd[from]!;
+    this.baseY[to] = this.baseY[from]!;
   }
 }
 
@@ -246,7 +307,7 @@ export class Effects {
       x + rnd(0.9), y + 0.3, z + rnd(0.9),
       vx * 0.6 + rnd(1.0), 0.3 + Math.random() * 0.5, vz * 0.6 + rnd(1.0),
       3 + Math.random() * 2, 2.4, 3.2,
-      0.68, 0.6, 0.47, 0.2, 0.05,
+      0.68, 0.6, 0.47, 0.2, 0.05, y,
     );
   }
 
@@ -266,7 +327,7 @@ export class Effects {
           break;
         case 'smoke':
           // the burst of a grenade salvo or a smoke shell: white phosphorus streamers
-          for (let i = 0; i < (e.big ? 26 : 16); i++) this.smoke.spawn(e.x + rnd(3), e.y + 1.5, e.z + rnd(3), rnd(14), 2 + Math.random() * 8, rnd(14), 3 + Math.random() * 2, 6, 6, 0.93, 0.93, 0.9, 0.55, 0.2);
+          for (let i = 0; i < (e.big ? 26 : 16); i++) this.smoke.spawn(e.x + rnd(3), e.y + 1.5, e.z + rnd(3), rnd(14), 2 + Math.random() * 8, rnd(14), 3 + Math.random() * 2, 6, 6, 0.93, 0.93, 0.9, 0.55, 0.2, e.y);
           if (e.big) this.fire.spawn(e.x, e.y + 1, e.z, 0, 0, 0, 0.25, 8, 10, 1, 0.9, 0.7, 0.8);
           break;
         case 'death': {
@@ -284,11 +345,11 @@ export class Effects {
     // burning wrecks and damaged vehicles
     this.fires = this.fires.filter((f) => f.until > this.time);
     for (const f of this.fires) {
-      if (Math.random() < dt * (f.big ? 7 : 4)) this.smoke.spawn(f.x + rnd(0.7), f.y + 2, f.z + rnd(0.7), rnd(0.4) + 1.0, 6 + Math.random() * 3, rnd(0.4), (this.highQuality ? 14 : 10) + Math.random() * 6, 3, f.big ? 3.2 : 2.4, 0.16, 0.15, 0.14, 0.45, 1.6);
+      if (Math.random() < dt * (f.big ? 7 : 4)) this.smoke.spawn(f.x + rnd(0.7), f.y + 2, f.z + rnd(0.7), rnd(0.4) + 1.0, 6 + Math.random() * 3, rnd(0.4), (this.highQuality ? 14 : 10) + Math.random() * 6, 3, f.big ? 3.2 : 2.4, 0.16, 0.15, 0.14, 0.45, 1.6, f.y);
       if (Math.random() < dt * (f.big ? 8 : 3)) this.fire.spawn(f.x + rnd(0.8), f.y + 1.5, f.z + rnd(0.8), rnd(0.3), 2.5, rnd(0.3), 0.5, 1.6, 0.6, 1.0, 0.45, 0.12, 0.9);
     }
     for (const u of sim.unitList) {
-      if (u.alive && u.burning > 0 && u.onMap && Math.random() < dt * 4) this.smoke.spawn(u.x, u.y + 2.5, u.z, rnd(0.4), 2.5, rnd(0.4), 6, 4, 2, 0.1, 0.1, 0.1, 0.5, 0.4);
+      if (u.alive && u.burning > 0 && u.onMap && Math.random() < dt * 4) this.smoke.spawn(u.x, u.y + 2.5, u.z, rnd(0.4), 2.5, rnd(0.4), 6, 4, 2, 0.1, 0.1, 0.1, 0.5, 0.4, u.y);
     }
     // shot-down drones fall trailing fire and dark smoke
     for (const d of sim.drones) {
@@ -298,7 +359,7 @@ export class Effects {
       const z = d.prevZ + (d.z - d.prevZ) * alpha;
       if (Math.random() < dt * 26) {
         this.fire.spawn(x, y, z, rnd(1.5), rnd(1.5), rnd(1.5), 0.3, 2.2, 1.5, 1.0, 0.5, 0.15, 0.9);
-        this.smoke.spawn(x, y, z, rnd(1.2), 1.0, rnd(1.2), 2.4, 2.0, 2.2, 0.2, 0.19, 0.18, 0.55, 0.4);
+        this.smoke.spawn(x, y, z, rnd(1.2), 1.0, rnd(1.2), 2.4, 2.0, 2.2, 0.2, 0.19, 0.18, 0.55, 0.4, -1e5);
       }
     }
     // smoke screens: keep each cloud filled with slow, dense puffs
@@ -311,7 +372,7 @@ export class Effects {
         const a = Math.random() * Math.PI * 2;
         const d = Math.sqrt(Math.random()) * r * 0.85;
         const shade = 0.82 + Math.random() * 0.1;
-        this.smoke.spawn(c.x + Math.cos(a) * d, c.y + 1 + Math.random() * r * 0.6, c.z + Math.sin(a) * d, rnd(0.8), 0.4, rnd(0.8), 7 + Math.random() * 3, r * 0.8, r * 0.08, shade, shade, shade * 0.98, 0.5, 0.05);
+        this.smoke.spawn(c.x + Math.cos(a) * d, c.y + 1 + Math.random() * r * 0.6, c.z + Math.sin(a) * d, rnd(0.8), 0.4, rnd(0.8), 7 + Math.random() * 3, r * 0.8, r * 0.08, shade, shade, shade * 0.98, 0.5, 0.05, c.y);
       }
     }
     // rockets and missiles leave a long white trail, one puff per few metres flown
@@ -327,7 +388,7 @@ export class Effects {
         k++;
         const f = Math.min(1, 1 - acc / len);
         const t = (alpha < 1 ? Math.min(f, alpha) : f);
-        if (this.smoke.fill < 0.9) this.smoke.spawn(p.px + dx * t, p.py + dy * t, p.pz + dz * t, rnd(0.2), 0.15, rnd(0.2), 6 + Math.random() * 4, 0.9, 1.1, 0.92, 0.92, 0.9, 0.4, 0.02);
+        if (this.smoke.fill < 0.9) this.smoke.spawn(p.px + dx * t, p.py + dy * t, p.pz + dz * t, rnd(0.2), 0.15, rnd(0.2), 6 + Math.random() * 4, 0.9, 1.1, 0.92, 0.92, 0.9, 0.4, 0.02, -1e5);
         if (k > 12) { acc = 0; break; }
       }
       this.trailAcc.set(p, acc);
@@ -427,14 +488,15 @@ export class Effects {
   private lingeringCloud(x: number, y: number, z: number, size: number): void {
     const c = impactCloud(size, this.highQuality);
     if (c.puffs === 0 || this.smoke.fill > SOFT_LIMIT) return;
+    const puffSize = c.radius * 0.6;
     for (let i = 0; i < c.puffs; i++) {
       const a = Math.random() * Math.PI * 2;
       const d = Math.sqrt(Math.random()) * c.radius * 0.5;
       this.smoke.spawn(
-        x + Math.cos(a) * d, y + 1 + Math.random() * 3, z + Math.sin(a) * d,
+        x + Math.cos(a) * d, y + puffSize * 0.4 + Math.random() * 3, z + Math.sin(a) * d,
         0.5 + rnd(0.4), 0.15 + Math.random() * 0.3, 0.3 + rnd(0.4),
-        c.life * (0.75 + Math.random() * 0.25), c.radius * 0.6, c.radius * 0.05,
-        0.58, 0.52, 0.43, 0.13, 0.01,
+        c.life * (0.75 + Math.random() * 0.25), puffSize, c.radius * 0.05,
+        0.66, 0.61, 0.52, 0.075, 0.01, y,
       );
     }
   }
@@ -442,14 +504,14 @@ export class Effects {
   private bomb(x: number, y: number, z: number): void {
     this.fire.spawn(x, y + 4, z, 0, 0, 0, 0.5, 30, 40, 1, 0.55, 0.2, 1);
     for (let i = 0; i < 16; i++) this.fire.spawn(x + rnd(5), y + 3, z + rnd(5), rnd(14), Math.random() * 18, rnd(14), 0.7, 7, 6, 1, 0.45, 0.12, 0.9);
-    for (let i = 0; i < 30; i++) this.smoke.spawn(x + rnd(6), y + 2, z + rnd(6), rnd(12), 6 + Math.random() * 20, rnd(12), 4 + Math.random() * 3, 10, 8, 0.28, 0.24, 0.2, 0.8, -1);
+    for (let i = 0; i < 30; i++) this.smoke.spawn(x + rnd(6), y + 2, z + rnd(6), rnd(12), 6 + Math.random() * 20, rnd(12), 4 + Math.random() * 3, 10, 8, 0.35, 0.31, 0.27, 0.65, -1, y);
     this.lingeringCloud(x, y, z, 8);
   }
 
   private death(x: number, y: number, z: number, catastrophic: boolean, unitId: number): void {
     this.fire.spawn(x, y + 2, z, 0, 0, 0, 0.45, catastrophic ? 22 : 10, 20, 1, 0.55, 0.2, 1);
     for (let i = 0; i < (catastrophic ? 26 : 10); i++) this.fire.spawn(x + rnd(2), y + 2, z + rnd(2), rnd(10), 5 + Math.random() * 14, rnd(10), 0.8, 4, 3, 1, 0.5, 0.15, 0.9);
-    for (let i = 0; i < 12; i++) this.smoke.spawn(x + rnd(3), y + 2, z + rnd(3), rnd(5), 4 + Math.random() * 6, rnd(5), 5, 8, 5, 0.18, 0.17, 0.16, 0.6, 0.5);
+    for (let i = 0; i < 12; i++) this.smoke.spawn(x + rnd(3), y + 2, z + rnd(3), rnd(5), 4 + Math.random() * 6, rnd(5), 5, 8, 5, 0.18, 0.17, 0.16, 0.6, 0.5, y);
     this.fires.push({ x, y, z, until: this.time + (catastrophic ? 150 : 70), big: catastrophic, unitId });
   }
 }

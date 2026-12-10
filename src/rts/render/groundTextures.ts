@@ -32,7 +32,10 @@ async function loadPixels(url: string, size: number): Promise<Uint8ClampedArray>
   c.height = size;
   const ctx = c.getContext('2d', { willReadFrequently: true })!;
   ctx.drawImage(img, 0, 0, size, size);
-  return ctx.getImageData(0, 0, size, size).data;
+  const data = ctx.getImageData(0, 0, size, size).data;
+  c.width = 0;
+  c.height = 0;
+  return data;
 }
 
 async function loadArray(kind: 'col' | 'nrm', size: number, suffix: string, aniso: number): Promise<{ tex: THREE.DataArrayTexture; layers: Uint8ClampedArray[] }> {

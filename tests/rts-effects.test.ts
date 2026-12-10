@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { impactCloud, isRocketRound, trailSpacing } from '../src/rts/render/effects';
+import { impactCloud, isRocketRound, particleDepthAlpha, smokeSizeAlphaCap, trailSpacing } from '../src/rts/render/effects';
 
 describe('effects helpers', () => {
   it('small rounds leave no lingering cloud', () => {
@@ -21,5 +21,22 @@ describe('effects helpers', () => {
     expect(isRocketRound({ guided: true, label: 'x' })).toBe(true);
     expect(isRocketRound({ guided: false, label: '227 mm GMLRS HE' })).toBe(true);
     expect(isRocketRound({ guided: false, label: '120 mm DM11 HE' })).toBe(false);
+  });
+  it('fades big puffs at close camera depths while keeping small puffs and distant screens full', () => {
+    // Small puffs (<= 6 m) keep full alpha beyond 1.2 * psize
+    expect(particleDepthAlpha(6, 4)).toBe(1);
+    expect(particleDepthAlpha(1, 4)).toBe(0);
+    // Huge puffs (> 10 m) fade strongly when close (20-35 m) to avoid a grey veil
+    expect(particleDepthAlpha(16, 20)).toBe(0);
+    expect(particleDepthAlpha(25, 20)).toBeLessThan(0.25);
+    // At normal RTS distance (e.g. 150 m), smoke screens stay at full alpha
+    expect(particleDepthAlpha(150, 22)).toBe(1);
+    expect(particleDepthAlpha(150, 30)).toBe(1);
+  });
+  it('caps per-particle alpha only for huge smoke puffs', () => {
+    expect(smokeSizeAlphaCap(4)).toBe(1);
+    expect(smokeSizeAlphaCap(6)).toBe(1);
+    expect(smokeSizeAlphaCap(15)).toBeLessThan(0.6);
+    expect(smokeSizeAlphaCap(24)).toBeCloseTo(0.3, 5);
   });
 });

@@ -178,8 +178,12 @@ export function collectMaterialTextures(root: THREE.Object3D, fallbackLabel = 'g
 }
 
 function closeImage(img: unknown): void {
-  if (img && typeof (img as { close?: () => void }).close === 'function') {
+  if (!img) return;
+  if (typeof (img as { close?: () => void }).close === 'function') {
     (img as { close: () => void }).close();
+  } else if (typeof HTMLCanvasElement !== 'undefined' && img instanceof HTMLCanvasElement) {
+    img.width = 0;
+    img.height = 0;
   }
 }
 

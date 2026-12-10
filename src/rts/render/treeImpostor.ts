@@ -74,6 +74,8 @@ export function bakeAtlas(sources: Record<TreeKind, BakeSource>): THREE.DataText
   rt.dispose();
   renderer.dispose();
   renderer.forceContextLoss();
+  canvas.width = 0;
+  canvas.height = 0;
   // transparent texels keep the leaf colour from the clear, so mipmaps do not darken the edges
   const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
   tex.colorSpace = THREE.NoColorSpace; // the bake is linear already

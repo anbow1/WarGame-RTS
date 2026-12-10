@@ -87,9 +87,14 @@ export class Overlay {
   }
 
   resize(): void {
-    const dpr = Math.min(2, window.devicePixelRatio);
-    this.canvas.width = window.innerWidth * dpr;
-    this.canvas.height = window.innerHeight * dpr;
+    const vv = window.visualViewport;
+    const w = Math.max(1, Math.round(vv?.width && vv.width > 0 ? vv.width : window.innerWidth));
+    const h = Math.max(1, Math.round(vv?.height && vv.height > 0 ? vv.height : window.innerHeight));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.canvas.width = Math.max(1, Math.floor(w * dpr));
+    this.canvas.height = Math.max(1, Math.floor(h * dpr));
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 

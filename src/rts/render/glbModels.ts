@@ -302,6 +302,8 @@ function mapBrightness(tex: THREE.Texture | null | undefined, cache: Map<THREE.T
         }
         if (n > 0) bright = sum / n;
       }
+      canvas.width = 0;
+      canvas.height = 0;
     } catch {
       // unreadable image (e.g. non-canvas source or tainted): keep 0.25 fallback
     }

@@ -1,6 +1,6 @@
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #101210; color: #e8ecdf; font: 13px/1.35 system-ui, 'Segoe UI', sans-serif; user-select: none; }
-#view, #overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #101210; color: #e8ecdf; font: 13px/1.35 system-ui, 'Segoe UI', sans-serif; user-select: none; }
+#view, #overlay { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 #overlay { pointer-events: none; }
 button { font: inherit; color: #e8ecdf; background: #2a3126; border: 1px solid #4a5640; border-radius: 3px; padding: 4px 8px; cursor: pointer; }
 button:hover:not(:disabled) { background: #384230; }
