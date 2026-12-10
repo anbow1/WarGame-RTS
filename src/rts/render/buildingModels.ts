@@ -8,6 +8,12 @@ import { hash2 } from '../../core/rng';
 import type { GameMap } from '../map/gameMap';
 import type { Building, Polyline } from '../map/mapgen';
 import { normaliseMaterials } from './glbModels';
+import {
+  applyTextureBudget,
+  collectMaterialTextures,
+  disposeUnusedTextures,
+  type TextureBudget,
+} from './textureBudget';
 
 export type BuildingSetName = 'rural' | 'brown' | 'down';
 export type FacadeSide = 'px' | 'nx' | 'pz' | 'nz';
@@ -362,7 +368,7 @@ interface LoadedBuildingSet {
   primitives: Map<string, Primitive[]>;
 }
 
-async function loadBuildingSet(prefix: BuildingSetName, loader: GLTFLoader): Promise<LoadedBuildingSet> {
+async function loadBuildingSet(prefix: BuildingSetName, loader: GLTFLoader, budget?: TextureBudget): Promise<LoadedBuildingSet> {
   const [res, gltf] = await Promise.all([
     fetch(`${BASE}${prefix}.json`),
     loader.loadAsync(`${BASE}${prefix}.glb`),
@@ -372,7 +378,10 @@ async function loadBuildingSet(prefix: BuildingSetName, loader: GLTFLoader): Pro
   const catalog = rawCatalog.map((entry) => ({ ...entry, set: prefix }));
 
   // Normalise brightness to match units and clamp metalness <= 0.2
-  normaliseMaterials(gltf.scene, { hasEnv: false });
+  const before = budget?.dropDetailMaps ? collectMaterialTextures(gltf.scene, `${prefix}.glb`) : null;
+  normaliseMaterials(gltf.scene, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
+  if (before) disposeUnusedTextures(before, gltf.scene);
+  if (budget) await applyTextureBudget(gltf.scene, budget, { label: `${prefix}.glb` });
 
   const primitives = new Map<string, Primitive[]>();
   for (const entry of catalog) {
@@ -456,7 +465,7 @@ const CHURCH_URL = `${BASE}church_pl.glb`;
 const CHURCH_W = 13.82;
 const CHURCH_D = 18.85;
 
-async function buildChurches(map: GameMap, shadows: boolean, loader: GLTFLoader): Promise<THREE.Group | null> {
+async function buildChurches(map: GameMap, shadows: boolean, loader: GLTFLoader, budget?: TextureBudget): Promise<THREE.Group | null> {
   const churches = map.buildings.filter((b) => b.kind === 5);
   if (churches.length === 0) return null;
   let gltf;
@@ -466,7 +475,10 @@ async function buildChurches(map: GameMap, shadows: boolean, loader: GLTFLoader)
     console.warn('Church model failed to load; churches not shown', err);
     return null;
   }
-  normaliseMaterials(gltf.scene, { hasEnv: false });
+  const before = budget?.dropDetailMaps ? collectMaterialTextures(gltf.scene, 'church_pl.glb') : null;
+  normaliseMaterials(gltf.scene, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
+  if (before) disposeUnusedTextures(before, gltf.scene);
+  if (budget) await applyTextureBudget(gltf.scene, budget, { label: 'church_pl.glb' });
   gltf.scene.updateMatrixWorld(true);
   const prims: Primitive[] = [];
   gltf.scene.traverse((child) => {
@@ -509,9 +521,9 @@ async function buildChurches(map: GameMap, shadows: boolean, loader: GLTFLoader)
  * plus the downloaded church model (kind 5). Throws if a building set fails to load so callers can
  * keep their fallback; a missing church model just shows no churches.
  */
-export async function buildGlbBuildings(map: GameMap, shadows: boolean): Promise<THREE.Group> {
+export async function buildGlbBuildings(map: GameMap, shadows: boolean, budget?: TextureBudget): Promise<THREE.Group> {
   const loader = new GLTFLoader();
-  const loaded = await Promise.all(SETS.map((s) => loadBuildingSet(s, loader)));
+  const loaded = await Promise.all(SETS.map((s) => loadBuildingSet(s, loader, budget)));
   const catalog: BuildingCatalogEntry[] = [];
   const primitivesByVariant = new Map<string, Primitive[]>();
   for (const set of loaded) {
@@ -581,7 +593,7 @@ export async function buildGlbBuildings(map: GameMap, shadows: boolean): Promise
     group.add(plinths);
   }
 
-  const churches = await buildChurches(map, shadows, loader);
+  const churches = await buildChurches(map, shadows, loader, budget);
   if (churches) group.add(churches);
 
   return group;

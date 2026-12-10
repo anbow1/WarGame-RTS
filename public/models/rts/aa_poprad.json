@@ -37,5 +37,23 @@
   }
  },
  "triangles": 4898,
- "albedo": 0.1089
+ "albedo": 0.1089,
+ "anim": {
+  "wheels": 4,
+  "ramp": false,
+  "tracks": false,
+  "axis": "x",
+  "groups": [
+   [
+    0.647,
+    1.4176,
+    0.6389
+   ],
+   [
+    0.647,
+    -1.9406,
+    0.6389
+   ]
+  ]
+ }
 }

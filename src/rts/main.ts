@@ -16,14 +16,15 @@ import {
 } from './campaign/missionUi';
 import { missionById, MISSIONS } from './campaign/missions';
 import type { CampaignDifficulty, MissionDef } from './campaign/types';
-import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
+import { type Faction, FACTION_NAME, factionSide, PACKAGES, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
-import { loadUnitModels } from './render/glbModels';
-import { loadInfantryModels } from './render/infantryModels';
+import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys } from './render/glbModels';
+import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } from './render/infantryModels';
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
-import { RTS_QUALITY, RtsScene } from './render/scene';
+import { qualityForDevice, RtsScene } from './render/scene';
+import { computeTextureBudget, logTextureMemory } from './render/textureBudget';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
 import { TerrainView } from './render/terrainView';
@@ -215,7 +216,7 @@ if (sessionStorage.getItem(LOAD_FLAG)) {
   }
 }
 
-function qualityKey(v: string): keyof typeof RTS_QUALITY {
+function qualityKey(v: string): 'high' | 'low' | 'minimal' {
   return v === 'low' || v === 'minimal' ? v : 'high';
 }
 
@@ -245,7 +246,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       : [playerFaction, 'ru'];
   }
   const difficulty = saved ? saved.meta.difficulty : Number($<HTMLSelectElement>('set-diff').value);
-  const quality = RTS_QUALITY[qualityKey($<HTMLSelectElement>('set-quality').value)];
+  const preset = qualityKey($<HTMLSelectElement>('set-quality').value);
+  const budget = computeTextureBudget(preset);
+  const quality = qualityForDevice(preset);
   const seed = saved
     ? saved.meta.seed
     : missionOpt
@@ -270,19 +273,37 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
   // glTF models from public/models/rts, fitted to the length of the box models; the renderer
   // picks the KTX2 texture format, so this runs once the scene exists and before units are drawn
-  const keys = Object.keys(SPEC);
+  const extraKeys = new Set<string>();
+  if (missionDef) {
+    for (const f of [...missionDef.player.forces, ...missionDef.enemy.forces, ...(missionDef.enemy.hardForces ?? [])]) {
+      for (const u of f.units ?? []) extraKeys.add(u);
+      if (f.pkg) {
+        const pkg = PACKAGES.find((p) => p.id === f.pkg);
+        if (pkg) {
+          for (const u of pkg.units) extraKeys.add(u);
+          for (const p of pkg.passengers) extraKeys.add(p);
+        }
+      }
+    }
+  }
+  if (saved && Array.isArray(saved.sim.units)) {
+    for (const u of saved.sim.units as Array<{ key?: string }>) {
+      if (typeof u?.key === 'string') extraKeys.add(u.key === 'leo2pl' ? 'm1a2pl' : u.key);
+    }
+  }
+  const keys = matchUnitKeys(factions, extraKeys);
   const models = await loadUnitModels(view.renderer, (k) => {
     const g = unitModel(k as UnitKey, SPEC[k as UnitKey].side).hull;
     g.computeBoundingBox();
     return g.boundingBox!.max.z - g.boundingBox!.min.z;
-  }, keys, view.scene);
+  }, keys, view.scene, budget);
   if (models > 0) console.info(`modele glTF: ${models}`);
-  await loadInfantryModels(view.renderer, view.scene, quality === RTS_QUALITY.high);
+  await loadInfantryModels(view.renderer, view.scene, preset === 'high', [...new Set(factions)], budget);
   const terrain = new TerrainView(map, ground, quality.ground, field);
-  const world = new WorldView(map, quality);
+  const world = new WorldView(map, quality, budget);
   // 3D grass needs the terrain's splat map, so it exists only on the photo-ground presets
   const grass = quality.grass && terrain.splatTexture ? new GrassField(map, terrain.splatTexture, terrain.colourTexture, quality.grass) : null;
-  const effects = new Effects(quality === RTS_QUALITY.high);
+  const effects = new Effects(preset === 'high');
   const units = new UnitView(side, effects);
   view.scene.add(terrain.group, world.group, units.group, effects.group);
   if (grass) view.scene.add(grass.group);
@@ -421,6 +442,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     effects.handle(sim, sim.events);
     sound.handle(sim.events, cam.tx, cam.tz, view.camera.position.y - cam.ty);
     sound.updateDroneBuzz(sim.drones, view.camera.position.x, view.camera.position.y, view.camera.position.z);
+    units.handleEvents(sim.events);
     sim.events.length = 0;
 
     cam.apply(view.camera);
@@ -483,8 +505,16 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       setTimeout(() => ($('end').style.display = ''), 2500);
     }
   };
+  const mem = () =>
+    logTextureMemory({
+      scene: view.scene,
+      objectRoots: loadedUnitTemplateRoots(),
+      materials: loadedInfantryMaterials(),
+      textures: loadedInfantryTextures(),
+    });
+  void world.ready.finally(() => mem());
   requestAnimationFrame(loop);
-  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units };
+  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, mem };
 }
 
 function nextFrame(): Promise<void> {

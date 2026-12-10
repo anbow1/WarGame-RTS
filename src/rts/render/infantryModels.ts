@@ -11,6 +11,12 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import type { Faction } from '../config';
 import { type ClipName, ONE_SHOT } from './infantryAnim';
 import { normaliseMaterials } from './glbModels';
+import {
+  applyTextureBudget,
+  collectMaterialTextures,
+  disposeUnusedTextures,
+  type TextureBudget,
+} from './textureBudget';
 
 /** Which model each faction uses: the first file that loads. NATO falls back to the Polish soldier until inf_us.glb exists. */
 export const INFANTRY_FILES: Record<Faction, readonly string[]> = {
@@ -50,6 +56,25 @@ const byFaction = new Map<Faction, InfantryModel>();
 /** The soldier model of a faction, or null while none loaded (then no soldiers are drawn). */
 export function infantryModel(faction: Faction): InfantryModel | null {
   return byFaction.get(faction) ?? null;
+}
+
+/** Materials of all loaded infantry models (for GPU memory inspection). */
+export function loadedInfantryMaterials(): THREE.Material[] {
+  const mats: THREE.Material[] = [];
+  for (const m of byFaction.values()) {
+    mats.push(m.material, m.depthMaterial);
+    if (m.lod) mats.push(m.lod.material);
+  }
+  return mats;
+}
+
+/** Bone-matrix DataTextures of all loaded infantry models (for GPU memory inspection). */
+export function loadedInfantryTextures(): Array<{ texture: THREE.Texture; label: string }> {
+  const out: Array<{ texture: THREE.Texture; label: string }> = [];
+  for (const m of byFaction.values()) {
+    out.push({ texture: m.bones, label: `${m.file}:bones` });
+  }
+  return out;
 }
 
 const SKIN_PARS = /* glsl */ `
@@ -189,7 +214,13 @@ function bake(scene: THREE.Group, mesh: THREE.SkinnedMesh, animations: THREE.Ani
   return { tex, clips, speeds };
 }
 
-async function loadFile(file: string, loader: GLTFLoader, hasEnv: boolean, blend: boolean): Promise<InfantryModel | null> {
+async function loadFile(
+  file: string,
+  loader: GLTFLoader,
+  hasEnv: boolean,
+  blend: boolean,
+  budget?: TextureBudget,
+): Promise<InfantryModel | null> {
   try {
     const gltf = await loader.loadAsync(BASE + file);
     let mesh: THREE.SkinnedMesh | null = null;
@@ -202,7 +233,10 @@ async function loadFile(file: string, loader: GLTFLoader, hasEnv: boolean, blend
     const sm = mesh as THREE.SkinnedMesh | null;
     const lm = lodMesh as THREE.SkinnedMesh | null;
     if (!sm || gltf.animations.length === 0) throw new Error('no skinned mesh or animations');
-    normaliseMaterials(gltf.scene, { hasEnv });
+    const before = budget?.dropDetailMaps ? collectMaterialTextures(gltf.scene, file) : null;
+    normaliseMaterials(gltf.scene, { hasEnv, dropDetailMaps: budget?.dropDetailMaps });
+    if (before) disposeUnusedTextures(before, gltf.scene);
+    if (budget) await applyTextureBudget(gltf.scene, budget, { label: file });
     const pick = (m: THREE.SkinnedMesh) => (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
     const { tex, clips, speeds } = bake(gltf.scene, sm, gltf.animations);
     const material = pick(sm);
@@ -232,15 +266,22 @@ async function loadFile(file: string, loader: GLTFLoader, hasEnv: boolean, blend
  * Loads and bakes the soldier models and maps them to the factions. A missing file only logs a
  * warning; a faction left without a model draws no soldiers. Returns how many factions have one.
  */
-export async function loadInfantryModels(renderer: THREE.WebGLRenderer, scene?: THREE.Scene, blend = true): Promise<number> {
+export async function loadInfantryModels(
+  renderer: THREE.WebGLRenderer,
+  scene?: THREE.Scene,
+  blend = true,
+  factions?: readonly Faction[],
+  budget?: TextureBudget,
+): Promise<number> {
   const ktx2 = new KTX2Loader().setTranscoderPath(`${import.meta.env.BASE_URL}basis/`).detectSupport(renderer);
   const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
   const hasEnv = Boolean(scene?.environment);
-  for (const faction of Object.keys(INFANTRY_FILES) as Faction[]) {
+  const targetFactions = factions ?? (Object.keys(INFANTRY_FILES) as Faction[]);
+  for (const faction of targetFactions) {
     for (const file of INFANTRY_FILES[faction]) {
       let p = byFile.get(file);
       if (!p) {
-        p = loadFile(file, loader, hasEnv, blend);
+        p = loadFile(file, loader, hasEnv, blend, budget);
         byFile.set(file, p);
       }
       const model = await p;

@@ -29,7 +29,15 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import type { Side } from '../config';
+import { type Faction, factionSide, packagesFor, type Side, START_FORCE } from '../config';
+import {
+  applyTextureBudget,
+  collectMaterialTextures,
+  disposeUnusedTextures,
+  dropMaterialDetailMaps,
+  type TextureBudget,
+} from './textureBudget';
+import { type AnimUniforms, createAnimUniforms, patchAnimMaterials } from './vehicleAnim';
 
 type Vec3 = [number, number, number];
 type Axis = 'x' | 'y' | 'z';
@@ -63,11 +71,17 @@ export interface GlbInstance {
   tracks: THREE.Texture[];
   trackAxis: 'u' | 'v';
   trackScroll: number;
+  /** group the gun elevates in (inside the turret pivot), and the gun node's rest slide position */
+  elevPivot: THREE.Object3D | null;
+  gunRestZ: number;
+  /** wheels, ramp and belts driven by the `_anim` vertex attribute: the unit's uniforms and the kinds present (bit mask) */
+  anim: { uni: AnimUniforms; kinds: number } | null;
 }
 
 interface Template {
   root: THREE.Group;
   entry: GlbEntry;
+  side: Sidecar;
 }
 
 /** Strike jets have no unit key: models.json lists them as jet_west / jet_east. */
@@ -115,6 +129,8 @@ interface Sidecar {
   tailHub?: Vec3;
   /** jet control surfaces: each sits at its hinge point `a` */
   hinges?: { name: string; a: Vec3 }[];
+  /** parts driven by the `_ANIM` vertex attribute; `axis` "z" when the lateral axis is local Z */
+  anim?: { wheels?: unknown; ramp?: unknown; tracks?: unknown; axis?: 'x'; groups?: number[][] };
 }
 
 const has = (side: Sidecar) => Object.keys(side).length > 0;
@@ -198,6 +214,19 @@ function place(scene: THREE.Object3D, side: Sidecar, entry: GlbEntry): void {
   for (const h of side.hinges ?? []) at(byName(scene, h.name), h.a);
 }
 
+/** Put the gun under a group at its pivot (world pose unchanged); that group is what elevates. */
+function repivotGun(scene: THREE.Object3D, gun: THREE.Object3D, pivot: Vec3): void {
+  const parent = gun.parent;
+  if (!parent) return;
+  scene.updateMatrixWorld(true);
+  const g = new THREE.Group();
+  g.name = 'elev_pivot'; // no "gun" in the name: the gun is found by name
+  parent.add(g);
+  g.position.copy(parent.worldToLocal(scene.localToWorld(new THREE.Vector3(...pivot))));
+  g.updateMatrixWorld(true);
+  g.attach(gun);
+}
+
 /** Turret (with its gun), main rotor and tail rotor rigged about their pivots. */
 function rig(scene: THREE.Object3D, entry: GlbEntry, side: Sidecar): void {
   const nodes = entry.nodes ?? {};
@@ -211,6 +240,10 @@ function rig(scene: THREE.Object3D, entry: GlbEntry, side: Sidecar): void {
     // the gun rides with the turret; a gun already inside the turret node stays where it is
     const parts = turret ? [turret, gun && !turret.getObjectById(gun.id) ? gun : null] : [];
     repivot(scene, 'turret_pivot', turretPivot, parts);
+    // the gun elevates about its own pivot, inside the turret pivot
+    if (turret && gun && side.gunPivot && piv.turret === undefined) {
+      repivotGun(scene, gun, [turretPivot[0] + side.gunPivot[0], turretPivot[1] + side.gunPivot[1], turretPivot[2] + side.gunPivot[2]]);
+    }
   }
   const rotorPivot = piv.rotor ?? side.hub;
   if (rotorPivot) {
@@ -315,9 +348,12 @@ function estimateAlbedo(materials: THREE.Material[]): number {
  */
 export function normaliseMaterials(
   root: THREE.Object3D,
-  options: { albedo?: number; hasEnv?: boolean; bright?: number } = {},
+  options: { albedo?: number; hasEnv?: boolean; bright?: number; dropDetailMaps?: boolean } = {},
 ): number {
   const mats = cloneMaterials(root);
+  if (options.dropDetailMaps) {
+    for (const m of mats) dropMaterialDetailMaps(m);
+  }
   if (!options.hasEnv) {
     for (const m of mats) {
       if ((m as THREE.MeshStandardMaterial).isMeshStandardMaterial) {
@@ -355,17 +391,66 @@ function centreFlying(fitted: THREE.Group): THREE.Group {
   return wrap;
 }
 
+function collectTrackTextures(root: THREE.Object3D): Set<THREE.Texture> {
+  const out = new Set<THREE.Texture>();
+  root.traverse((o) => {
+    if (!(o as THREE.Mesh).isMesh) return;
+    const mats = Array.isArray((o as THREE.Mesh).material)
+      ? ((o as THREE.Mesh).material as THREE.Material[])
+      : [(o as THREE.Mesh).material as THREE.Material];
+    for (const m of mats) {
+      if (!m || !TRACK_MAT_RE.test(m.name)) continue;
+      const std = m as THREE.MeshStandardMaterial;
+      if (std.map) out.add(std.map);
+    }
+  });
+  return out;
+}
+
 /**
- * Loads every model listed in models.json; `lengthOf` gives the length to fit a model to.
- * `keys` are the unit keys the game knows: others in the file are skipped (a stale or future key
- * must not break anything), except the jets and drones. The renderer is needed to pick KTX2 texture formats.
+ * Returns the unit, jet and drone manifest keys that can appear in a match for `factions`.
+ */
+export function matchUnitKeys(factions: readonly Faction[], extraKeys: Iterable<string> = []): string[] {
+  const keys = new Set<string>(extraKeys);
+  for (const faction of factions) {
+    for (const pkg of packagesFor(faction)) {
+      for (const u of pkg.units) keys.add(u);
+      for (const p of pkg.passengers) keys.add(p);
+    }
+    for (const pkg of START_FORCE[faction]) {
+      for (const u of pkg.units) keys.add(u);
+      for (const p of pkg.passengers) keys.add(p);
+    }
+    keys.add(factionSide(faction) === 0 ? 'jet_west' : 'jet_east');
+    keys.add('drone_fpv');
+    if (faction === 'ru') keys.add('drone_orlan');
+  }
+  return [...keys];
+}
+
+/** Returns all loaded unit, jet and drone template roots (for memory inspection). */
+export function loadedUnitTemplateRoots(): THREE.Object3D[] {
+  const roots: THREE.Object3D[] = [];
+  for (const t of templates.values()) roots.push(t.root);
+  for (const j of jetTemplates.values()) roots.push(j);
+  for (const d of droneTemplates.values()) roots.push(d);
+  return roots;
+}
+
+/**
+ * Loads models listed in models.json whose key is in `keys`; `lengthOf` gives the length to fit a model to.
+ * Keys not in `keys` are skipped. The renderer is needed to pick KTX2 texture formats.
  */
 export async function loadUnitModels(
   renderer: THREE.WebGLRenderer,
   lengthOf: (key: string) => number,
   keys: readonly string[],
   scene?: THREE.Scene,
+  budget?: TextureBudget,
 ): Promise<number> {
+  templates.clear();
+  jetTemplates.clear();
+  droneTemplates.clear();
   let manifest: Record<string, GlbEntry>;
   try {
     const res = await fetch(`${BASE}models.json`, { cache: 'no-cache' });
@@ -383,14 +468,26 @@ export async function loadUnitModels(
   const open = (file: string) => {
     let p = files.get(file);
     if (!p) {
-      p = Promise.all([loader.loadAsync(BASE + file), readSidecar(file)]).then(([gltf, side]) => {
+      p = Promise.all([loader.loadAsync(BASE + file), readSidecar(file)]).then(async ([gltf, side]) => {
         gltf.scene.traverse((o) => {
           if ((o as THREE.Mesh).isMesh) {
             o.castShadow = true;
             o.receiveShadow = true;
           }
         });
-        const k = normaliseMaterials(gltf.scene, { albedo: side.albedo, hasEnv });
+        const before = budget?.dropDetailMaps ? collectMaterialTextures(gltf.scene, file) : null;
+        const k = normaliseMaterials(gltf.scene, {
+          albedo: side.albedo,
+          hasEnv,
+          dropDetailMaps: budget?.dropDetailMaps,
+        });
+        if (before) disposeUnusedTextures(before, gltf.scene);
+        if (budget) {
+          await applyTextureBudget(gltf.scene, budget, {
+            skipFreeTextures: collectTrackTextures(gltf.scene),
+            label: file,
+          });
+        }
         return { scene: gltf.scene, side, k };
       });
       files.set(file, p);
@@ -402,7 +499,7 @@ export async function loadUnitModels(
     Object.entries(manifest).map(async ([key, entry]) => {
       const jet = JET_KEYS[key];
       const droneKey = key in DRONE_LENGTH ? (key as DroneModelKey) : undefined;
-      if (!entry?.file || (jet === undefined && droneKey === undefined && !known.has(key))) {
+      if (!entry?.file || !known.has(key)) {
         skipped.push(key);
         return;
       }
@@ -421,7 +518,7 @@ export async function loadUnitModels(
           droneTemplates.set(droneKey, centreFlying(fitModel(copy, entry, entry.length ?? DRONE_LENGTH[droneKey])));
         } else {
           const fitted = fitModel(copy, entry, entry.length ?? lengthOf(key));
-          templates.set(key, { root: fitted, entry });
+          templates.set(key, { root: fitted, entry, side });
         }
       } catch (e) {
         console.warn(`models.json: cannot load ${entry.file} for '${key}'`, e);
@@ -498,19 +595,27 @@ export function glbInstance(key: string): GlbInstance | null {
   const root = t.root.clone(true);
   root.traverse((o) => (o.userData.restQ = o.quaternion.clone()));
   const tracks = cloneTrackMaterials(root);
+  // without sidecar groups the `_anim` attribute is ignored: models behave as before
+  const groups = t.side.anim?.groups;
+  const uni = createAnimUniforms(groups ?? [], t.entry.trackAxis ?? 'v');
+  const kinds = groups ? patchAnimMaterials(root, uni) : 0;
   const n = t.entry.nodes ?? {};
   const named = (name: string | undefined) => (name ? byName(root, name) : null);
+  const gun = named(n.gun) ?? findNode(root, ['gun', 'barrel', 'cannon', 'lufa'], ['gunner']);
   return {
     root,
     // repivoted groups first ('turret_pivot' ...), then the plain nodes by name
     turret: named(n.turret) ?? byName(root, 'turret_pivot') ?? findNode(root, ['turret', 'wieza', 'wieża', 'bashnya']),
-    gun: named(n.gun) ?? findNode(root, ['gun', 'barrel', 'cannon', 'lufa'], ['gunner']),
+    gun,
     rotor: byName(root, 'rotor_pivot') ?? named(n.rotor) ?? findNode(root, ['rotor', 'wirnik'], ['tail', 'ogon']),
     tailRotor: byName(root, 'tail_rotor_pivot') ?? named(n.tailRotor) ?? findNode(root, ['tail_rotor', 'tailrotor', 'tail rotor', 'tail_blades', 'ogon']),
     tailAxis: n.tailAxis ?? 'x',
     tracks,
     trackAxis: t.entry.trackAxis ?? 'v',
     trackScroll: t.entry.trackScroll ?? 0.25,
+    elevPivot: gun && gun.parent?.name === 'elev_pivot' ? gun.parent : null,
+    gunRestZ: gun?.position.z ?? 0,
+    anim: kinds !== 0 ? { uni, kinds } : null,
   };
 }
 
@@ -521,10 +626,25 @@ export function burnGlb(inst: GlbInstance, burnt: THREE.Material): void {
   });
   if (inst.rotor) inst.rotor.visible = false;
   if (inst.tailRotor) inst.tailRotor.visible = false;
+  inst.root.traverse((o) => {
+    (o as THREE.Mesh).customDepthMaterial = undefined; // a wreck stands still
+  });
 }
 
 const _q = new THREE.Quaternion();
 const AXIS = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
+
+const _qy = new THREE.Quaternion();
+const _qx = new THREE.Quaternion();
+
+/** Turret yaw plus pitch (a launcher box that raises as a whole): rest pose, then yaw about Y, then pitch about X. */
+export function poseTurret(node: THREE.Object3D, yaw: number, pitch: number): void {
+  const rest = node.userData.restQ as THREE.Quaternion | undefined;
+  _qy.setFromAxisAngle(AXIS.y, yaw);
+  _qx.setFromAxisAngle(AXIS.x, pitch);
+  if (rest) node.quaternion.copy(rest).multiply(_qy).multiply(_qx);
+  else node.quaternion.copy(_qy).multiply(_qx);
+}
 
 /** Turn a moving part about its own axis, from the pose it has in the file. */
 export function turnNode(node: THREE.Object3D, axis: Axis, angle: number): void {

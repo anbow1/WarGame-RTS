@@ -10,21 +10,24 @@ import { buildGlbBuildings, gableRoof, paintGeometry } from './buildingModels';
 import { BushView } from './bushView';
 import { ForestView, type ForestQuality } from './forestView';
 import type { RtsQuality } from './scene';
+import { computeTextureBudget, type TextureBudget } from './textureBudget';
 
 export class WorldView {
   readonly group = new THREE.Group();
   readonly forest: ForestView;
   readonly bushes: BushView;
+  readonly ready: Promise<void>;
   private houses: THREE.Object3D;
   private shadows: boolean;
 
-  constructor(map: GameMap, quality: RtsQuality) {
+  constructor(map: GameMap, quality: RtsQuality, budget?: TextureBudget) {
     this.shadows = quality.shadows;
     this.forest = new ForestView(map, forestQuality(quality));
     this.bushes = new BushView(map, { ...quality.bushes, shadows: quality.shadows });
     this.houses = buildHouses(map, this.shadows);
     this.group.add(this.forest.group, this.bushes.group, this.houses, buildBridges(map), buildWater(), buildApron(map));
-    void this.loadBuildingModels(map);
+    const effectiveBudget = budget ?? computeTextureBudget(quality.ground === 'full' ? 'high' : quality.ground === 'lite' ? 'low' : 'minimal');
+    this.ready = this.loadBuildingModels(map, effectiveBudget);
   }
 
   setQuality(q: RtsQuality): void {
@@ -39,9 +42,9 @@ export class WorldView {
     this.bushes.update(cam);
   }
 
-  private async loadBuildingModels(map: GameMap): Promise<void> {
+  private async loadBuildingModels(map: GameMap, budget: TextureBudget): Promise<void> {
     try {
-      const glbBuildings = await buildGlbBuildings(map, this.shadows);
+      const glbBuildings = await buildGlbBuildings(map, this.shadows, budget);
       setBuildingShadows(glbBuildings, this.shadows);
       this.group.remove(this.houses);
       if ((this.houses as THREE.Mesh).isMesh) {

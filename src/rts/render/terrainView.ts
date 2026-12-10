@@ -87,6 +87,7 @@ export class TerrainView {
         })
         .catch((e) => console.warn('ground textures failed, using the colour map only', e));
     }
+    this.material.userData.__extraUniforms = [uniforms.detailMap, uniforms.tkAux, uniforms.tkColA, uniforms.tkNrmA];
     this.material.onBeforeCompile = (shader) => {
       shader.uniforms.detailMap = uniforms.detailMap;
       shader.uniforms.tkAux = uniforms.tkAux;

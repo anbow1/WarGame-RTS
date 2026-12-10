@@ -1,18 +1,23 @@
 // Draws the simulation's units, interpolated between ticks: vehicle meshes that pitch and roll
 // with the ground, turrets, spinning rotors, burnt-out wrecks, every soldier in one instanced
 // mesh, and the jets of air strikes. Enemy units are drawn only while the player's side sees them.
-// Near the camera tanks take the detailed Tanks models and soldiers are animated glTF men (infantryView.ts); units
-// with a glTF model of their own (see glbModels.ts) use it at every distance.
+// Soldiers are animated glTF men (infantryView.ts); vehicles use the glTF model of their own (see
+// glbModels.ts) or the box model when it is missing. Vehicle parts move (gun elevation, recoil, wheels,
+// ramp, tracks, rotor spin, helicopter bank: see vehicleAnim.ts) only near the camera and in view.
 
 import * as THREE from 'three';
 import { WATER_LEVEL_M, type Faction, type Side } from '../config';
 import { COVER } from '../map/gameMap';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
-import type { TankModel, TankStyle } from '../../game/tankModel';
-import { DETAIL_TANK, poseTank, TANK_DETAIL_RANGE, TankDetailPool, wreckTank } from './detailTanks';
+import { isIndirectWeapon } from '../config';
 import type { Effects } from './effects';
-import { burnGlb, type GlbInstance, glbDrone, glbInstance, glbJet, turnNode } from './glbModels';
+import { burnGlb, type GlbInstance, glbDrone, glbInstance, glbJet, poseTurret, turnNode } from './glbModels';
+import {
+  ANIM_RANGE_M, bankTarget, directElevation, ELEV_RATE, heliPitchTarget, indirectElevation, KIND_RAMP, MISSION_HOLD_S,
+  recoilFor, recoilOffset, type RampState, rotorSpunUp, stepRamp, stepRotor, stepToward,
+} from './vehicleAnim';
+import type { SimEvent } from '../sim/sim';
 import {
   expSmooth, type SpringState, stanceFromHeights, stanceSamplePoints, stepSpring, suspensionBob, suspensionTargets,
 } from './stance';
@@ -28,9 +33,8 @@ interface View {
   wreck: boolean;
   /** the unit's own glTF model, drawn instead of the box one */
   glb: GlbInstance | null;
-  /** detailed Tanks model while near the camera */
-  detail: { style: TankStyle; m: TankModel } | null;
-  /** travel for bob, GLB track scrolling, and detailed tank road wheels */
+  isAir: boolean;
+  /** travel for bob, GLB track scrolling and wheels; each track's own travel for differential belts */
   dist: number;
   distL: number;
   distR: number;
@@ -49,6 +53,19 @@ interface View {
   dustTimer: number;
   wasHidden: boolean;
   blown: boolean;
+  /** gun or launcher elevation now (rad) */
+  elev: number;
+  /** render time of the latest fire mission activity, and its range */
+  missionAt: number;
+  missionRange: number;
+  /** seconds since the last shot that recoils, and the slide it makes (m) */
+  recoilT: number;
+  recoilPeak: number;
+  ramp: RampState;
+  lastPassengers: number;
+  /** rotor speed as a fraction of full, and its angle */
+  rotorRate: number;
+  rotorAngle: number;
 }
 
 interface DroneView {
@@ -65,8 +82,13 @@ export class UnitView {
   private readonly wreckMaterial = new THREE.MeshStandardMaterial({ color: 0x1e1b18, roughness: 0.95 });
   private readonly jets: THREE.Object3D[] = [];
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
-  private readonly v = new THREE.Vector3();
-  private readonly tankPool = new TankDetailPool();
+  private readonly frustum = new THREE.Frustum();
+  private hasFrustum = false;
+  private readonly pv = new THREE.Matrix4();
+  private readonly sphere = new THREE.Sphere();
+  /** carriers a squad is boarding (this frame being built, and the last one) */
+  private boarding = new Set<number>();
+  private boardingPrev = new Set<number>();
   readonly infantry = new InfantryView();
   private camPos = new THREE.Vector3(0, 1e9, 0);
   private lastTime = -1;
@@ -89,6 +111,14 @@ export class UnitView {
   /** `alpha` blends from the previous tick (0) to the current one (1). */
   update(sim: Sim, alpha: number, time: number, camPos?: THREE.Vector3, camera?: THREE.Camera, shadows = false): void {
     if (camPos) this.camPos.copy(camPos);
+    if (camera) {
+      camera.updateMatrixWorld();
+      this.pv.multiplyMatrices(camera.projectionMatrix, this.pv.copy(camera.matrixWorld).invert());
+      this.frustum.setFromProjectionMatrix(this.pv);
+      this.hasFrustum = true;
+    }
+    [this.boarding, this.boardingPrev] = [this.boardingPrev, this.boarding];
+    this.boarding.clear();
     const dt = this.lastTime < 0 ? 0 : Math.min(0.1, Math.max(0, time - this.lastTime));
     this.lastTime = time;
     let simDt = 0;
@@ -106,6 +136,8 @@ export class UnitView {
     for (const u of sim.unitList) {
       const seen = u.side === this.playerSide || u.visibleTo[this.playerSide] || !u.alive;
       if (u.isInfantry) {
+        const o = u.orders[0];
+        if (o && o.kind === 'embark' && o.targetId !== undefined) this.boarding.add(o.targetId);
         if (u.carrierId < 0 && seen && (u.onMap || this.infantry.hasCorpses(u, time))) {
           const heading = lerpAngle(u.prevHeading, u.heading, alpha);
           const turret = lerpAngle(u.prevTurretYaw, u.turretYaw, alpha);
@@ -121,7 +153,6 @@ export class UnitView {
       // wrecks stay visible: a burning hulk is seen from far away
       view.root.visible = u.carrierId < 0 && seen;
       if (!view.root.visible) {
-        if (view.detail) this.dropDetail(view);
         view.wasHidden = true;
         continue;
       }
@@ -160,12 +191,15 @@ export class UnitView {
     }
     this.group.add(root);
     return {
-      root, body, turret, rotor, wreck: false, glb, detail: null,
+      root, body, turret, rotor, wreck: false, glb, isAir: u.isAir,
       dist: 0, distL: 0, distR: 0, lastX: u.x, lastZ: u.z, lastH: u.heading,
       lastSpeed: u.speed, lastSimH: u.heading, accel: 0, yawRate: 0,
       stanceInit: false, pitch: 0, roll: 0,
       suspPitch: { pos: 0, vel: 0 }, suspRoll: { pos: 0, vel: 0 },
       dustTimer: (u.id % 5) * 0.05, wasHidden: false, blown: false,
+      elev: 0, missionAt: -100, missionRange: 3000, recoilT: 1, recoilPeak: 0,
+      ramp: { t: 0, hold: 0 }, lastPassengers: u.passengers.length,
+      rotorRate: u.altitude > 0.5 || u.speed > 0.5 ? 1 : 0.3, rotorAngle: (u.id * 1.7) % 6.28,
     };
   }
 
@@ -173,7 +207,6 @@ export class UnitView {
     view.wreck = true;
     view.blown = u.spec.cls === 'tank' && u.hp < -0.2;
     if (view.glb) burnGlb(view.glb, this.wreckMaterial);
-    if (view.detail) wreckTank(view.detail.m, view.blown);
     view.body.material = this.wreckMaterial;
     if (view.turret) {
       view.turret.material = this.wreckMaterial;
@@ -193,13 +226,7 @@ export class UnitView {
     const heading = lerpAngle(u.prevHeading, u.heading, alpha);
     view.root.position.set(x, y, z);
     if (u.isAir && u.alive) {
-      // nose down when flying fast, slight bank in turns
-      const pitch = Math.min(0.25, u.speed / 260);
-      view.root.rotation.set(0, 0, 0);
-      view.root.quaternion.setFromEuler(new THREE.Euler(pitch, heading, 0, 'YXZ'));
-      if (view.rotor) view.rotor.rotation.y = time * 28;
-      if (view.glb?.rotor) turnNode(view.glb.rotor, 'y', time * 28);
-      if (view.glb?.tailRotor) turnNode(view.glb.tailRotor, view.glb.tailAxis, time * 40);
+      this.placeHeli(u, view, heading, dt, simDt, simStalled);
       return;
     }
     if (u.isAir && !u.alive) {
@@ -277,7 +304,10 @@ export class UnitView {
       stepSpring(view.suspRoll, susp.roll, dt);
       if (!jumped) {
         view.dist += ds;
-        if (u.alive && ds !== 0 && view.glb && view.glb.tracks.length > 0) {
+        const hw = u.spec.size.w * 0.4;
+        view.distL += ds - dh * hw;
+        view.distR += ds + dh * hw;
+        if (u.alive && ds !== 0 && view.glb && view.glb.tracks.length > 0 && !view.glb.anim) {
           const axis = view.glb.trackAxis === 'u' ? 'x' : 'y';
           const delta = ds * view.glb.trackScroll;
           for (const tex of view.glb.tracks) {
@@ -308,38 +338,149 @@ export class UnitView {
 
     const turretYaw = lerpAngle(u.prevTurretYaw, u.turretYaw, alpha);
     if (view.turret && !view.wreck) view.turret.rotation.y = turretYaw;
-    if (view.glb?.turret && !view.wreck) turnNode(view.glb.turret, 'y', turretYaw);
-    this.placeDetail(u, view, x, y, z, turretYaw, ds, dh, jumped);
+    if (view.glb && !view.wreck) this.animateVehicle(sim, u, view, x, y, z, turretYaw, dt, time);
   }
 
-  /** Swap the box tank for the detailed one near the camera, and back. */
-  private placeDetail(u: Unit, view: View, x: number, y: number, z: number, turretYaw: number, ds: number, dh: number, jumped: boolean): void {
-    const style = view.glb ? undefined : DETAIL_TANK[u.key];
-    if (!style) return;
-    const d = this.camPos.distanceTo(this.v.set(x, y, z));
-    if (!view.detail && d < TANK_DETAIL_RANGE) {
-      const m = this.tankPool.acquire(style, u.id);
-      if (m) {
-        view.detail = { style, m };
-        view.root.add(m.root);
-        view.body.visible = false;
-        if (view.wreck) wreckTank(m, view.blown);
-      }
-    } else if (view.detail && d > TANK_DETAIL_RANGE * 1.15) {
-      this.dropDetail(view);
+  /** Is this spot close to the camera and inside the view (with a margin)? */
+  private animVisible(x: number, y: number, z: number, length: number): boolean {
+    const dx = x - this.camPos.x;
+    const dy = y - this.camPos.y;
+    const dz = z - this.camPos.z;
+    if (dx * dx + dy * dy + dz * dz > ANIM_RANGE_M * ANIM_RANGE_M) return false;
+    if (!this.hasFrustum) return true;
+    this.sphere.center.set(x, y + 2, z);
+    this.sphere.radius = length * 0.7 + 10;
+    return this.frustum.intersectsSphere(this.sphere);
+  }
+
+  /** Gun elevation and recoil, wheels, belts, ramp: only for vehicles in view and near; others keep their last pose. */
+  private animateVehicle(sim: Sim, u: Unit, view: View, x: number, y: number, z: number, turretYaw: number, dt: number, time: number): void {
+    const glb = view.glb!;
+    const inView = this.animVisible(x, y, z, u.spec.size.l);
+    if (!inView) {
+      // the pose stays; turret yaw (cheap) still follows the sim
+      if (glb.turret) turnNode(glb.turret, 'y', turretYaw);
+      view.recoilT = 1;
+      return;
     }
-    if (jumped) return; // a jump (load, teleport): no wheel spin
-    const tx = view.detail?.m.trackX ?? 1.5;
-    view.distL += ds + dh * tx;
-    view.distR += ds - dh * tx;
-    if (view.detail && !view.wreck) poseTank(view.detail.m, turretYaw, view.distL, view.distR);
+    // what is the barrel laid on?
+    const target = this.elevationTarget(sim, u, view, time);
+    view.elev = stepToward(view.elev, target, ELEV_RATE * dt);
+    if (glb.elevPivot) {
+      glb.elevPivot.rotation.x = view.elev;
+      if (glb.gun) {
+        view.recoilT += dt;
+        glb.gun.position.z = glb.gunRestZ + recoilOffset(view.recoilT, view.recoilPeak);
+      }
+      if (glb.turret) turnNode(glb.turret, 'y', turretYaw);
+    } else if (glb.turret) {
+      if (this.launcherRaises(u, glb) && view.elev !== 0) poseTurret(glb.turret, turretYaw, view.elev);
+      else turnNode(glb.turret, 'y', turretYaw);
+    }
+    const a = glb.anim;
+    if (!a) return;
+    a.uni.uWheelAngle.value = -view.dist;
+    const sc = glb.trackScroll;
+    a.uni.uTrackShift.value.set((((view.distL * sc) % 1) + 1) % 1, (((view.distR * sc) % 1) + 1) % 1);
+    if (u.spec.capacity > 0 && a.kinds & (1 << KIND_RAMP)) {
+      const n = u.passengers.length;
+      const trigger = n !== view.lastPassengers || this.boardingPrev.has(u.id) || this.boarding.has(u.id)
+        || u.orders.some((o) => o.kind === 'unload' || o.kind === 'embark');
+      view.lastPassengers = n;
+      a.uni.uRampOpen.value = stepRamp(view.ramp, dt, trigger);
+    }
   }
 
-  private dropDetail(view: View): void {
-    if (!view.detail) return;
-    this.tankPool.release(view.detail.style, view.detail.m);
-    view.detail = null;
-    view.body.visible = !view.glb;
+  /** A launcher box without a gun pivot (HIMARS, Homar, Tornado) raises as a whole. */
+  private launcherRaises(u: Unit, glb: GlbInstance): boolean {
+    return !glb.elevPivot && u.weapons.some((w) => isIndirectWeapon(w.spec.kind));
+  }
+
+  /** Target elevation of the gun (or launcher box) in radians. */
+  private elevationTarget(sim: Sim, u: Unit, view: View, time: number): number {
+    const glb = view.glb!;
+    if (!glb.elevPivot && !(glb.turret && this.launcherRaises(u, glb))) return 0;
+    let indirect = false;
+    for (const w of u.weapons) {
+      if (!isIndirectWeapon(w.spec.kind)) continue;
+      indirect = true;
+      const fire = u.orders.length > 0 && u.orders[0]!.kind === 'fire' ? u.orders[0]! : null;
+      if (u.speed < 1 && (fire || w.burstLeft > 0)) {
+        view.missionAt = time;
+        const ax = fire ? fire.x : w.aimX;
+        const az = fire ? fire.z : w.aimZ;
+        if (ax !== 0 || az !== 0) view.missionRange = Math.hypot(ax - u.x, az - u.z);
+      }
+    }
+    if (indirect) return time - view.missionAt < MISSION_HOLD_S ? indirectElevation(view.missionRange) : 0;
+    for (const w of u.weapons) {
+      const k = w.spec.kind;
+      if ((k !== 'gun' && k !== 'autocannon' && k !== 'aagun') || w.targetId < 0) continue;
+      const t = sim.units.get(w.targetId);
+      if (!t || !t.alive) continue;
+      const dist = Math.hypot(t.x - u.x, t.z - u.z);
+      const tgtY = t.isAir ? t.y : t.y + t.spec.size.hullH * 0.6;
+      return directElevation(tgtY - (u.y + u.spec.size.hullH), dist, k === 'aagun' ? 60 : 20);
+    }
+    return 0;
+  }
+
+  /** Called with the tick's events before they are cleared: shots recoil the shooter's gun and hull. */
+  handleEvents(events: readonly SimEvent[]): void {
+    for (const e of events) {
+      if (e.t !== 'shot') continue;
+      const v = this.views.get(e.unitId);
+      if (!v || v.isAir || v.wreck) continue;
+      if (e.kind === 'mortar' || e.kind === 'howitzer' || e.kind === 'mlrs') v.missionAt = Math.max(this.lastTime, 0);
+      const r = recoilFor(e.kind);
+      if (!r) continue;
+      v.recoilT = 0;
+      v.recoilPeak = r.slide;
+      v.suspPitch.vel -= r.kick;
+    }
+  }
+
+  /** Helicopter: rotor spin-up and spin-down, bank into turns, pitch from speed and acceleration. */
+  private placeHeli(u: Unit, view: View, heading: number, dt: number, simDt: number, simStalled: boolean): void {
+    if (view.wasHidden) {
+      view.wasHidden = false;
+      view.lastSpeed = u.speed;
+      view.lastSimH = u.heading;
+      view.accel = 0;
+      view.yawRate = 0;
+      view.stanceInit = false;
+    }
+    if (simStalled) {
+      view.accel = 0;
+      view.yawRate = 0;
+    } else if (simDt > 0) {
+      let simDh = u.heading - view.lastSimH;
+      if (simDh > Math.PI) simDh -= Math.PI * 2;
+      if (simDh < -Math.PI) simDh += Math.PI * 2;
+      view.yawRate = simDh / simDt;
+      view.accel = (u.speed - view.lastSpeed) / simDt;
+      view.lastSpeed = u.speed;
+      view.lastSimH = u.heading;
+    }
+    const pitchT = heliPitchTarget(u.speed, view.accel);
+    const rollT = bankTarget(view.yawRate, u.speed);
+    if (!view.stanceInit) {
+      view.pitch = pitchT;
+      view.roll = rollT;
+      view.stanceInit = true;
+    } else {
+      view.pitch = expSmooth(view.pitch, pitchT, dt, 0.5);
+      view.roll = expSmooth(view.roll, rollT, dt, 0.5);
+    }
+    view.root.rotation.set(0, 0, 0);
+    this.euler.set(view.pitch, heading, view.roll, 'YXZ');
+    view.root.quaternion.setFromEuler(this.euler);
+    view.rotorRate = stepRotor(view.rotorRate, rotorSpunUp(u.altitude, u.speed, u.rearmLeft), dt);
+    view.rotorAngle = (view.rotorAngle + view.rotorRate * 28 * dt) % (Math.PI * 2000);
+    if (!this.animVisible(view.root.position.x, view.root.position.y, view.root.position.z, u.spec.size.l)) return;
+    if (view.rotor) view.rotor.rotation.y = view.rotorAngle;
+    if (view.glb?.rotor) turnNode(view.glb.rotor, 'y', view.rotorAngle);
+    if (view.glb?.tailRotor) turnNode(view.glb.tailRotor, view.glb.tailAxis, view.rotorAngle * (40 / 28));
   }
 
   private updateJets(sim: Sim): void {

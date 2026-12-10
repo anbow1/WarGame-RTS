@@ -35,7 +35,7 @@ const gainOf = (o: THREE.Object3D): number => {
   o.traverse((c) => { if (typeof c.userData.gain === 'number') g = c.userData.gain; });
   return g;
 };
-const keys = Object.keys(SPEC);
+const keys = [...Object.keys(SPEC), 'jet_west', 'jet_east'];
 await loadUnitModels(view.renderer, () => 8, keys, view.scene);
 
 const read = document.createElement('canvas');

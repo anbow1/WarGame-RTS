@@ -2,11 +2,13 @@
 // ground target and grows with zoom; shadows switch off when the view is too high to see them.
 
 import * as THREE from 'three';
+import { type DeviceInfo, detectDeviceInfo, isIosDevice, type QualityPreset } from './textureBudget';
 
 export interface RtsQuality {
   shadows: boolean;
   shadowMapSize: number;
   pixelRatioCap: number;
+  antialias?: boolean;
   /** trees closer than this get full branch cards (m) */
   treeFull: number;
   /** closer than this: lite cards; beyond: impostors (m) */
@@ -22,10 +24,31 @@ export interface RtsQuality {
 }
 
 export const RTS_QUALITY: Record<'high' | 'low' | 'minimal', RtsQuality> = {
-  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, treeFull: 100, treeLite: 380, treeDistance: 4200, ground: 'full', grass: { radius: 70, density: 22 }, bushes: { distance: 1500, density: 1 } },
-  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, treeFull: 50, treeLite: 220, treeDistance: 2600, ground: 'lite', grass: { radius: 35, density: 11 }, bushes: { distance: 800, density: 0.7 } },
-  minimal: { shadows: false, shadowMapSize: 1024, pixelRatioCap: 0.75, treeFull: 25, treeLite: 120, treeDistance: 1500, ground: 'flat', grass: null, bushes: { distance: 400, density: 0.35 } },
+  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, antialias: true, treeFull: 100, treeLite: 380, treeDistance: 4200, ground: 'full', grass: { radius: 70, density: 22 }, bushes: { distance: 1500, density: 1 } },
+  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, antialias: false, treeFull: 50, treeLite: 220, treeDistance: 2600, ground: 'lite', grass: { radius: 35, density: 11 }, bushes: { distance: 800, density: 0.7 } },
+  minimal: { shadows: false, shadowMapSize: 1024, pixelRatioCap: 0.75, antialias: false, treeFull: 25, treeLite: 120, treeDistance: 1500, ground: 'flat', grass: null, bushes: { distance: 400, density: 0.35 } },
 };
+
+/** Applies iOS/iPadOS renderer caps (pixel ratio, shadow map size, antialias) for a quality preset. */
+export function qualityForDevice(preset: QualityPreset, device: DeviceInfo = detectDeviceInfo()): RtsQuality {
+  const base = RTS_QUALITY[preset];
+  if (!isIosDevice(device)) return base;
+  return {
+    ...base,
+    shadowMapSize: Math.min(base.shadowMapSize, 1024),
+    pixelRatioCap: Math.min(base.pixelRatioCap, preset === 'high' ? 1.5 : 1),
+    antialias: preset === 'high',
+  };
+}
+
+function capIosQuality(q: RtsQuality, isIos: boolean): RtsQuality {
+  if (!isIos) return q;
+  return {
+    ...q,
+    shadowMapSize: Math.min(q.shadowMapSize, 1024),
+    pixelRatioCap: Math.min(q.pixelRatioCap, q.shadows ? 1.5 : 1),
+  };
+}
 
 export const SUN_COLOR = 0xfff1dc;
 export const SUN_INTENSITY = 3.1;
@@ -43,15 +66,19 @@ export class RtsScene {
   /** sun direction (towards the sun) */
   readonly sunDir = SUN_DIR.clone();
 
+  private readonly isIos = isIosDevice(detectDeviceInfo());
+
   constructor(
     readonly canvas: HTMLCanvasElement,
     public quality: RtsQuality,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.quality = capIosQuality(quality, this.isIos);
+    const antialias = this.quality.antialias ?? this.quality.shadows;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
-    this.renderer.shadowMap.enabled = quality.shadows;
+    this.renderer.shadowMap.enabled = this.quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene.background = this.makeSkyTexture();
@@ -59,8 +86,8 @@ export class RtsScene {
     this.scene.environment = this.makeEnvironment();
     this.scene.environmentIntensity = 0.45;
 
-    this.sun.castShadow = quality.shadows;
-    this.sun.shadow.mapSize.set(quality.shadowMapSize, quality.shadowMapSize);
+    this.sun.castShadow = this.quality.shadows;
+    this.sun.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.6;
     this.scene.add(this.sun, this.sun.target, this.hemi);
@@ -68,10 +95,11 @@ export class RtsScene {
   }
 
   setQuality(q: RtsQuality): void {
-    this.quality = q;
-    this.renderer.shadowMap.enabled = q.shadows;
-    this.sun.castShadow = q.shadows;
-    this.sun.shadow.mapSize.set(q.shadowMapSize, q.shadowMapSize);
+    const capped = capIosQuality(q, this.isIos);
+    this.quality = capped;
+    this.renderer.shadowMap.enabled = capped.shadows;
+    this.sun.castShadow = capped.shadows;
+    this.sun.shadow.mapSize.set(capped.shadowMapSize, capped.shadowMapSize);
     this.sun.shadow.map?.dispose();
     this.sun.shadow.map = null;
     this.resize();
