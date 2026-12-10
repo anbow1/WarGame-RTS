@@ -116,3 +116,28 @@ export function reloadsAfterBurst(seed: number, burst: number): boolean {
 export function isThrower(index: number, men: number): boolean {
   return index === Math.min(2, men - 1);
 }
+
+/** Whether a squad carries an anti-tank launcher (ATGM or rocket weapon). */
+export function hasLauncherWeapon(weapons: readonly { spec: { kind: string } }[]): boolean {
+  return weapons.some((w) => w.spec.kind === 'atgm' || w.spec.kind === 'rocket');
+}
+
+/** One man per AT-capable squad carries the launcher: the second man (index 1). */
+export function isLauncherMan(index: number, hasLauncher: boolean): boolean {
+  return hasLauncher && index === 1;
+}
+
+export type InfantryMeshKind = 'near' | 'at' | 'lod';
+
+/** Which instanced mesh draws this soldier: far LOD if available, else AT mesh for the launcher man, else rifle. */
+export function pickInfantryMesh(
+  index: number,
+  hasLauncher: boolean,
+  far: boolean,
+  hasAtMesh: boolean,
+  hasLodMesh: boolean,
+): InfantryMeshKind {
+  if (hasLodMesh && far) return 'lod';
+  if (hasAtMesh && isLauncherMan(index, hasLauncher)) return 'at';
+  return 'near';
+}

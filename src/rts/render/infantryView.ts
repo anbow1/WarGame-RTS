@@ -10,7 +10,8 @@ import { COVER } from '../map/gameMap';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import {
-  type ClipName, isThrower, pickInfantryAction, pickInfantryAnim, reloadsAfterBurst, TO_PRONE, TO_STAND,
+  type ClipName, hasLauncherWeapon, isLauncherMan, isThrower, pickInfantryAction, pickInfantryAnim,
+  pickInfantryMesh, reloadsAfterBurst, TO_PRONE, TO_STAND,
 } from './infantryAnim';
 import { infantryModel, type InfantryModel } from './infantryModels';
 
@@ -64,6 +65,7 @@ interface Layer {
 
 interface Batch {
   near: Layer;
+  at: Layer | null;
   far: Layer | null;
 }
 
@@ -119,10 +121,12 @@ export class InfantryView {
     if (!b) {
       const near = makeLayer(model.geometry, model.material, model.depthMaterial);
       this.group.add(near.mesh);
+      const at = model.at ? makeLayer(model.at, model.material, model.depthMaterial) : null;
+      if (at) this.group.add(at.mesh);
       // the far band casts no shadows
       const far = model.lod ? makeLayer(model.lod.geometry, model.lod.material, null) : null;
       if (far) this.group.add(far.mesh);
-      b = { near, far };
+      b = { near, at, far };
       this.batches.set(model, b);
     }
     return b;
@@ -134,6 +138,7 @@ export class InfantryView {
     this.shadows = shadows;
     for (const b of this.batches.values()) {
       b.near.n = 0;
+      if (b.at) b.at.n = 0;
       if (b.far) b.far.n = 0;
     }
     if (camera) {
@@ -145,7 +150,8 @@ export class InfantryView {
 
   end(sim: Sim): void {
     for (const b of this.batches.values()) {
-      for (const l of b.far ? [b.near, b.far] : [b.near]) {
+      for (const l of [b.near, b.at, b.far]) {
+        if (!l) continue;
         l.mesh.count = l.n;
         l.mesh.instanceMatrix.needsUpdate = true;
         l.anim.needsUpdate = true;
@@ -200,7 +206,7 @@ export class InfantryView {
       return;
     }
     const batch = this.batch(model);
-    const layer = batch.far && d2 > INFANTRY_LOD_DISTANCE * INFANTRY_LOD_DISTANCE ? batch.far : batch.near;
+    const far = d2 > INFANTRY_LOD_DISTANCE * INFANTRY_LOD_DISTANCE;
     let states = this.states.get(u.id);
     if (!states) {
       states = [];
@@ -211,6 +217,7 @@ export class InfantryView {
     const firedAgo = sim.time - u.firedAt;
     const speed = Math.abs(u.speed);
     const stationary = speed <= 0.6;
+    const hasAt = hasLauncherWeapon(u.weapons);
     const tube = u.weapons.some((w) => (w.spec.kind === 'atgm' || w.spec.kind === 'rocket') && w.ammo > 0);
     const aimYaw = heading + turret;
     // an enemy in the squad's sights close by: close combat
@@ -223,10 +230,6 @@ export class InfantryView {
         break;
       }
     }
-    const arr = layer.mesh.instanceMatrix.array as Float32Array;
-    const anim = layer.anim.array as Float32Array;
-    const prev = layer.prev.array as Float32Array;
-    const fade = layer.fade.array as Float32Array;
     const n = u.soldiers.length;
     for (let i = 0; i < n; i++) {
       const man = u.soldiers[i]!;
@@ -241,7 +244,9 @@ export class InfantryView {
         this.stats.culled++;
         continue;
       }
-      if (layer.n >= CAPACITY) break;
+      const kind = pickInfantryMesh(i, hasAt, far, !!batch.at, !!batch.far);
+      const layer = kind === 'lod' ? batch.far! : kind === 'at' ? batch.at! : batch.near;
+      if (layer.n >= CAPACITY) continue;
       if (!st) {
         const seed = hash01(u.id, i);
         st = {
@@ -270,7 +275,7 @@ export class InfantryView {
           wasProne: st.prone,
           inCover: cover === COVER.FOREST || cover === COVER.TOWN,
           sinceFired: firedAgo,
-          launcher: tube && i === 1,
+          launcher: isLauncherMan(i, tube),
           hash: st.seed,
           clipSpeeds: model.clipSpeeds,
         });
@@ -344,6 +349,10 @@ export class InfantryView {
       if (!info) continue;
       const k = layer.n++;
       this.stats.drawn++;
+      const arr = layer.mesh.instanceMatrix.array as Float32Array;
+      const anim = layer.anim.array as Float32Array;
+      const prev = layer.prev.array as Float32Array;
+      const fade = layer.fade.array as Float32Array;
       const cy = Math.cos(st.yaw);
       const syw = Math.sin(st.yaw);
       const o = k * 16;

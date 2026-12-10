@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { gaitRate, type InfantryInput, isThrower, pickInfantryAction, pickInfantryAnim, reloadsAfterBurst } from '../src/rts/render/infantryAnim';
+import {
+  gaitRate, hasLauncherWeapon, type InfantryInput, isLauncherMan, isThrower, pickInfantryAction, pickInfantryAnim,
+  pickInfantryMesh, reloadsAfterBurst,
+} from '../src/rts/render/infantryAnim';
 
 const base: InfantryInput = {
   alive: true, speed: 0, marching: false, suppression: 0, wasProne: false, inCover: false, sinceFired: 99, launcher: false, hash: 0.3,
@@ -70,5 +73,19 @@ describe('pickInfantryAnim', () => {
     const throwers = Array.from({ length: 8 }, (_, i) => isThrower(i, 8)).filter(Boolean).length;
     expect(throwers).toBe(1);
     expect(isThrower(1, 2)).toBe(true);
+  });
+  it('selects the launcher man and AT mesh only for man index 1 in AT-capable squads at near range', () => {
+    expect(hasLauncherWeapon([{ spec: { kind: 'smallarms' } }])).toBe(false);
+    expect(hasLauncherWeapon([{ spec: { kind: 'smallarms' } }, { spec: { kind: 'atgm' } }])).toBe(true);
+    expect(hasLauncherWeapon([{ spec: { kind: 'smallarms' } }, { spec: { kind: 'rocket' } }])).toBe(true);
+    expect(isLauncherMan(0, true)).toBe(false);
+    expect(isLauncherMan(1, true)).toBe(true);
+    expect(isLauncherMan(1, false)).toBe(false);
+    expect(pickInfantryMesh(1, true, false, true, true)).toBe('at');
+    expect(pickInfantryMesh(0, true, false, true, true)).toBe('near');
+    expect(pickInfantryMesh(1, false, false, true, true)).toBe('near');
+    expect(pickInfantryMesh(1, true, false, false, true)).toBe('near');
+    expect(pickInfantryMesh(1, true, true, true, true)).toBe('lod');
+    expect(pickInfantryMesh(1, true, true, true, false)).toBe('at');
   });
 });

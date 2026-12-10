@@ -75,6 +75,8 @@ Credit lines (CC BY requires them):
 > This work is based on "US Army Soldier" by AxiØm (axi0m), licensed under CC BY 4.0 (https://sketchfab.com/3d-models/us-army-soldier-ebd2953f0c07432f8267c86e148f9f20). The rifle carried by the US infantry model is a separate work (Classic M4, see below).
 > This work is based on "MSBS Grot A2" by Armored Wave, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/msbs-grot-a2-23d206387e36465fb06cec2e11034d6d). Used, decimated, as the rifle of the Polish infantry model.
 > This work is based on "Classic M4" by Mateusz Woliński (jeandiz), licensed under CC BY 4.0 (https://sketchfab.com/3d-models/classic-m4-a747ebdbb3d941ecb09b459c62865a75). Used, decimated, as the rifle of the US infantry model.
+> This work is based on "RPG-7" by ArtEast., licensed under CC BY 4.0 (https://sketchfab.com/3d-models/rpg-7-23d13d69b7ab4ea1a438c57ca3a234b4). Used, decimated, as the anti-tank launcher of the Russian infantry model.
+> This work is based on "FGM-148 Javelin (Low-Poly)" by GoldbergR, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/fgm-148-javelin-low-poly-140a6ed5943b4b668401a46750fb0686). Used, decimated, as the anti-tank launcher of the US infantry model.
 > Infantry motions (idle, walk, run, fire, kneel, prone, die and others) are from Adobe Mixamo (https://www.mixamo.com), retargeted to the soldier skeletons.
 
-The 2S34 Khosta and 2S31 Vena models by rran81 are used under the Sketchfab Standard licence.
+The 2S34 Khosta and 2S31 Vena models by rran81 and the Carl Gustaf 8.4 cm recoilless rifle model by ardickasaretas (https://sketchfab.com/3d-models/carl-gustaf-84-cm-recoilless-rifle-86cc431fcfba44899edb47463abbdf93, used decimated as the anti-tank launcher of the Polish infantry model) are used under the Sketchfab Standard licence.

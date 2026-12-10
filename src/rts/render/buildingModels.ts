@@ -1,6 +1,7 @@
-// Real glTF building models for towns and villages: loads rural/brown/down sets and their
-// JSON catalogs asynchronously, chooses a deterministic size-matched variant per building, and
-// renders each primitive with an InstancedMesh. Churches (kind 5) use the downloaded church_pl.glb.
+// Real glTF building models for towns and villages: loads Polish/Central-European pl_set plus
+// filtered non-American industrial/town models from rural/brown/down, chooses a deterministic
+// size-matched variant per building, and renders each primitive with an InstancedMesh.
+// Churches (kind 5) use the downloaded church_pl.glb.
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -15,7 +16,7 @@ import {
   type TextureBudget,
 } from './textureBudget';
 
-export type BuildingSetName = 'rural' | 'brown' | 'down';
+export type BuildingSetName = 'rural' | 'brown' | 'down' | 'pl_set';
 export type FacadeSide = 'px' | 'nx' | 'pz' | 'nz';
 
 export interface BuildingCatalogEntry {
@@ -45,13 +46,33 @@ export interface BuildingChoice {
   score: number;
 }
 
-const SETS: readonly BuildingSetName[] = ['rural', 'brown', 'down'];
+const SETS: readonly BuildingSetName[] = ['pl_set', 'rural', 'brown', 'down'];
 const BASE = `${import.meta.env.BASE_URL}models/rts/buildings/`;
 const UP = new THREE.Vector3(0, 1, 0);
 const IDENTITY = new THREE.Matrix4();
 
+/**
+ * American-looking buildings removed from placement (diners, US storefronts/signage, US trailers,
+ * US suburban/ranch houses, NYC brownstone stoops & fire-escape tenements, and US skyscrapers).
+ */
+export const EXCLUDED_BUILDINGS: ReadonlySet<string> = new Set([
+  'rural_01', 'rural_02', 'rural_03', 'rural_05', 'rural_06', 'rural_07', 'rural_08', 'rural_09',
+  'rural_10', 'rural_11', 'rural_12', 'rural_13', 'rural_14', 'rural_15', 'rural_16', 'rural_17',
+  'rural_18', 'rural_19', 'rural_20',
+  'brown_01', 'brown_02', 'brown_03', 'brown_04', 'brown_05', 'brown_06', 'brown_07', 'brown_08',
+  'brown_10', 'brown_11', 'brown_12', 'brown_13', 'brown_14', 'brown_15', 'brown_16', 'brown_18',
+  'brown_19', 'brown_20', 'brown_21', 'brown_22', 'brown_23',
+  'down_01', 'down_02', 'down_03', 'down_04', 'down_05', 'down_06', 'down_08', 'down_09',
+  'down_10', 'down_11', 'down_12', 'down_13', 'down_14', 'down_15', 'down_16', 'down_17', 'down_18',
+]);
+
+export function isAllowedBuilding(entry: Pick<BuildingCatalogEntry, 'name'>): boolean {
+  return !EXCLUDED_BUILDINGS.has(entry.name);
+}
+
 function setOf(v: BuildingCatalogEntry): BuildingSetName | undefined {
   if (v.set) return v.set;
+  if (v.name.startsWith('pl_')) return 'pl_set';
   if (v.name.startsWith('rural_')) return 'rural';
   if (v.name.startsWith('brown_')) return 'brown';
   if (v.name.startsWith('down_')) return 'down';
@@ -64,42 +85,62 @@ function isSmallBrown(v: BuildingCatalogEntry): boolean {
 
 function candidateVariants(kind: number, variants: readonly BuildingCatalogEntry[]): BuildingCatalogEntry[] {
   if (kind === 5) return [];
+  const active = variants.filter(isAllowedBuilding);
+  const plOnly = active.filter((v) => setOf(v) === 'pl_set');
+
   switch (kind) {
-    case 0:
-      return variants.filter((v) => v.guess === 0 || isSmallBrown(v));
-    case 1:
-      return variants.filter((v) => {
+    case 0: {
+      const plHouses = plOnly.filter((v) => v.guess === 0);
+      return plHouses.length > 0 ? plHouses : active.filter((v) => v.guess === 0 || isSmallBrown(v));
+    }
+    case 1: {
+      const plRural = plOnly.filter((v) => v.guess === 1 || v.name.startsWith('pl_farm_'));
+      if (plRural.length > 0) return plRural;
+      return active.filter((v) => {
         const s = setOf(v);
         return (s === 'rural' || s === undefined) && v.guess === 1;
       });
-    case 2:
-    case 7: {
-      const brown = variants.filter((v) => setOf(v) === 'brown');
-      return brown.length > 0 ? brown : variants.filter((v) => v.guess === kind);
     }
-    case 3:
-      return variants.filter((v) => {
+    case 2: {
+      const plBlocks = plOnly.filter((v) => v.guess === 2);
+      if (plBlocks.length > 0) return plBlocks;
+      const brown = active.filter((v) => setOf(v) === 'brown');
+      return brown.length > 0 ? brown : active.filter((v) => v.guess === 2);
+    }
+    case 3: {
+      const plTown = plOnly.filter((v) => v.guess === 0 || v.guess === 1 || v.guess === 3);
+      if (plTown.length > 0) return plTown;
+      return active.filter((v) => {
         const s = setOf(v);
         return ((s === 'rural' || s === 'down' || s === undefined) && v.guess === 3) || (s === 'down' && v.h <= 22);
       });
+    }
     case 4:
-      return variants.filter((v) => {
+      return active.filter((v) => {
         const s = setOf(v);
-        return (s === 'rural' || s === undefined) && v.guess === 4;
+        return ((s === 'rural' || s === undefined) && v.guess === 4) || v.name === 'down_07';
       });
     case 6: {
-      const primary = variants.filter((v) => {
+      const plTowers = plOnly.filter((v) => v.guess === 6);
+      if (plTowers.length > 0) return plTowers;
+      const primary = active.filter((v) => {
         const s = setOf(v);
         return (s === 'down' || s === undefined) && v.guess === 6;
       });
       if (primary.length > 0) return primary;
-      return variants.filter((v) => {
+      return active.filter((v) => {
         const s = setOf(v);
         return (s === 'down' || s === undefined) && v.guess === 2;
       });
     }
+    case 7: {
+      const plTown = plOnly.filter((v) => v.guess === 0);
+      const brown = active.filter((v) => setOf(v) === 'brown');
+      const combined = [...plTown, ...brown];
+      return combined.length > 0 ? combined : active.filter((v) => v.guess === 7);
+    }
     default:
-      return variants.filter((v) => v.guess === kind);
+      return active.filter((v) => v.guess === kind);
   }
 }
 
@@ -375,17 +416,26 @@ async function loadBuildingSet(prefix: BuildingSetName, loader: GLTFLoader, budg
   ]);
   if (!res.ok) throw new Error(`HTTP ${res.status} loading ${prefix}.json`);
   const rawCatalog = (await res.json()) as BuildingCatalogEntry[];
-  const catalog = rawCatalog.map((entry) => ({ ...entry, set: prefix }));
+  const catalog = rawCatalog.filter(isAllowedBuilding).map((entry) => ({ ...entry, set: prefix }));
 
-  // Normalise brightness to match units and clamp metalness <= 0.2
-  const before = budget?.dropDetailMaps ? collectMaterialTextures(gltf.scene, `${prefix}.glb`) : null;
-  normaliseMaterials(gltf.scene, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
-  if (before) disposeUnusedTextures(before, gltf.scene);
-  if (budget) await applyTextureBudget(gltf.scene, budget, { label: `${prefix}.glb` });
+  const keptGroup = new THREE.Group();
+  const keptNodes = new Map<string, THREE.Object3D>();
+  for (const entry of catalog) {
+    const node = gltf.scene.getObjectByName(entry.name);
+    if (!node) continue;
+    keptNodes.set(entry.name, node);
+    keptGroup.add(node);
+  }
+
+  // Normalise brightness and apply texture budget only to kept buildings; dispose excluded textures
+  const allTextures = collectMaterialTextures(gltf.scene, `${prefix}.glb`);
+  normaliseMaterials(keptGroup, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
+  disposeUnusedTextures(allTextures, keptGroup);
+  if (budget) await applyTextureBudget(keptGroup, budget, { label: `${prefix}.glb` });
 
   const primitives = new Map<string, Primitive[]>();
   for (const entry of catalog) {
-    const node = gltf.scene.getObjectByName(entry.name);
+    const node = keptNodes.get(entry.name);
     if (!node) continue;
     // Node translation only lays buildings out in a row; reset to extract local geometry
     node.position.set(0, 0, 0);

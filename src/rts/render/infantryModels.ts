@@ -48,6 +48,8 @@ export interface InfantryModel {
   clipSpeeds: Partial<Record<ClipName, number>>;
   /** the ~400 triangle far version ("lod" mesh of the file), when the file has one */
   lod: { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } | null;
+  /** the anti-tank soldier geometry ("at" mesh of the file), sharing skeleton and material, when present */
+  at: THREE.BufferGeometry | null;
 }
 
 const byFile = new Map<string, Promise<InfantryModel | null>>();
@@ -225,13 +227,16 @@ async function loadFile(
     const gltf = await loader.loadAsync(BASE + file);
     let mesh: THREE.SkinnedMesh | null = null;
     let lodMesh: THREE.SkinnedMesh | null = null;
+    let atMesh: THREE.SkinnedMesh | null = null;
     gltf.scene.traverse((o) => {
       if (!(o as THREE.SkinnedMesh).isSkinnedMesh) return;
       if (/^lod/i.test(o.name)) lodMesh ??= o as THREE.SkinnedMesh;
+      else if (o.name === 'at') atMesh ??= o as THREE.SkinnedMesh;
       else mesh ??= o as THREE.SkinnedMesh;
     });
     const sm = mesh as THREE.SkinnedMesh | null;
     const lm = lodMesh as THREE.SkinnedMesh | null;
+    const am = atMesh as THREE.SkinnedMesh | null;
     if (!sm || gltf.animations.length === 0) throw new Error('no skinned mesh or animations');
     const before = budget?.dropDetailMaps ? collectMaterialTextures(gltf.scene, file) : null;
     normaliseMaterials(gltf.scene, { hasEnv, dropDetailMaps: budget?.dropDetailMaps });
@@ -254,8 +259,14 @@ async function loadFile(
       lodGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2);
       lod = { geometry: lodGeometry, material: lodMaterial };
     }
-    console.debug(`infantry ${file}: ${tex.image.width}x${tex.image.height} texels, ${Object.keys(clips).length} clips, lod ${lm ? 'yes' : 'no'}, foot speeds`, JSON.stringify(speeds));
-    return { file, geometry, material, depthMaterial, clips, bones: tex, clipSpeeds: speeds, lod };
+    let at: THREE.BufferGeometry | null = null;
+    if (am) {
+      // the "at" mesh shares the skeleton and material, so it reads the same bone texture
+      at = am.geometry.clone();
+      at.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2);
+    }
+    console.debug(`infantry ${file}: ${tex.image.width}x${tex.image.height} texels, ${Object.keys(clips).length} clips, lod ${lm ? 'yes' : 'no'}, at ${am ? 'yes' : 'no'}, foot speeds`, JSON.stringify(speeds));
+    return { file, geometry, material, depthMaterial, clips, bones: tex, clipSpeeds: speeds, lod, at };
   } catch (e) {
     console.warn(`infantry: cannot load ${file}`, e);
     return null;

@@ -24,9 +24,15 @@ sc = bpy.context.scene
 arm = [o for o in sc.objects if o.type == 'ARMATURE'][0]
 import os
 only_lod = bool(os.environ.get('SOLDIER_LOD'))      # SOLDIER_LOD=1 shows only the far-LOD mesh
+only_at = bool(os.environ.get('SOLDIER_AT'))        # SOLDIER_AT=1 shows only the anti-tank ("at") mesh
 for o in sc.objects:
     if o.type == 'MESH':
-        o.hide_render = (o.name == 'lod') != only_lod
+        if only_lod:
+            o.hide_render = o.name != 'lod'
+        elif only_at:
+            o.hide_render = o.name != 'at'
+        else:
+            o.hide_render = o.name in ('lod', 'at')
 sc.render.engine = 'BLENDER_WORKBENCH'
 sc.display.shading.light = 'FLAT'
 sc.display.shading.color_type = 'TEXTURE'

@@ -93,6 +93,25 @@ RIFLES = {
 }
 FACTION_RIFLE = {'ru': 'beryl', 'pl': 'grot', 'us': 'm4'}
 RIFLE_TRIS = 900
+# Anti-tank launcher per faction. rot = XYZ Euler rotation (deg) turning muzzle to +X and up to +Z;
+# grip = (x_frac, [y_frac,] z_frac) of the right-hand grip inside the rotated bounding box.
+LAUNCHERS = {
+    'rpg7': dict(file=os.path.join(DL, 'rpg-7.glb'), pick=lambda n: True, rot=(0, 0, 90), scale=0.14,
+                 grip=(0.54, 0.50, 0.25), credit='RPG-7 by ArtEast., CC BY 4.0',
+                 url='https://sketchfab.com/3d-models/rpg-7-23d13d69b7ab4ea1a438c57ca3a234b4'),
+    'carl_gustaf': dict(file=os.path.join(DL, 'carl_gustaf_8.4_cm_recoilless_rifle.glb'),
+                        pick=lambda n: n not in ('Object_47', 'Object_49', 'Object_52', 'Object_58'),
+                        rot=(0, -90, -90), scale=0.064, grip=(0.65, 0.35, 0.25),
+                        credit='Carl Gustaf 8.4 cm recoilless rifle by ardickasaretas, Sketchfab Standard',
+                        url='https://sketchfab.com/3d-models/carl-gustaf-84-cm-recoilless-rifle-86cc431fcfba44899edb47463abbdf93'),
+    'javelin': dict(file=os.path.join(DL, 'fgm-148_javelin_low-poly.glb'),
+                    pick=lambda n: n not in ('Object_7', 'Object_8', 'Object_9', 'Object_15'),
+                    rot=(19.58, 0, -90), scale=0.78, grip=(0.27, 0.66, 0.38),
+                    credit='FGM-148 Javelin (Low-Poly) by GoldbergR, CC BY 4.0',
+                    url='https://sketchfab.com/3d-models/fgm-148-javelin-low-poly-140a6ed5943b4b668401a46750fb0686'),
+}
+FACTION_LAUNCHER = {'ru': 'rpg7', 'pl': 'carl_gustaf', 'us': 'javelin'}
+LAUNCHER_TRIS = 750
 ATLAS = 512
 
 PFX = 'mixamorig:'
@@ -385,6 +404,42 @@ def decimate_rifle(o, target):
         o.vertex_groups.remove(o.vertex_groups['keep'])
 
 
+def decimate_launcher(o, target):
+    """High-poly multi-part launchers (e.g. Carl Gustaf at 47k tris) collapse cleaner directly; simpler ones keep ends."""
+    if tris(o) >= 15000:
+        decimate(o, target)
+    else:
+        decimate_rifle(o, target)
+
+
+def load_weapon(cfg, name, park_pos, prescale=False):
+    """Import a weapon GLB, filter parts, join, orient muzzle to +X / up to +Z, and park away from the body."""
+    from mathutils import Euler
+    objs = import_glb(cfg['file'])
+    wparts = [o for o in objs if o.type == 'MESH' and not o.name.startswith('Icosphere') and cfg['pick'](o.name)]
+    for o in wparts:
+        bake_world(o)
+    if len(wparts) > 1:
+        select_only(*wparts)
+        bpy.ops.object.join()
+    w = bpy.context.view_layer.objects.active if len(wparts) > 1 else wparts[0]
+    w.name = name
+    w.vertex_groups.clear()
+    rot = cfg['rot']
+    if isinstance(rot, (tuple, list)):
+        w.data.transform(Euler([math.radians(a) for a in rot], 'XYZ').to_matrix().to_4x4())
+    elif rot:
+        w.data.transform(Matrix.Rotation(math.radians(rot), 4, 'Z'))
+    if prescale and cfg['scale'] != 1.0:
+        w.data.transform(Matrix.Scale(cfg['scale'], 4))
+    pts = [v.co for v in w.data.vertices]
+    ctr = Vector(((min(p.x for p in pts) + max(p.x for p in pts)) / 2,
+                  (min(p.y for p in pts) + max(p.y for p in pts)) / 2,
+                  (min(p.z for p in pts) + max(p.z for p in pts)) / 2))
+    w.data.transform(Matrix.Translation(Vector(park_pos) - ctr))
+    return w
+
+
 def stage_mesh(faction, cache):
     cfg = FACTIONS[faction]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -398,27 +453,20 @@ def stage_mesh(faction, cache):
 
     budget = BUDGET[faction]
     parts = [o for o in objs if o.type == 'MESH' and o.name in budget]
-    # rifle: per faction (see RIFLES); parts are joined, turned muzzle-to-+X and parked away from the bodies for baking
+    # rifle and launcher: parked away from the body and each other for atlas baking
     rcfg = RIFLES[FACTION_RIFLE[faction]]
-    robjs = import_glb(rcfg['file'])
-    rparts = [o for o in robjs if o.type == 'MESH' and not o.name.startswith('Icosphere') and rcfg['pick'](o.name)]
-    for o in rparts:
-        bake_world(o)
-    if len(rparts) > 1:
-        select_only(*rparts)
-        bpy.ops.object.join()
-    rifle = bpy.context.view_layer.objects.active if len(rparts) > 1 else rparts[0]
-    rifle.name = 'rifle'
-    if rcfg['rot']:
-        rifle.data.transform(Matrix.Rotation(math.radians(rcfg['rot']), 4, 'Z'))
-    pts = [v.co for v in rifle.data.vertices]
-    ctr = Vector(((min(p.x for p in pts) + max(p.x for p in pts)) / 2, (min(p.y for p in pts) + max(p.y for p in pts)) / 2,
-                  (min(p.z for p in pts) + max(p.z for p in pts)) / 2))
-    rifle.data.transform(Matrix.Translation(Vector((6, 0, 1)) - ctr))
+    rifle = load_weapon(rcfg, 'rifle', (6, 0, 1))
     sc['rifle_scale'] = rcfg['scale']
     sc['rifle_grip'] = repr(rcfg['grip'])
     sc['rifle_name'] = FACTION_RIFLE[faction]
-    keep = set(parts) | {rifle}
+
+    lcfg = LAUNCHERS[FACTION_LAUNCHER[faction]]
+    launcher = load_weapon(lcfg, 'launcher', (10, 0, 1), prescale=True)
+    sc['launcher_scale'] = 1.0
+    sc['launcher_grip'] = repr(lcfg['grip'])
+    sc['launcher_name'] = FACTION_LAUNCHER[faction]
+
+    keep = set(parts) | {rifle, launcher}
     for o in parts:
         bake_world(o)
     if faction == 'us':
@@ -438,16 +486,18 @@ def stage_mesh(faction, cache):
     for o in list(bpy.data.objects):
         if o.type == 'ARMATURE':
             bpy.data.objects.remove(o)
-    # rigid parts (no skin) -> Head ; rifle -> RightHand
-    for o in (parts if faction != 'us' else []) + [rifle]:
+    # rigid parts (no skin) -> Head ; rifle -> Rifle ; launcher -> Launcher
+    for o in (parts if faction != 'us' else []) + [rifle, launcher]:
         if not o.vertex_groups:
-            g = o.vertex_groups.new(name='RIGID:Rifle' if o is rifle else 'RIGID:Head')
+            bn = 'Rifle' if o is rifle else ('Launcher' if o is launcher else 'Head')
+            g = o.vertex_groups.new(name='RIGID:' + bn)
             g.add(list(range(len(o.data.vertices))), 1.0, 'REPLACE')
     rifle.vertex_groups.new(name='RIFLE_TAG').add(list(range(len(rifle.data.vertices))), 1.0, 'REPLACE')
+    launcher.vertex_groups.new(name='LAUNCHER_TAG').add(list(range(len(launcher.data.vertices))), 1.0, 'REPLACE')
 
     # bake source = copies of the high parts, converted to emission
     hi = []
-    for o in parts + [rifle]:
+    for o in parts + [rifle, launcher]:
         d = o.copy()
         d.data = o.data.copy()
         d.name = o.name + '_hi'
@@ -461,13 +511,14 @@ def stage_mesh(faction, cache):
     for o in parts:
         decimate(o, budget[o.name])
     decimate_rifle(rifle, RIFLE_TRIS)
-    for o in parts + [rifle]:
+    decimate_launcher(launcher, LAUNCHER_TRIS)
+    for o in parts + [rifle, launcher]:
         o.name = ('lo_' + o.name)
-    log('parts', {o.name: tris(o) for o in parts + [rifle]})
+    log('parts', {o.name: tris(o) for o in parts + [rifle, launcher]})
 
     # join
     if faction == 'us':
-        # no rig in the file: join the body, bind it to the fitted Mixamo skeleton with automatic weights, add the rifle
+        # no rig in the file: join the body, bind it to the fitted Mixamo skeleton with automatic weights, add weapons
         select_only(*parts)
         bpy.ops.object.join()
         body = bpy.context.view_layer.objects.active
@@ -484,9 +535,9 @@ def stage_mesh(faction, cache):
         if weighted < 0.9 * len(body.data.vertices):
             log('heat weighting failed on this mesh -> capsule distance weights')
             capsule_weights(body, spec)
-        low = [body, rifle]
+        low = [body, rifle, launcher]
     else:
-        low = parts + [rifle]
+        low = parts + [rifle, launcher]
     select_only(*low)
     bpy.ops.object.join()
     ob = bpy.context.view_layer.objects.active
@@ -499,19 +550,24 @@ def stage_mesh(faction, cache):
     gnames = {g.index: g.name for g in ob.vertex_groups}
     data = []
     rifle_idx = []
+    launcher_idx = []
     for v in me.vertices:
         d = {}
         for g in v.groups:
-            if gnames[g.group] == 'RIFLE_TAG':
+            gn = gnames[g.group]
+            if gn == 'RIFLE_TAG':
                 rifle_idx.append(v.index)
+            elif gn == 'LAUNCHER_TAG':
+                launcher_idx.append(v.index)
             elif g.weight > 0:
-                for cn, fct in wm(gnames[g.group], v.co):
+                for cn, fct in wm(gn, v.co):
                     if fct > 0:
                         d[cn] = d.get(cn, 0) + g.weight * fct
         data.append(d)
     ob.vertex_groups.clear()
     groups = {c: ob.vertex_groups.new(name=PFX + c) for c in CANON}
     groups['Rifle'] = ob.vertex_groups.new(name='Rifle')
+    groups['Launcher'] = ob.vertex_groups.new(name='Launcher')
     # vertices that lost every weight in the decimation: copy from the nearest weighted vertex
     from mathutils.kdtree import KDTree
     good = [i for i, d in enumerate(data) if sum(d.values()) > 1e-6]
@@ -578,10 +634,11 @@ def stage_mesh(faction, cache):
     pb.inputs['Metallic'].default_value = 0.0
     img.pack()
 
-    # normalise: feet on z=0, height 1.8 (body only), hips at x=0,y=0 (rifle keeps its own scale in stage rig)
+    # normalise: feet on z=0, height 1.8 (body only), hips at x=0,y=0 (weapons keep their own scale in stage rig)
     ob.vertex_groups.new(name='RIFLE').add(rifle_idx, 1.0, 'REPLACE')
-    rset = set(rifle_idx)
-    zs = [v.co.z for v in me.vertices if v.index not in rset]
+    ob.vertex_groups.new(name='LAUNCHER').add(launcher_idx, 1.0, 'REPLACE')
+    wset = set(rifle_idx) | set(launcher_idx)
+    zs = [v.co.z for v in me.vertices if v.index not in wset]
     zmin, zmax = min(zs), max(zs)
     s = HEIGHT / (zmax - zmin)
     hips = spec['Hips'][0]
@@ -601,7 +658,7 @@ def stage_mesh(faction, cache):
 
 # ---------------------------------------------------------------------------------------------------------------
 # stage 2: rig + clips
-def build_armature(spec, rifle_bone=False):
+def build_armature(spec, rifle_bone=False, launcher_bone=False):
     arm_data = bpy.data.armatures.new('Armature')
     arm = bpy.data.objects.new('Armature', arm_data)
     bpy.context.scene.collection.objects.link(arm)
@@ -617,13 +674,13 @@ def build_armature(spec, rifle_bone=False):
         eb[c] = e
     for c, p in PARENT.items():
         eb[c].parent = eb[p]
-    if rifle_bone:
-        # the rifle gets its own bone: same rest frame as the right hand, so it follows the hand unless a clip says
-        # otherwise (slung during throw, dropped when dying)
-        h, t = [Vector(x) for x in spec['RightHand']]
-        e = arm_data.edit_bones.new('Rifle')
-        e.head, e.tail, e.roll = h, t, 0.0
-        e.parent = eb['RightHand']
+    for flag, bname in ((rifle_bone, 'Rifle'), (launcher_bone, 'Launcher')):
+        if flag:
+            # weapon bones share RightHand's rest frame so they follow the hand unless a clip says otherwise
+            h, t = [Vector(x) for x in spec['RightHand']]
+            e = arm_data.edit_bones.new(bname)
+            e.head, e.tail, e.roll = h, t, 0.0
+            e.parent = eb['RightHand']
     bpy.ops.object.mode_set(mode='OBJECT')
     return arm
 
@@ -742,6 +799,83 @@ class Retargeter:
         if os.environ.get('SOLDIER_DEBUG'):
             log('basis angles frame0', {c: round(math.degrees(out[0][1][c].to_quaternion().angle), 1) for c in CANON})
         return out
+
+
+AIM_SHOULDER = ('aim', 'fire_launcher', 'fire', 'fire_kneel', 'fire_move', 'run_fire')
+
+
+def drop_weapon_basis(RH, samples_n, dt, K, G, ground_z=0.14):
+    """Weapon drop trajectory for the death clip: follows hand until fd, then falls flat to ground_z."""
+    I = Matrix.Identity(4)
+    fd = max(3, int(0.15 * samples_n))
+    W0 = RH[fd] @ K
+    R0 = W0.to_quaternion().to_matrix()
+    pG = W0 @ G
+    v0 = (RH[fd].translation - RH[fd - 3].translation) / (3 * dt)
+    v0 = Vector((v0.x, v0.y, 0.0)) * 0.5
+    a0 = R0 @ Vector((1, 0, 0))
+    ah = Vector((a0.x, a0.y, 0.0))
+    ah = ah.normalized() if ah.length > 1e-4 else Vector((1, 0, 0))
+    sh = Vector((0, 0, 1)).cross(ah)
+    Rf = Matrix(((ah.x, sh.x, 0), (ah.y, sh.y, 0), (ah.z, sh.z, 1)))
+    q0, qf = R0.to_quaternion(), Rf.to_quaternion()
+    out = [I.copy() for _ in range(fd)]
+    landed = None
+    for i in range(fd, samples_n):
+        tau = (i - fd) * dt
+        dp = v0 * tau + Vector((0, 0, -0.5 * 9.8 * tau * tau))
+        if landed is None and pG.z + dp.z < ground_z:
+            landed = Vector((dp.x, dp.y, ground_z - pG.z))
+        if landed is not None:
+            dp = landed
+        Rd = q0.slerp(qf, min(1.0, tau / 0.4)).to_matrix() @ R0.inverted()
+        D = Matrix.Translation(dp) @ Matrix.Translation(pG) @ Rd.to_4x4() @ Matrix.Translation(-pG)
+        out.append(RH[i].inverted() @ (D @ W0 @ K.inverted()))
+    return out
+
+
+def launcher_basis(rt, name, samples, dt):
+    """Local transform of the Launcher bone per frame:
+    - aim / fire_launcher / firing clips: grip in right hand, tube along forward line of sight over right shoulder.
+    - die: dropped onto the ground like the rifle.
+    - idle / walk / run / others: slung diagonally across the back on Spine2 without clipping."""
+    n = len(samples)
+    I = Matrix.Identity(4)
+    if rt.LK is None:
+        return [I.copy() for _ in range(n)]
+    RH = [sm[0]['RightHand'] for sm in samples]
+    if name == 'die':
+        return drop_weapon_basis(RH, n, dt, rt.LK, rt.LG, ground_z=0.19)
+    if name in AIM_SHOULDER:
+        if name == HOLD_CLIP:
+            return [I.copy() for _ in range(n)]
+        LH = [sm[0]['LeftHand'] for sm in samples]
+        Ki = rt.LK.inverted()
+        out = []
+        for i in range(n):
+            pR = RH[i] @ Vector((0, PALM, 0))
+            pL = LH[i] @ Vector((0, PALM, 0))
+            d = pL - pR
+            horiz = max(0.2, math.hypot(d.x, d.y))
+            pitch = max(-0.2, min(0.25, d.z / horiz))
+            a = Vector((0, -1, pitch)).normalized()
+            s = Vector((0, 0, 1)).cross(a).normalized()
+            u = a.cross(s)
+            R = Matrix(((a.x, s.x, u.x), (a.y, s.y, u.y), (a.z, s.z, u.z)))
+            Wl = Matrix.Translation(pR) @ (R.to_4x4() @ Matrix.Scale(rt.Lsf, 4)) @ Matrix.Translation(-rt.LG)
+            out.append(RH[i].inverted() @ Wl @ Ki)
+        return out
+    # Slung diagonally across the back (behind backpack/vest, right shoulder down to left hip)
+    S2 = [sm[0]['Spine2'] for sm in samples]
+    a = Vector((-0.45, 0.0, 0.89)).normalized()
+    u = Vector((0.0, 1.0, 0.0))
+    s = u.cross(a).normalized()
+    u = a.cross(s)
+    R = Matrix(((a.x, s.x, u.x), (a.y, s.y, u.y), (a.z, s.z, u.z)))
+    W_slung = Matrix.Translation(Vector((-0.04, 0.26, 1.24))) @ (R.to_4x4() @ Matrix.Scale(rt.Lsf, 4)) @ Matrix.Translation(-rt.LC)
+    S2_inv = rt.rest['Spine2'].inverted()
+    Ki = rt.LK.inverted()
+    return [RH[i].inverted() @ (S2[i] @ S2_inv @ W_slung) @ Ki for i in range(n)]
 
 
 def compact_animations(path):
@@ -872,7 +1006,22 @@ def compact_animations(path):
     open(path, 'wb').write(out)
 
 
-def keyframe_clip(arm, name, frames_out, samples, rifle_basis):
+def keyframe_weapon(arm, bname, frames_out, basis_list):
+    pb = arm.pose.bones[bname]
+    pb.rotation_mode = 'QUATERNION'
+    prev = None
+    for i, m in enumerate(basis_list):
+        q = m.to_3x3().normalized().to_quaternion()
+        if prev is not None and q.dot(prev) < 0:
+            q.negate()
+        prev = q
+        pb.rotation_quaternion = q
+        pb.location = m.translation
+        pb.keyframe_insert('rotation_quaternion', frame=frames_out[i], group=bname)
+        pb.keyframe_insert('location', frame=frames_out[i], group=bname)
+
+
+def keyframe_clip(arm, name, frames_out, samples, rifle_basis_list, launcher_basis_list=None):
     """samples: list of basis dicts; frames_out: frame number per sample."""
     ad = arm.animation_data_create()
     act = bpy.data.actions.new(name)
@@ -898,19 +1047,9 @@ def keyframe_clip(arm, name, frames_out, samples, rifle_basis):
             for i in range(n):
                 pb.location = locs[i]
                 pb.keyframe_insert('location', frame=frames_out[i], group=bn)
-    pb = arm.pose.bones['Rifle']
-    pb.rotation_mode = 'QUATERNION'
-    prev = None
-    for i in range(n):
-        m = rifle_basis[i]
-        q = m.to_3x3().normalized().to_quaternion()
-        if prev is not None and q.dot(prev) < 0:
-            q.negate()
-        prev = q
-        pb.rotation_quaternion = q
-        pb.location = m.translation
-        pb.keyframe_insert('rotation_quaternion', frame=frames_out[i], group='Rifle')
-        pb.keyframe_insert('location', frame=frames_out[i], group='Rifle')
+    keyframe_weapon(arm, 'Rifle', frames_out, rifle_basis_list)
+    if launcher_basis_list is not None:
+        keyframe_weapon(arm, 'Launcher', frames_out, launcher_basis_list)
     ad.action = None
     act.use_fake_user = True
     tr = ad.nla_tracks.new()
@@ -959,6 +1098,38 @@ def fit_rifle(ob, rt, pose):
     log('rifle fitted; length', L * sc['rifle_scale'], 'hand distance', (pL - pR).length)
 
 
+def fit_launcher(ob, rt, pose):
+    """Move the LAUNCHER vertices into the shoulder-aim hold pose, then back to RightHand rest space."""
+    sc = bpy.context.scene
+    me = ob.data
+    lidx = ob.vertex_groups['LAUNCHER'].index
+    verts = [v for v in me.vertices if any(g.group == lidx and g.weight > 0.5 for g in v.groups)]
+    xs = [v.co.x for v in verts]
+    ys = [v.co.y for v in verts]
+    zs = [v.co.z for v in verts]
+    L, W, H = max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs)
+    gp = ast_eval(sc['launcher_grip'])
+    gfx, gfy, gfz = (gp[0], 0.5, gp[1]) if len(gp) == 2 else gp
+    G = Vector((min(xs) + gfx * L, min(ys) + gfy * W, min(zs) + gfz * H))
+    C = Vector(((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2, (min(zs) + max(zs)) / 2))
+    pR = pose['RightHand'] @ Vector((0, PALM, 0))
+    a = Vector((0, -1, 0.08)).normalized()
+    s = Vector((0, 0, 1)).cross(a).normalized()
+    u = a.cross(s)
+    R = Matrix(((a.x, s.x, u.x), (a.y, s.y, u.y), (a.z, s.z, u.z)))
+    sf = sc['launcher_scale'] / sc['body_scale']
+    hold = Matrix.Translation(pR) @ (R.to_4x4() @ Matrix.Scale(sf, 4)) @ Matrix.Translation(-G)
+    to_rest = rt.rest['RightHand'] @ pose['RightHand'].inverted()
+    M = to_rest @ hold
+    for v in verts:
+        v.co = M @ v.co
+    rt.LK = pose['RightHand'].inverted() @ hold
+    rt.LG = G
+    rt.LC = C
+    rt.Lsf = sf
+    log('launcher fitted; length', L * sc['launcher_scale'])
+
+
 def ast_eval(t):
     import ast
     return ast.literal_eval(t)
@@ -969,7 +1140,7 @@ GRIP_OFF = (0.0, 0.0, 0.0)
 
 
 def export_for_mixamo(ob, path):
-    """Fallback for the Mixamo website auto-rigger: the clean decimated body (no rifle, no rig) in its rest pose."""
+    """Fallback for the Mixamo website auto-rigger: the clean decimated body (no weapons, no rig) in its rest pose."""
     sc = bpy.context.scene
     d = ob.copy()
     d.data = ob.data.copy()
@@ -977,8 +1148,8 @@ def export_for_mixamo(ob, path):
     bm = bmesh.new()
     bm.from_mesh(d.data)
     lay = bm.verts.layers.deform.verify()
-    gi = d.vertex_groups['RIFLE'].index
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if gi in v[lay]], context='VERTS')
+    gis = {d.vertex_groups[k].index for k in ('RIFLE', 'LAUNCHER') if k in d.vertex_groups}
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if any(gi in v[lay] for gi in gis)], context='VERTS')
     bm.to_mesh(d.data)
     bm.free()
     d.vertex_groups.clear()
@@ -1053,6 +1224,83 @@ def rifle_basis(rt, name, samples, dt):
     return out
 
 
+AIM_SHOULDER = ('aim', 'fire_launcher', 'fire', 'fire_kneel', 'fire_move', 'run_fire')
+
+
+def drop_weapon_basis(RH, samples_n, dt, K, G, ground_z=0.14):
+    """Weapon drop trajectory for the death clip: follows hand until fd, then falls flat to ground_z."""
+    I = Matrix.Identity(4)
+    fd = max(3, int(0.15 * samples_n))
+    W0 = RH[fd] @ K
+    R0 = W0.to_quaternion().to_matrix()
+    pG = W0 @ G
+    v0 = (RH[fd].translation - RH[fd - 3].translation) / (3 * dt)
+    v0 = Vector((v0.x, v0.y, 0.0)) * 0.5
+    a0 = R0 @ Vector((1, 0, 0))
+    ah = Vector((a0.x, a0.y, 0.0))
+    ah = ah.normalized() if ah.length > 1e-4 else Vector((1, 0, 0))
+    sh = Vector((0, 0, 1)).cross(ah)
+    Rf = Matrix(((ah.x, sh.x, 0), (ah.y, sh.y, 0), (ah.z, sh.z, 1)))
+    q0, qf = R0.to_quaternion(), Rf.to_quaternion()
+    out = [I.copy() for _ in range(fd)]
+    landed = None
+    for i in range(fd, samples_n):
+        tau = (i - fd) * dt
+        dp = v0 * tau + Vector((0, 0, -0.5 * 9.8 * tau * tau))
+        if landed is None and pG.z + dp.z < ground_z:
+            landed = Vector((dp.x, dp.y, ground_z - pG.z))
+        if landed is not None:
+            dp = landed
+        Rd = q0.slerp(qf, min(1.0, tau / 0.4)).to_matrix() @ R0.inverted()
+        D = Matrix.Translation(dp) @ Matrix.Translation(pG) @ Rd.to_4x4() @ Matrix.Translation(-pG)
+        out.append(RH[i].inverted() @ (D @ W0 @ K.inverted()))
+    return out
+
+
+def launcher_basis(rt, name, samples, dt):
+    """Local transform of the Launcher bone per frame:
+    - aim / fire_launcher / firing clips: grip in right hand, tube along forward line of sight over right shoulder.
+    - die: dropped onto the ground like the rifle.
+    - idle / walk / run / others: slung diagonally across the back on Spine2 without clipping."""
+    n = len(samples)
+    I = Matrix.Identity(4)
+    if rt.LK is None:
+        return [I.copy() for _ in range(n)]
+    RH = [sm[0]['RightHand'] for sm in samples]
+    if name == 'die':
+        return drop_weapon_basis(RH, n, dt, rt.LK, rt.LG, ground_z=0.19)
+    if name in AIM_SHOULDER:
+        if name == HOLD_CLIP:
+            return [I.copy() for _ in range(n)]
+        LH = [sm[0]['LeftHand'] for sm in samples]
+        Ki = rt.LK.inverted()
+        out = []
+        for i in range(n):
+            pR = RH[i] @ Vector((0, PALM, 0))
+            pL = LH[i] @ Vector((0, PALM, 0))
+            d = pL - pR
+            horiz = max(0.2, math.hypot(d.x, d.y))
+            pitch = max(-0.2, min(0.25, d.z / horiz))
+            a = Vector((0, -1, pitch)).normalized()
+            s = Vector((0, 0, 1)).cross(a).normalized()
+            u = a.cross(s)
+            R = Matrix(((a.x, s.x, u.x), (a.y, s.y, u.y), (a.z, s.z, u.z)))
+            Wl = Matrix.Translation(pR) @ (R.to_4x4() @ Matrix.Scale(rt.Lsf, 4)) @ Matrix.Translation(-rt.LG)
+            out.append(RH[i].inverted() @ Wl @ Ki)
+        return out
+    # Slung diagonally across the back (behind backpack/vest, right shoulder down to left hip)
+    S2 = [sm[0]['Spine2'] for sm in samples]
+    a = Vector((-0.45, 0.0, 0.89)).normalized()
+    u = Vector((0.0, 1.0, 0.0))
+    s = u.cross(a).normalized()
+    u = a.cross(s)
+    R = Matrix(((a.x, s.x, u.x), (a.y, s.y, u.y), (a.z, s.z, u.z)))
+    W_slung = Matrix.Translation(Vector((-0.04, 0.26, 1.24))) @ (R.to_4x4() @ Matrix.Scale(rt.Lsf, 4)) @ Matrix.Translation(-rt.LC)
+    S2_inv = rt.rest['Spine2'].inverted()
+    Ki = rt.LK.inverted()
+    return [RH[i].inverted() @ (S2[i] @ S2_inv @ W_slung) @ Ki for i in range(n)]
+
+
 FLOOR = {'fire_prone': 'all', 'prone_idle': 'all', 'crawl': 'all',
          'kneel_to_prone': 'low', 'prone_to_kneel': 'low', 'prone_to_crouch': 'low'}
 
@@ -1065,7 +1313,7 @@ def floor_fix(ob, rt, name, samples):
     ver = []
     for v in list(me.vertices)[::3]:
         w = {gn[g.group][len(PFX):]: g.weight for g in v.groups if gn[g.group].startswith(PFX)}
-        if w and not any(gn[g.group] == 'Rifle' and g.weight > 0.5 for g in v.groups):
+        if w and not any(gn[g.group] in ('Rifle', 'Launcher') and g.weight > 0.5 for g in v.groups):
             ver.append((v.co.copy(), w))
     inv = {c: rt.rest[c].inverted() for c in CANON}
     mins = []
@@ -1089,6 +1337,83 @@ def floor_fix(ob, rt, name, samples):
         out.append((pose, basis))
     log('floor fix', name, 'lowest vertex before', round(base, 3), 'offset', round(0.005 - base, 3))
     return out
+
+
+AIM_SHOULDER = ('aim', 'fire_launcher', 'fire', 'fire_kneel', 'fire_move', 'run_fire')
+
+
+def drop_weapon_basis(RH, samples_n, dt, K, G, ground_z=0.14):
+    """Weapon drop trajectory for the death clip: follows hand until fd, then falls flat to ground_z."""
+    I = Matrix.Identity(4)
+    fd = max(3, int(0.15 * samples_n))
+    W0 = RH[fd] @ K
+    R0 = W0.to_quaternion().to_matrix()
+    pG = W0 @ G
+    v0 = (RH[fd].translation - RH[fd - 3].translation) / (3 * dt)
+    v0 = Vector((v0.x, v0.y, 0.0)) * 0.5
+    a0 = R0 @ Vector((1, 0, 0))
+    ah = Vector((a0.x, a0.y, 0.0))
+    ah = ah.normalized() if ah.length > 1e-4 else Vector((1, 0, 0))
+    sh = Vector((0, 0, 1)).cross(ah)
+    Rf = Matrix(((ah.x, sh.x, 0), (ah.y, sh.y, 0), (ah.z, sh.z, 1)))
+    q0, qf = R0.to_quaternion(), Rf.to_quaternion()
+    out = [I.copy() for _ in range(fd)]
+    landed = None
+    for i in range(fd, samples_n):
+        tau = (i - fd) * dt
+        dp = v0 * tau + Vector((0, 0, -0.5 * 9.8 * tau * tau))
+        if landed is None and pG.z + dp.z < ground_z:
+            landed = Vector((dp.x, dp.y, ground_z - pG.z))
+        if landed is not None:
+            dp = landed
+        Rd = q0.slerp(qf, min(1.0, tau / 0.4)).to_matrix() @ R0.inverted()
+        D = Matrix.Translation(dp) @ Matrix.Translation(pG) @ Rd.to_4x4() @ Matrix.Translation(-pG)
+        out.append(RH[i].inverted() @ (D @ W0 @ K.inverted()))
+    return out
+
+
+def launcher_basis(rt, name, samples, dt):
+    """Local transform of the Launcher bone per frame:
+    - aim / fire_launcher / firing clips: grip in right hand, tube along forward line of sight over right shoulder.
+    - die: dropped onto the ground like the rifle.
+    - idle / walk / run / others: slung diagonally across the back on Spine2 without clipping."""
+    n = len(samples)
+    I = Matrix.Identity(4)
+    if rt.LK is None:
+        return [I.copy() for _ in range(n)]
+    RH = [sm[0]['RightHand'] for sm in samples]
+    if name == 'die':
+        return drop_weapon_basis(RH, n, dt, rt.LK, rt.LG, ground_z=0.19)
+    if name in AIM_SHOULDER:
+        if name == HOLD_CLIP:
+            return [I.copy() for _ in range(n)]
+        LH = [sm[0]['LeftHand'] for sm in samples]
+        Ki = rt.LK.inverted()
+        out = []
+        for i in range(n):
+            pR = RH[i] @ Vector((0, PALM, 0))
+            pL = LH[i] @ Vector((0, PALM, 0))
+            d = pL - pR
+            horiz = max(0.2, math.hypot(d.x, d.y))
+            pitch = max(-0.2, min(0.25, d.z / horiz))
+            a = Vector((0, -1, pitch)).normalized()
+            s = Vector((0, 0, 1)).cross(a).normalized()
+            u = a.cross(s)
+            R = Matrix(((a.x, s.x, u.x), (a.y, s.y, u.y), (a.z, s.z, u.z)))
+            Wl = Matrix.Translation(pR) @ (R.to_4x4() @ Matrix.Scale(rt.Lsf, 4)) @ Matrix.Translation(-rt.LG)
+            out.append(RH[i].inverted() @ Wl @ Ki)
+        return out
+    # Slung diagonally across the back (behind backpack/vest, right shoulder down to left hip)
+    S2 = [sm[0]['Spine2'] for sm in samples]
+    a = Vector((-0.45, 0.0, 0.89)).normalized()
+    u = Vector((0.0, 1.0, 0.0))
+    s = u.cross(a).normalized()
+    u = a.cross(s)
+    R = Matrix(((a.x, s.x, u.x), (a.y, s.y, u.y), (a.z, s.z, u.z)))
+    W_slung = Matrix.Translation(Vector((-0.04, 0.26, 1.24))) @ (R.to_4x4() @ Matrix.Scale(rt.Lsf, 4)) @ Matrix.Translation(-rt.LC)
+    S2_inv = rt.rest['Spine2'].inverted()
+    Ki = rt.LK.inverted()
+    return [RH[i].inverted() @ (S2[i] @ S2_inv @ W_slung) @ Ki for i in range(n)]
 
 
 LOD_BODY_TRIS = 330
@@ -1222,6 +1547,20 @@ def make_lod(ob, arm):
     return lod
 
 
+def split_weapon_mesh(ob, kill_group, remove_groups):
+    """Remove vertices belonging to kill_group and clean up temporary weapon vertex groups."""
+    bm = bmesh.new()
+    bm.from_mesh(ob.data)
+    lay = bm.verts.layers.deform.verify()
+    ki = ob.vertex_groups[kill_group].index
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v[lay].get(ki, 0.0) > 0.5], context='VERTS')
+    bm.to_mesh(ob.data)
+    bm.free()
+    for gname in remove_groups:
+        if gname in ob.vertex_groups:
+            ob.vertex_groups.remove(ob.vertex_groups[gname])
+
+
 def stage_rig(faction, cache, out, clip_filter):
     import ast
     cfg = FACTIONS[faction]
@@ -1231,15 +1570,16 @@ def stage_rig(faction, cache, out, clip_filter):
     ob = bpy.data.objects['soldier']
     if faction in ('pl', 'us'):
         export_for_mixamo(ob, os.path.join(HERE, 'out', {'pl': 'polish', 'us': 'us'}[faction] + '_soldier_for_mixamo.fbx'))
-    arm = build_armature(spec, rifle_bone=True)
+    arm = build_armature(spec, rifle_bone=True, launcher_bone=True)
     rt = Retargeter(arm)
     rt.K = rt.G = None
+    rt.LK = rt.LG = rt.LC = None
     sc.render.fps = 30
     bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'
 
     table = [c for c in CLIPS if os.path.exists(os.path.join(DL, c[1])) and (not clip_filter or c[0] in clip_filter)]
-    if HOLD_CLIP not in [c[0] for c in table]:
-        table.insert(0, [c for c in CLIPS if c[0] == HOLD_CLIP][0])
+    hold_entry = [c for c in CLIPS if c[0] == HOLD_CLIP][0]
+    table = [hold_entry] + [c for c in table if c[0] != HOLD_CLIP]
     made = {}
     hold_done = False
     skipped = []
@@ -1260,13 +1600,18 @@ def stage_rig(faction, cache, out, clip_filter):
             frames.append(float(f1))
         samples = rt.sample(src, frames, 'strip' in flags)
         if name == HOLD_CLIP and not hold_done:
-            fit_rifle(ob, rt, samples[len(samples) // 2][0])
+            pose_mid = samples[len(samples) // 2][0]
+            fit_rifle(ob, rt, pose_mid)
+            fit_launcher(ob, rt, pose_mid)
             hold_done = True
         if name in FLOOR:
             samples = floor_fix(ob, rt, name, samples)
         out_frames = [1 + (fr - f0) for fr in frames]
         if not clip_filter or name in clip_filter:
-            keyframe_clip(arm, name, out_frames, samples, rifle_basis(rt, name, samples, step / 30.0))
+            dt = step / 30.0
+            keyframe_clip(arm, name, out_frames, samples,
+                          rifle_basis(rt, name, samples, dt),
+                          launcher_basis(rt, name, samples, dt))
             made[name] = (len(frames), 30.0 / step)
         # clean source
         bpy.data.objects.remove(src)
@@ -1275,17 +1620,24 @@ def stage_rig(faction, cache, out, clip_filter):
                 bpy.data.actions.remove(a)
         log('clip', name, 'source frames', n, 'out keys', len(frames))
 
-    # skin
-    ob.parent = arm
-    m = ob.modifiers.new('Armature', 'ARMATURE')
-    m.object = arm
-    ob.vertex_groups.remove(ob.vertex_groups['RIFLE'])
+    # split into rifle soldier ("soldier_<faction>") and anti-tank soldier ("at"), sharing one skin and material
+    at = ob.copy()
+    at.data = ob.data.copy()
+    sc.collection.objects.link(at)
+    split_weapon_mesh(ob, 'LAUNCHER', ('RIFLE', 'LAUNCHER', 'Launcher'))
+    split_weapon_mesh(at, 'RIFLE', ('RIFLE', 'LAUNCHER', 'Rifle'))
     arm.name = 'Armature'
     ob.name = 'soldier_' + faction
+    at.name = 'at'
+    at.data.name = 'at'
+    for mesh_ob in (ob, at):
+        mesh_ob.parent = arm
+        m = mesh_ob.modifiers.new('Armature', 'ARMATURE')
+        m.object = arm
     lod = make_lod(ob, arm)
 
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    select_only(ob, lod, arm)
+    select_only(ob, lod, at, arm)
     kwargs = dict(filepath=out, export_format='GLB', use_selection=True, export_yup=True, export_apply=False,
                   export_image_format='JPEG', export_jpeg_quality=88, export_cameras=False, export_lights=False,
                   export_animations=True, export_animation_mode='NLA_TRACKS', export_force_sampling=False, export_optimize_animation_size=True,
@@ -1300,6 +1652,7 @@ def stage_rig(faction, cache, out, clip_filter):
     import json
     extras = {'title': cfg['title'], 'author': cfg['author'], 'license': 'CC-BY-4.0', 'source': cfg['source'],
               'rifle': RIFLES[FACTION_RIFLE[faction]]['credit'] + ' ' + RIFLES[FACTION_RIFLE[faction]]['url'],
+              'launcher': LAUNCHERS[FACTION_LAUNCHER[faction]]['credit'] + ' ' + LAUNCHERS[FACTION_LAUNCHER[faction]]['url'],
               'motion': 'Adobe Mixamo (mixamo.com) animations, retargeted'}
     old = sys.argv
     sys.argv = ['glb_set_extras.py', out, json.dumps(extras)]
