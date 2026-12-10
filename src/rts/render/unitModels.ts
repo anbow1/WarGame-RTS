@@ -333,15 +333,6 @@ export function unitModel(key: UnitKey, side: Side): UnitModel {
   return m;
 }
 
-/** A soldier, 1.75 m: one instanced mesh carries every man on the map. */
-export function soldierGeometry(): THREE.BufferGeometry {
-  return merge([
-    box(0.42, 0.8, 0.28, 0, 0.4, 0, 0xffffff),
-    box(0.48, 0.7, 0.3, 0, 1.12, 0, 0xffffff),
-    coloured(new THREE.SphereGeometry(0.17, 6, 4).translate(0, 1.6, 0), 0xffffff),
-  ]);
-}
-
 /** Ground-attack jet, about 16 m. */
 export function jetGeometry(side: Side): THREE.BufferGeometry {
   const c = side === 0 ? 0x5b6058 : 0x6a7058;

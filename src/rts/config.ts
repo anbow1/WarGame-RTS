@@ -287,9 +287,9 @@ export const UNITS = {
     weapons: [W.stinger, W.xm914], capacity: 0, smoke: 2,
   },
   m1129: {
-    key: 'm1129', name: 'Moździerz Stryker M1129 120 mm', short: 'M1129', side: 0, cls: 'mortar', mobility: 'tracked', hp: 1,
-    roadSpeed: 17, offSpeed: 10, turnRate: 40 * DEG, accel: 2, amphibious: true,
-    armour: LIGHT(30, 30), size: { l: 4.9, w: 2.7, hullH: 1.85, h: 2.3 }, optics: 1500, signature: 0.85,
+    key: 'm1129', name: 'Moździerz Stryker M1129 120 mm', short: 'M1129', side: 0, cls: 'mortar', mobility: 'wheeled', hp: 1,
+    roadSpeed: 22, offSpeed: 10.5, turnRate: 36 * DEG, accel: 2.0, amphibious: false,
+    armour: LIGHT(30, 30), size: { l: 6.95, w: 2.72, hullH: 1.85, h: 2.9 }, optics: 1500, signature: 0.85,
     weapons: [W.m121], capacity: 0,
   },
   paladin: {

@@ -33,7 +33,8 @@ downloads in `tools/blender/external/downloads`.
 | mlrs_tornado.glb | [Low poly Bm 30 Smerch](https://sketchfab.com/3d-models/dac1ee1eeae04770a3d4cdff83351d6c) (launch pack split; stands in for the Tornado-S) | [SIpriv](https://sketchfab.com/S1Priv) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | truck_kamaz.glb | [Russian KamAZ-5350 (Rosgvardiya)](https://sketchfab.com/3d-models/33ff887ee873499aa9d2c0e13ba6ac6b) (rescaled) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | truck_jelcz.glb | [Tatra 815 dump truck](https://sketchfab.com/3d-models/726508572966462d9a065120ef5ec129) (dump body replaced by a canvas cargo body, decimated, Polish camouflage; stands in for the Jelcz) | [Randonavt](https://sketchfab.com/Randonavt) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
-| apc_stryker.glb | [M1126 Stryker (low-poly)](https://sketchfab.com/3d-models/66eef8e96a3f477eba57e656ce8ac7a0) (decimated; used for the M1129 and M-SHORAD) | [ScurvyWoof](https://sketchfab.com/ScurvyWoof) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| apc_stryker.glb | [M1126 Stryker (low-poly)](https://sketchfab.com/3d-models/66eef8e96a3f477eba57e656ce8ac7a0) (decimated; used for the M-SHORAD) | [ScurvyWoof](https://sketchfab.com/ScurvyWoof) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| mortar_stryker.glb | M1126 Stryker hull (see apc_stryker.glb; remote weapon station and antennas removed, rear roof cut open) with the tube, sight and base plate of [M120 Mortar Tampella](https://sketchfab.com/3d-models/m120-mortar-tampella-c8c6d53f454c41d1bafc9b5e65c0f8e9) (decimated; the M1129 Stryker Mortar Carrier) | [ScurvyWoof](https://sketchfab.com/ScurvyWoof), [ForkyForklift](https://sketchfab.com/ForkyForklift) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | aa_poprad.glb | [Panhard VBL Mistral](https://sketchfab.com/3d-models/dbe6f308939a4394913a1eb00e3b52a5) (Polish camouflage; stands in for the Poprad) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | drone_orlan.glb | [Orlan-10](https://sketchfab.com/3d-models/e2efb223c1814b7291818a9a7b4e80c5) (decimated) | [FLIGHTCLUB](https://sketchfab.com/flightclubua) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | drone_fpv.glb | [FPV Drone](https://sketchfab.com/3d-models/92152c31ec9a4a87b2a0478bd114d293) (decimated, plain colours) | [PinaPipe](https://sketchfab.com/PinaPipe) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
@@ -63,10 +64,17 @@ Credit lines (CC BY requires them):
 > This work is based on "Russian KamAZ-5350 (Rosgvardiya)" by 42manako, licensed under CC BY 4.0.
 > This work is based on "Tatra 815 dump truck" by Randonavt, licensed under CC BY 4.0.
 > This work is based on "M1126 Stryker (low-poly)" by ScurvyWoof, licensed under CC BY 4.0.
+> This work is based on "M120 Mortar Tampella" by ForkyForklift, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/m120-mortar-tampella-c8c6d53f454c41d1bafc9b5e65c0f8e9). Used, decimated, as the mortar of the M1129 model.
 > This work is based on "Panhard VBL Mistral" by 42manako, licensed under CC BY 4.0.
 > This work is based on "Orlan-10" by FLIGHTCLUB, licensed under CC BY 4.0.
 > This work is based on "FPV Drone" by PinaPipe, licensed under CC BY 4.0.
 > This work is based on "ZALA LANCET" by RotodrelloCompamy, licensed under CC BY 4.0.
 > This work is based on "Old Church in Poland" by LukaszKmak, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/old-church-in-poland-e53fe371c92f4d278c202eb2ab3046b4).
+> This work is based on "Russian Soldier" by doctortex, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/russian-soldier-e9aa211b67264dc086af1d2f4d4e3d84).
+> This work is based on "Polish Soldier low poly" by buh, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/polish-soldier-low-poly-edbb9f756d0f4414a6426137685cdfb2). The WZ96 Beryl rifle carried by the Russian infantry model is from the same model.
+> This work is based on "US Army Soldier" by AxiØm (axi0m), licensed under CC BY 4.0 (https://sketchfab.com/3d-models/us-army-soldier-ebd2953f0c07432f8267c86e148f9f20). The rifle carried by the US infantry model is a separate work (Classic M4, see below).
+> This work is based on "MSBS Grot A2" by Armored Wave, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/msbs-grot-a2-23d206387e36465fb06cec2e11034d6d). Used, decimated, as the rifle of the Polish infantry model.
+> This work is based on "Classic M4" by Mateusz Woliński (jeandiz), licensed under CC BY 4.0 (https://sketchfab.com/3d-models/classic-m4-a747ebdbb3d941ecb09b459c62865a75). Used, decimated, as the rifle of the US infantry model.
+> Infantry motions (idle, walk, run, fire, kneel, prone, die and others) are from Adobe Mixamo (https://www.mixamo.com), retargeted to the soldier skeletons.
 
 The 2S34 Khosta and 2S31 Vena models by rran81 are used under the Sketchfab Standard licence.

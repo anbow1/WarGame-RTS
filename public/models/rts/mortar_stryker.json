@@ -1,0 +1,24 @@
+{
+ "source": "m1126_stryker_low-poly.glb + m120_mortar_tampella.glb",
+ "size": [
+  3.066,
+  2.941,
+  6.95
+ ],
+ "boxes": {
+  "hull": {
+   "min": [
+    -1.533,
+    0.0,
+    -3.475
+   ],
+   "max": [
+    1.533,
+    2.941,
+    3.475
+   ]
+  }
+ },
+ "triangles": 17231,
+ "albedo": 0.1912
+}

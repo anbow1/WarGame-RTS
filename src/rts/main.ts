@@ -20,6 +20,7 @@ import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
 import { loadUnitModels } from './render/glbModels';
+import { loadInfantryModels } from './render/infantryModels';
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
 import { RTS_QUALITY, RtsScene } from './render/scene';
@@ -276,6 +277,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     return g.boundingBox!.max.z - g.boundingBox!.min.z;
   }, keys, view.scene);
   if (models > 0) console.info(`modele glTF: ${models}`);
+  await loadInfantryModels(view.renderer, view.scene, quality === RTS_QUALITY.high);
   const terrain = new TerrainView(map, ground, quality.ground, field);
   const world = new WorldView(map, quality);
   // 3D grass needs the terrain's splat map, so it exists only on the photo-ground presets
@@ -426,7 +428,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     terrain.update(view.camera.position);
     world.update(view.camera.position, cam.dist);
     grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
-    units.update(sim, alpha, now / 1000, view.camera.position);
+    units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
     view.render();
 
@@ -482,7 +484,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     }
   };
   requestAnimationFrame(loop);
-  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai };
+  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units };
 }
 
 function nextFrame(): Promise<void> {

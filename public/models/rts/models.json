@@ -86,8 +86,7 @@
  "mi28": {
   "file": "heli_bulat.glb",
   "rotY": 180,
-  "scale": 1,
-  "bright": 4.5
+  "scale": 1
  },
  "hind": {
   "file": "heli_hind.glb",
@@ -152,7 +151,8 @@
  "jet_east": {
   "file": "jet_frogfoot.glb",
   "rotY": 90,
-  "length": 15.5
+  "length": 15.5,
+  "bright": 0.72
  },
  "narew": {
   "file": "aa_narew.glb",
@@ -215,7 +215,7 @@
   "scale": 1
  },
  "m1129": {
-  "file": "apc_stryker.glb",
+  "file": "mortar_stryker.glb",
   "rotY": 180,
   "scale": 1
  },

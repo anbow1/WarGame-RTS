@@ -413,6 +413,7 @@ export async function loadUnitModels(
           rescaleMaterials(copy, entry.bright / k);
         }
         rig(copy, entry, side);
+        copy.userData.gain = entry.bright ?? k; // colour gain applied by normaliseMaterials (read by tools/paint/lineup.ts)
         if (jet !== undefined) {
           hideGear(copy);
           jetTemplates.set(jet, centreFlying(fitModel(copy, entry, entry.length ?? JET_LENGTH[key]!)));
