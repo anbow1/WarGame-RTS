@@ -2,14 +2,14 @@
  "source": "sky_sabre_sam.glb",
  "size": [
   2.456,
-  3.175,
+  3.169,
   9.927
  ],
  "boxes": {
   "hull": {
    "min": [
     -1.24,
-    0.003,
+    0.009,
     -4.932
    ],
    "max": [
@@ -19,8 +19,8 @@
    ]
   }
  },
- "triangles": 37266,
- "albedo": 0.0958,
+ "triangles": 37258,
+ "albedo": 0.1059,
  "anim": {
   "wheels": 8,
   "ramp": false,

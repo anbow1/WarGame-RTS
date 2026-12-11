@@ -2,7 +2,7 @@
  "source": "tatra_815_dump_truck.glb",
  "size": [
   3.403,
-  3.642,
+  3.62,
   7.396
  ],
  "boxes": {
@@ -14,13 +14,13 @@
    ],
    "max": [
     1.705,
-    3.642,
+    3.62,
     3.696
    ]
   }
  },
  "triangles": 24523,
- "albedo": 0.0914,
+ "albedo": 0.0915,
  "anim": {
   "wheels": 6,
   "ramp": false,
