@@ -139,7 +139,7 @@ PRESETS = {
     },
     'jelcz': {
         # Tatra 815 6x6 dump truck converted to a military cargo truck (dump body, ram and spare wheels removed;
-        # flat load bed with canvas tarp from M35 Supply (WARNO) and bows from GAZ 3308) as a stand-in for the Jelcz.
+        # cargo bed and bows from GAZ 3308, canvas tarp from M35 Supply (WARNO)) as a stand-in for the Jelcz.
         'model': 'tools/blender/external/downloads/tatra_815_dump_truck.glb',
         'tarp_model': 'tools/blender/external/downloads/m35_supply_warno.glb',
         'bows_model': 'tools/blender/external/downloads/gaz_3308.glb',
@@ -1579,61 +1579,19 @@ def prepare_jelcz_source():
     print(f'Jelcz source prep: dump body, ram & spare wheels removed; {n_tyre} tyre faces split off')
 
 
-def _add_box_bm(bm, x0, x1, y0, y1, z0, z1):
-    xf = Matrix.Translation(((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)) \
-        @ Matrix.Diagonal((x1 - x0, y1 - y0, z1 - z0, 1.0))
-    bmesh.ops.create_cube(bm, size=1.0, matrix=xf)
-
-
 def build_jelcz_cargo_body(z0, z1, rail_top_y, deck_bot_y, tarp_model_path, bows_model_path):
-    """Build a low-poly military cargo bed (flat load bed + subframe + low side boards, ROLE_PAINT) and fit
-    the downloaded canvas tarp (M35 Supply, ROLE_CANVAS) and bows (GAZ 3308, ROLE_TRACK) in game metres."""
-    bm_bed = bmesh.new()
+    """Cut the downloaded cargo bed (deck, sideboards, headboard, tailgate) and bows from GAZ 3308 plus
+    the canvas tarp from M35 Supply (WARNO), fit them to the Jelcz frame in game metres, and decimate."""
     bed_hw = 1.23                  # 2.46 m outer load-bed width
     deck_top_y = deck_bot_y + 0.09
     board_top_y = deck_top_y + 0.48
-    board_mid_y = deck_top_y + 0.235
-    bt = 0.055
-
-    # Subframe longitudinal beams resting on the truck's chassis rails + transverse cross-bearers
-    for sx in (-0.45, 0.45):
-        _add_box_bm(bm_bed, sx - 0.06, sx + 0.06, rail_top_y - 0.01, deck_bot_y + 0.01, z0 + 0.08, z1 - 0.12)
-    for cz in np.linspace(z0 + 0.16, z1 - 0.16, 7):
-        _add_box_bm(bm_bed, -bed_hw + 0.02, bed_hw - 0.02, deck_bot_y - 0.07, deck_bot_y + 0.01, float(cz) - 0.035, float(cz) + 0.035)
-
-    # Flat load-bed platform deck
-    _add_box_bm(bm_bed, -bed_hw, bed_hw, deck_bot_y, deck_top_y, z0, z1)
-
-    # Low two-plank drop-side boards (solid inner backing + recessed outer plank groove), headboard, tailgate & posts
-    _add_box_bm(bm_bed, -bed_hw + 0.016, -bed_hw + bt, deck_top_y, board_top_y, z0, z1)
-    _add_box_bm(bm_bed, bed_hw - bt, bed_hw - 0.016, deck_top_y, board_top_y, z0, z1)
-    _add_box_bm(bm_bed, -bed_hw + bt, bed_hw - bt, deck_top_y, board_top_y, z1 - bt, z1 - 0.016)
-    for (ya, yb) in ((deck_top_y, board_mid_y - 0.010), (board_mid_y + 0.010, board_top_y)):
-        _add_box_bm(bm_bed, -bed_hw, -bed_hw + 0.018, ya, yb, z0, z1)
-        _add_box_bm(bm_bed, bed_hw - 0.018, bed_hw, ya, yb, z0, z1)
-        _add_box_bm(bm_bed, -bed_hw + bt, bed_hw - bt, ya, yb, z1 - 0.018, z1)
-    _add_box_bm(bm_bed, -bed_hw + bt, bed_hw - bt, deck_top_y, board_top_y + 0.04, z0, z0 + bt)
-
-    for pz in np.linspace(z0 + 0.04, z1 - 0.04, 7):
-        fz = float(pz)
-        _add_box_bm(bm_bed, -bed_hw - 0.016, -bed_hw + 0.01, deck_bot_y, board_top_y + 0.01, fz - 0.028, fz + 0.028)
-        _add_box_bm(bm_bed, bed_hw - 0.01, bed_hw + 0.016, deck_bot_y, board_top_y + 0.01, fz - 0.028, fz + 0.028)
-    for px in (-0.82, 0.0, 0.82):
-        _add_box_bm(bm_bed, px - 0.028, px + 0.028, deck_bot_y, board_top_y + 0.01, z1 - 0.01, z1 + 0.016)
-
-    bmesh.ops.triangulate(bm_bed, faces=bm_bed.faces)
-    me_bed = bpy.data.meshes.new('Jelcz_cargo_bed')
-    bm_bed.to_mesh(me_bed)
-    bm_bed.free()
-    ob_bed = bpy.data.objects.new('Jelcz_cargo_bed', me_bed)
-    bpy.context.scene.collection.objects.link(ob_bed)
-    ob_bed['src'] = 'Jelcz_cargo_bed'
-    ob_bed['role'] = ROLE_PAINT
-
-    # 1. Downloaded canvas tarp from M35 Supply (WARNO): comp 3 of Object_2 (592 tris)
     y_hem = board_top_y - 0.06       # tarp skirt overlaps the top of the low side boards by 6 cm
     y_crown = deck_bot_y + 2.30      # 2.30 m above the load bed
     zt0, zt1 = z0 + 0.015, z1 - 0.015
+    # Transform source (-Y nose, +Z up) -> game (-Z nose, +Y up)
+    to_game = Matrix.Rotation(math.radians(-90), 4, 'X') @ Matrix.Rotation(math.radians(180), 4, 'Z')
+
+    # 1. Downloaded canvas tarp from M35 Supply (WARNO): comp 3 of Object_2 (592 tris)
     pre_obs = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=tarp_model_path)
     m35_imp = [o for o in bpy.data.objects if o not in pre_obs]
@@ -1647,31 +1605,58 @@ def build_jelcz_cargo_body(z0, z1, rail_top_y, deck_bot_y, tarp_model_path, bows
     for o in list(m35_imp):
         if o not in m35_set:
             bpy.data.objects.remove(o, do_unlink=True)
-    # Transform M35 (-Y nose, +Z up) -> game (-Z nose, +Y up)
-    to_game = Matrix.Rotation(math.radians(-90), 4, 'X') @ Matrix.Rotation(math.radians(180), 4, 'Z')
     ob_tarp.data.transform(to_game)
     _fit_mesh_to_bbox(ob_tarp, (-1.212, y_hem, zt0), (1.212, y_crown, zt1), center_x=True)
     ob_tarp['src'] = 'Jelcz_tarp'
     ob_tarp['role'] = ROLE_CANVAS
 
-    # 2. Downloaded cargo bows from GAZ 3308 (`irons` subtree), fitted inside the tarp and decimated hard
+    # 2. Downloaded cargo bed (deck, sideboards, headboard, tailgate) and cargo bows (`irons` subtree) from GAZ 3308
+    bed_part_names = {'korba_korba_0', 'back_doors_korba_0', 'fence__0', 'Cube_korba_0'}
     pre_obs = set(bpy.data.objects)
     bpy.ops.import_scene.gltf(filepath=bows_model_path)
     gaz_imp = [o for o in bpy.data.objects if o not in pre_obs]
+    bed_obs = {}
     bow_obs = []
     for o in gaz_imp:
-        if o.type == 'MESH':
-            p, pp = o.parent, o.parent.parent if o.parent else None
-            if (p and p.name == 'irons') or (pp and pp.name == 'irons'):
-                mw = o.matrix_world.copy()
-                o.parent = None
-                o.data.transform(mw)
-                o.matrix_world = Matrix.Identity(4)
+        if o.type != 'MESH':
+            continue
+        base_name = o.name.split('.')[0]
+        p, pp = o.parent, o.parent.parent if o.parent else None
+        is_bow = (p and p.name == 'irons') or (pp and pp.name == 'irons')
+        is_bed = base_name in bed_part_names
+        if is_bow or is_bed:
+            mw = o.matrix_world.copy()
+            o.parent = None
+            o.data.transform(mw)
+            o.matrix_world = Matrix.Identity(4)
+            if is_bow:
                 bow_obs.append(o)
-    bow_set = set(bow_obs)
+            if is_bed:
+                bed_obs[base_name] = o
+    keep_set = set(bow_obs) | set(bed_obs.values())
     for o in list(gaz_imp):
-        if o not in bow_set:
+        if o not in keep_set:
             bpy.data.objects.remove(o, do_unlink=True)
+
+    # Strip the two floating upper bow slats (z > 165) from GAZ fence__0 and align headboard Cube_korba_0 to deck X centre
+    if 'fence__0' in bed_obs:
+        f_ob = bed_obs['fence__0']
+        fc = _face_centres(f_ob)
+        cut_faces(f_ob, fc[:, 2] > 165.0)
+    if 'Cube_korba_0' in bed_obs and 'korba_korba_0' in bed_obs:
+        k_lo, k_hi = bounds([bed_obs['korba_korba_0']])
+        c_lo, c_hi = bounds([bed_obs['Cube_korba_0']])
+        dx = 0.5 * (k_lo.x + k_hi.x) - 0.5 * (c_lo.x + c_hi.x)
+        bed_obs['Cube_korba_0'].data.transform(Matrix.Translation((dx, 0.0, 0.0)))
+
+    ob_bed = join_objects(list(bed_obs.values()), 'Jelcz_cargo_bed')
+    ob_bed.data.transform(to_game)
+    _fit_mesh_to_bbox(ob_bed, (-bed_hw, deck_bot_y, z0), (bed_hw, board_top_y, z1), center_x=True)
+    weld_and_planar(ob_bed, weld_dist=0.004, angle_deg=4.0)
+    collapse_to_budget(ob_bed, 750, passes=6)
+    ob_bed['src'] = 'Jelcz_cargo_bed'
+    ob_bed['role'] = ROLE_PAINT
+
     ob_bows = join_objects(bow_obs, 'Jelcz_bows')
     ob_bows.data.transform(to_game)
     _fit_mesh_to_bbox(ob_bows, (-1.05, deck_top_y, zt0 + 0.08), (1.05, y_crown - 0.16, zt1 - 0.08), center_x=True)
@@ -1682,7 +1667,7 @@ def build_jelcz_cargo_body(z0, z1, rail_top_y, deck_bot_y, tarp_model_path, bows
 
     print(f'Jelcz cargo body built: z={z0:.2f}..{z1:.2f} m (len {z1 - z0:.2f} m), bed {tri_count(ob_bed)} tris, '
           f'tarp {tri_count(ob_tarp)} tris + bows {tri_count(ob_bows)} tris = {tri_count(ob_tarp) + tri_count(ob_bows)} tris '
-          f'(width 2.42 m, crown y={y_crown:.2f} m, +{y_crown - deck_bot_y:.2f} m above bed)')
+          f'(width 2.46 m, crown y={y_crown:.2f} m, +{y_crown - deck_bot_y:.2f} m above bed)')
     return ob_bed, ob_tarp, ob_bows
 
 

@@ -34,6 +34,7 @@ import tempfile
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+import numpy as np
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
@@ -158,6 +159,7 @@ def bisect_keep_half(
     cap_uv: tuple[float, float] = (0.35, 0.90),
     cap_mat_index: int = 0,
     solid_cap_bounds: bool = False,
+    cap_uv_box: tuple[float, float, float, float] | None = None,
 ) -> None:
     """Cut `ob` with an axis-aligned plane, keep one side, and cap the cut wall cleanly.
 
@@ -200,13 +202,21 @@ def bisect_keep_half(
             qverts = [bm.verts.new(c) for c in (c0, c1, c2, c3)]
             f = bm.faces.new(qverts)
             f.material_index = cap_mat_index
+            if uv_layer is not None:
+                if cap_uv_box is not None:
+                    cu0, cv0, cu1, cv1 = cap_uv_box
+                    for loop, uv_co in zip(f.loops, ((cu0, cv0), (cu1, cv0), (cu1, cv1), (cu0, cv1))):
+                        loop[uv_layer].uv = uv_co
+                else:
+                    for loop in f.loops:
+                        loop[uv_layer].uv = cap_uv
+            f.normal_update()
             if f.normal.dot(want_no) < 0:
                 f.normal_flip()
-            if uv_layer is not None:
-                for loop in f.loops:
-                    loop[uv_layer].uv = cap_uv
+                f.normal_update()
     elif cut_edges:
         filled = bmesh.ops.contextual_create(bm, geom=cut_edges)
+        bm.normal_update()
         for f in filled.get('faces', []):
             f.material_index = cap_mat_index
             if f.normal.dot(want_no) < 0:
@@ -572,38 +582,141 @@ def make_panel_tower_from_section(section_ob: bpy.types.Object, name: str, extra
     return ob
 
 
-def build_panel_blocks(downloads_dir: str) -> list[tuple[bpy.types.Object, int]]:
+def grade_panel_building_textures(ob: bpy.types.Object, tmp_dir: str | None = None) -> None:
+    """Lift dark source textures of soviet_panel_building.glb to authentic Polish light-grey 'wielka płyta' concrete
+    while preserving dark window glass and removing unused black padding that causes dark mipmap bleeding."""
+    work_dir = tmp_dir or tempfile.mkdtemp(prefix='pl_panel_tex_')
+    replaced: dict[bpy.types.Image, bpy.types.Image] = {}
+    for mat in ob.data.materials:
+        if not mat or not mat.use_nodes or not mat.node_tree:
+            continue
+        tex_node = next((n for n in mat.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image), None)
+        if not tex_node:
+            continue
+        img = tex_node.image
+        if img in replaced:
+            tex_node.image = replaced[img]
+            continue
+        if img.size[0] == 0:
+            continue
+
+        w, h = img.size[0], img.size[1]
+        px = np.empty(len(img.pixels), dtype=np.float32)
+        img.pixels.foreach_get(px)
+        rgba = px.reshape(h, w, 4).copy()
+        rgb = rgba[:, :, :3]
+        lum = 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2]
+
+        ys, xs = np.mgrid[0:h, 0:w]
+        u = xs / float(w)
+        v = ys / float(h)
+
+        if 'Building' in mat.name:
+            # Atlas regions in soviet_panel_building Image_1: facades/endwalls v in [0.048..0.520], roof v in [0.580..0.948], u <= 0.525
+            in_facade = (v >= 0.045) & (v <= 0.522) & (u >= 0.014) & (u <= 0.988)
+            in_roof = (v >= 0.578) & (v <= 0.950) & (u >= 0.014) & (u <= 0.522)
+            in_frieze = in_facade & (v >= 0.448)
+            in_wall = in_facade & (~in_frieze)
+
+            # Smooth mask separating dark window glass (<= 0.31) from concrete panels (>= 0.47)
+            t = np.clip((lum - 0.31) / 0.16, 0.0, 1.0)
+            t = t * t * (3.0 - 2.0 * t)
+
+            # Concrete panels & white frames: lift from ~0.48 sRGB to ~0.83-0.92 sRGB light grey-beige
+            wall_bright = np.clip(rgb * 1.65 + 0.08, 0.0, 0.94)
+            # Window glass: keep dark slate-blue/charcoal (~0.12-0.22 sRGB) for strong contrast from 150-300 m
+            glass_dark = np.clip(rgb * 0.48 + np.array([-0.005, 0.002, 0.020], dtype=np.float32), 0.05, 0.24)
+            graded_wall = glass_dark * (1.0 - t[:, :, None]) + wall_bright * t[:, :, None]
+
+            graded_frieze = np.clip(rgb * 1.65 + 0.08, 0.0, 0.85)
+            graded_roof = np.clip(rgb * 1.95 + 0.09, 0.0, 0.85)
+
+            out_rgb = np.full_like(rgb, np.array([0.76, 0.74, 0.71], dtype=np.float32))
+            out_rgb[in_wall] = graded_wall[in_wall]
+            out_rgb[in_frieze] = graded_frieze[in_frieze]
+            out_rgb[in_roof] = graded_roof[in_roof]
+            rgba[:, :, :3] = out_rgb
+            tag = 'pl_panel_building'
+        else:
+            # Balconies (Image_0): fill black background padding and lift balcony panels/frames while keeping dark glass
+            fg = lum >= 0.10
+            t = np.clip((lum - 0.23) / 0.18, 0.0, 1.0)
+            t = t * t * (3.0 - 2.0 * t)
+            bal_bright = np.clip(rgb * 1.42 + 0.07, 0.0, 0.94)
+            bal_dark = np.clip(rgb * 0.62 + np.array([0.0, 0.004, 0.018], dtype=np.float32), 0.06, 0.28)
+            graded_bal = bal_dark * (1.0 - t[:, :, None]) + bal_bright * t[:, :, None]
+
+            out_rgb = np.full_like(rgb, np.array([0.73, 0.71, 0.68], dtype=np.float32))
+            out_rgb[fg] = graded_bal[fg]
+            rgba[:, :, :3] = out_rgb
+            tag = 'pl_panel_balconies'
+
+        rgba[:, :, 3] = 1.0
+        tmp_img = bpy.data.images.new(f'{tag}_tmp', width=w, height=h, alpha=False)
+        tmp_img.colorspace_settings.name = 'sRGB'
+        tmp_img.pixels.foreach_set(rgba.ravel())
+        tmp_path = os.path.join(work_dir, f'{tag}.jpg')
+        tmp_img.filepath_raw = tmp_path
+        tmp_img.file_format = 'JPEG'
+        tmp_img.save()
+        bpy.data.images.remove(tmp_img)
+
+        loaded_img = bpy.data.images.load(tmp_path, check_existing=False)
+        loaded_img.name = tag
+        loaded_img.pack()
+        tex_node.image = loaded_img
+        replaced[img] = loaded_img
+    for old_img in replaced:
+        if old_img.users == 0:
+            bpy.data.images.remove(old_img)
+
+
+def build_panel_blocks(downloads_dir: str, tmp_dir: str | None = None) -> list[tuple[bpy.types.Object, int]]:
     """Split soviet_panel_building.glb into 5-storey blocks (kind 2) and 9/10-storey towers (kind 6)."""
     src = os.path.join(downloads_dir, 'soviet_panel_building.glb')
     meshes = import_clean_meshes(src)
     base = join_meshes_into_building(meshes, 'pl_panel_raw')
+    grade_panel_building_textures(base, tmp_dir=tmp_dir)
 
     x_mid = -2.328
     wall_mat_idx = next((i for i, m in enumerate(base.data.materials) if m and 'Building' in m.name), 0)
-    cap_uv = (0.15, 0.50)
-    uv_layer = base.data.uv_layers.active.data if base.data.uv_layers.active else None
-    if uv_layer:
-        for p in base.data.polygons:
-            if p.material_index == wall_mat_idx and abs(p.normal.x) > 0.9 and p.area > 5.0:
-                uvs = [uv_layer[li].uv for li in p.loop_indices]
-                cap_uv = (sum(u.x for u in uvs) / len(uvs), sum(u.y for u in uvs) / len(uvs))
-                break
+    # Map cut end walls cleanly across the source concrete-panel end wall island in Image_1
+    cap_uv = (0.78, 0.28)
+    cap_uv_box = (0.726, 0.055, 0.840, 0.515)
 
     sec_a = copy_object(base, 'pl_panel_01')
-    bisect_keep_half(sec_a, (x_mid, 0.0, 0.0), (1.0, 0.0, 0.0), keep_positive=False, cap_uv=cap_uv, cap_mat_index=wall_mat_idx, solid_cap_bounds=True)
+    bisect_keep_half(
+        sec_a, (x_mid, 0.0, 0.0), (1.0, 0.0, 0.0),
+        keep_positive=False, cap_uv=cap_uv, cap_mat_index=wall_mat_idx,
+        solid_cap_bounds=True, cap_uv_box=cap_uv_box,
+    )
 
     sec_b = copy_object(base, 'pl_panel_02')
-    bisect_keep_half(sec_b, (x_mid, 0.0, 0.0), (1.0, 0.0, 0.0), keep_positive=True, cap_uv=cap_uv, cap_mat_index=wall_mat_idx, solid_cap_bounds=True)
+    bisect_keep_half(
+        sec_b, (x_mid, 0.0, 0.0), (1.0, 0.0, 0.0),
+        keep_positive=True, cap_uv=cap_uv, cap_mat_index=wall_mat_idx,
+        solid_cap_bounds=True, cap_uv_box=cap_uv_box,
+    )
 
     tower_9 = make_panel_tower_from_section(sec_b, 'pl_panel_03', extra_floors=4)
     tower_9_warm = copy_object(tower_9, 'pl_panel_04')
-    tint_object_materials(tower_9_warm, 'warm', (0.96, 0.90, 0.80))
 
     sec_narrow = copy_object(sec_a, 'pl_panel_narrow_tmp')
-    bisect_keep_half(sec_narrow, (-19.0, 0.0, 0.0), (1.0, 0.0, 0.0), keep_positive=True, cap_uv=cap_uv, cap_mat_index=wall_mat_idx, solid_cap_bounds=True)
+    bisect_keep_half(
+        sec_narrow, (-19.0, 0.0, 0.0), (1.0, 0.0, 0.0),
+        keep_positive=True, cap_uv=cap_uv, cap_mat_index=wall_mat_idx,
+        solid_cap_bounds=True, cap_uv_box=cap_uv_box,
+    )
     tower_10 = make_panel_tower_from_section(sec_narrow, 'pl_panel_05', extra_floors=5)
     bpy.data.objects.remove(sec_narrow, do_unlink=True)
     bpy.data.objects.remove(base, do_unlink=True)
+
+    # Subtle authentic Polish wielka płyta pastel/grey colour variations (sharing the exact same 2 textures)
+    tint_object_materials(sec_a, 'grey', (0.95, 0.95, 0.94))
+    tint_object_materials(sec_b, 'beige', (1.00, 0.94, 0.84))
+    tint_object_materials(tower_9, 'cool', (0.91, 0.94, 0.97))
+    tint_object_materials(tower_9_warm, 'warm', (0.98, 0.90, 0.78))
+    tint_object_materials(tower_10, 'offwhite', (0.97, 0.95, 0.90))
 
     out = [(sec_a, 2), (sec_b, 2), (tower_9, 6), (tower_9_warm, 6), (tower_10, 6)]
     for ob, _ in out:
@@ -668,7 +781,10 @@ def build_brick_houses(downloads_dir: str, tmp_dir: str | None = None) -> list[t
     ob_alt.data.transform(Matrix.Scale(1.12, 4))
     ob_alt.data.update()
     tint_object_materials(ob_alt, 'ochre', (0.95, 0.87, 0.72))
-    return [(ob, 0), (ob_alt, 0)]
+
+    ob_tc = copy_object(ob, 'pl_brick_03')
+    tint_object_materials(ob_tc, 'terracotta', (0.90, 0.78, 0.72))
+    return [(ob, 0), (ob_alt, 0), (ob_tc, 0)]
 
 
 def build_cottages(downloads_dir: str) -> list[tuple[bpy.types.Object, int]]:
@@ -685,7 +801,10 @@ def build_cottages(downloads_dir: str) -> list[tuple[bpy.types.Object, int]]:
     ob_alt.data.transform(Matrix.Scale(0.90, 4))
     ob_alt.data.update()
     tint_object_materials(ob_alt, 'warm', (0.88, 0.82, 0.74))
-    return [(ob, 0), (ob_alt, 0)]
+
+    ob_slate = copy_object(ob, 'pl_cottage_03')
+    tint_object_materials(ob_slate, 'slate', (0.84, 0.86, 0.90))
+    return [(ob, 0), (ob_alt, 0), (ob_slate, 0)]
 
 
 def prepare_textures_jpeg(max_px: int = 512, tmp_dir: str | None = None) -> int:
@@ -777,7 +896,7 @@ def main():
         entries: list[tuple[bpy.types.Object, int, bool]] = []
         for ob, guess in build_estate_blocks(downloads_dir):
             entries.append((ob, guess, False))
-        for ob, guess in build_panel_blocks(downloads_dir):
+        for ob, guess in build_panel_blocks(downloads_dir, tmp_dir=tmp_dir):
             entries.append((ob, guess, False))
         for ob, guess in build_farmstead(downloads_dir):
             entries.append((ob, guess, True))
