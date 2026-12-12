@@ -43,6 +43,7 @@ export interface Drone {
   alt: number;
   speed: number;
   visionRadius: number;
+  thermal: boolean;
   phase: DronePhase;
   loiterLeft: number;
   orbitAngle: number;
@@ -90,6 +91,7 @@ export function launchReconDrone(sim: Sim, squad: Unit, x: number, z: number): D
     alt: DRONE.reconAlt,
     speed: DRONE.reconSpeed,
     visionRadius: DRONE.reconVision,
+    thermal: DRONE.reconThermal,
     phase: 'fly',
     loiterLeft: DRONE.reconLoiter,
     orbitAngle: 0,
@@ -165,6 +167,7 @@ export function launchFpvDrone(sim: Sim, squad: Unit, x: number, z: number, targ
     alt: DRONE.fpvAlt,
     speed: DRONE.fpvSpeed,
     visionRadius: 0,
+    thermal: false,
     phase: 'fly',
     loiterLeft: 0,
     orbitAngle: 0,
@@ -216,6 +219,7 @@ export function callReconMission(sim: Sim, side: Side, x: number, z: number): Dr
     alt: DRONE.missionAlt,
     speed: DRONE.missionSpeed,
     visionRadius: DRONE.missionVision,
+    thermal: DRONE.missionThermal,
     phase: 'fly',
     loiterLeft: DRONE.missionLoiter,
     orbitAngle: 0,

@@ -19,6 +19,7 @@ export function updateMovement(sim: Sim, u: Unit, dt: number): void {
   }
   if (u.isAir) updateHeli(sim, u, dt);
   else updateGround(sim, u, dt);
+  if (u.moving) u.movedAt = sim.time;
 }
 
 /** Point the unit is driving to this tick, or null; advances path waypoints. */

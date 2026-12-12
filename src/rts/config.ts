@@ -126,6 +126,8 @@ export interface UnitSpec {
   size: { l: number; w: number; hullH: number; h: number };
   /** best spotting range in clear weather (m) */
   optics: number;
+  /** thermal imaging sight: sees better through cover and spots warm vehicles */
+  thermal?: boolean;
   /** how easy the unit is to see: 1 = a tank in the open */
   signature: number;
   weapons: WeaponSpec[];
@@ -259,13 +261,13 @@ export const UNITS = {
     key: 'm1a2', name: 'Czołg M1A2 SEPv3', short: 'M1A2', side: 0, cls: 'tank', mobility: 'tracked', hp: 1,
     roadSpeed: 18.8, offSpeed: 12.5, turnRate: 35 * DEG, accel: 2.5, amphibious: false,
     armour: { hullFront: 680, hullSide: 85, hullRear: 45, top: 40, turretFront: 760, turretSide: 240, turretRear: 70 },
-    size: { l: 7.93, w: 3.66, hullH: 1.45, h: 2.44 }, optics: 3800, signature: 1,
+    size: { l: 7.93, w: 3.66, hullH: 1.45, h: 2.44 }, optics: 3800, thermal: true, signature: 1,
     weapons: [W.m256, W.coax], capacity: 0, smoke: 2, aps: { charges: 1, arc: Math.PI * 2, chance: 0.7 },
   },
   m2a4: {
     key: 'm2a4', name: 'BWP M2A4 Bradley', short: 'M2A4', side: 0, cls: 'ifv', mobility: 'tracked', hp: 1,
     roadSpeed: 17.5, offSpeed: 11.5, turnRate: 38 * DEG, accel: 2.3, amphibious: true,
-    armour: LIGHT(55, 35), size: { l: 6.55, w: 3.6, hullH: 1.9, h: 2.98 }, optics: 3400, signature: 0.95,
+    armour: LIGHT(55, 35), size: { l: 6.55, w: 3.6, hullH: 1.9, h: 2.98 }, optics: 3400, thermal: true, signature: 0.95,
     weapons: [W.tow2b, W.m242, W.coax], capacity: 1, smoke: 2,
   },
   fmtv: {
@@ -277,13 +279,13 @@ export const UNITS = {
   usInf: {
     key: 'usInf', name: 'Drużyna piechoty zmech.', short: 'Drużyna', side: 0, cls: 'infantry', mobility: 'foot', hp: 9,
     roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
-    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, signature: 0.3,
+    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, thermal: true, signature: 0.3,
     weapons: [W.javelin, W.m249, W.m4], capacity: 0, reconDrones: 1, fpvDrones: 1,
   },
   mshorad: {
     key: 'mshorad', name: 'Plot. M-SHORAD', short: 'M-SHORAD', side: 0, cls: 'aa', mobility: 'wheeled', hp: 1,
     roadSpeed: 22, offSpeed: 12, turnRate: 36 * DEG, accel: 2.0, amphibious: false,
-    armour: LIGHT(20, 15), size: { l: 6.95, w: 2.72, hullH: 1.85, h: 3.1 }, optics: 4500, signature: 0.9,
+    armour: LIGHT(20, 15), size: { l: 6.95, w: 2.72, hullH: 1.85, h: 3.1 }, optics: 4500, thermal: true, signature: 0.9,
     weapons: [W.stinger, W.xm914], capacity: 0, smoke: 2,
   },
   m1129: {
@@ -313,39 +315,39 @@ export const UNITS = {
   ah64: {
     key: 'ah64', name: 'Śmigłowiec AH-64E Apache', short: 'AH-64E', side: 0, cls: 'heli', mobility: 'air', hp: 1.15,
     roadSpeed: 76, offSpeed: 76, turnRate: 52 * DEG, accel: 8.5, amphibious: true,
-    armour: LIGHT(16, 12), size: { l: 15.0, w: 3.3, hullH: 2.5, h: 4.1 }, optics: 5200, signature: 1.15,
+    armour: LIGHT(16, 12), size: { l: 15.0, w: 3.3, hullH: 2.5, h: 4.1 }, optics: 5200, thermal: true, signature: 1.15,
     weapons: [W.jagm, W.m230], capacity: 0, flightAlt: 35,
   },
   k2: {
     key: 'k2', name: 'Czołg K2GF', short: 'K2GF', side: 0, cls: 'tank', mobility: 'tracked', hp: 1,
     roadSpeed: 19.5, offSpeed: 13.8, turnRate: 38 * DEG, accel: 2.8, amphibious: false,
     armour: { hullFront: 620, hullSide: 80, hullRear: 40, top: 38, turretFront: 700, turretSide: 220, turretRear: 65 },
-    size: { l: 7.5, w: 3.6, hullH: 1.35, h: 2.24 }, optics: 3800, signature: 0.95,
+    size: { l: 7.5, w: 3.6, hullH: 1.35, h: 2.24 }, optics: 3800, thermal: true, signature: 0.95,
     weapons: [W.cn08, W.coax], capacity: 0, smoke: 2, aps: { charges: 2, arc: Math.PI * 2, chance: 0.7 },
   },
   m1a2pl: {
     key: 'm1a2pl', name: 'Czołg M1A2 SEPv3', short: 'M1A2 SEPv3', side: 0, cls: 'tank', mobility: 'tracked', hp: 1,
     roadSpeed: 18.8, offSpeed: 12.5, turnRate: 35 * DEG, accel: 2.5, amphibious: false,
     armour: { hullFront: 680, hullSide: 85, hullRear: 45, top: 40, turretFront: 760, turretSide: 240, turretRear: 70 },
-    size: { l: 7.93, w: 3.66, hullH: 1.45, h: 2.44 }, optics: 3800, signature: 1,
+    size: { l: 7.93, w: 3.66, hullH: 1.45, h: 2.44 }, optics: 3800, thermal: true, signature: 1,
     weapons: [W.m256, W.coax], capacity: 0, smoke: 2, aps: { charges: 1, arc: Math.PI * 2, chance: 0.7 },
   },
   borsuk: {
     key: 'borsuk', name: 'BWP Borsuk', short: 'Borsuk', side: 0, cls: 'ifv', mobility: 'tracked', hp: 1,
     roadSpeed: 18.0, offSpeed: 12.0, turnRate: 38 * DEG, accel: 2.4, amphibious: true,
-    armour: LIGHT(50, 30), size: { l: 7.6, w: 3.4, hullH: 1.85, h: 2.85 }, optics: 3400, signature: 0.95,
+    armour: LIGHT(50, 30), size: { l: 7.6, w: 3.4, hullH: 1.85, h: 2.85 }, optics: 3400, thermal: true, signature: 0.95,
     weapons: [W.spikeVeh, W.zssw30, W.coax], capacity: 1, smoke: 2,
   },
   rosomak: {
     key: 'rosomak', name: 'KTO Rosomak', short: 'Rosomak', side: 0, cls: 'ifv', mobility: 'wheeled', hp: 1,
     roadSpeed: 24, offSpeed: 11, turnRate: 36 * DEG, accel: 2.2, amphibious: true,
-    armour: LIGHT(40, 22), size: { l: 7.77, w: 2.83, hullH: 1.9, h: 3.1 }, optics: 3300, signature: 0.95,
+    armour: LIGHT(40, 22), size: { l: 7.77, w: 2.83, hullH: 1.9, h: 3.1 }, optics: 3300, thermal: true, signature: 0.95,
     weapons: [W.spikeVeh, W.zssw30, W.coax], capacity: 1, smoke: 2,
   },
   plInf: {
     key: 'plInf', name: 'Drużyna piechoty', short: 'Drużyna', side: 0, cls: 'infantry', mobility: 'foot', hp: 8,
     roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
-    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, signature: 0.3,
+    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, thermal: true, signature: 0.3,
     weapons: [W.spikeInf, W.carlGustaf, W.ukm2000, W.grot], capacity: 0, reconDrones: 1, fpvDrones: 1,
   },
   jelcz: {
@@ -381,7 +383,7 @@ export const UNITS = {
   poprad: {
     key: 'poprad', name: 'Plot. Poprad', short: 'Poprad', side: 0, cls: 'aa', mobility: 'wheeled', hp: 1,
     roadSpeed: 23, offSpeed: 12, turnRate: 38 * DEG, accel: 2.2, amphibious: false,
-    armour: LIGHT(18, 12), size: { l: 5.5, w: 2.45, hullH: 1.9, h: 2.9 }, optics: 4800, signature: 0.85,
+    armour: LIGHT(18, 12), size: { l: 5.5, w: 2.45, hullH: 1.9, h: 2.9 }, optics: 4800, thermal: true, signature: 0.85,
     weapons: [W.piorun], capacity: 0, smoke: 2,
   },
   plAaInf: {
@@ -406,20 +408,20 @@ export const UNITS = {
     key: 't90m', name: 'Czołg T-90M Proryw', short: 'T-90M', side: 1, cls: 'tank', mobility: 'tracked', hp: 1,
     roadSpeed: 18, offSpeed: 12, turnRate: 34 * DEG, accel: 2.3, amphibious: false,
     armour: { hullFront: 600, hullSide: 100, hullRear: 45, top: 40, turretFront: 660, turretSide: 260, turretRear: 80 },
-    size: { l: 6.9, w: 3.6, hullH: 1.3, h: 2.23 }, optics: 3500, signature: 0.9,
+    size: { l: 6.9, w: 3.6, hullH: 1.3, h: 2.23 }, optics: 3500, thermal: true, signature: 0.9,
     weapons: [W.a46m5, W.coax], capacity: 0, smoke: 2,
   },
   t72b3m: {
     key: 't72b3m', name: 'Czołg T-72B3M', short: 'T-72B3M', side: 1, cls: 'tank', mobility: 'tracked', hp: 1,
     roadSpeed: 17.5, offSpeed: 11.5, turnRate: 33 * DEG, accel: 2.2, amphibious: false,
     armour: { hullFront: 500, hullSide: 90, hullRear: 40, top: 35, turretFront: 540, turretSide: 230, turretRear: 70 },
-    size: { l: 6.9, w: 3.6, hullH: 1.3, h: 2.23 }, optics: 3100, signature: 0.9,
+    size: { l: 6.9, w: 3.6, hullH: 1.3, h: 2.23 }, optics: 3100, thermal: true, signature: 0.9,
     weapons: [W.a46m5b, W.coax], capacity: 0, smoke: 2,
   },
   bmp2m: {
     key: 'bmp2m', name: 'BWP BMP-2M Biereżok', short: 'BMP-2M', side: 1, cls: 'ifv', mobility: 'tracked', hp: 1,
     roadSpeed: 18, offSpeed: 12, turnRate: 40 * DEG, accel: 2.4, amphibious: true,
-    armour: LIGHT(35, 20), size: { l: 6.7, w: 3.15, hullH: 1.45, h: 2.45 }, optics: 3000, signature: 0.85,
+    armour: LIGHT(35, 20), size: { l: 6.7, w: 3.15, hullH: 1.45, h: 2.45 }, optics: 3000, thermal: true, signature: 0.85,
     weapons: [W.kornet, W.a42, W.coax], capacity: 1, smoke: 2,
   },
   kamaz: {
@@ -437,13 +439,13 @@ export const UNITS = {
   pancyr: {
     key: 'pancyr', name: 'Plot. Pancyr-S1', short: 'Pancyr-S1', side: 1, cls: 'aa', mobility: 'wheeled', hp: 1,
     roadSpeed: 19, offSpeed: 10, turnRate: 30 * DEG, accel: 1.7, amphibious: false,
-    armour: SOFT, size: { l: 10.2, w: 2.55, hullH: 2.4, h: 4.5 }, optics: 5500, signature: 1.1,
+    armour: SOFT, size: { l: 10.2, w: 2.55, hullH: 2.4, h: 4.5 }, optics: 5500, thermal: true, signature: 1.1,
     weapons: [W.sam57e6, W.a38m], capacity: 0,
   },
   narew: {
     key: 'narew', name: 'Plot. Narew (CAMM)', short: 'Narew', side: 0, cls: 'aa', mobility: 'wheeled', hp: 1,
     roadSpeed: 18, offSpeed: 8, turnRate: 30 * DEG, accel: 1.6, amphibious: false,
-    armour: LIGHT(10, 6), size: { l: 10.0, w: 2.55, hullH: 1.9, h: 3.6 }, optics: 6000, signature: 1.1,
+    armour: LIGHT(10, 6), size: { l: 10.0, w: 2.55, hullH: 1.9, h: 3.6 }, optics: 6000, thermal: true, signature: 1.1,
     weapons: [W.camm], capacity: 0,
   },
   chosta: {
@@ -473,7 +475,7 @@ export const UNITS = {
   mi28: {
     key: 'mi28', name: 'Śmigłowiec Mi-28NM', short: 'Mi-28NM', side: 1, cls: 'heli', mobility: 'air', hp: 1.25,
     roadSpeed: 78, offSpeed: 78, turnRate: 50 * DEG, accel: 8.5, amphibious: true,
-    armour: LIGHT(18, 14), size: { l: 16.0, w: 3.2, hullH: 2.8, h: 4.3 }, optics: 5000, signature: 1.2,
+    armour: LIGHT(18, 14), size: { l: 16.0, w: 3.2, hullH: 2.8, h: 4.3 }, optics: 5000, thermal: true, signature: 1.2,
     weapons: [W.vikhr, W.a42heli], capacity: 0, flightAlt: 38,
   },
 } satisfies Record<string, UnitSpec>;
@@ -581,6 +583,7 @@ export const DRONE = {
   reconLoiter: 90,
   reconVision: 700,
   reconOrbitR: 35,
+  reconThermal: false,
   /** squad FPV strike drone */
   fpvRange: 5000,
   fpvAlt: 30,
@@ -595,6 +598,7 @@ export const DRONE = {
   missionLoiter: 90,
   missionVision: 900,
   missionOrbitR: 160,
+  missionThermal: true,
   /** small-arms engagement envelope against low squad drones (m) */
   smallArmsRange: 300,
   /** 12.7 mm heavy machine guns engage low drones out to this range (m) */

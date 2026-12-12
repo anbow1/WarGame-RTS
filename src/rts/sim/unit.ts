@@ -103,6 +103,8 @@ export class Unit {
   holdFire = false;
   /** last time this unit fired (raises its signature) */
   firedAt = -100;
+  /** last time this unit moved (vehicles stay thermally warm for 30 s) */
+  movedAt = -100;
   /** last time it was shot at (for the AI and the HUD) */
   hitAt = -100;
 

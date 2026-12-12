@@ -15,7 +15,19 @@ const SIGHTING_HOLD_S = 0.9;
 /** Enemies this close are always noticed when in line of sight. */
 const POINT_BLANK_M = 120;
 
-export function signatureOf(sim: Sim, t: Unit): number {
+/** Warm-vehicle thermal persistence window after moving (s). */
+const HOT_VEHICLE_S = 30;
+
+export type SpotObserver = Unit | { thermal?: boolean } | boolean;
+
+function isThermalObserver(observer?: SpotObserver): boolean {
+  if (typeof observer === 'boolean') return observer;
+  if (!observer) return false;
+  return 'spec' in observer ? Boolean(observer.spec.thermal) : Boolean(observer.thermal);
+}
+
+export function signatureOf(sim: Sim, t: Unit, observer?: SpotObserver): number {
+  const thermal = isThermalObserver(observer);
   let sig = t.spec.signature;
   if (!t.isAir) {
     if (t.isInfantry && t.garrison >= 0) {
@@ -24,23 +36,24 @@ export function signatureOf(sim: Sim, t: Unit): number {
       sig *= t.isInfantry ? RUBBLE_INFANTRY_SIG : 0.8;
     } else {
       const c = sim.map.coverAt(t.x, t.z);
-      if (c === COVER.FOREST) sig *= t.isInfantry ? 0.22 : 0.5;
-      else if (c === COVER.TOWN) sig *= t.isInfantry ? 0.3 : 0.6;
+      if (c === COVER.FOREST) sig *= t.isInfantry ? (thermal ? 0.45 : 0.22) : (thermal ? 0.75 : 0.5);
+      else if (c === COVER.TOWN) sig *= t.isInfantry ? (thermal ? 0.45 : 0.3) : 0.6;
     }
   }
   if (t.moving) sig *= t.marching ? (t.isInfantry ? 1.25 : 1.12) : t.isInfantry ? 1.6 : 1.3;
+  if (thermal && !t.isInfantry && sim.time - t.movedAt < HOT_VEHICLE_S) sig *= 1.15;
   // a muzzle flash and its dust give the shooter away (a shot from inside a room shows far less flash/dust)
   if (sim.time - t.firedAt < 5) sig = Math.max(sig, t.isInfantry ? (t.garrison >= 0 ? 0.12 : 0.8) : 1.5);
   return sig;
 }
 
 export function detectionRange(sim: Sim, o: Unit, t: Unit): number {
-  return Math.max(POINT_BLANK_M, o.spec.optics * signatureOf(sim, t));
+  return Math.max(POINT_BLANK_M, o.spec.optics * signatureOf(sim, t, o));
 }
 
 /** Longest distance at which `o` cares about line of sight: its optics or its longest weapon. */
 function reachOf(o: Unit): number {
-  let r = o.spec.optics * 1.6;
+  let r = o.spec.optics * (o.spec.thermal ? 1.85 : 1.6);
   for (const w of o.weapons) r = Math.max(r, w.spec.range, w.spec.airRange);
   return r;
 }
@@ -104,7 +117,7 @@ export function updateSpotting(sim: Sim, tick: number): void {
       const dist = Math.hypot(t.x - dr.x, t.z - dr.z);
       if (dist > r) continue;
       // high overhead optics: vehicles seen out to full radius even in light cover; infantry in deep woods closer
-      const effRange = Math.min(r, Math.max(200, r * 2.2 * signatureOf(sim, t)));
+      const effRange = Math.min(r, Math.max(200, r * 2.2 * signatureOf(sim, t, dr)));
       if (dist > effRange) continue;
       const topY = t.y + (t.isInfantry ? 1.2 : t.spec.size.h * 0.8);
       if (!droneLineOfSight(sim, dr.x, dr.y, dr.z, t.x, topY, t.z)) continue;

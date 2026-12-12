@@ -1,6 +1,6 @@
 // What the range display shows for a selected unit (pure logic, tested).
 
-import { isIndirectWeapon } from '../config';
+import { isIndirectWeapon, type UnitSpec } from '../config';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 
@@ -29,6 +29,11 @@ export function unitRanges(u: Unit): UnitRanges {
     }
   }
   return { direct, indirectMax, indirectMin };
+}
+
+/** Unit card optics line, noting thermal sights when fitted. */
+export function unitOpticsLabel(spec: Pick<UnitSpec, 'optics' | 'thermal'>): string {
+  return `Optyka: ${spec.optics} m${spec.thermal ? ' · Termowizja' : ''}`;
 }
 
 /** Direction (heading convention: forward = (sin a, cos a)) the unit is aiming or about to face, or null. */
