@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { clipPolygonNearZ, clipSegmentNearZ, sampleAreaPerimeter, type Vec3Plain } from '../campaign/missionUi';
 import type { Area } from '../campaign/types';
 import { ECONOMY, type Side, type UnitClass } from '../config';
+import { buildingCapacity } from '../sim/garrison';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import type { Controls } from './controls';
@@ -31,6 +32,17 @@ export class ScreenCache {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const fov = (camera as THREE.PerspectiveCamera).fov ?? 50;
+    const byBldg = new Map<number, Unit[]>();
+    for (const u of sim.unitList) {
+      if (u.onMap && u.garrison >= 0) {
+        let list = byBldg.get(u.garrison);
+        if (!list) {
+          list = [];
+          byBldg.set(u.garrison, list);
+        }
+        list.push(u);
+      }
+    }
     for (const u of sim.unitList) {
       let p = this.map.get(u.id);
       if (!p) {
@@ -44,9 +56,20 @@ export class ScreenCache {
       const x = u.prevX + (u.x - u.prevX) * alpha;
       const y = u.prevY + (u.y - u.prevY) * alpha;
       const z = u.prevZ + (u.z - u.prevZ) * alpha;
-      this.v.set(x, y + (u.isInfantry ? 1 : u.spec.size.h * 0.5), z).project(camera);
+      let projH = u.isInfantry ? 1 : u.spec.size.h * 0.5;
+      let oxPx = 0;
+      if (u.garrison >= 0) {
+        const b = sim.map.buildings[u.garrison];
+        if (b) projH = Math.max(b.h, b.tower ?? 0) + 1;
+        const list = byBldg.get(u.garrison);
+        if (list && list.length > 1) {
+          const idx = list.indexOf(u);
+          if (idx >= 0) oxPx = (idx - (list.length - 1) / 2) * 28;
+        }
+      }
+      this.v.set(x, y + projH, z).project(camera);
       p.visible = this.v.z < 1 && Math.abs(this.v.x) < 1.1 && Math.abs(this.v.y) < 1.1;
-      p.x = (this.v.x * 0.5 + 0.5) * w;
+      p.x = (this.v.x * 0.5 + 0.5) * w + oxPx;
       p.y = (-this.v.y * 0.5 + 0.5) * h;
       p.ix = p.x;
       p.iy = p.y - 26;
@@ -103,6 +126,7 @@ export class Overlay {
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     if (sim.area) this.drawArea(sim, sim.area, camera);
     this.drawObjectives(sim, camera);
+    this.drawGarrisons(sim, camera);
     this.drawGhosts(sim, camera);
     const sel = new Set(controls.selection().map((u) => u.id));
     for (const id of sel) this.drawOrders(sim, sim.units.get(id)!, camera);
@@ -139,6 +163,69 @@ export class Overlay {
     }
     if (controls.front) this.drawFront(sim, camera, controls.front, sel.size, controls.run);
     if (controls.mode !== 'none' && controls.mouseX >= 0) this.drawModeCursor(controls);
+    else {
+      const hover = controls.hoveredGarrison();
+      if (hover) this.drawGarrisonCursor(controls, hover);
+    }
+  }
+
+  /** Side-coloured flag above the roof of each occupied building (enemy only when spotted). */
+  private drawGarrisons(sim: Sim, camera: THREE.Camera): void {
+    const occ = new Map<number, { side: number; count: number }>();
+    for (const u of sim.unitList) {
+      if (!u.onMap || u.garrison < 0) continue;
+      if (u.side !== this.side && !u.visibleTo[this.side]) continue;
+      const cur = occ.get(u.garrison);
+      if (cur) cur.count++;
+      else occ.set(u.garrison, { side: u.side, count: 1 });
+    }
+    if (occ.size === 0) return;
+    const ctx = this.ctx;
+    for (const [bi, info] of occ) {
+      const b = sim.map.buildings[bi];
+      if (!b) continue;
+      const roofY = sim.map.heightAt(b.x, b.z) + Math.max(b.h, b.tower ?? 0);
+      const p = this.project(camera, b.x, roofY, b.z);
+      if (!p) continue;
+      const own = info.side === this.side;
+      const fill = own ? '#5ab4ff' : '#ff5a5a';
+      const stroke = own ? '#0c2a44' : '#4a0b0b';
+      const [bx, by] = p;
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx, by - 17);
+      ctx.stroke();
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.moveTo(bx, by - 17);
+      ctx.lineTo(bx + 15, by - 12.5);
+      ctx.lineTo(bx, by - 8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      const cap = buildingCapacity(b.kind);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 9px system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(`${info.count}/${cap}`, bx + 17, by - 9.5);
+    }
+  }
+
+  private drawGarrisonCursor(controls: Controls, hover: { full: boolean; count: number; cap: number }): void {
+    const ctx = this.ctx;
+    ctx.strokeStyle = hover.full ? '#ffb070' : '#96ffa0';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(controls.mouseX, controls.mouseY, 12, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = hover.full ? '#ffd0a8' : '#d0ffd6';
+    ctx.font = '700 11px system-ui';
+    ctx.textAlign = 'left';
+    const label = hover.full ? `BUDYNEK PEŁNY (${hover.count}/${hover.cap})` : `OBSADŹ BUDYNEK (${hover.count}/${hover.cap})`;
+    ctx.fillText(label, controls.mouseX + 16, controls.mouseY - 12);
   }
 
   /** The front being dragged: the line, a mark for each unit's place and the facing arrow. */

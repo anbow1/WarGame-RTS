@@ -8,8 +8,9 @@ import * as THREE from 'three';
 import { DRONE, isIndirectWeapon, type Side } from '../config';
 import { callAirstrike } from '../sim/air';
 import { callReconMission, launchFpvDrone, launchReconDrone } from '../sim/drones';
+import { buildingCapacity, canGarrison, raycastBuildings } from '../sim/garrison';
 import { type Formation } from '../sim/groups';
-import { disbandSelection, formGroup, orderAttack, orderEmbark, orderFireMission, orderFront, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
+import { disbandSelection, formGroup, orderAttack, orderEmbark, orderExitBuilding, orderFireMission, orderFront, orderGarrison, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
 import { popSmoke } from '../sim/support';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
@@ -211,6 +212,10 @@ export class Controls {
 
   unload(): void {
     orderUnload(this.sim, this.selection());
+  }
+
+  exitBuilding(): void {
+    orderExitBuilding(this.sim, this.selection());
   }
 
   group(): void {
@@ -562,6 +567,34 @@ export class Controls {
     return pickNearest(cands, x, y);
   }
 
+  /** Index of the intact building under screen position `(x, y)`, or -1. */
+  pickBuilding(x: number, y: number): number {
+    this.ndc.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+    this.ray.setFromCamera(this.ndc, this.camera);
+    const o = this.ray.ray.origin;
+    const d = this.ray.ray.direction;
+    const hit = raycastBuildings(this.sim, o.x, o.y, o.z, d.x, d.y, d.z);
+    if (hit) return hit.index;
+    const g = this.sim.map.raycast(o.x, o.y, o.z, d.x, d.y, d.z);
+    if (!g) return -1;
+    const bi = this.sim.map.buildingAt(g[0], g[2], 1);
+    return bi >= 0 && !this.sim.isBuildingWrecked(bi) ? bi : -1;
+  }
+
+  /** Garrison hover info when hovering a building with garrisonable infantry selected. */
+  hoveredGarrison(): { bi: number; full: boolean; count: number; cap: number } | null {
+    if (this.mode !== 'none' || this.drag || this.rdrag || this.mouseX < 0) return null;
+    const sel = this.selection();
+    if (!sel.some(canGarrison)) return null;
+    const target = this.pick(this.mouseX, this.mouseY);
+    if (target && (target.side !== this.side || target.spec.capacity > 0)) return null;
+    const bi = this.pickBuilding(this.mouseX, this.mouseY);
+    if (bi < 0) return null;
+    const count = this.sim.buildingOccupants(bi).length;
+    const cap = buildingCapacity(this.sim.map.buildings[bi]!.kind);
+    return { bi, full: count >= cap, count, cap };
+  }
+
   /** Ground point under a screen position. */
   groundAt(x: number, y: number): [number, number] | null {
     this.ndc.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
@@ -591,6 +624,16 @@ export class Controls {
       orderEmbark(this.sim, squads, target);
       const rest = sel.filter((u) => !u.isInfantry && u !== target);
       if (rest.length > 0) orderMove(this.sim, rest, target.x, target.z, { queue, fast });
+      return true;
+    }
+    const bi = this.pickBuilding(x, y);
+    if (bi >= 0 && sel.some(canGarrison)) {
+      const squads = sel.filter(canGarrison);
+      orderGarrison(this.sim, squads, bi, queue);
+      const rest = sel.filter((u) => !canGarrison(u));
+      const b = this.sim.map.buildings[bi]!;
+      if (rest.length > 0) orderMove(this.sim, rest, b.x, b.z, { queue, fast });
+      this.marker(b.x, b.z, 'move');
       return true;
     }
     const g = this.groundAt(x, y);
@@ -731,6 +774,7 @@ export class Controls {
       case 'KeyU':
         if (e.shiftKey) { if (this.can('unload-at')) this.setMode('unloadAt'); }
         else if (this.can('unload')) this.unload();
+        else if (this.can('exit')) this.exitBuilding();
         break;
       case 'KeyG':
         if (e.shiftKey) { if (this.can('disband')) this.disband(); }

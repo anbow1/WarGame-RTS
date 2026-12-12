@@ -4,7 +4,9 @@
 // engaged by air defence (and squad-level drones also by small arms within 300 m).
 
 import { DRONE, DRONE_NAMES, FPV_ROUND, MAP_HALF_M, type Round, type Side, WATER_LEVEL_M } from '../config';
+import { PINNED } from './cover';
 import { applyBlast, applyPenetration } from './damage';
+import { garrisonWindow } from './garrison';
 import { wrapPi } from './movement';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
@@ -458,7 +460,8 @@ function updateDroneVisibility(sim: Sim, d: Drone): void {
     const maxD = droneDetectRange(u, d);
     const dist = Math.hypot(d.x - u.x, d.z - u.z);
     if (dist > maxD) continue;
-    if (sim.clearLine(u.x, u.y + u.eyeHeight, u.z, d.x, d.y, d.z)) {
+    const origin = u.garrison >= 0 ? garrisonWindow(sim, u.garrison, d.x, d.z, 0.3) : { x: u.x, y: u.y + u.eyeHeight, z: u.z };
+    if (sim.clearLine(origin.x, origin.y, origin.z, d.x, d.y, d.z, u.garrison)) {
       seen = true;
       break;
     }
@@ -473,6 +476,7 @@ function updateDroneVisibility(sim: Sim, d: Drone): void {
 function droneGroundFire(sim: Sim, d: Drone): void {
   for (const u of sim.unitList) {
     if (!u.onMap || u.side === d.side || u.holdFire || u.rearmLeft > 0) continue;
+    if (u.garrison >= 0 && u.suppression >= PINNED) continue;
     // helicopters prefer vehicles and do not waste cannon on tiny drones
     if (u.spec.cls === 'heli') continue;
     const isAa = u.spec.cls === 'aa';
@@ -530,21 +534,21 @@ function droneGroundFire(sim: Sim, d: Drone): void {
         continue;
       }
 
-      const eyeY = u.y + u.eyeHeight;
-      if (!sim.clearLine(u.x, eyeY, u.z, d.x, d.y, d.z)) continue;
+      const origin = u.garrison >= 0 ? garrisonWindow(sim, u.garrison, d.x, d.z, 0.3) : { x: u.x, y: u.y + u.eyeHeight, z: u.z };
+      if (!sim.clearLine(origin.x, origin.y, origin.z, d.x, d.y, d.z, u.garrison)) continue;
 
       u.firedAt = sim.time;
       if (!u.isInfantry) u.turretYaw = wrapPi(Math.atan2(d.x - u.x, d.z - u.z) - u.heading);
       if (ammoUse > 0) w.ammo = Math.max(0, w.ammo - ammoUse);
       w.cooldown = w.spec.reload * (1 + u.suppression);
-      sim.emit({ t: 'shot', x: u.x, y: eyeY, z: u.z, kind: k, side: u.side, unitId: u.id });
+      sim.emit({ t: 'shot', x: origin.x, y: origin.y, z: origin.z, kind: k, side: u.side, unitId: u.id });
       const spread = k === 'sam' ? 0 : 12;
       for (let i = 0; i < tracerCount; i++) {
         sim.emit({
           t: 'tracer',
-          x: u.x,
-          y: eyeY,
-          z: u.z,
+          x: origin.x,
+          y: origin.y,
+          z: origin.z,
           tx: d.x + (sim.rng.next() - 0.5) * spread,
           ty: d.y + (sim.rng.next() - 0.5) * spread * 0.5,
           tz: d.z + (sim.rng.next() - 0.5) * spread,

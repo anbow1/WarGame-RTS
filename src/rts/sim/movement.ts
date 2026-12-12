@@ -13,6 +13,10 @@ const DECEL = 4;
 export const MARCH_PACE = 0.7;
 
 export function updateMovement(sim: Sim, u: Unit, dt: number): void {
+  if (u.garrison >= 0) {
+    u.speed = 0;
+    return;
+  }
   if (u.isAir) updateHeli(sim, u, dt);
   else updateGround(sim, u, dt);
 }

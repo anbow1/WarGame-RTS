@@ -2,7 +2,9 @@
 // stick of bombs across the target point and leaves. Enemy AA guns in range shoot at it.
 
 import { AIRSTRIKE, type Faction, type Round, type Side } from '../config';
+import { PINNED } from './cover';
 import { applyBlast } from './damage';
+import { garrisonWindow } from './garrison';
 import type { Sim } from './sim';
 
 export interface Airstrike {
@@ -120,25 +122,27 @@ function updateStrike(sim: Sim, s: Airstrike, dt: number): void {
 function groundFire(sim: Sim, s: Airstrike, dt: number): void {
   for (const u of sim.unitList) {
     if (!u.onMap || u.side === s.side) continue;
+    if (u.garrison >= 0 && u.suppression >= PINNED) continue;
     for (const w of u.weapons) {
       if ((w.spec.kind !== 'aagun' && w.spec.kind !== 'sam') || w.ammo <= 0) continue;
       const d = Math.hypot(s.x - u.x, s.y - u.y, s.z - u.z);
       if (d > w.spec.airRange) continue;
-      if (!sim.clearLine(u.x, u.y + 3, u.z, s.x, s.y, s.z)) continue;
+      const origin = u.garrison >= 0 ? garrisonWindow(sim, u.garrison, s.x, s.z, 0.6) : { x: u.x, y: u.y + 3, z: u.z };
+      if (!sim.clearLine(origin.x, origin.y, origin.z, s.x, s.y, s.z, u.garrison)) continue;
       u.firedAt = sim.time;
       if (w.spec.kind === 'sam') {
         if (w.cooldown > 0) continue;
         w.ammo--;
         w.cooldown = w.spec.reload;
-        sim.emit({ t: 'shot', x: u.x, y: u.y + 3, z: u.z, kind: 'sam', side: u.side, unitId: u.id });
-        sim.emit({ t: 'tracer', x: u.x, y: u.y + 3, z: u.z, tx: s.x, ty: s.y, tz: s.z, delay: 0, side: u.side });
+        sim.emit({ t: 'shot', x: origin.x, y: origin.y, z: origin.z, kind: 'sam', side: u.side, unitId: u.id });
+        sim.emit({ t: 'tracer', x: origin.x, y: origin.y, z: origin.z, tx: s.x, ty: s.y, tz: s.z, delay: 0, side: u.side });
         const hitP = 0.65 * (1 - 0.45 * (d / w.spec.airRange));
         if (sim.rng.next() < hitP) s.hp -= 0.55;
       } else {
         if (sim.tick % 10 === 0) {
           w.ammo = Math.max(0, w.ammo - w.spec.burst);
           for (let i = 0; i < 3; i++) {
-            sim.emit({ t: 'tracer', x: u.x, y: u.y + 3, z: u.z, tx: s.x + (sim.rng.next() - 0.5) * 60, ty: s.y + (sim.rng.next() - 0.5) * 30, tz: s.z + (sim.rng.next() - 0.5) * 60, delay: sim.rng.next() * 0.3, side: u.side });
+            sim.emit({ t: 'tracer', x: origin.x, y: origin.y, z: origin.z, tx: s.x + (sim.rng.next() - 0.5) * 60, ty: s.y + (sim.rng.next() - 0.5) * 30, tz: s.z + (sim.rng.next() - 0.5) * 60, delay: sim.rng.next() * 0.3, side: u.side });
           }
         }
         // AA guns wear down a low-flying jet crossing their envelope

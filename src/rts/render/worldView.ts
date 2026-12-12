@@ -6,7 +6,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash2 } from '../../core/rng';
 import { MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
 import type { GameMap } from '../map/gameMap';
-import { buildGlbBuildings, gableRoof, paintGeometry } from './buildingModels';
+import { WRECKED_HEIGHT_SCALE } from '../sim/garrison';
+import type { Sim } from '../sim/sim';
+import { buildGlbBuildings, type BuildingInstanceRef, gableRoof, paintGeometry } from './buildingModels';
 import { BushView } from './bushView';
 import { ForestView, type ForestQuality } from './forestView';
 import type { RtsQuality } from './scene';
@@ -19,6 +21,8 @@ export class WorldView {
   readonly ready: Promise<void>;
   private houses: THREE.Object3D;
   private shadows: boolean;
+  private glbRefs: BuildingInstanceRef[][] | null = null;
+  private readonly wreckedApplied = new Set<number>();
 
   constructor(map: GameMap, quality: RtsQuality, budget?: TextureBudget) {
     this.shadows = quality.shadows;
@@ -42,9 +46,34 @@ export class WorldView {
     this.bushes.update(cam);
   }
 
+  /** Darkens and lowers any newly wrecked buildings on the loaded building instances. */
+  syncBuildings(sim: Sim): void {
+    if (!this.glbRefs) return;
+    const m = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const sc = new THREE.Vector3();
+    const dark = new THREE.Color().setRGB(0.36, 0.33, 0.3); // multiplies the albedo: dusty, scorched, not black
+    for (let bi = 0; bi < sim.buildings.length; bi++) {
+      if (!sim.buildings[bi]?.wrecked || this.wreckedApplied.has(bi)) continue;
+      this.wreckedApplied.add(bi);
+      for (const ref of this.glbRefs[bi] ?? []) {
+        pos.set(ref.x, ref.y, ref.z);
+        q.setFromAxisAngle(UP, ref.yaw);
+        sc.set(ref.sx, ref.sy * WRECKED_HEIGHT_SCALE, ref.sz);
+        m.compose(pos, q, sc);
+        ref.mesh.setMatrixAt(ref.index, m);
+        ref.mesh.setColorAt(ref.index, dark);
+        ref.mesh.instanceMatrix.needsUpdate = true;
+        if (ref.mesh.instanceColor) ref.mesh.instanceColor.needsUpdate = true;
+      }
+    }
+  }
+
   private async loadBuildingModels(map: GameMap, budget: TextureBudget): Promise<void> {
     try {
-      const glbBuildings = await buildGlbBuildings(map, this.shadows, budget);
+      const refs: BuildingInstanceRef[][] = Array.from({ length: map.buildings.length }, () => []);
+      const glbBuildings = await buildGlbBuildings(map, this.shadows, budget, refs);
       setBuildingShadows(glbBuildings, this.shadows);
       this.group.remove(this.houses);
       if ((this.houses as THREE.Mesh).isMesh) {
@@ -53,6 +82,7 @@ export class WorldView {
         (mesh.material as THREE.Material).dispose();
       }
       this.houses = glbBuildings;
+      this.glbRefs = refs;
       this.group.add(this.houses);
     } catch (err) {
       console.warn('Building glTF models unavailable, keeping procedural buildings:', err);

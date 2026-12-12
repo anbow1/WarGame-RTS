@@ -155,13 +155,15 @@ export class UnitBar {
       if (text !== it.stateText) {
         it.stateText = text;
         it.state.textContent = text;
+        it.el.title = u.garrison >= 0 ? `${u.spec.name} — W budynku` : u.spec.name;
       }
     }
   }
 
-  /** A small mark: out of ammo, firing, moving, passengers. */
+  /** A small mark: out of ammo, firing, moving, passengers, garrisoned. */
   private stateMark(u: Unit, t: number): string {
     let m = '';
+    if (u.garrison >= 0) m += '⌂';
     if (u.passengers.length > 0) m += `+${u.passengers.length}`;
     const armed = u.weapons.filter((w) => w.spec.ammo < 9999);
     if (armed.length > 0 && armed.every((w) => w.ammo <= 0)) m += ' ∅';

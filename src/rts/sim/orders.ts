@@ -2,6 +2,7 @@
 // embark into trucks/IFVs, unload, stop, rearm; plus the per-tick upkeep of the orders in progress.
 
 import { isIndirectWeapon, type Side } from '../config';
+import { canGarrison, distToBuildingFootprint, enterBuilding, exitBuilding, nearestDoorPoint } from './garrison';
 import { type BattleGroup, createGroup, disband, groupMove, joinGroup, leaveGroup } from './groups';
 import type { Sim } from './sim';
 import type { Order, Unit } from './unit';
@@ -304,8 +305,32 @@ export function orderEmbark(sim: Sim, squads: Unit[], carrier: Unit): void {
     }
     reserved.set(free.id, (reserved.get(free.id) ?? 0) + 1);
     if (sq.groupId >= 0) leaveGroup(sim, sq);
+    if (sq.garrison >= 0) exitBuilding(sim, sq, free.x, free.z);
     sq.orders = [{ kind: 'embark', x: free.x, z: free.z, targetId: free.id }];
     sq.path = null;
+  }
+}
+
+/** Foot infantry walk to the building's nearest door and enter if there is room. */
+export function orderGarrison(sim: Sim, units: Unit[], buildingIndex: number, queue = false): void {
+  const b = sim.map.buildings[buildingIndex];
+  if (!b || sim.isBuildingWrecked(buildingIndex)) return;
+  for (const sq of units) {
+    if (!sq.alive || sq.carrierId >= 0 || !canGarrison(sq)) continue;
+    if (sq.garrison === buildingIndex && !queue) continue;
+    if (sq.groupId >= 0) leaveGroup(sim, sq);
+    const [dx, dz] = nearestDoorPoint(sim.map, buildingIndex, sq.x, sq.z);
+    giveMove(sim, sq, { kind: 'garrison', x: dx, z: dz, targetId: buildingIndex }, queue);
+  }
+}
+
+/** Exits any garrisoned squads out to the nearest door point. */
+export function orderExitBuilding(sim: Sim, units: Unit[]): void {
+  for (const u of units) {
+    if (!u.alive || u.garrison < 0) continue;
+    exitBuilding(sim, u);
+    u.orders = [];
+    u.path = null;
   }
 }
 
@@ -375,7 +400,48 @@ export function updateOrders(sim: Sim, dt: number): void {
     else if (o.kind === 'fire') updateFireMission(sim, u);
     else if (o.kind === 'embark') updateEmbark(sim, u);
     else if (o.kind === 'unload') updateUnload(sim, u);
+    else if (o.kind === 'garrison') updateGarrison(sim, u);
   }
+}
+
+function updateGarrison(sim: Sim, u: Unit): void {
+  const o = u.orders[0]!;
+  const bi = o.targetId ?? -1;
+  const b = sim.map.buildings[bi];
+  if (!b || sim.isBuildingWrecked(bi) || !canGarrison(u)) {
+    u.orders.shift();
+    u.path = null;
+    sim.startOrder(u);
+    return;
+  }
+  if (u.garrison === bi) {
+    u.orders.shift();
+    u.path = null;
+    sim.startOrder(u);
+    return;
+  }
+  const nearDoor = Math.hypot(o.x - u.x, o.z - u.z) < 6;
+  const nearFoot = distToBuildingFootprint(b, u.x, u.z) < 4.5;
+  if (!nearDoor && !nearFoot) {
+    if (!u.path && !sim.setPath(u, o.x, o.z)) {
+      u.orders.shift();
+      sim.startOrder(u);
+    }
+    return;
+  }
+  const queued = u.orders.slice(1);
+  if (enterBuilding(sim, u, bi)) {
+    if (queued.length > 0) {
+      u.orders = queued;
+      sim.startOrder(u);
+    }
+    return;
+  }
+  u.orders.shift();
+  u.path = null;
+  u.speed = 0;
+  if (u.side === sim.playerSide) sim.message(u.side, 'Budynek jest pełny');
+  sim.startOrder(u);
 }
 
 /** An indirect-fire unit out of range of its fire mission drives towards the ring of valid ranges. */
@@ -418,6 +484,10 @@ function updateAttack(sim: Sim, u: Unit): void {
   const reach = Math.max(...u.weapons.filter((w) => w.ammo > 0).map((w) => (t.isAir ? w.spec.airRange : w.spec.range)), 0);
   const minR = indirectW?.spec.minRange ?? 0;
   if (seen && d < reach * 0.95 && (!indirect || d >= minR)) {
+    u.path = null;
+    return;
+  }
+  if (u.garrison >= 0) {
     u.path = null;
     return;
   }

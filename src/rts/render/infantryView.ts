@@ -164,8 +164,14 @@ export class InfantryView {
 
   /** Whether the squad has men on the ground that still need drawing (a squad just wiped out). */
   hasCorpses(u: Unit, time: number): boolean {
+    if (u.garrison >= 0) return false;
     const st = this.states.get(u.id);
     return !!st && st.some((s) => s.diedAt >= 0 && time - s.diedAt < CORPSE_TIME);
+  }
+
+  /** Clears cached soldier animation/corpse state when a squad enters a building. */
+  clearSquad(id: number): void {
+    this.states.delete(id);
   }
 
   private visible(x: number, y: number, z: number, r: number): boolean {
@@ -190,6 +196,10 @@ export class InfantryView {
   }
 
   addSquad(sim: Sim, u: Unit, alpha: number, dt: number, time: number, camPos: THREE.Vector3, heading: number, turret: number): void {
+    if (u.garrison >= 0) {
+      this.states.delete(u.id);
+      return;
+    }
     const model = infantryModel(sim.factions[u.side]);
     if (!model) return;
     const x = u.prevX + (u.x - u.prevX) * alpha;

@@ -7,7 +7,8 @@ import { stepShell } from '../../game/ballistics';
 import { segmentBox } from '../../game/damage';
 import { MAP_HALF_M, type Round, WATER_LEVEL_M } from '../config';
 import { tryApsIntercept } from './aps';
-import { applyBlast, coverProtection, applyPenetration, resolveHit } from './damage';
+import { applyBlast, applyPenetration, resolveHit } from './damage';
+import { garrisonWindow, segmentVsBuilding } from './garrison';
 import { noteThreat, popSmoke } from './support';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
@@ -96,13 +97,19 @@ function guide(sim: Sim, p: Projectile, dt: number): void {
   const v = p.round.v0;
   const distNow = Math.hypot(target.x - p.x, target.y - p.y, target.z - p.z);
   const lead = Math.min(0.3, distNow / Math.max(1, v));
-  const tx = target.x + Math.sin(target.heading) * target.speed * lead;
-  const tz = target.z + Math.cos(target.heading) * target.speed * lead;
-  const horiz = Math.hypot(tx - p.x, tz - p.z);
+  let tx = target.x + Math.sin(target.heading) * target.speed * lead;
+  let tz = target.z + Math.cos(target.heading) * target.speed * lead;
   let ty = target.y + target.spec.size.hullH * 0.6;
-  if (p.round.topAttack && !target.isAir) {
+  if (target.garrison >= 0) {
+    const win = garrisonWindow(sim, target.garrison, p.x, p.z, 0);
+    tx = win.x;
+    tz = win.z;
+    ty = win.y;
+  }
+  const horiz = Math.hypot(tx - p.x, tz - p.z);
+  if (p.round.topAttack && !target.isAir && horiz > 130) {
     // climb to cruise above terrain/obstacles and dive onto the roof once close
-    ty = horiz > 130 ? target.y + Math.min(45, horiz * 0.22) : target.y + target.spec.size.hullH * 0.5;
+    ty = target.y + Math.min(45, horiz * 0.22);
   }
   const dx = tx - p.x;
   const dy = ty - p.y;
@@ -151,7 +158,7 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
   let manOf: Unit | null = null;
   let manIdx = -1;
   sim.hash.query(mx, mz, seg / 2 + 30, (u) => {
-    if (!u.isInfantry || !u.alive || u.side === p.side) return;
+    if (!u.isInfantry || !u.alive || u.side === p.side || u.garrison >= 0) return;
     const c = Math.cos(u.heading);
     const sn = Math.sin(u.heading);
     const sx = p.x - p.px;
@@ -166,7 +173,7 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
       const qy = u.y + 0.7;
       const t = Math.max(0, Math.min(1, ((qx - p.px) * sx + (qy - p.py) * sy + (qz - p.pz) * sz) / len2));
       const d = Math.hypot(p.px + sx * t - qx, p.py + sy * t - qy, p.pz + sz * t - qz);
-      if (d < MAN_HIT_M && t < manT && sim.rng.next() < coverProtection(sim.map.coverAt(qx, qz)) * (u.moving ? 1 : MAN_HIT_STILL)) {
+      if (d < MAN_HIT_M && t < manT && sim.rng.next() < sim.coverProtectionAt(qx, qz) * (u.moving ? 1 : MAN_HIT_STILL)) {
         manT = t;
         manAt = { x: p.px + sx * t, y: p.py + sy * t, z: p.pz + sz * t };
         manOf = u;
@@ -174,6 +181,23 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
       }
     });
   });
+
+  // intact buildings along the step
+  let buildingT = 2;
+  let buildingHitIdx = -1;
+  const shooter = sim.units.get(p.shooterId);
+  const target = p.targetId >= 0 ? sim.units.get(p.targetId) : undefined;
+  for (const bi of sim.map.buildingsNear(mx, mz, seg * 0.5 + 35)) {
+    if (sim.isBuildingWrecked(bi)) continue;
+    if (shooter && shooter.garrison === bi) continue;
+    const minClear = shooter && shooter.garrison >= 0 ? 4 : 30;
+    if (p.flown <= minClear && target?.garrison !== bi) continue;
+    const t = segmentVsBuilding(sim.map, bi, false, p.px, p.py, p.pz, p.x, p.y, p.z);
+    if (t >= 0 && t < buildingT) {
+      buildingT = t;
+      buildingHitIdx = bi;
+    }
+  }
 
   // terrain (and the water surface) along the step
   let groundT = 2;
@@ -189,6 +213,16 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
     }
   }
 
+  if (buildingHitIdx >= 0 && buildingT < bestT && buildingT < manT && buildingT < groundT) {
+    const hx = p.px + (p.x - p.px) * buildingT;
+    const hy = p.py + (p.y - p.py) * buildingT;
+    const hz = p.pz + (p.z - p.pz) * buildingT;
+    p.alive = false;
+    releaseLauncher(shooter, p.id);
+    sim.emit({ t: 'impact', x: hx, y: hy, z: hz, size: p.round.effect === 'ke' ? 0.5 : Math.max(0.7, p.round.blastRadius / 4), water: false });
+    if (p.round.effect !== 'ke') applyBlast(sim, hx, hy, hz, p.round, p.side, 0, buildingHitIdx);
+    return;
+  }
   if (manAt && manOf && manT < bestT && manT < groundT) {
     const at = manAt as { x: number; y: number; z: number };
     const sq = manOf as Unit;

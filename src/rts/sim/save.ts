@@ -16,7 +16,7 @@ import { Sim } from './sim';
 import { Unit } from './unit';
 
 export const SAVE_KEY = 'zelazna-kurtyna-save';
-const VERSION = 4;
+const VERSION = 5;
 
 export interface SaveMeta {
   seed: number;
@@ -94,12 +94,16 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
   };
   if (sim.mission) s.mission = sim.mission.toPlain();
   if (sim.area) s.area = sim.area;
+  const buildings = sim.buildings
+    .map((b, i) => (b.wrecked || b.hp < b.maxHp ? { i, hp: b.hp, wrecked: b.wrecked } : null))
+    .filter(Boolean);
+  if (buildings.length > 0) s.buildings = buildings;
   return { version: VERSION, meta, sim: JSON.parse(JSON.stringify(s)) as Plain, ai: ai.saveState() };
 }
 
 /** Rebuilds the battle on `map` (made from the saved seed). */
 export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiCommander } {
-  if (data.version !== VERSION) throw new Error('zapis z innej wersji gry');
+  if (data.version !== VERSION && data.version !== 4) throw new Error('zapis z innej wersji gry');
   const factions = data.meta.factions;
   if (!Array.isArray(factions) || factions.length !== 2) throw new Error('zapis z innej wersji gry (brak frakcji)');
   const s = data.sim;
@@ -148,6 +152,15 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   sim.drones = (s.drones as Sim['drones'] | undefined) ?? [];
   sim.shells = (s.shells as Plain[]).map((p) => ({ ...p, round: p.round ? roundByLabel(p.round as string) : null }) as Sim['shells'][number]);
   sim.smokes = s.smokes as Sim['smokes'];
+  if (Array.isArray(s.buildings)) {
+    for (const entry of s.buildings as { i: number; hp: number; wrecked: boolean }[]) {
+      const b = sim.buildings[entry.i];
+      if (b) {
+        b.hp = entry.hp;
+        b.wrecked = Boolean(entry.wrecked);
+      }
+    }
+  }
   const ai = new AiCommander((1 - data.meta.side) as Side, data.meta.difficulty);
   ai.loadState(data.ai);
   return { sim, ai };
@@ -167,7 +180,7 @@ export function readSave(): SaveData | null {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const d = JSON.parse(raw) as SaveData;
-    return d.version === VERSION ? d : null;
+    return d.version === VERSION || d.version === 4 ? d : null;
   } catch {
     return null;
   }

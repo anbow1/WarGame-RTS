@@ -6,6 +6,9 @@ import { penetrationAt } from '../../game/ballistics';
 import { type Face, faceFromNormal } from '../../game/damage';
 import type { Armour, Round } from '../config';
 import { COVER } from '../map/gameMap';
+import {
+  damageBuilding, distToBuildingFootprint, GARRISON_ATGM_PROT, GARRISON_BLAST_PROT, GARRISON_SMALLARMS_PROT,
+} from './garrison';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
 
@@ -80,16 +83,55 @@ export function coverProtection(cover: number): number {
  * suppression on squads nearby, and blast damage to unarmoured or lightly armoured vehicles.
  * `topPen` > 0 adds a top-attack penetration for vehicles within 5 m (bombs).
  */
-export function applyBlast(sim: Sim, x: number, y: number, z: number, round: Round, shooterSide: number, topPen = 0): void {
+export function applyBlast(
+  sim: Sim,
+  x: number,
+  y: number,
+  z: number,
+  round: Round,
+  shooterSide: number,
+  topPen = 0,
+  directBuilding = -1,
+): void {
   const L = round.lethalRadius;
   const R = round.blastRadius;
   const rng = sim.rng;
+  const isHeatRocket = round.guided || /PG|Carl-Gustaf|RPG/i.test(round.label);
+  const isAutocannon = !isHeatRocket && L > 0 && L <= 5;
+  const bReach = Math.max(L, R, 2) + 45;
+  for (const bi of sim.map.buildingsNear(x, z, bReach)) {
+    const b = sim.map.buildings[bi]!;
+    const df = distToBuildingFootprint(b, x, z);
+    if (bi !== directBuilding && df > Math.max(1.5, R, L)) continue;
+    if (!sim.isBuildingWrecked(bi) && (bi === directBuilding || df <= Math.max(1.5, R))) {
+      const baseDmg = round.damage * Math.max(0.25, R / 5) * (isAutocannon ? 0.15 : 1);
+      const prox = bi === directBuilding || df <= 1.5 ? 1 : Math.max(0, 1 - df / Math.max(1, R));
+      damageBuilding(sim, bi, baseDmg * prox, shooterSide);
+    }
+    if (sim.isBuildingWrecked(bi) || L <= 0 || df >= L) continue;
+    const prot = isHeatRocket ? GARRISON_ATGM_PROT : isAutocannon ? GARRISON_SMALLARMS_PROT : GARRISON_BLAST_PROT;
+    const directScale = bi === directBuilding && isAutocannon ? 0.15 : L < 8 ? Math.min(1, L / 7) : 1;
+    const dEff = Math.max(df + Math.min(b.w, b.d) * 0.25, L * 0.45);
+    if (dEff >= L) continue;
+    for (const u of sim.buildingOccupants(bi)) {
+      if (df < L * 2 + 15) {
+        u.suppression = Math.min(1, u.suppression + 0.5 * (1 - df / (L * 2 + 15)) * prot * directScale * 0.4);
+      }
+      const exposure = prot * 0.16 * directScale;
+      for (const man of u.soldiers) {
+        if (!man.alive) continue;
+        if (rng.next() < 0.45 * (1 - dEff / L) ** 1.3 * exposure) man.alive = false;
+      }
+      if (u.men === 0) sim.destroy(u, false, shooterSide);
+    }
+  }
   const reach = Math.max(L * 2, R) + 12;
   const hit: Unit[] = [];
   sim.hash.query(x, z, reach, (u) => hit.push(u));
   for (const u of hit) {
     if (!u.alive) continue;
     if (u.isInfantry) {
+      if (u.garrison >= 0) continue;
       const dSquad = Math.hypot(u.x - x, u.z - z);
       if (dSquad < L * 2 + 15) u.suppression = Math.min(1, u.suppression + 0.5 * (1 - dSquad / (L * 2 + 15)));
       if (L <= 0) continue;
@@ -101,7 +143,7 @@ export function applyBlast(sim: Sim, x: number, y: number, z: number, round: Rou
         const mz = u.z - man.ox * s + man.oz * c;
         const d = Math.hypot(mx - x, mz - z, (u.y - y) * 0.5);
         if (d >= L) continue;
-        const exposure = coverProtection(sim.map.coverAt(mx, mz)) * (u.moving ? 1 : 0.6);
+        const exposure = sim.coverProtectionAt(mx, mz) * (u.moving ? 1 : 0.6);
         if (rng.next() < 0.45 * (1 - d / L) ** 1.3 * exposure) man.alive = false;
       }
       if (u.men === 0) sim.destroy(u, false, shooterSide);

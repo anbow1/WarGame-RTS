@@ -6,8 +6,9 @@ import { AIRSTRIKE, DRONE, isIndirectWeapon, MAP_HALF_M, type Package, packagesF
 import { airstrikeReadyIn, callAirstrike } from './air';
 import { buyPackage } from './battle';
 import { callReconMission, launchFpvDrone, launchReconDrone } from './drones';
+import { buildingCapacity, canGarrison, garrisonWindow } from './garrison';
 import { type BattleGroup, createGroup, groupMove } from './groups';
-import { orderAttack, orderFireMission, orderMove, orderUnload } from './orders';
+import { orderAttack, orderFireMission, orderGarrison, orderMove, orderUnload } from './orders';
 import type { Objective, Sim } from './sim';
 import type { Unit } from './unit';
 
@@ -105,12 +106,18 @@ export class AiCommander {
     this.callAir(sim);
   }
 
-  /** Defend posture: hold sites, counter-attack into threatened sites with nearby mobile reserves. */
+  /** Defend posture: hold sites, garrison nearby buildings, counter-attack into threatened sites with mobile reserves. */
   private runDefence(sim: Sim): void {
     if (this.defendSites.length === 0) return;
     for (const name of this.defendSites) {
       const site = sim.map.settlements.find((s) => s.name === name);
       if (!site) continue;
+      for (const sq of this.own(sim)) {
+        if (!sq.onMap || sq.garrison >= 0 || !canGarrison(sq) || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
+        if (Math.hypot(sq.x - site.x, sq.z - site.z) > site.r + 120) continue;
+        const bi = this.pickGarrisonBuilding(sim, sq, site.x, site.z, Math.max(120, site.r));
+        if (bi >= 0) orderGarrison(sim, [sq], bi);
+      }
       const ob = sim.objectives.find((o) => o.site.name === name);
       const contested = ob ? ob.contested : false;
       const notOwned = ob ? ob.owner !== this.side : false;
@@ -290,14 +297,62 @@ export class AiCommander {
         }
       }
     }
-    // idle squads (dismounted from groups or survivors) head for the nearest objective worth taking
+    // idle squads (dismounted from groups or survivors) garrison held objectives or advance to take new ones
     for (const sq of this.own(sim)) {
-      if (!sq.isInfantry || !sq.onMap || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
+      if (!sq.isInfantry || !sq.onMap || sq.garrison >= 0 || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
       if (sim.tick % 4 !== 0) continue;
+      if (canGarrison(sq)) {
+        const held = sim.objectives.find((ob) => ob.owner === this.side && Math.hypot(ob.site.x - sq.x, ob.site.z - sq.z) <= ob.site.r + 120);
+        if (held) {
+          const bi = this.pickGarrisonBuilding(sim, sq, held.site.x, held.site.z, Math.max(120, held.site.r));
+          if (bi >= 0) {
+            orderGarrison(sim, [sq], bi);
+            continue;
+          }
+        }
+      }
       const i = this.pickObjective(sim, sq.x, sq.z);
       const o = sim.objectives[i]!;
       if (Math.hypot(o.site.x - sq.x, o.site.z - sq.z) > 150) orderMove(sim, [sq], o.site.x + (sim.rng.next() - 0.5) * 200, o.site.z + (sim.rng.next() - 0.5) * 200, { aggressive: true });
     }
+  }
+
+  /** Picks the best intact building with free capacity near `(sx, sz)`, preferring tall ones facing the enemy. */
+  private pickGarrisonBuilding(sim: Sim, sq: Unit, sx: number, sz: number, radius: number): number {
+    const reserved = new Map<number, number>();
+    for (const u of this.own(sim)) {
+      const o = u.orders[0];
+      if (o?.kind === 'garrison' && o.targetId !== undefined) reserved.set(o.targetId, (reserved.get(o.targetId) ?? 0) + 1);
+    }
+    const enemyEntries = sim.map.entries.filter((e) => e.side !== this.side);
+    const ex0 = enemyEntries.length > 0 ? enemyEntries.reduce((a, e) => a + e.x, 0) / enemyEntries.length - sx : this.side === 0 ? 1 : -1;
+    const ez0 = enemyEntries.length > 0 ? enemyEntries.reduce((a, e) => a + e.z, 0) / enemyEntries.length - sz : 0;
+    const elen = Math.hypot(ex0, ez0) || 1;
+    const ex = ex0 / elen;
+    const ez = ez0 / elen;
+    const lookX = sx + ex * (radius + 250);
+    const lookZ = sz + ez * (radius + 250);
+    const lookY = sim.map.heightAt(lookX, lookZ) + 2;
+    let best = -1;
+    let bestScore = -Infinity;
+    for (let bi = 0; bi < sim.map.buildings.length; bi++) {
+      if (sim.isBuildingWrecked(bi)) continue;
+      const b = sim.map.buildings[bi]!;
+      const ds = Math.hypot(b.x - sx, b.z - sz);
+      if (ds > radius) continue;
+      const cap = buildingCapacity(b.kind);
+      const taken = sim.buildingOccupants(bi).length + (reserved.get(bi) ?? 0);
+      if (taken >= cap) continue;
+      const face = ((b.x - sx) * ex + (b.z - sz) * ez) / Math.max(40, radius);
+      const win = garrisonWindow(sim, bi, lookX, lookZ, 0.4);
+      const clear = sim.clearLine(win.x, win.y, win.z, lookX, lookY, lookZ, bi) ? 3 : 0;
+      const score = Math.min(b.h, 9) * 0.4 + face * 4 + clear - Math.hypot(b.x - sq.x, b.z - sq.z) * 0.1;
+      if (score > bestScore) {
+        bestScore = score;
+        best = bi;
+      }
+    }
+    return best;
   }
 
   private runHelicopters(sim: Sim): void {

@@ -195,6 +195,47 @@ export class GameMap {
     return this.cover[j * COVER_N + i]!;
   }
 
+  /** True when (x, z) falls inside building `bi`'s footprint grown by `pad` metres. */
+  pointInBuilding(bi: number, x: number, z: number, pad = 0): boolean {
+    const b = this.buildings[bi];
+    if (!b) return false;
+    const cos = Math.cos(b.rot);
+    const sin = Math.sin(b.rot);
+    const dx = x - b.x;
+    const dz = z - b.z;
+    const px = dx * cos - dz * sin;
+    const pz = dx * sin + dz * cos;
+    return Math.abs(px) < b.w * 0.5 + pad && Math.abs(pz) < b.d * 0.5 + pad;
+  }
+
+  /** Unique building indices from spatial buckets overlapping the box `(x ± r, z ± r)`. */
+  buildingsNear(x: number, z: number, r = 0): number[] {
+    const m = this.bucketsOf();
+    const out: number[] = [];
+    const i0 = Math.floor((x - r) / 64);
+    const i1 = Math.floor((x + r) / 64);
+    const j0 = Math.floor((z - r) / 64);
+    const j1 = Math.floor((z + r) / 64);
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const list = m.get(j * 4096 + i);
+        if (!list) continue;
+        for (const idx of list) if (!out.includes(idx)) out.push(idx);
+      }
+    }
+    return out;
+  }
+
+  /** Index of a building whose footprint grown by `pad` covers (x, z), or -1. */
+  buildingAt(x: number, z: number, pad = 0, skipIdx = -1): number {
+    const list = this.bucketsOf().get(Math.floor(z / 64) * 4096 + Math.floor(x / 64));
+    if (!list) return -1;
+    for (const idx of list) {
+      if (idx !== skipIdx && this.pointInBuilding(idx, x, z, pad)) return idx;
+    }
+    return -1;
+  }
+
   /** Max building height (m) covering (x, z), or 0. */
   buildingHeightAt(x: number, z: number): number {
     const i = Math.min(COVER_N - 1, Math.max(0, Math.floor((x + MAP_HALF_M) / CELL_M)));
@@ -436,7 +477,17 @@ export class GameMap {
    * Line of sight between two eye points over terrain, forest canopy and buildings. Vegetation
    * and houses within 30 m of either end do not block, so a unit at a wood's edge sees out.
    */
-  lineOfSight(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
+  lineOfSight(
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+    buildingH?: (x: number, z: number) => number,
+    buildingPadA = 30,
+    buildingPadB = 30,
+  ): boolean {
     const dx = bx - ax;
     const dz = bz - az;
     const len = Math.sqrt(dx * dx + dz * dz);
@@ -448,10 +499,10 @@ export class GameMap {
       const y = ay + (by - ay) * t;
       let top = this.heightAt(x, z);
       const along = t * len;
-      if (along > 30 && len - along > 30) {
-        const c = this.coverAt(x, z);
-        if (c === COVER.FOREST) top += FOREST_HEIGHT_M;
-        else if (c === COVER.TOWN) top += this.buildingHeightAt(x, z);
+      const c = this.coverAt(x, z);
+      if (c === COVER.FOREST && along > 30 && len - along > 30) top += FOREST_HEIGHT_M;
+      else if (along > buildingPadA && len - along > buildingPadB) {
+        top += buildingH ? buildingH(x, z) : this.buildingHeightAt(x, z);
       }
       if (y < top) return false;
     }

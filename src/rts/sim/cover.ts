@@ -21,7 +21,7 @@ const KNOWN_ENEMY_M = 1800;
 
 export function updateInfantryCover(sim: Sim): void {
   for (const u of sim.unitList) {
-    if (!u.isInfantry || !u.onMap) continue;
+    if (!u.isInfantry || !u.onMap || u.garrison >= 0) continue;
     if (u.seekingCover && (u.orders.length > 0 || !u.path)) u.seekingCover = false;
     if (u.orders.length > 0 || u.path || u.formationTarget || u.wantHeading !== null) continue;
     if ((sim.tick + u.id * 7) % CHECK_TICKS !== 0 || sim.time < u.coverCheckAt) continue;
@@ -30,7 +30,7 @@ export function updateInfantryCover(sim: Sim): void {
     // a squad that is fighting (a target picked, or just fired) and not being shot at stays put:
     // moving spoils its aim and its missile guidance
     if (!underFire && (sim.time - u.firedAt < 8 || u.weapons.some((w) => w.targetId >= 0))) continue;
-    const here = sim.map.infantryCoverAt(u.x, u.z);
+    const here = sim.infantryCoverAt(u.x, u.z);
     if (here >= GOOD_COVER) {
       u.coverCheckAt = sim.time + 4;
       continue;
@@ -62,7 +62,7 @@ export function findCover(sim: Sim, u: Unit, radius: number, here: number): { x:
       const z = -MAP_HALF_M + (j + 0.5) * CELL_M;
       const d2 = (x - u.x) ** 2 + (z - u.z) ** 2;
       if (d2 > r2 || Math.abs(x) > MAP_HALF_M - 200 || Math.abs(z) > MAP_HALF_M - 200) continue;
-      const q = map.infantryCoverAt(x, z);
+      const q = sim.infantryCoverAt(x, z);
       if (q < GOOD_COVER * 0.6 || q <= here + 0.1) continue;
       const c = map.coverAt(x, z);
       if (c === COVER.WATER || c === COVER.SHALLOW || !Number.isFinite(cost[map.nav.cellOf(x, z)]!)) continue;

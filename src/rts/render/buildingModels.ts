@@ -515,8 +515,28 @@ const CHURCH_URL = `${BASE}church_pl.glb`;
 const CHURCH_W = 13.82;
 const CHURCH_D = 18.85;
 
-async function buildChurches(map: GameMap, shadows: boolean, loader: GLTFLoader, budget?: TextureBudget): Promise<THREE.Group | null> {
-  const churches = map.buildings.filter((b) => b.kind === 5);
+export interface BuildingInstanceRef {
+  mesh: THREE.InstancedMesh;
+  index: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  sx: number;
+  sy: number;
+  sz: number;
+}
+
+const WHITE = new THREE.Color(0xffffff);
+
+async function buildChurches(
+  map: GameMap,
+  shadows: boolean,
+  loader: GLTFLoader,
+  budget?: TextureBudget,
+  refsOut?: BuildingInstanceRef[][],
+): Promise<THREE.Group | null> {
+  const churches = map.buildings.map((b, bi) => ({ b, bi })).filter(({ b }) => b.kind === 5);
   if (churches.length === 0) return null;
   let gltf;
   try {
@@ -544,20 +564,28 @@ async function buildChurches(map: GameMap, shadows: boolean, loader: GLTFLoader,
   });
 
   const q = new THREE.Quaternion();
-  const matrices = churches.map((b) => {
+  const entries = churches.map(({ b, bi }) => {
     const s = Math.min(1.3, Math.max(0.6, Math.min(b.w / CHURCH_W, b.d / CHURCH_D)));
+    const y = minCornerTerrainY(map, b) - 0.3;
     q.setFromAxisAngle(UP, b.rot);
-    return new THREE.Matrix4().compose(
-      new THREE.Vector3(b.x, minCornerTerrainY(map, b) - 0.3, b.z),
+    const mat = new THREE.Matrix4().compose(
+      new THREE.Vector3(b.x, y, b.z),
       q,
       new THREE.Vector3(s, s, s),
     );
+    return { b, bi, y, s, mat };
   });
   const group = new THREE.Group();
   for (const prim of prims) {
-    const inst = new THREE.InstancedMesh(prim.geometry, prim.material, matrices.length);
-    for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]!);
+    const inst = new THREE.InstancedMesh(prim.geometry, prim.material, entries.length);
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i]!;
+      inst.setMatrixAt(i, e.mat);
+      inst.setColorAt(i, WHITE);
+      if (refsOut) refsOut[e.bi]?.push({ mesh: inst, index: i, x: e.b.x, y: e.y, z: e.b.z, yaw: e.b.rot, sx: e.s, sy: e.s, sz: e.s });
+    }
     inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.computeBoundingSphere();
     inst.castShadow = shadows;
     inst.receiveShadow = shadows;
@@ -571,7 +599,12 @@ async function buildChurches(map: GameMap, shadows: boolean, loader: GLTFLoader,
  * plus the downloaded church model (kind 5). Throws if a building set fails to load so callers can
  * keep their fallback; a missing church model just shows no churches.
  */
-export async function buildGlbBuildings(map: GameMap, shadows: boolean, budget?: TextureBudget): Promise<THREE.Group> {
+export async function buildGlbBuildings(
+  map: GameMap,
+  shadows: boolean,
+  budget?: TextureBudget,
+  refsOut?: BuildingInstanceRef[][],
+): Promise<THREE.Group> {
   const loader = new GLTFLoader();
   const loaded = await Promise.all(SETS.map((s) => loadBuildingSet(s, loader, budget)));
   const catalog: BuildingCatalogEntry[] = [];
@@ -581,13 +614,25 @@ export async function buildGlbBuildings(map: GameMap, shadows: boolean, budget?:
     for (const [name, prims] of set.primitives) primitivesByVariant.set(name, prims);
   }
 
-  const instancesByVariant = new Map<string, THREE.Matrix4[]>();
-  const plinthMatrices: THREE.Matrix4[] = [];
+  interface Placement {
+    mat: THREE.Matrix4;
+    bi: number;
+    x: number;
+    y: number;
+    z: number;
+    yaw: number;
+    sx: number;
+    sy: number;
+    sz: number;
+  }
+  const instancesByVariant = new Map<string, Placement[]>();
+  const plinthPlacements: Placement[] = [];
   const q = new THREE.Quaternion();
   const pos = new THREE.Vector3();
   const scale = new THREE.Vector3();
 
-  for (const b of map.buildings) {
+  for (let bi = 0; bi < map.buildings.length; bi++) {
+    const b = map.buildings[bi]!;
     if (b.kind === 5) continue;
     const streetDir = nearestStreetDir(b, map.roads);
     const neighbours = findBuildingNeighbours(b, map.buildings, 3);
@@ -609,21 +654,32 @@ export async function buildGlbBuildings(map: GameMap, shadows: boolean, budget?:
       list = [];
       instancesByVariant.set(choice.variant.name, list);
     }
-    list.push(mat);
+    list.push({ mat, bi, x: b.x, y, z: b.z, yaw: choice.yaw, sx, sy, sz });
 
-    const plinthScale = new THREE.Vector3(choice.variant.w * sx, 1, choice.variant.d * sz);
-    plinthMatrices.push(new THREE.Matrix4().compose(pos, q, plinthScale));
+    const psx = choice.variant.w * sx;
+    const psz = choice.variant.d * sz;
+    const plinthScale = new THREE.Vector3(psx, 1, psz);
+    plinthPlacements.push({
+      mat: new THREE.Matrix4().compose(pos, q, plinthScale),
+      bi, x: b.x, y, z: b.z, yaw: choice.yaw, sx: psx, sy: 1, sz: psz,
+    });
   }
 
   const group = new THREE.Group();
 
-  for (const [name, matrices] of instancesByVariant) {
+  for (const [name, placements] of instancesByVariant) {
     const prims = primitivesByVariant.get(name);
-    if (!prims || matrices.length === 0) continue;
+    if (!prims || placements.length === 0) continue;
     for (const prim of prims) {
-      const inst = new THREE.InstancedMesh(prim.geometry, prim.material, matrices.length);
-      for (let i = 0; i < matrices.length; i++) inst.setMatrixAt(i, matrices[i]!);
+      const inst = new THREE.InstancedMesh(prim.geometry, prim.material, placements.length);
+      for (let i = 0; i < placements.length; i++) {
+        const p = placements[i]!;
+        inst.setMatrixAt(i, p.mat);
+        inst.setColorAt(i, WHITE);
+        if (refsOut) refsOut[p.bi]?.push({ mesh: inst, index: i, x: p.x, y: p.y, z: p.z, yaw: p.yaw, sx: p.sx, sy: p.sy, sz: p.sz });
+      }
       inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       inst.computeBoundingSphere();
       inst.castShadow = shadows;
       inst.receiveShadow = shadows;
@@ -631,19 +687,25 @@ export async function buildGlbBuildings(map: GameMap, shadows: boolean, budget?:
     }
   }
 
-  if (plinthMatrices.length > 0) {
+  if (plinthPlacements.length > 0) {
     const plinthGeo = new THREE.BoxGeometry(1, 0.5, 1).translate(0, -0.25, 0);
     const plinthMat = new THREE.MeshStandardMaterial({ color: 0x56534c, roughness: 0.95, metalness: 0 });
-    const plinths = new THREE.InstancedMesh(plinthGeo, plinthMat, plinthMatrices.length);
-    for (let i = 0; i < plinthMatrices.length; i++) plinths.setMatrixAt(i, plinthMatrices[i]!);
+    const plinths = new THREE.InstancedMesh(plinthGeo, plinthMat, plinthPlacements.length);
+    for (let i = 0; i < plinthPlacements.length; i++) {
+      const p = plinthPlacements[i]!;
+      plinths.setMatrixAt(i, p.mat);
+      plinths.setColorAt(i, WHITE);
+      if (refsOut) refsOut[p.bi]?.push({ mesh: plinths, index: i, x: p.x, y: p.y, z: p.z, yaw: p.yaw, sx: p.sx, sy: p.sy, sz: p.sz });
+    }
     plinths.instanceMatrix.needsUpdate = true;
+    if (plinths.instanceColor) plinths.instanceColor.needsUpdate = true;
     plinths.computeBoundingSphere();
     plinths.castShadow = shadows;
     plinths.receiveShadow = shadows;
     group.add(plinths);
   }
 
-  const churches = await buildChurches(map, shadows, loader, budget);
+  const churches = await buildChurches(map, shadows, loader, budget, refsOut);
   if (churches) group.add(churches);
 
   return group;

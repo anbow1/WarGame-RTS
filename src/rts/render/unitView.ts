@@ -138,10 +138,12 @@ export class UnitView {
       if (u.isInfantry) {
         const o = u.orders[0];
         if (o && o.kind === 'embark' && o.targetId !== undefined) this.boarding.add(o.targetId);
-        if (u.carrierId < 0 && seen && (u.onMap || this.infantry.hasCorpses(u, time))) {
+        if (u.carrierId < 0 && u.garrison < 0 && seen && (u.onMap || this.infantry.hasCorpses(u, time))) {
           const heading = lerpAngle(u.prevHeading, u.heading, alpha);
           const turret = lerpAngle(u.prevTurretYaw, u.turretYaw, alpha);
           this.infantry.addSquad(sim, u, alpha, dt, time, this.camPos, heading, turret);
+        } else if (u.garrison >= 0) {
+          this.infantry.clearSquad(u.id);
         }
         continue;
       }

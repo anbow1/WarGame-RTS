@@ -11,6 +11,7 @@ export type OrderId =
   | 'attack'
   | 'unload'
   | 'unload-at'
+  | 'exit'
   | 'group'
   | 'disband'
   | 'column'
@@ -26,7 +27,7 @@ export type OrderId =
   | 'drone-fpv';
 
 export const ALL_ORDERS: readonly OrderId[] = [
-  'deselect', 'stop', 'pace', 'attack', 'unload', 'unload-at', 'group', 'disband',
+  'deselect', 'stop', 'pace', 'attack', 'unload', 'unload-at', 'exit', 'group', 'disband',
   'column', 'line', 'wedge', 'hold', 'rearm', 'smoke', 'smoke-auto', 'fire', 'fire-smoke', 'drone-recon', 'drone-fpv',
 ];
 
@@ -37,6 +38,7 @@ export interface OrderUnit {
   onMap: boolean;
   groupId: number;
   passengers: ReadonlyArray<unknown>;
+  garrison?: number;
   smokeLeft: number;
   /** vehicles with smoke grenades (spec.smoke > 0) */
   hasSmoke?: boolean;
@@ -61,6 +63,7 @@ export function availableOrders(units: ReadonlyArray<OrderUnit>): Set<OrderId> {
     out.add('unload');
     out.add('unload-at');
   }
+  if (sel.some((u) => (u.garrison ?? -1) >= 0)) out.add('exit');
   const ground = sel.filter((u) => !u.isAir);
   // merging needs 2+ ground units that are not already one whole group
   const sameGroup = ground.length > 0 && ground[0]!.groupId >= 0 && ground.every((u) => u.groupId === ground[0]!.groupId);

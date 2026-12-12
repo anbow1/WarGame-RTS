@@ -490,6 +490,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     view.followTarget(cam.tx, cam.ty, cam.tz, cam.dist);
     terrain.update(view.camera.position);
     world.update(view.camera.position, cam.dist);
+    world.syncBuildings(sim);
     grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
     units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);

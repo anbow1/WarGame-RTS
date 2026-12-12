@@ -5,7 +5,8 @@
 import { aimDirection, timeOfFlight } from '../../game/ballistics';
 import { isIndirectWeapon, type Round } from '../config';
 import { fireIndirect, noteThreat, popSmoke } from './support';
-import { coverProtection } from './damage';
+import { PINNED } from './cover';
+import { GARRISON_SMALLARMS_PROT, garrisonWindow } from './garrison';
 import { wrapPi } from './movement';
 import { Projectile } from './projectiles';
 import type { Sim } from './sim';
@@ -21,10 +22,15 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
     if (u.hp <= 0) sim.destroy(u, true, 1 - u.side);
   }
   if (!u.onMap || u.rearmLeft > 0) return;
+  const pinnedGarrison = u.garrison >= 0 && u.suppression >= PINNED;
   const forced = u.currentOrder?.kind === 'attack' ? u.currentOrder.targetId ?? -1 : -1;
   let aimTarget: Unit | null = null;
   for (const w of u.weapons) {
     w.cooldown -= dt;
+    if (pinnedGarrison) {
+      w.burstLeft = 0;
+      continue;
+    }
     if (isIndirectWeapon(w.spec.kind)) {
       updateMortar(sim, u, w, dt, forced);
       continue;
@@ -198,6 +204,8 @@ function pickTarget(sim: Sim, u: Unit, w: WeaponState, forced: number): number {
     const t = sim.units.get(id);
     if (!validTarget(u, w, t)) continue;
     const d = Math.hypot(t.x - u.x, t.z - u.z);
+    // hold unguided AT rockets until effective ambush range unless explicitly ordered
+    if (t.id !== forced && w.spec.kind === 'rocket' && d > w.spec.range * 0.6) continue;
     let score = targetValue(w, t) / (1 + d / 800);
     // finish off what is already hurt, and answer whoever is shooting at us
     score *= 1 + (1 - t.strength()) * 0.5;
@@ -250,13 +258,18 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   if (!round) return;
   w.ammo--;
   const mh = u.isInfantry ? 1.4 : u.isAir ? -0.5 : u.spec.size.h * 0.8;
-  const from = { x: u.x, y: u.y + mh, z: u.z };
-  const aimY = t.isInfantry ? t.y + 0.7 : t.y + t.spec.size.hullH * 0.55;
+  const from = u.garrison >= 0 ? garrisonWindow(sim, u.garrison, t.x, t.z, 0.6) : { x: u.x, y: u.y + mh, z: u.z };
+  let aimY = t.isInfantry ? t.y + 0.7 : t.y + t.spec.size.hullH * 0.55;
   // a squad is a string of men: the gunner lays on one of the living ones, not on the squad's centre
   // (which is a single man's spot, and empty once he is down)
   let tx = t.x;
   let tz = t.z;
-  if (t.isInfantry) {
+  if (t.garrison >= 0) {
+    const twin = garrisonWindow(sim, t.garrison, from.x, from.z, 0);
+    tx = twin.x;
+    aimY = twin.y;
+    tz = twin.z;
+  } else if (t.isInfantry) {
     const alive = t.soldiers.filter((m) => m.alive);
     const man = alive[Math.floor(sim.rng.next() * alive.length)];
     if (man) {
@@ -279,8 +292,9 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
     if (!round.fireAndForget) w.guiding = p.id;
     sim.projectiles.push(p);
     // a crew that sees the launch pops smoke to break the gunner's sight
-    if (t.los.has(u.id)) noteThreat(sim, t, u.x, u.z);
-    if (t.autoSmoke && t.smokeLeft > 0 && t.los.has(u.id) && sim.rng.next() < 0.7) popSmoke(sim, t);
+    const seesLaunch = t.los.has(u.id) && (u.garrison < 0 || u.visibleTo[t.side]);
+    if (seesLaunch) noteThreat(sim, t, u.x, u.z);
+    if (t.autoSmoke && t.smokeLeft > 0 && seesLaunch && sim.rng.next() < 0.7) popSmoke(sim, t);
     sim.emit({ t: 'shot', x: from.x, y: from.y, z: from.z, kind: w.spec.kind, side: u.side, unitId: u.id });
     return;
   }
@@ -308,7 +322,7 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   dx /= n;
   dy /= n;
   dz /= n;
-  const muzzle = u.isAir ? 2 : u.spec.size.l * 0.5;
+  const muzzle = u.garrison >= 0 ? 0 : u.isAir ? 2 : u.spec.size.l * 0.5;
   const v = round.v0;
   sim.projectiles.push(new Projectile(sim.nextId++, round, u.id, u.side, from.x + dx * muzzle, from.y + dy * muzzle, from.z + dz * muzzle, dx * v, dy * v, dz * v, t.id, false, 1e9));
   sim.emit({ t: 'shot', x: from.x + dx * muzzle, y: from.y + dy * muzzle, z: from.z + dz * muzzle, kind: w.spec.kind, side: u.side, unitId: u.id });
@@ -329,11 +343,15 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   let p = (spec.hitAt100 ?? 0.05) * Math.min(1.5, (100 / d) ** 1.2);
   p *= u.moving ? 0.35 : 1;
   p *= 1 - u.suppression * 0.6;
-  if (t.isInfantry) p *= coverProtection(sim.map.coverAt(t.x, t.z)) * (t.moving ? 1 : 0.6);
+  if (t.isInfantry) {
+    const prot = t.garrison >= 0 ? GARRISON_SMALLARMS_PROT : sim.coverProtectionAt(t.x, t.z);
+    p *= prot * (t.moving ? 1 : 0.6);
+  }
   let hits = 0;
   for (let i = 0; i < rounds; i++) if (sim.rng.next() < p) hits++;
   if (t.isInfantry) {
-    t.suppression = Math.min(1, t.suppression + 0.08 + hits * 0.12);
+    const suppScale = t.garrison >= 0 ? GARRISON_SMALLARMS_PROT : 1;
+    t.suppression = Math.min(1, t.suppression + (0.08 + hits * 0.12) * suppScale);
     for (let i = 0; i < hits; i++) {
       if (sim.rng.next() > 0.6) continue;
       const alive = t.soldiers.filter((s) => s.alive);
@@ -348,13 +366,18 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
     if (t.hp <= 0) sim.destroy(t, sim.rng.next() < 0.3, u.side);
   }
   const tracers = Math.min(6, 1 + Math.floor(rounds / 6));
-  const fy = u.y + (u.isInfantry ? 1.2 : u.spec.size.h * 0.85);
+  const origin = u.garrison >= 0
+    ? garrisonWindow(sim, u.garrison, t.x, t.z, 0.2)
+    : { x: u.x, y: u.y + (u.isInfantry ? 1.2 : u.spec.size.h * 0.85), z: u.z };
+  const targetPt = t.garrison >= 0
+    ? garrisonWindow(sim, t.garrison, origin.x, origin.z, 0)
+    : { x: t.x, y: t.y + 0.6, z: t.z };
   for (let i = 0; i < tracers; i++) {
     sim.emit({
-      t: 'tracer', x: u.x, y: fy, z: u.z,
-      tx: t.x + (sim.rng.next() - 0.5) * 10, ty: t.y + 0.6 + (sim.rng.next() - 0.5) * 2, tz: t.z + (sim.rng.next() - 0.5) * 10,
+      t: 'tracer', x: origin.x, y: origin.y, z: origin.z,
+      tx: targetPt.x + (sim.rng.next() - 0.5) * 10, ty: targetPt.y + (sim.rng.next() - 0.5) * 2, tz: targetPt.z + (sim.rng.next() - 0.5) * 10,
       delay: sim.rng.next() * spec.reload * 0.8, side: u.side,
     });
   }
-  sim.emit({ t: 'shot', x: u.x, y: fy, z: u.z, kind: 'smallarms', side: u.side, unitId: u.id });
+  sim.emit({ t: 'shot', x: origin.x, y: origin.y, z: origin.z, kind: 'smallarms', side: u.side, unitId: u.id });
 }

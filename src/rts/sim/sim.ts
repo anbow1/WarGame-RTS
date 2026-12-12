@@ -6,12 +6,16 @@ import { Rng } from '../../core/rng';
 import type { MissionState } from '../campaign/mission';
 import type { Area, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
-import type { GameMap, NavClass } from '../map/gameMap';
+import { type GameMap, type NavClass } from '../map/gameMap';
 import type { Settlement } from '../map/mapgen';
 import { type Airstrike, updateAirstrikes } from './air';
 import { updateBattle } from './battle';
 import { updateCombat } from './combat';
+import { coverProtection } from './damage';
 import { type Drone, updateDrones } from './drones';
+import {
+  buildingMaxHp, type BuildingState, exitBuilding, RUBBLE_COVER_PROT, RUBBLE_INFANTRY_COVER, segmentVsBuilding,
+} from './garrison';
 import { type BattleGroup, createGroup, leaveGroup, updateGroup } from './groups';
 import { updateMovement } from './movement';
 import { updateOrders } from './orders';
@@ -84,6 +88,8 @@ export class Sim {
   playerSide: Side | null = null;
   readonly sides: [SideState, SideState];
   readonly objectives: Objective[];
+  /** building HP and wrecked flags (indexed like map.buildings) */
+  readonly buildings: BuildingState[];
   /** helipads where helicopters rearm */
   readonly pads: [{ x: number; z: number }, { x: number; z: number }];
   events: SimEvent[] = [];
@@ -125,6 +131,10 @@ export class Sim {
       return { x, z };
     };
     this.pads = [padFor(0), padFor(1)];
+    this.buildings = map.buildings.map((b) => {
+      const maxHp = buildingMaxHp(b);
+      return { hp: maxHp, maxHp, wrecked: false };
+    });
   }
 
   spawn(key: UnitKey, side: Side, x: number, z: number, heading: number): Unit {
@@ -190,9 +200,61 @@ export class Sim {
     if (this.tick % 300 === 0) this.prune();
   }
 
-  /** Line of sight over terrain, forest, towns and through no smoke. */
-  clearLine(ax: number, ay: number, az: number, bx: number, by: number, bz: number): boolean {
-    if (!this.map.lineOfSight(ax, ay, az, bx, by, bz)) return false;
+  /** Alive squads currently garrisoned inside building `bi`. */
+  buildingOccupants(bi: number): Unit[] {
+    return this.unitList.filter((u) => u.alive && u.garrison === bi);
+  }
+
+  isBuildingWrecked(bi: number): boolean {
+    return this.buildings[bi]?.wrecked ?? false;
+  }
+
+  /** True when `(x, z)` sits on a wrecked building footprint (and not an intact building). */
+  isRubbleAt(x: number, z: number): boolean {
+    if (this.map.buildingHeightAt(x, z) <= 0) return false;
+    let rubble = false;
+    for (const bi of this.map.buildingsNear(x, z, 8)) {
+      if (!this.map.pointInBuilding(bi, x, z, 4)) continue;
+      if (!this.isBuildingWrecked(bi)) return false;
+      rubble = true;
+    }
+    return rubble;
+  }
+
+  coverProtectionAt(x: number, z: number): number {
+    if (this.isRubbleAt(x, z)) return RUBBLE_COVER_PROT;
+    return coverProtection(this.map.coverAt(x, z));
+  }
+
+  infantryCoverAt(x: number, z: number): number {
+    if (this.isRubbleAt(x, z)) return RUBBLE_INFANTRY_COVER;
+    return this.map.infantryCoverAt(x, z);
+  }
+
+  /** Line of sight over terrain, forest, buildings (exact 3D boxes) and smoke. */
+  clearLine(ax: number, ay: number, az: number, bx: number, by: number, bz: number, ignoreA = -1, ignoreB = -1): boolean {
+    if (!this.map.lineOfSight(ax, ay, az, bx, by, bz, () => 0)) return false;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const len = Math.hypot(dx, dz);
+    if (len > 1e-6) {
+      const minA = ignoreA >= 0 ? 4 : 30;
+      const steps = Math.max(1, Math.ceil(len / 8));
+      let checked: Set<number> | null = null;
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const x = ax + dx * t;
+        const z = az + dz * t;
+        if (this.map.buildingHeightAt(x, z) <= 0) continue;
+        for (const bi of this.map.buildingsNear(x, z, 8)) {
+          if (bi === ignoreA || bi === ignoreB) continue;
+          if (checked?.has(bi)) continue;
+          (checked ??= new Set()).add(bi);
+          const hitT = segmentVsBuilding(this.map, bi, this.isBuildingWrecked(bi), ax, ay, az, bx, by, bz);
+          if (hitT >= 0 && hitT * len > minA) return false;
+        }
+      }
+    }
     return this.smokes.length === 0 || !smokeBlocks(this, ax, ay, az, bx, by, bz);
   }
 
@@ -270,7 +332,8 @@ export class Sim {
       u.path = null;
       return;
     }
-    if (o.kind === 'move' || o.kind === 'unload' || o.kind === 'rearm') {
+    if (o.kind === 'move' || o.kind === 'unload' || o.kind === 'rearm' || o.kind === 'garrison') {
+      if (u.garrison >= 0 && (o.kind !== 'garrison' || o.targetId !== u.garrison)) exitBuilding(this, u, o.x, o.z);
       if (!this.setPath(u, o.x, o.z) && u.side === 0) this.message(u.side, `${u.spec.short}: brak przejazdu`);
     }
     // attack and embark re-plan as their targets move (orders.ts)
@@ -279,6 +342,7 @@ export class Sim {
   destroy(u: Unit, catastrophic: boolean, killerSide: number): void {
     if (!u.alive) return;
     u.alive = false;
+    u.garrison = -1;
     u.diedAt = this.time;
     u.speed = 0;
     u.path = null;

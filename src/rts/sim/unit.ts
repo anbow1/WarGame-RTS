@@ -1,7 +1,7 @@
 import { hash2 } from '../../core/rng';
 import { type Side, type UnitKey, type UnitSpec, type WeaponSpec, SPEC } from '../config';
 
-export type OrderKind = 'move' | 'attack' | 'embark' | 'unload' | 'rearm' | 'fire';
+export type OrderKind = 'move' | 'attack' | 'embark' | 'unload' | 'rearm' | 'fire' | 'garrison';
 
 export interface Order {
   kind: OrderKind;
@@ -109,6 +109,8 @@ export class Unit {
   /** squads carried (ids), and the carrier this squad rides in (-1 = on foot) */
   passengers: number[] = [];
   carrierId = -1;
+  /** index of the garrisoned building in sim.map.buildings (-1 = not inside a building) */
+  garrison = -1;
   soldiers: Soldier[] = [];
 
   /** spotted by side [0, 1] this instant, and the enemy's last sight of it */
