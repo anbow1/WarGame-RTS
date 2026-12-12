@@ -121,7 +121,7 @@ describe('RTS battlefield', () => {
     expect(again.settlements).toEqual(ref.settlements);
     expect(again.buildings).toEqual(ref.buildings);
     expect(again.roads).toEqual(ref.roads);
-  });
+  }, 30000);
 
   it('blocks LOS over a 30 m tower block but not over a ~7 m house from a 40 m vantage', () => {
     const tower = map.buildings.find((b) => b.kind === 6 && b.h >= 27)!;

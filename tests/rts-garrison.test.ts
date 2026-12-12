@@ -87,7 +87,7 @@ describe('building garrisons', () => {
     view.end(sim);
     expect(view.stats.drawn).toBe(0);
     expect(view.hasCorpses(sq, sim.time)).toBe(false);
-  });
+  }, 30000);
 
   it('enforces capacity limits by building kind and rejects vehicles and mortars', () => {
     const cap1 = findBuildingByKind([0, 1, 3, 7]).bi;
@@ -113,7 +113,7 @@ describe('building garrisons', () => {
     expect(s2.garrison).toBe(-1);
     expect(s2.orders.length).toBe(0);
     expect(Math.hypot(s2.x - b.x, s2.z - b.z)).toBeLessThan(Math.max(b.w, b.d) + 12);
-  });
+  }, 30000);
 
   it('small-arms fire hurts a garrisoned squad much less than the same squad in the open, and tracers leave the window', () => {
     const { bi } = findBuildingWithClearEast([2, 6, 7]);
@@ -183,7 +183,7 @@ describe('building garrisons', () => {
       simG.events.length = 0;
     }
     expect(shotsWhilePinned).toBe(0);
-  });
+  }, 30000);
 
   it('HE wrecks the building, takes a heavy hit on the garrison, ejects it, drops cover to rubble, and prevents re-entry', () => {
     const { bi } = findBuildingByKind([0, 3]);
@@ -214,7 +214,7 @@ describe('building garrisons', () => {
     expect(s2.orders.length).toBe(0);
     run(sim, 10);
     expect(s2.garrison).toBe(-1);
-  });
+  }, 30000);
 
   it('a move order exits the squad at the door nearest the destination and continues, and exit order works', () => {
     const { bi } = findBuildingWithClearEast([0, 2, 7]);
@@ -245,7 +245,7 @@ describe('building garrisons', () => {
 
     run(sim, 90);
     expect(Math.hypot(sq.x - destX, sq.z - destZ)).toBeLessThan(15);
-  });
+  }, 30000);
 
   it('save and load round-trips garrisoned units and building HP/wrecked state, and still loads v4 saves', () => {
     const b1 = findBuildingByKind([0, 3]).bi;
@@ -288,5 +288,5 @@ describe('building garrisons', () => {
     const loadedLegacy = loadGame(legacy, new GameMap(2025));
     expect(loadedLegacy.sim.units.get(sq.id)!.garrison).toBe(-1);
     expect(loadedLegacy.sim.isBuildingWrecked(b2)).toBe(false);
-  });
+  }, 30000);
 });

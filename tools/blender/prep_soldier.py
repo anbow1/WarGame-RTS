@@ -361,6 +361,45 @@ def to_emission(mat):
         nt.links.new(em.outputs[0], o.inputs['Surface'])
 
 
+def make_gunmetal_emission():
+    """Clean dark gunmetal grey with mild edge/surface wear for high-frequency rifle meshes."""
+    mat = bpy.data.materials.new('rifle_gunmetal_emit')
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new('ShaderNodeOutputMaterial')
+    em = nt.nodes.new('ShaderNodeEmission')
+    nt.links.new(em.outputs['Emission'], out.inputs['Surface'])
+
+    geom = nt.nodes.new('ShaderNodeNewGeometry')
+    ramp = nt.nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].position = 0.50
+    ramp.color_ramp.elements[0].color = (0.018, 0.019, 0.021, 1.0)
+    ramp.color_ramp.elements[1].position = 0.59
+    ramp.color_ramp.elements[1].color = (0.052, 0.054, 0.058, 1.0)
+    nt.links.new(geom.outputs['Pointiness'], ramp.inputs['Fac'])
+
+    noise = nt.nodes.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value = 18.0
+    noise.inputs['Detail'].default_value = 2.0
+    nt.links.new(geom.outputs['Position'], noise.inputs['Vector'])
+    nr = nt.nodes.new('ShaderNodeValToRGB')
+    nr.color_ramp.elements[0].position = 0.30
+    nr.color_ramp.elements[0].color = (0.85, 0.85, 0.85, 1.0)
+    nr.color_ramp.elements[1].position = 0.70
+    nr.color_ramp.elements[1].color = (1.15, 1.15, 1.15, 1.0)
+    nt.links.new(noise.outputs['Fac'], nr.inputs['Fac'])
+
+    mix = nt.nodes.new('ShaderNodeMix')
+    mix.data_type = 'RGBA'
+    mix.blend_type = 'MULTIPLY'
+    mix.inputs['Factor'].default_value = 1.0
+    nt.links.new(ramp.outputs['Color'], mix.inputs[6])
+    nt.links.new(nr.outputs['Color'], mix.inputs[7])
+    nt.links.new(mix.outputs[2], em.inputs['Color'])
+    return mat
+
+
 def decimate(o, target):
     n = tris(o)
     if n <= target:
@@ -504,6 +543,11 @@ def stage_mesh(faction, cache):
         sc.collection.objects.link(d)
         hi.append(d)
     for d in hi:
+        if d.name == 'rifle_hi' and FACTION_RIFLE[faction] == 'm4':
+            gm = make_gunmetal_emission()
+            d.data.materials.clear()
+            d.data.materials.append(gm)
+            continue
         for m in d.data.materials:
             if m and m.use_nodes:
                 to_emission(m)
@@ -610,10 +654,22 @@ def stage_mesh(faction, cache):
     bpy.ops.uv.smart_project(angle_limit=math.radians(80), island_margin=0.004, area_weight=0.6)
     bpy.ops.uv.pack_islands(margin=0.004, rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
+    if FACTION_RIFLE[faction] == 'm4':
+        # Isolate M4 rifle UVs into a clean right-hand strip [0.91, 0.99] so body/Javelin islands cannot bleed in
+        r_set = set(rifle_idx)
+        uv_data = me.uv_layers.active.data
+        for poly in me.polygons:
+            in_rifle = all(vi in r_set for vi in poly.vertices)
+            for li in poly.loop_indices:
+                u, v = uv_data[li].uv
+                if in_rifle:
+                    uv_data[li].uv = (0.91 + 0.08 * u, 0.02 + 0.96 * v)
+                else:
+                    uv_data[li].uv = (0.88 * u, v)
     # bake
     sc.render.engine = 'CYCLES'
     sc.cycles.device = 'CPU'
-    sc.cycles.samples = 1
+    sc.cycles.samples = 16
     bk = sc.render.bake
     bk.use_selected_to_active = True
     bk.cage_extrusion = 0.02
@@ -625,6 +681,18 @@ def stage_mesh(faction, cache):
     bpy.context.view_layer.objects.active = ob
     ob.select_set(True)
     bpy.ops.object.bake(type='EMIT')
+    if FACTION_RIFLE[faction] == 'm4':
+        # Fill any missed rays in the isolated rifle UV strip [0.90, 1.0] with clean dark gunmetal
+        import numpy as np
+        px = np.array(img.pixels[:], dtype=np.float32).reshape(ATLAS, ATLAS, 4)
+        x0 = int(0.90 * ATLAS)
+        strip = px[:, x0:, :3]
+        lit = strip.max(axis=2) > 0.05
+        if lit.any():
+            fill = np.median(strip[lit], axis=0)
+            strip[~lit] = fill
+            px[:, x0:, :3] = strip
+            img.pixels.foreach_set(px.ravel())
     for d in hi:
         bpy.data.objects.remove(d)
     # use the atlas as the base colour
