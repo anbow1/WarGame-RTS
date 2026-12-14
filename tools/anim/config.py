@@ -6,7 +6,7 @@ import math
 import numpy as np
 from animlib import island_stats
 
-TR = 'mbt_west mbt_east mbt_k2 ifv_west ifv_east ifv_borsuk art_krab art_msta art_paladin art_chosta'.split()
+TR = 'mbt_west mbt_east mbt_k2 ifv_west ifv_east ifv_bmp3 ifv_borsuk art_krab art_msta art_paladin art_chosta'.split()
 CFG = {n: {'tracks': True} for n in TR}
 
 

@@ -194,12 +194,12 @@ export const MISSIONS: MissionDef[] = [
             wave: {
               forces: [
                 { units: ['t90m', 't90m'], at: { site: 'Kamionka', dx: -360, dz: -450 }, heading: -Math.PI / 2, spacing: 35 },
-                { pkg: 'r-ifv', at: { site: 'Kamionka', dx: -410, dz: -410 }, heading: -Math.PI / 2 },
-                { pkg: 'r-ifv', at: { site: 'Kamionka', dx: -410, dz: -490 }, heading: -Math.PI / 2 },
+                { pkg: 'r-ifv3', at: { site: 'Kamionka', dx: -410, dz: -410 }, heading: -Math.PI / 2 },
+                { pkg: 'r-ifv3', at: { site: 'Kamionka', dx: -410, dz: -490 }, heading: -Math.PI / 2 },
               ],
               hardForces: [
                 { units: ['t90m'], at: { site: 'Kamionka', dx: -310, dz: -450 }, heading: -Math.PI / 2 },
-                { pkg: 'r-ifv', at: { site: 'Kamionka', dx: -450, dz: -450 }, heading: -Math.PI / 2 },
+                { pkg: 'r-ifv3', at: { site: 'Kamionka', dx: -450, dz: -450 }, heading: -Math.PI / 2 },
               ],
               route: [{ site: 'Lipnik', dx: 700, dz: -80 }],
               target: 'Lipnik',

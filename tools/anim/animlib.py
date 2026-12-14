@@ -49,7 +49,7 @@ def island_stats(pos, tri, lab):
 
 # ---------------------------------------------------------------------------------------------
 HULL_MESH = {'cargo_truck': 'body'}
-TRACKED = {'mbt_west', 'mbt_east', 'mbt_k2', 'ifv_west', 'ifv_east', 'ifv_borsuk', 'art_krab', 'art_msta', 'art_paladin', 'art_chosta'}
+TRACKED = {'mbt_west', 'mbt_east', 'mbt_k2', 'ifv_west', 'ifv_east', 'ifv_bmp3', 'ifv_borsuk', 'art_krab', 'art_msta', 'art_paladin', 'art_chosta'}
 
 
 def hull_index(g, name):

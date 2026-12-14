@@ -71,6 +71,13 @@
   "trackAxis": "u",
   "trackScroll": -0.25
  },
+ "bmp3": {
+  "file": "ifv_bmp3.glb",
+  "rotY": 180,
+  "scale": 1,
+  "trackAxis": "v",
+  "trackScroll": -0.25
+ },
  "bmp2": {
   "file": "ifv_east.glb",
   "rotY": 180,

@@ -51,6 +51,7 @@ Punkt obrotu wieży to początek układu jej węzła. Wraki dostają materiał s
 | `t90m` | Czołg T-90M Proryw | RU |
 | `t72b3m` | Czołg T-72B3M | RU |
 | `bmp2m` | BWP BMP-2M Biereżok | RU |
+| `bmp3` | BWP BMP-3 | RU |
 | `kamaz` | Ciężarówka KAMAZ-5350 | RU |
 | `kamazS` | KAMAZ-5350 z amunicją | RU |
 | `pancyr` | Plot. Pancyr-S1 | RU |
@@ -63,7 +64,7 @@ Pamiętaj o licencji modeli (np. CC-BY wymaga podania autora).
 ## Dołączone modele
 
 `models.json` mapuje klucze jednostek (obecne i starsze) na pliki: `mbt_west` (M1A2), `mbt_east` (T-90AM),
-`ifv_west` (M2 Bradley), `ifv_east` (BMP-2), `heli_warden` (AH-64D), `heli_bulat` (Mi-28NM), `cargo_truck` (M939; także dla
+`ifv_west` (M2 Bradley), `ifv_east` (BMP-2), `ifv_bmp3` (BMP-3), `heli_warden` (AH-64D), `heli_bulat` (Mi-28NM), `cargo_truck` (M939; także dla
 ciężarówek rosyjskich — plik `staff_car` z repozytorium fps okazał się białym kombi, więc go nie dołączono),
 `heli_hind` (Mi-35M; `scale: 0.835`, wirniki rozdzielone skryptem `tools/blender/split_rotors.py`),
 `jet_viper` (F-16C, `jet_west`) i `jet_frogfoot` (Su-25SM3, `jet_east`). Modele lądowe i śmigłowce mają `rotY: 180`

@@ -129,6 +129,173 @@ def bmp():
     save(g, 'ifv_east.glb')
 
 
+def _bmp2m_palette():
+    """Sample light green, dark green and charcoal-black (sRGB) from the repainted BMP-2M."""
+    g2 = open_glb('ifv_east.glb')
+    samples = []
+    for idx in (1, 5):
+        a = np.asarray(img_of(g2, idx), np.float64)
+        l = a @ [0.2126, 0.7152, 0.0722]
+        samples.append(a[(l > 28) & (a[..., 1] >= a[..., 0] - 2)])
+    all_s = np.vstack(samples)
+    l_s = all_s @ [0.2126, 0.7152, 0.0722]
+    q_lo, q_mid, q_hi = np.percentile(l_s, [15, 45, 78])
+    return (
+        all_s[l_s >= q_hi].mean(0),
+        all_s[(l_s > q_lo) & (l_s <= q_mid)].mean(0),
+        all_s[l_s <= q_lo].mean(0),
+    )
+
+
+def _periodic_field_3d(n=96, sigma=4.2, seed=21):
+    rng = np.random.default_rng(seed)
+    f = np.fft.fftn(rng.standard_normal((n, n, n)))
+    k = np.fft.fftfreq(n)
+    k2 = k[:, None, None] ** 2 + k[None, :, None] ** 2 + k[None, None, :] ** 2
+    f *= np.exp(-2 * (np.pi * sigma) ** 2 * k2)
+    a = np.fft.ifftn(f).real
+    return a.ravel().argsort().argsort().reshape(a.shape) / (a.size - 1.0)
+
+
+def _sample_3d(vol, pts, tile=5.5):
+    n = vol.shape[0]
+    c = (pts / tile) % 1.0 * n
+    i0 = np.floor(c).astype(np.int32) % n
+    f = c - np.floor(c)
+    i1 = (i0 + 1) % n
+    x0, y0, z0 = i0[..., 0], i0[..., 1], i0[..., 2]
+    x1, y1, z1 = i1[..., 0], i1[..., 1], i1[..., 2]
+    fx, fy, fz = f[..., 0], f[..., 1], f[..., 2]
+    c00 = vol[x0, y0, z0] * (1 - fx) + vol[x1, y0, z0] * fx
+    c01 = vol[x0, y0, z1] * (1 - fx) + vol[x1, y0, z1] * fx
+    c10 = vol[x0, y1, z0] * (1 - fx) + vol[x1, y1, z0] * fx
+    c11 = vol[x0, y1, z1] * (1 - fx) + vol[x1, y1, z1] * fx
+    return (c00 * (1 - fy) + c10 * fy) * (1 - fz) + (c01 * (1 - fy) + c11 * fy) * fz
+
+
+def _bake_pos_map(g, prim_list, w, h, offset=np.zeros(3), anim_filter=None):
+    pos_map = np.zeros((h, w, 3), np.float64)
+    mask = np.zeros((h, w), bool)
+    for mesh, pi in prim_list:
+        p = mesh['primitives'][pi]
+        pos = G.read_accessor(g, p['attributes']['POSITION']).astype(np.float64) + offset
+        uv = G.read_accessor(g, p['attributes']['TEXCOORD_0']).astype(np.float64)
+        idx = G.read_accessor(g, p['indices']).reshape(-1, 3)
+        anim = G.read_accessor(g, p['attributes']['_ANIM'])[:, 0] if '_ANIM' in p['attributes'] else None
+        px = np.stack([(uv[:, 0] % 1.0) * w, (uv[:, 1] % 1.0) * h], axis=1)
+        for tri in idx:
+            if anim_filter is not None and anim is not None:
+                if anim_filter == 'wheel' and not any(anim[v] == 1 for v in tri):
+                    continue
+                if anim_filter == 'body' and all(anim[v] == 1 for v in tri):
+                    continue
+            pts, p3 = px[tri], pos[tri]
+            x0, x1 = max(0, int(np.floor(pts[:, 0].min()))), min(w - 1, int(np.ceil(pts[:, 0].max())))
+            y0, y1 = max(0, int(np.floor(pts[:, 1].min()))), min(h - 1, int(np.ceil(pts[:, 1].max())))
+            if x1 < x0 or y1 < y0:
+                continue
+            v0, v1, v2 = pts[0], pts[1], pts[2]
+            denom = (v1[1] - v2[1]) * (v0[0] - v2[0]) + (v2[0] - v1[0]) * (v0[1] - v2[1])
+            if abs(denom) < 1e-6:
+                continue
+            gx, gy = np.meshgrid(np.arange(x0, x1 + 1, dtype=np.float64) + 0.5,
+                                 np.arange(y0, y1 + 1, dtype=np.float64) + 0.5)
+            w0 = ((v1[1] - v2[1]) * (gx - v2[0]) + (v2[0] - v1[0]) * (gy - v2[1])) / denom
+            w1 = ((v2[1] - v0[1]) * (gx - v2[0]) + (v0[0] - v2[0]) * (gy - v2[1])) / denom
+            w2 = 1.0 - w0 - w1
+            inside = (w0 >= -0.02) & (w1 >= -0.02) & (w2 >= -0.02)
+            if not inside.any():
+                continue
+            pos_map[y0:y1 + 1, x0:x1 + 1][inside] = (
+                w0[inside, None] * p3[0] + w1[inside, None] * p3[1] + w2[inside, None] * p3[2]
+            )
+            mask[y0:y1 + 1, x0:x1 + 1][inside] = True
+    return pos_map, mask
+
+
+def _dilate_pos(pos_map, mask, iters=6):
+    pm, m = pos_map.copy(), mask.copy()
+    for _ in range(iters):
+        if m.all():
+            break
+        pm_pad = np.pad(pm, ((1, 1), (1, 1), (0, 0)), mode='edge')
+        m_pad = np.pad(m, ((1, 1), (1, 1)), mode='constant', constant_values=False)
+        acc = np.zeros_like(pm)
+        cnt = np.zeros(m.shape, np.float64)
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if dy == 0 and dx == 0:
+                    continue
+                mm = m_pad[1 + dy:1 + dy + m.shape[0], 1 + dx:1 + dx + m.shape[1]]
+                acc += pm_pad[1 + dy:1 + dy + m.shape[0], 1 + dx:1 + dx + m.shape[1]] * mm[..., None]
+                cnt += mm
+        fill = (~m) & (cnt > 0)
+        pm[fill] = acc[fill] / cnt[fill, None]
+        m[fill] = True
+    return pm
+
+
+def _smoothstep(edge0, edge1, x):
+    t = np.clip((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _bmp3_paint_surface(im, pos_map, mask, f_dark, f_black, pal_lin):
+    """Strip bright wear/rust, keep subtle dark panel seams, and apply 3D Russian camo blotches."""
+    arr = np.asarray(im, np.float64)
+    lum = arr @ [0.2126, 0.7152, 0.0722]
+    nonblack = lum[lum > 20]
+    cap = float(np.percentile(nonblack, 45) * 1.12) if nonblack.size else 70.0
+    lum_cap = np.minimum(lum, cap)
+    med = np.asarray(Image.fromarray(np.rint(lum_cap).astype(np.uint8), 'L').filter(ImageFilter.MedianFilter(7)), np.float64)
+    no_hi = np.minimum(lum_cap, med)
+    bg = np.asarray(Image.fromarray(np.rint(med).astype(np.uint8), 'L').filter(ImageFilter.GaussianBlur(18)), np.float64)
+    detail = np.clip(no_hi / np.maximum(bg, 32.0), 0.72, 1.00)
+
+    pm = _dilate_pos(pos_map, mask, 6)
+    wd = _smoothstep(0.58, 0.65, _sample_3d(f_dark, pm, tile=6.8))
+    wb = _smoothstep(0.77, 0.84, _sample_3d(f_black, pm, tile=6.8))
+    c_light, c_dark, c_black = pal_lin
+    col = c_light * (1 - wd[..., None]) + c_dark * wd[..., None]
+    col = col * (1 - wb[..., None]) + c_black * wb[..., None]
+    col = col * np.array([0.80, 0.85, 0.72]) * (detail[..., None] ** 1.4)
+    return Image.fromarray(np.rint(lin_to_srgb(col)).astype(np.uint8), 'RGB')
+
+
+def bmp3():
+    """BMP-3: strip grey/white wear noise, paint Russian 3-tone camo from BMP-2M palette, keep wheels dark grey."""
+    import json
+    pal_lin = tuple(srgb_to_lin(c) for c in _bmp2m_palette())
+    g = open_glb('ifv_bmp3.glb')
+    side = json.load(open(os.path.join(MODELS, 'ifv_bmp3.json')))
+    tp = np.array(side['turretPivot'], np.float64)
+    gp = tp + np.array(side['gunPivot'], np.float64)
+
+    f_dark = _periodic_field_3d(96, 5.2, seed=21)
+    f_black = _periodic_field_3d(96, 4.0, seed=22)
+
+    m_gun, m_hull, m_tur = g.j['meshes'][0], g.j['meshes'][1], g.j['meshes'][2]
+    pm_hull, mk_hull = _bake_pos_map(g, [(m_hull, 8)], 1024, 1024, anim_filter='body')
+    _, mk_wheel = _bake_pos_map(g, [(m_hull, 8), (m_hull, 6)], 1024, 1024, anim_filter='wheel')
+    pm_tur, mk_tur = _bake_pos_map(g, [(m_tur, 1), (m_tur, 2)], 1024, 512, offset=tp)
+    pm_gun, mk_gun = _bake_pos_map(g, [(m_gun, 0)], 512, 256, offset=gp)
+
+    im_hull = img_of(g, 7)
+    painted_hull = np.asarray(_bmp3_paint_surface(im_hull, pm_hull, mk_hull, f_dark, f_black, pal_lin), np.float64)
+    wmask_dil = np.asarray(Image.fromarray((mk_wheel * 255).astype(np.uint8), 'L').filter(ImageFilter.MaxFilter(5))) > 0
+    wmask = (wmask_dil & (~mk_hull)) | mk_wheel
+    lum7 = np.asarray(im_hull, np.float64) @ [0.2126, 0.7152, 0.0722]
+    med7 = np.asarray(Image.fromarray(np.rint(lum7).astype(np.uint8), 'L').filter(ImageFilter.MedianFilter(5)), np.float64)
+    clean_w = np.minimum(lum7, med7)
+    w_val = np.clip(24.0 + (clean_w / 95.0) * 24.0, 22.0, 48.0)
+    painted_hull[wmask] = np.stack([w_val[wmask] * 0.98, w_val[wmask], w_val[wmask] * 0.96], axis=1)
+    put(g, 7, Image.fromarray(np.rint(painted_hull).astype(np.uint8), 'RGB'), 88)
+
+    put(g, 10, _bmp3_paint_surface(img_of(g, 10), pm_tur, mk_tur, f_dark, f_black, pal_lin), 88)
+    put(g, 0, _bmp3_paint_surface(img_of(g, 0), pm_gun, mk_gun, f_dark, f_black, pal_lin), 88)
+    save(g, 'ifv_bmp3.glb')
+
+
 def paladin():
     """M109A7: brown-tan cast -> NATO green."""
     g = open_glb('art_paladin.glb')
@@ -307,7 +474,7 @@ def pancyr():
     save(g, 'aa_pancyr.glb')
 
 
-STEPS = {f.__name__: f for f in (bradley, t90, bmp, paladin, narew, mi28, himars, stryker, mortar_stryker, polish, kamaz, pancyr)}
+STEPS = {f.__name__: f for f in (bradley, t90, bmp, bmp3, paladin, narew, mi28, himars, stryker, mortar_stryker, polish, kamaz, pancyr)}
 
 if __name__ == '__main__':
     want = sys.argv[1:] or ['all']

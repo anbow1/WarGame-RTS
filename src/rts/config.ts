@@ -179,6 +179,8 @@ const UBR8 = round({ label: '30 mm 3UBR8 APDS', v0: 1120, k: 6e-4, pen0: 85, pen
 const UOF8 = round({ label: '30 mm 3UOF8 HE', v0: 960, k: 9e-4, pen0: 10, damage: 0.09, blastRadius: 1.5, lethalRadius: 4.5, effect: 'he', tracer: [0.4, 1, 0.3] });
 const TOW2B = round({ label: 'BGM-71F TOW-2B', v0: 300, k: 0, pen0: 200, damage: 0.78, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true, topAttack: true, apsKillable: true });
 const KORNET = round({ label: '9M133 Kornet', v0: 300, k: 0, pen0: 1200, damage: 0.8, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true, apsKillable: true });
+const BASTION = round({ label: '9M117 Bastion', v0: 370, k: 0, pen0: 700, damage: 0.76, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true, apsKillable: true });
+const OF32 = round({ label: '100 mm 3OF32 HE', v0: 250, k: 2e-4, pen0: 25, damage: 0.3, blastRadius: 5.5, lethalRadius: 12, effect: 'he' });
 const JAVELIN = round({ label: 'FGM-148 Javelin', v0: 180, k: 0, pen0: 750, damage: 0.8, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true, fireAndForget: true, topAttack: true, apsKillable: true });
 const SPIKE_LR = round({ label: 'Spike-LR', v0: 180, k: 0, pen0: 800, damage: 0.8, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true, fireAndForget: true, topAttack: true, apsKillable: true });
 const CG84 = round({ label: '84 mm Carl-Gustaf HEAT', v0: 290, k: 3.2e-4, pen0: 550, damage: 0.58, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', apsKillable: true });
@@ -214,6 +216,9 @@ const W = {
   m242: { name: '25 mm M242', kind: 'autocannon', range: 2200, airRange: 1500, reload: 1.4, burst: 3, burstGap: 0.3, ammo: 300, round: M919, roundSoft: M792, dispersionMil: 0.8, movingFactor: 1.8, vsArmour: true, vsSoft: true },
   zssw30: { name: '30 mm ZSSW-30', kind: 'autocannon', range: 2400, airRange: 1600, reload: 1.4, burst: 3, burstGap: 0.28, ammo: 300, round: MK258, roundSoft: MK238, dispersionMil: 0.75, movingFactor: 1.7, vsArmour: true, vsSoft: true },
   a42: { name: '30 mm 2A42', kind: 'autocannon', range: 2200, airRange: 1500, reload: 1.4, burst: 4, burstGap: 0.2, ammo: 500, round: UBR8, roundSoft: UOF8, dispersionMil: 0.9, movingFactor: 2.0, vsArmour: true, vsSoft: true },
+  a72: { name: '30 mm 2A72', kind: 'autocannon', range: 2200, airRange: 1500, reload: 1.5, burst: 3, burstGap: 0.22, ammo: 500, round: UBR8, roundSoft: UOF8, dispersionMil: 1.0, movingFactor: 2.0, vsArmour: true, vsSoft: true },
+  a70atgm: { name: '100 mm 2A70 (9M117)', kind: 'atgm', range: 4500, airRange: 0, reload: 11, burst: 1, burstGap: 0, ammo: 8, round: BASTION, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  a70he: { name: '100 mm 2A70 HE', kind: 'gun', range: 3600, airRange: 0, reload: 6.0, burst: 1, burstGap: 0, ammo: 22, round: OF32, dispersionMil: 0.45, movingFactor: 2.2, vsArmour: false, vsSoft: true },
   a42heli: { name: '30 mm 2A42', kind: 'autocannon', range: 2000, airRange: 1500, reload: 1.6, burst: 6, burstGap: 0.12, ammo: 460, round: UBR8, roundSoft: UOF8, dispersionMil: 1.6, movingFactor: 1.2, vsArmour: true, vsSoft: true },
   tow2b: { name: 'TOW-2B', kind: 'atgm', range: 3750, airRange: 0, reload: 13, burst: 1, burstGap: 0, ammo: 7, round: TOW2B, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
   spikeVeh: { name: 'Spike-LR', kind: 'atgm', range: 4000, airRange: 0, reload: 14, burst: 1, burstGap: 0, ammo: 4, round: SPIKE_LR, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
@@ -424,6 +429,12 @@ export const UNITS = {
     armour: LIGHT(35, 20), size: { l: 6.7, w: 3.15, hullH: 1.45, h: 2.45 }, optics: 3000, thermal: true, signature: 0.85,
     weapons: [W.kornet, W.a42, W.coax], capacity: 1, smoke: 2,
   },
+  bmp3: {
+    key: 'bmp3', name: 'BWP BMP-3', short: 'BMP-3', side: 1, cls: 'ifv', mobility: 'tracked', hp: 1,
+    roadSpeed: 19.4, offSpeed: 12.5, turnRate: 40 * DEG, accel: 2.5, amphibious: true,
+    armour: LIGHT(42, 22), size: { l: 7.2, w: 3.3, hullH: 1.5, h: 2.45 }, optics: 3200, thermal: true, signature: 0.9,
+    weapons: [W.a70atgm, W.a70he, W.a72, W.coax], capacity: 1, smoke: 2,
+  },
   kamaz: {
     key: 'kamaz', name: 'Ciężarówka KAMAZ-5350', short: 'KAMAZ', side: 1, cls: 'truck', mobility: 'wheeled', hp: 1,
     roadSpeed: 18.5, offSpeed: 8, turnRate: 32 * DEG, accel: 1.7, amphibious: false,
@@ -528,6 +539,7 @@ export const PACKAGES: Package[] = [
   { id: 'r-tank', faction: 'ru', label: 'Pluton czołgów 3× T-90M', cost: 450, units: ['t90m', 't90m', 't90m'], passengers: [], grouped: true },
   { id: 'r-tank2', faction: 'ru', label: 'Pluton czołgów 3× T-72B3M', cost: 340, units: ['t72b3m', 't72b3m', 't72b3m'], passengers: [], grouped: true },
   { id: 'r-ifv', faction: 'ru', label: 'BMP-2M + drużyna', cost: 140, units: ['bmp2m'], passengers: ['ruInf'], grouped: false },
+  { id: 'r-ifv3', faction: 'ru', label: 'BMP-3 + drużyna', cost: 155, units: ['bmp3'], passengers: ['ruInf'], grouped: false },
   { id: 'r-truck', faction: 'ru', label: 'KAMAZ + 2 drużyny', cost: 95, units: ['kamaz'], passengers: ['ruInf', 'ruInf'], grouped: false },
   { id: 'r-aa', faction: 'ru', label: 'Pancyr-S1', cost: 125, units: ['pancyr'], passengers: [], grouped: false },
   { id: 'r-aainf', faction: 'ru', label: 'Zespół Wierba', cost: 50, units: ['ruAaInf'], passengers: [], grouped: false },

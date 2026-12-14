@@ -10,7 +10,7 @@ import { SPEC } from '../../src/rts/config';
 const GROUPS: Record<string, string[]> = {
   US: ['m1a2', 'm2a4', 'fmtv', 'hemtt', 'mshorad', 'm1129', 'paladin', 'himars', 'ah64', 'jet_west'],
   PL: ['k2', 'm1a2pl', 'borsuk', 'rosomak', 'jelcz', 'jelczS', 'rak', 'krab', 'homar', 'poprad', 'narew'],
-  RU: ['t90m', 't72b3m', 'bmp2m', 'kamaz', 'kamazS', 'pancyr', 'chosta', 'msta', 'tornado', 'mi28', 'jet_east'],
+  RU: ['t90m', 't72b3m', 'bmp2m', 'bmp3', 'kamaz', 'kamazS', 'pancyr', 'chosta', 'msta', 'tornado', 'mi28', 'jet_east'],
 };
 const W = 420;
 const H = 260;

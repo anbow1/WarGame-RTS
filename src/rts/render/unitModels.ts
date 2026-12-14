@@ -286,6 +286,7 @@ export function unitModel(key: UnitKey, side: Side): UnitModel {
     case 'm2a4':
     case 'borsuk':
     case 'bmp2m':
+    case 'bmp3':
       m = ifv(side);
       break;
     case 'rosomak':
