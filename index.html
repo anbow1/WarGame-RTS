@@ -2,7 +2,7 @@
 <html lang="pl">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no" />
     <title>Żelazna Kurtyna — RTS</title>
     <meta name="description" content="Współczesna strategia czasu rzeczywistego — Three.js + TypeScript" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%23141618%22/%3E%3Crect x=%225%22 y=%229%22 width=%2222%22 height=%2214%22 fill=%22%2380c8ff%22 stroke=%22%230c2a44%22/%3E%3Cellipse cx=%2216%22 cy=%2216%22 rx=%227%22 ry=%224%22 fill=%22none%22 stroke=%22%230c2a44%22 stroke-width=%221.6%22/%3E%3C/svg%3E" />
@@ -219,6 +219,7 @@
       <div class="box small">
         <h1>Menu</h1>
         <p class="sub" id="ingame-info"></p>
+        <p class="sub" id="ig-gl-losses"></p>
         <div class="col">
           <button id="ig-resume">Wznów</button>
           <button id="ig-save">Zapisz grę</button>
@@ -281,6 +282,7 @@
       </div>
     </div>
 
+    <div id="gl-recover" class="gl-recover" style="display: none">Odświeżanie grafiki…</div>
     <script type="module" src="./src/rts/main.ts"></script>
   </body>
 </html>

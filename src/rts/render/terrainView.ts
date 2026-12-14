@@ -13,6 +13,7 @@ import { GROUND_TEX, makeSplatData, SPLAT_TEX } from './groundColor';
 import { CROP_FAMILY, CROP_PLOUGHED, CROPS, FIELD_GLSL } from './groundField';
 import { makeAuxData, ROAD_MAX_D } from './groundRoads';
 import { GROUND_LAYERS, type GroundMode, loadGroundTextures, makePlaceholderArray } from './groundTextures';
+import { detectDeviceInfo, isIosDevice } from './textureBudget';
 
 const CHUNK_M = 512;
 const CHUNKS = MAP_SIZE_M / CHUNK_M;
@@ -47,12 +48,21 @@ export class TerrainView {
     /** cultivated field mask from makeGroundCanvas (GROUND_TEX squared bytes) */
     field: Uint8Array = new Uint8Array(GROUND_TEX * GROUND_TEX),
   ) {
+    const isIos = isIosDevice(detectDeviceInfo());
     const colour = new THREE.CanvasTexture(groundCanvas);
     colour.colorSpace = THREE.SRGBColorSpace;
     colour.flipY = false;
-    colour.anisotropy = 8;
+    colour.anisotropy = isIos ? 1 : 8;
     colour.generateMipmaps = true;
     colour.minFilter = THREE.LinearMipmapLinearFilter;
+    colour.userData.__texSize = { width: GROUND_TEX, height: GROUND_TEX };
+    if (isIos) {
+      colour.onUpdate = () => {
+        groundCanvas.width = 0;
+        groundCanvas.height = 0;
+        colour.onUpdate = null;
+      };
+    }
     this.colourTexture = colour;
     // little sky reflection: at grazing angles the blue sky sheen turned grey roads and dark soil lavender
     this.material = new THREE.MeshStandardMaterial({ map: colour, roughness: 1, metalness: 0, envMapIntensity: 0.25 });
@@ -308,11 +318,13 @@ function toLinear(v: number): number {
 
 /** Road distance + kind, field mask and bridge mask in one RGBA texture (see groundRoads.ts). */
 function makeAuxTexture(map: GameMap, field: Uint8Array, ground: GroundMode): THREE.DataTexture {
+  const isIos = isIosDevice(detectDeviceInfo());
   const t = new THREE.DataTexture(makeAuxData(map, field, GROUND_TEX), GROUND_TEX, GROUND_TEX, THREE.RGBAFormat);
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = ground === 'full' ? 4 : 2;
+  t.anisotropy = isIos ? 1 : ground === 'full' ? 4 : 2;
+  t.userData.__texSize = { width: GROUND_TEX, height: GROUND_TEX };
   t.needsUpdate = true;
   return t;
 }

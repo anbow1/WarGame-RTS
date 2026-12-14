@@ -135,13 +135,13 @@ export function resolveViewportSize(input: ViewportMetricsInput): { width: numbe
   };
 }
 
-/** Reads the current layout-safe viewport size and DPR for a full-screen canvas. */
-export function readViewportSize(canvas?: HTMLCanvasElement): { width: number; height: number; dpr: number } {
+/** Reads the current layout-safe viewport size and DPR without reading the canvas's own size. */
+export function readViewportSize(_canvas?: HTMLCanvasElement): { width: number; height: number; dpr: number } {
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
   const docEl = typeof document !== 'undefined' ? document.documentElement : null;
   return resolveViewportSize({
-    clientWidth: (canvas && canvas.clientWidth > 0 ? canvas.clientWidth : undefined) ?? docEl?.clientWidth,
-    clientHeight: (canvas && canvas.clientHeight > 0 ? canvas.clientHeight : undefined) ?? docEl?.clientHeight,
+    clientWidth: docEl?.clientWidth,
+    clientHeight: docEl?.clientHeight,
     visualWidth: vv?.width,
     visualHeight: vv?.height,
     visualScale: vv?.scale,
@@ -149,6 +149,32 @@ export function readViewportSize(canvas?: HTMLCanvasElement): { width: number; h
     innerHeight: window.innerHeight,
     devicePixelRatio: window.devicePixelRatio,
   });
+}
+
+let zoomResetPending = false;
+
+/**
+ * Resets iOS Safari page pinch-zoom when `visualViewport.scale !== 1` by briefly toggling the
+ * viewport meta tag's `content` attribute and restoring it.
+ */
+export function resetIosPageZoom(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const vv = window.visualViewport;
+  if (!vv || Math.abs(vv.scale - 1) < 1e-3 || zoomResetPending) return;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (!meta) return;
+  const original = meta.getAttribute('content');
+  if (!original) return;
+  zoomResetPending = true;
+  const bumped = original.includes('maximum-scale=1')
+    ? original.replace(/maximum-scale=1(?:\.\d+)?/, 'maximum-scale=1.0001')
+    : `${original}, maximum-scale=1`;
+  meta.setAttribute('content', bumped);
+  void document.documentElement.clientWidth;
+  window.setTimeout(() => {
+    meta.setAttribute('content', original);
+    zoomResetPending = false;
+  }, 0);
 }
 
 export const SUN_COLOR = 0xfff1dc;
@@ -182,7 +208,7 @@ export class RtsScene {
     public quality: RtsQuality,
   ) {
     this.quality = capIosQuality(quality, this.isIos);
-    const vp = readViewportSize(canvas);
+    const vp = readViewportSize();
     const initial = computeCanvasMetrics(vp.width, vp.height, vp.dpr, this.quality.pixelRatioCap);
     // Size the canvas before WebGL context creation so Safari does not lock a 300x150 backing store;
     // keep CSS layout driven by #view { position: fixed; inset: 0; width: 100%; height: 100% }.
@@ -197,6 +223,7 @@ export class RtsScene {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.95;
     this.renderer.shadowMap.enabled = this.quality.shadows;
+    this.renderer.shadowMap.autoUpdate = this.quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.resize();
 
@@ -207,13 +234,17 @@ export class RtsScene {
     });
     canvas.addEventListener('webglcontextrestored', () => {
       this.contextLost = false;
+      if (this.onContextRestored) {
+        this.onContextRestored();
+        return;
+      }
       const oldEnv = this.scene.environment;
       this.scene.environment = this.makeEnvironment();
       oldEnv?.dispose();
       this.renderer.shadowMap.enabled = this.quality.shadows;
+      this.renderer.shadowMap.autoUpdate = this.quality.shadows;
       this.renderer.shadowMap.needsUpdate = this.quality.shadows;
       this.resize();
-      this.onContextRestored?.();
     });
 
     this.scene.background = this.makeSkyTexture();
@@ -222,9 +253,11 @@ export class RtsScene {
     this.scene.environmentIntensity = 0.45;
 
     this.sun.castShadow = this.quality.shadows;
-    this.sun.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.6;
+    if (this.quality.shadows) {
+      this.sun.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
+      this.sun.shadow.bias = -0.0004;
+      this.sun.shadow.normalBias = 0.6;
+    }
     this.scene.add(this.sun, this.sun.target, this.hemi);
   }
 
@@ -232,15 +265,18 @@ export class RtsScene {
     const capped = capIosQuality(q, this.isIos);
     this.quality = capped;
     this.renderer.shadowMap.enabled = capped.shadows;
+    this.renderer.shadowMap.autoUpdate = capped.shadows;
     this.sun.castShadow = capped.shadows;
-    this.sun.shadow.mapSize.set(capped.shadowMapSize, capped.shadowMapSize);
+    if (capped.shadows) {
+      this.sun.shadow.mapSize.set(capped.shadowMapSize, capped.shadowMapSize);
+    }
     this.sun.shadow.map?.dispose();
     this.sun.shadow.map = null;
     this.resize();
   }
 
   resize(): void {
-    const { width, height, dpr } = readViewportSize(this.canvas);
+    const { width, height, dpr } = readViewportSize();
     const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap);
     this.lastViewportW = m.cssWidth;
     this.lastViewportH = m.cssHeight;
@@ -256,6 +292,10 @@ export class RtsScene {
 
   /** Places the shadow box around the point the camera looks at. */
   followTarget(x: number, y: number, z: number, viewDist: number): void {
+    if (!this.quality.shadows) {
+      this.sun.castShadow = false;
+      return;
+    }
     const extent = Math.min(2600, Math.max(160, viewDist * 1.1));
     const cam = this.sun.shadow.camera;
     cam.left = -extent;
@@ -271,12 +311,12 @@ export class RtsScene {
     const sz = Math.round(z / texel) * texel;
     this.sun.target.position.set(sx, y, sz);
     this.sun.position.set(sx + this.sunDir.x * 3000, y + this.sunDir.y * 3000, sz + this.sunDir.z * 3000);
-    this.sun.castShadow = this.quality.shadows && viewDist < 3500;
+    this.sun.castShadow = viewDist < 3500;
   }
 
   render(): void {
     if (this.contextLost || this.renderer.getContext().isContextLost()) return;
-    const { width, height, dpr } = readViewportSize(this.canvas);
+    const { width, height, dpr } = readViewportSize();
     const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap);
     if (
       m.cssWidth !== this.lastViewportW ||
@@ -327,7 +367,8 @@ export class RtsScene {
     });
     skyScene.add(new THREE.Mesh(geo, mat));
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const env = pmrem.fromScene(skyScene, 0.02).texture;
+    const pmremSize = this.isIos ? 64 : 256;
+    const env = pmrem.fromScene(skyScene, 0.02, 0.1, 100, { size: pmremSize }).texture;
     pmrem.dispose();
     geo.dispose();
     mat.dispose();

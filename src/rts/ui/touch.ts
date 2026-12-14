@@ -3,6 +3,7 @@
 // runs), and a long press (a third of a second, with a short vibration) then a drag sets a front
 // and its facing, as the right-button drag does with a mouse.
 
+import { readViewportSize } from '../render/scene';
 import type { RtsCamera } from './camera';
 import type { Controls } from './controls';
 
@@ -108,7 +109,7 @@ export class TouchInput {
     }
     if (this.mode === 'pan') {
       // the ground follows the finger
-      const k = (this.cam.dist * 1.3) / window.innerHeight;
+      const k = (this.cam.dist * 1.3) / readViewportSize().height;
       this.cam.pan(dy * k, -dx * k);
     } else if (this.mode === 'front') {
       this.controls.frontMove(f.x, f.y);

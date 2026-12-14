@@ -15,17 +15,8 @@ import {
   applyTextureBudget,
   collectMaterialTextures,
   disposeUnusedTextures,
-  hasMissingCpuImages,
-  restoreTextureListFromGltf,
   type TextureBudget,
 } from './textureBudget';
-
-interface RestorableInfantryGlb {
-  file: string;
-  textures: THREE.Texture[];
-  budget: TextureBudget;
-}
-const restorableInfantry: RestorableInfantryGlb[] = [];
 
 /** Which model each faction uses: the first file that loads. NATO falls back to the Polish soldier until inf_us.glb exists. */
 export const INFANTRY_FILES: Record<Faction, readonly string[]> = {
@@ -251,12 +242,7 @@ async function loadFile(
     normaliseMaterials(gltf.scene, { hasEnv, dropDetailMaps: budget?.dropDetailMaps });
     if (before) disposeUnusedTextures(before, gltf.scene);
     if (budget) {
-      const kept = [...collectMaterialTextures(gltf.scene, file).keys()];
       await applyTextureBudget(gltf.scene, budget, { label: file });
-      const idx = restorableInfantry.findIndex((e) => e.file === file);
-      const entry = { file, textures: kept, budget };
-      if (idx >= 0) restorableInfantry[idx] = entry;
-      else restorableInfantry.push(entry);
     }
     const pick = (m: THREE.SkinnedMesh) => (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
     const { tex, clips, speeds } = bake(gltf.scene, sm, gltf.animations);
@@ -320,26 +306,4 @@ export async function loadInfantryModels(
   }
   ktx2.dispose();
   return byFaction.size;
-}
-
-/** Re-uploads infantry GLB textures whose CPU image was freed before a WebGL context loss. */
-export async function restoreInfantryTextures(renderer: THREE.WebGLRenderer): Promise<number> {
-  if (!restorableInfantry.some((e) => hasMissingCpuImages(e.textures))) return 0;
-  const ktx2 = new KTX2Loader().setTranscoderPath(`${import.meta.env.BASE_URL}basis/`).detectSupport(renderer);
-  const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
-  let restored = 0;
-  try {
-    for (const entry of restorableInfantry) {
-      if (!hasMissingCpuImages(entry.textures)) continue;
-      try {
-        const gltf = await loader.loadAsync(BASE + entry.file);
-        restored += await restoreTextureListFromGltf(entry.textures, gltf.scene, entry.budget);
-      } catch (e) {
-        console.warn(`infantry: failed to restore textures for ${entry.file}`, e);
-      }
-    }
-  } finally {
-    ktx2.dispose();
-  }
-  return restored;
 }

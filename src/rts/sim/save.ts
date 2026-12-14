@@ -5,6 +5,7 @@
 
 import { CAMPAIGN_LAYOUT } from '../campaign/campaignMap';
 import { type MissionSaveData, MissionState } from '../campaign/mission';
+import { campaignAiDifficulty } from '../campaign/missionUi';
 import { missionById } from '../campaign/missions';
 import type { Area } from '../campaign/types';
 import { type Faction, packagesFor, type Round, type Side, SPEC, type UnitKey } from '../config';
@@ -26,7 +27,7 @@ export interface SaveMeta {
   /** wall-clock time of the save (ms) */
   savedAt: number;
   camera: { tx: number; tz: number; dist: number; yaw: number; tilt: number };
-  mission?: { id: string; faction: 'pl' | 'nato'; difficulty?: 'normal' | 'hard' };
+  mission?: { id: string; faction: 'pl' | 'nato'; difficulty?: 'normal' | 'hard'; timeLimit?: number };
 }
 
 /** Builds the map matching a saved game (campaign layout for missions, else random seed). */
@@ -113,6 +114,7 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   const sim = new Sim(map, 1, factions, missionDef);
   if (s.mission) sim.mission = MissionState.fromPlain(s.mission as MissionSaveData);
   if (s.area) sim.area = s.area as Area;
+  else if (missionDef) sim.area = { ...missionDef.area };
   sim.rng.state = s.rng as number;
   sim.time = s.time as number;
   sim.tick = s.tick as number;
@@ -161,7 +163,10 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
       }
     }
   }
-  const ai = new AiCommander((1 - data.meta.side) as Side, data.meta.difficulty);
+  const aiDifficulty = data.meta.mission?.difficulty
+    ? campaignAiDifficulty(data.meta.mission.difficulty)
+    : data.meta.difficulty;
+  const ai = new AiCommander((1 - data.meta.side) as Side, aiDifficulty);
   ai.loadState(data.ai);
   return { sim, ai };
 }

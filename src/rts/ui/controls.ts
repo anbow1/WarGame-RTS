@@ -14,6 +14,7 @@ import { disbandSelection, formGroup, orderAttack, orderEmbark, orderExitBuildin
 import { popSmoke } from '../sim/support';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
+import { readViewportSize } from '../render/scene';
 import type { RtsCamera } from './camera';
 import { type PickCandidate, pickNearest } from './pick';
 import type { ScreenCache } from './overlay';
@@ -193,10 +194,11 @@ export class Controls {
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) right -= 1;
     if (this.pointerInside && !this.drag && !this.middle && !this.rdrag) {
       const edge = 6;
+      const vp = readViewportSize();
       if (this.mouseX >= 0 && this.mouseX < edge) right -= 1;
-      if (this.mouseX > window.innerWidth - edge) right += 1;
+      if (this.mouseX > vp.width - edge) right += 1;
       if (this.mouseY >= 0 && this.mouseY < edge) along += 1;
-      if (this.mouseY > window.innerHeight - edge) along -= 1;
+      if (this.mouseY > vp.height - edge) along -= 1;
     }
     if (along || right) this.cam.pan(along * speed, right * speed);
     if (this.keys.has('KeyQ')) this.cam.yaw -= 1.4 * dt;
@@ -364,7 +366,7 @@ export class Controls {
     }
     if (this.middle) {
       // drag the map: the ground follows the cursor
-      const k = (this.cam.dist * 1.3) / window.innerHeight;
+      const k = (this.cam.dist * 1.3) / readViewportSize().height;
       this.cam.pan((e.clientY - this.middle.y) * k, -(e.clientX - this.middle.x) * k);
       this.middle = { x: e.clientX, y: e.clientY };
     }
@@ -569,7 +571,8 @@ export class Controls {
 
   /** Index of the intact building under screen position `(x, y)`, or -1. */
   pickBuilding(x: number, y: number): number {
-    this.ndc.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+    const vp = readViewportSize();
+    this.ndc.set((x / vp.width) * 2 - 1, -(y / vp.height) * 2 + 1);
     this.ray.setFromCamera(this.ndc, this.camera);
     const o = this.ray.ray.origin;
     const d = this.ray.ray.direction;
@@ -597,7 +600,8 @@ export class Controls {
 
   /** Ground point under a screen position. */
   groundAt(x: number, y: number): [number, number] | null {
-    this.ndc.set((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+    const vp = readViewportSize();
+    this.ndc.set((x / vp.width) * 2 - 1, -(y / vp.height) * 2 + 1);
     this.ray.setFromCamera(this.ndc, this.camera);
     const o = this.ray.ray.origin;
     const d = this.ray.ray.direction;

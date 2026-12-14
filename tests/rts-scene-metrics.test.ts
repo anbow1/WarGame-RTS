@@ -3,6 +3,8 @@ import {
   computeCanvasMetrics,
   isCoarseTouchDevice,
   qualityForDevice,
+  readViewportSize,
+  resetIosPageZoom,
   resolveInitialQuality,
   resolveViewportSize,
 } from '../src/rts/render/scene';
@@ -126,5 +128,69 @@ describe('RtsScene canvas metrics and initial quality', () => {
     expect(
       resolveViewportSize({ innerWidth: 1280, innerHeight: 800, devicePixelRatio: 0 }),
     ).toEqual({ width: 1280, height: 800, dpr: 1 });
+  });
+
+  it('ignores canvas.clientWidth (810) and reads layout documentElement.clientWidth (1080)', () => {
+    vi.stubGlobal('document', {
+      documentElement: { clientWidth: 1080, clientHeight: 810 },
+    });
+    vi.stubGlobal('window', {
+      innerWidth: 1080,
+      innerHeight: 810,
+      devicePixelRatio: 2,
+      visualViewport: { width: 810, height: 607, scale: 1.333 },
+    });
+    const shrunkCanvas = { clientWidth: 810, clientHeight: 607, width: 810, height: 607 } as HTMLCanvasElement;
+    expect(readViewportSize(shrunkCanvas)).toEqual({ width: 1080, height: 810, dpr: 2 });
+
+    // Even when visualViewport is absent or unscaled, canvas.clientWidth 810 must never override 1080
+    vi.stubGlobal('window', {
+      innerWidth: 810,
+      innerHeight: 607,
+      devicePixelRatio: 2,
+      visualViewport: null,
+    });
+    expect(readViewportSize(shrunkCanvas)).toEqual({ width: 1080, height: 810, dpr: 2 });
+  });
+
+  it('resetIosPageZoom briefly toggles and restores viewport meta when visualViewport.scale !== 1', () => {
+    vi.useFakeTimers();
+    let content = 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no';
+    const history: string[] = [];
+    const meta = {
+      getAttribute: (name: string) => (name === 'content' ? content : null),
+      setAttribute: (name: string, val: string) => {
+        if (name === 'content') {
+          content = val;
+          history.push(val);
+        }
+      },
+    };
+    vi.stubGlobal('document', {
+      documentElement: { clientWidth: 1080, clientHeight: 810 },
+      querySelector: () => meta,
+    });
+    vi.stubGlobal('window', {
+      visualViewport: { scale: 1 },
+      setTimeout: globalThis.setTimeout,
+    });
+
+    // No-op when scale === 1
+    resetIosPageZoom();
+    expect(history).toEqual([]);
+
+    // Toggles and restores when scale !== 1
+    vi.stubGlobal('window', {
+      visualViewport: { scale: 1.33 },
+      setTimeout: globalThis.setTimeout,
+    });
+    resetIosPageZoom();
+    expect(history).toHaveLength(1);
+    expect(history[0]).not.toBe('width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no');
+
+    vi.runAllTimers();
+    expect(history).toHaveLength(2);
+    expect(content).toBe('width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no');
+    vi.useRealTimers();
   });
 });

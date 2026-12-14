@@ -1,16 +1,15 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { normaliseMaterials, matchUnitKeys } from '../src/rts/render/glbModels';
+import { normaliseMaterials, matchUnitKeys, missionUnitKeys } from '../src/rts/render/glbModels';
+import { MISSIONS } from '../src/rts/campaign/missions';
 import { qualityForDevice, RTS_QUALITY } from '../src/rts/render/scene';
 import {
   applyTextureBudget,
   computeTargetTextureSize,
   computeTextureBudget,
   dropMaterialDetailMaps,
-  hasMissingCpuImages,
   isIosDevice,
   measureTextureMemory,
-  restoreTextureListFromGltf,
 } from '../src/rts/render/textureBudget';
 
 afterEach(() => {
@@ -244,52 +243,22 @@ describe('textureBudget helpers', () => {
     expect(plRu.has('himars')).toBe(false);
   });
 
-  it('restores freed non-compressed textures from a fresh GLTF scene while respecting budget and skipFree', async () => {
-    const closeSpy = vi.fn();
-    const downscaledBitmap = { width: 512, height: 512, close: closeSpy };
-    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(downscaledBitmap));
-
-    const camoTex = new THREE.Texture(null);
-    const trackTex = new THREE.Texture({ width: 256, height: 256, close: vi.fn() } as unknown as TexImageSource);
-    const ktxTex = new THREE.CompressedTexture(
-      [{ data: new Uint8Array(64), width: 256, height: 256 }] as unknown as ImageData[],
-      256,
-      256,
-    );
-    expect(hasMissingCpuImages([camoTex, trackTex, ktxTex])).toBe(true);
-    expect(hasMissingCpuImages([trackTex, ktxTex])).toBe(false);
-
-    const freshCamoClose = vi.fn();
-    const freshCamoTex = new THREE.Texture({ width: 2048, height: 2048, close: freshCamoClose } as unknown as TexImageSource);
-    const freshDetailClose = vi.fn();
-    const freshDetailTex = new THREE.Texture({ width: 1024, height: 1024, close: freshDetailClose } as unknown as TexImageSource);
-    const freshTrackTex = new THREE.Texture({ width: 256, height: 256, close: vi.fn() } as unknown as TexImageSource);
-    const freshKtxTex = new THREE.CompressedTexture(
-      [{ data: new Uint8Array(64), width: 256, height: 256 }] as unknown as ImageData[],
-      256,
-      256,
-    );
-
-    const freshRoot = new THREE.Group();
-    freshRoot.add(
-      new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map: freshCamoTex, normalMap: freshDetailTex })),
-      new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map: freshTrackTex })),
-      new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map: freshKtxTex })),
-    );
-
-    const budget = computeTextureBudget('minimal', { userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' });
-    const count = await restoreTextureListFromGltf([camoTex, trackTex, ktxTex], freshRoot, budget, new Set([trackTex]));
-
-    expect(count).toBe(1);
-    expect(camoTex.image).toBe(downscaledBitmap);
-    expect(camoTex.userData.__texSize).toEqual({ width: 512, height: 512 });
-    expect(typeof camoTex.onUpdate).toBe('function');
-    expect(freshCamoClose).toHaveBeenCalledTimes(1);
-    expect(freshDetailClose).toHaveBeenCalledTimes(1);
-
-    // Re-uploading frees CPU image again
-    camoTex.onUpdate!(camoTex);
-    expect(closeSpy).toHaveBeenCalledTimes(1);
-    expect(camoTex.image).toBeNull();
+  it('filters mission unit keys so unused faction and shop GLBs are skipped in campaign missions', () => {
+    const m1 = MISSIONS[0]!;
+    const keys = new Set(missionUnitKeys(m1, 'pl'));
+    expect(keys.has('k2')).toBe(true);
+    expect(keys.has('borsuk')).toBe(true);
+    expect(keys.has('bmp2m')).toBe(true);
+    expect(keys.has('t72b3m')).toBe(true);
+    expect(keys.has('chosta')).toBe(true);
+    expect(keys.has('jet_west')).toBe(true);
+    expect(keys.has('drone_fpv')).toBe(true);
+    expect(keys.has('drone_orlan')).toBe(true);
+    // Unused Polish / Russian units not in Mission 1
+    expect(keys.has('m1a2pl')).toBe(false);
+    expect(keys.has('krab')).toBe(false);
+    expect(keys.has('t90m')).toBe(false);
+    expect(keys.has('tornado')).toBe(false);
+    expect(keys.has('jet_east')).toBe(false);
   });
 });

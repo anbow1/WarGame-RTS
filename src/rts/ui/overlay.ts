@@ -7,6 +7,7 @@ import { clipSegmentNearZ, sampleAreaPerimeter, type Vec3Plain } from '../campai
 import type { Area } from '../campaign/types';
 import { ECONOMY, type Side, type UnitClass } from '../config';
 import { readViewportSize } from '../render/scene';
+import { detectDeviceInfo, isIosDevice } from '../render/textureBudget';
 import { buildingCapacity } from '../sim/garrison';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
@@ -99,8 +100,9 @@ export class Overlay {
   private readonly v = new THREE.Vector3();
   private cachedArea: Area | null = null;
   private areaPts3D: Vec3Plain[] = [];
-  private viewW = window.innerWidth;
-  private viewH = window.innerHeight;
+  private viewW = 0;
+  private viewH = 0;
+  private readonly isIos = isIosDevice(detectDeviceInfo());
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -112,10 +114,10 @@ export class Overlay {
   }
 
   resize(): void {
-    const { width, height, dpr: rawDpr } = readViewportSize(this.canvas);
+    const { width, height, dpr: rawDpr } = readViewportSize();
     const w = Math.max(1, Math.round(width));
     const h = Math.max(1, Math.round(height));
-    const dpr = Math.min(2, rawDpr);
+    const dpr = this.isIos ? 1 : Math.min(2, rawDpr);
     this.viewW = w;
     this.viewH = h;
     this.canvas.width = Math.max(1, Math.floor(w * dpr));

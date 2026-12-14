@@ -1,6 +1,7 @@
 // Żelazna Kurtyna — modern RTS. Boot: menu → battlefield generation → renderer and scenery →
 // opening forces → fixed-step simulation (SIM_HZ, ×1–×4 speed) with interpolated rendering.
 
+import * as THREE from 'three';
 import { CAMPAIGN_LAYOUT } from './campaign/campaignMap';
 import { setupMission } from './campaign/mission';
 import {
@@ -16,15 +17,14 @@ import {
 } from './campaign/missionUi';
 import { missionById, MISSIONS } from './campaign/missions';
 import type { CampaignDifficulty, MissionDef } from './campaign/types';
-import { type Faction, FACTION_NAME, factionSide, PACKAGES, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
+import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
-import { restoreBuildingTextures } from './render/buildingModels';
 import { Effects } from './render/effects';
-import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys, restoreUnitTextures } from './render/glbModels';
-import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels, restoreInfantryTextures } from './render/infantryModels';
+import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys, missionUnitKeys } from './render/glbModels';
+import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } from './render/infantryModels';
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
-import { qualityForDevice, readViewportSize, resolveInitialQuality, RtsScene } from './render/scene';
+import { qualityForDevice, readViewportSize, resetIosPageZoom, resolveInitialQuality, RtsScene } from './render/scene';
 import { computeTextureBudget, logTextureMemory } from './render/textureBudget';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
@@ -113,6 +113,33 @@ const enemyFactionWrap = $('wrap-enemy-faction');
 const campFactionSel = $<HTMLSelectElement>('camp-faction');
 const CAMP_FACTION_KEY = 'zelazna-kurtyna-camp-faction';
 const QUALITY_KEY = 'zelazna-kurtyna-quality';
+const GL_LOSSES_KEY = 'zelazna-kurtyna-gl-losses';
+
+function readGlLosses(): number {
+  try {
+    const raw = localStorage.getItem(GL_LOSSES_KEY);
+    const n = raw ? Number.parseInt(raw, 10) : 0;
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function incrementGlLosses(): number {
+  const next = readGlLosses() + 1;
+  try {
+    localStorage.setItem(GL_LOSSES_KEY, String(next));
+  } catch {
+    // ignore storage errors
+  }
+  return next;
+}
+
+function updateGlLossDisplay(): void {
+  const el = document.getElementById('ig-gl-losses');
+  if (el) el.textContent = `Utraty grafiki: ${readGlLosses()}`;
+}
+updateGlLossDisplay();
 const syncFactionMenu = () => {
   enemyFactionWrap.style.display = factionSel.value === 'ru' ? '' : 'none';
 };
@@ -280,13 +307,14 @@ function qualityKey(v: string): 'high' | 'low' | 'minimal' {
 }
 
 async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promise<void> {
-  const missionDef = saved?.meta.mission
-    ? missionById(saved.meta.mission.id)
+  const savedMissionId = saved?.meta.mission?.id ?? (saved?.sim.mission as { defId?: string } | undefined)?.defId;
+  const missionDef = savedMissionId
+    ? missionById(savedMissionId)
     : missionOpt
       ? missionById(missionOpt.id)
       : undefined;
-  if ((saved?.meta.mission || missionOpt) && !missionDef) {
-    throw new Error(`Nieznana misja: ${saved?.meta.mission?.id ?? missionOpt?.id}`);
+  if ((savedMissionId || missionOpt) && !missionDef) {
+    throw new Error(`Nieznana misja: ${savedMissionId ?? missionOpt?.id}`);
   }
 
   let side: Side;
@@ -304,7 +332,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       ? [enemyFactionSel.value === 'nato' ? 'nato' : 'pl', 'ru']
       : [playerFaction, 'ru'];
   }
-  const difficulty = saved ? saved.meta.difficulty : Number($<HTMLSelectElement>('set-diff').value);
+  const difficulty = saved
+    ? saved.meta.difficulty
+    : missionOpt
+      ? campaignAiDifficulty(missionOpt.difficulty)
+      : Number($<HTMLSelectElement>('set-diff').value);
   const preset = qualityKey($<HTMLSelectElement>('set-quality').value);
   const budget = computeTextureBudget(preset);
   const quality = qualityForDevice(preset);
@@ -334,24 +366,14 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   // glTF models from public/models/rts, fitted to the length of the box models; the renderer
   // picks the KTX2 texture format, so this runs once the scene exists and before units are drawn
   const extraKeys = new Set<string>();
-  if (missionDef) {
-    for (const f of [...missionDef.player.forces, ...missionDef.enemy.forces, ...(missionDef.enemy.hardForces ?? [])]) {
-      for (const u of f.units ?? []) extraKeys.add(u);
-      if (f.pkg) {
-        const pkg = PACKAGES.find((p) => p.id === f.pkg);
-        if (pkg) {
-          for (const u of pkg.units) extraKeys.add(u);
-          for (const p of pkg.passengers) extraKeys.add(p);
-        }
-      }
-    }
-  }
   if (saved && Array.isArray(saved.sim.units)) {
     for (const u of saved.sim.units as Array<{ key?: string }>) {
       if (typeof u?.key === 'string') extraKeys.add(u.key === 'leo2pl' ? 'm1a2pl' : u.key);
     }
   }
-  const keys = matchUnitKeys(factions, extraKeys);
+  const missionFaction: 'pl' | 'nato' =
+    saved?.meta.mission?.faction ?? missionOpt?.faction ?? (factions[side] === 'nato' ? 'nato' : 'pl');
+  const keys = missionDef ? missionUnitKeys(missionDef, missionFaction, extraKeys) : matchUnitKeys(factions, extraKeys);
   const models = await loadUnitModels(view.renderer, (k) => {
     const g = unitModel(k as UnitKey, SPEC[k as UnitKey].side).hull;
     g.computeBoundingBox();
@@ -420,6 +442,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     cam.yaw = side === 0 ? Math.PI / 2 : -Math.PI / 2;
     cam.dist = 900;
   }
+  cam.ty = Math.max(0, map.heightAt(cam.tx, cam.tz));
 
   const screen = new ScreenCache();
   const overlay = new Overlay($<HTMLCanvasElement>('overlay'), screen, side);
@@ -441,6 +464,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     igStatus.textContent = '';
     const save = readSave();
     $('ingame-info').textContent = save ? `Zapis: ${describeSave(save)}` : 'Brak zapisu.';
+    updateGlLossDisplay();
     $<HTMLButtonElement>('ig-load').disabled = !save;
   };
   controls.onMenu = () => setMenu(!menuOpen);
@@ -450,7 +474,16 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     saveGame(sim, ai, {
       seed, side, factions, difficulty, savedAt: Date.now(),
       camera: { tx: cam.tx, tz: cam.tz, dist: cam.dist, yaw: cam.yaw, tilt: cam.tilt },
-      ...(sim.mission ? { mission: { id: sim.mission.defId, faction: sim.mission.playerFaction, difficulty: activeDifficulty } } : {}),
+      ...(sim.mission
+        ? {
+            mission: {
+              id: sim.mission.defId,
+              faction: sim.mission.playerFaction,
+              difficulty: activeDifficulty,
+              ...(missionDef?.fail.timeLimit !== undefined ? { timeLimit: missionDef.fail.timeLimit } : {}),
+            },
+          }
+        : {}),
     });
   $('ig-save').onclick = () => {
     const data = buildSaveData();
@@ -469,7 +502,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   const onResize = () => {
     view.resize();
     overlay.resize();
-    effects.setViewport(readViewportSize(view.canvas).height, view.camera.fov);
+    effects.setViewport(readViewportSize().height, view.camera.fov);
   };
   let settleTimer = 0;
   const scheduleSettledResize = () => {
@@ -478,43 +511,45 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     clearTimeout(settleTimer);
     settleTimer = window.setTimeout(onResize, 150);
   };
+  const onViewportSettle = () => {
+    resetIosPageZoom();
+    scheduleSettledResize();
+  };
   window.addEventListener('resize', onResize);
-  window.addEventListener('orientationchange', scheduleSettledResize);
-  window.addEventListener('pageshow', scheduleSettledResize);
+  window.addEventListener('orientationchange', onViewportSettle);
+  window.addEventListener('pageshow', onViewportSettle);
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') scheduleSettledResize();
+    if (document.visibilityState === 'visible') onViewportSettle();
   });
-  window.visualViewport?.addEventListener('resize', scheduleSettledResize);
-  document.addEventListener('gestureend', scheduleSettledResize);
+  window.visualViewport?.addEventListener('resize', onViewportSettle);
+  document.addEventListener('gestureend', onViewportSettle);
   onResize();
 
-  // Recover from iOS WebGL context loss: restore freed GLB textures in place on restore,
-  // or autosave and reload if the browser never restores the context.
+  // Recover reliably from iOS WebGL context loss: immediately save full game state,
+  // display a recovery notice, and reload on restore (or after 3 s) to resume in place.
   let contextLossTimer = 0;
-  let restoringTextures = false;
+  let contextLostHandled = false;
+  let reloading = false;
+  const reloadToResume = () => {
+    if (reloading) return;
+    reloading = true;
+    location.reload();
+  };
   view.onContextLost = () => {
+    if (contextLostHandled) return;
+    contextLostHandled = true;
+    incrementGlLosses();
+    updateGlLossDisplay();
+    if (storeSave(buildSaveData())) {
+      sessionStorage.setItem(LOAD_FLAG, '1');
+    }
+    $('gl-recover').style.display = '';
     clearTimeout(contextLossTimer);
-    contextLossTimer = window.setTimeout(() => {
-      if (storeSave(buildSaveData())) {
-        sessionStorage.setItem(LOAD_FLAG, '1');
-        location.reload();
-      }
-    }, 5000);
+    contextLossTimer = window.setTimeout(reloadToResume, 3000);
   };
   view.onContextRestored = () => {
     clearTimeout(contextLossTimer);
-    scheduleSettledResize();
-    if (restoringTextures) return;
-    restoringTextures = true;
-    void (async () => {
-      try {
-        await restoreUnitTextures(view.renderer);
-        await restoreBuildingTextures();
-        await restoreInfantryTextures(view.renderer);
-      } finally {
-        restoringTextures = false;
-      }
-    })();
+    reloadToResume();
   };
 
   // compile every material before the first frame of play
@@ -563,7 +598,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
     units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
-    if (!restoringTextures) view.render();
+    view.render();
 
     screen.update(sim, view.camera, alpha);
     overlay.draw(sim, view.camera, controls, cam.dist);
@@ -627,7 +662,10 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       materials: loadedInfantryMaterials(),
       textures: loadedInfantryTextures(),
     });
-  void world.ready.finally(() => mem());
+  void world.ready.finally(() => {
+    THREE.Cache.clear();
+    mem();
+  });
   requestAnimationFrame(loop);
   (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, mem };
 }

@@ -321,4 +321,46 @@ describe('campaign mission engine', () => {
     expect(loaded.ai.saveState().buy).toBe(false);
     expect(loaded.ai.saveState().defendSites).toEqual(['Lipnik']);
   }, 30000);
+
+  it('save and resume of a campaign mission preserves mission id, time limit, difficulty, area, camera, and old-save compatibility', () => {
+    const sim = new Sim(map, 109, ['pl', 'ru'], m1);
+    setupMission(sim, m1, 'pl', 'hard');
+    const ai = new AiCommander(1, campaignAiDifficulty('hard'), {
+      posture: m1.enemy.posture,
+      buy: m1.enemy.buy,
+      defendSites: m1.enemy.defendSites,
+    });
+    stepSeconds(sim, 60, ai);
+    const savedCamera = { tx: -2615.5, tz: 142.25, dist: 520, yaw: 1.15, tilt: 0.12 };
+    const meta: SaveMeta = {
+      seed: CAMPAIGN_LAYOUT.seed,
+      side: 0 as Side,
+      factions: ['pl', 'ru'] as [Faction, Faction],
+      difficulty: campaignAiDifficulty('hard'),
+      savedAt: 999999,
+      camera: savedCamera,
+      mission: { id: m1.id, faction: 'pl', difficulty: 'hard', timeLimit: m1.fail.timeLimit },
+    };
+
+    const raw = JSON.parse(JSON.stringify(saveGame(sim, ai, meta)));
+    const loaded = loadGame(raw, mapForSave(raw.meta));
+    expect(loaded.sim.time).toBeCloseTo(60, 4);
+    expect(loaded.sim.mission?.defId).toBe(m1.id);
+    expect(loaded.sim.area).toEqual(m1.area);
+    expect(loaded.ai.difficulty).toBeCloseTo(1.35, 5);
+    expect(raw.meta.mission?.timeLimit).toBe(m1.fail.timeLimit);
+    expect(raw.meta.camera).toEqual(savedCamera);
+
+    // Backward compatibility: older v4 save without sim.area or meta.mission.difficulty still loads cleanly
+    const legacy = JSON.parse(JSON.stringify(raw));
+    legacy.version = 4;
+    delete legacy.sim.area;
+    delete legacy.meta.mission.difficulty;
+    delete legacy.meta.mission.timeLimit;
+    legacy.meta.difficulty = 1;
+    const loadedLegacy = loadGame(legacy, mapForSave(legacy.meta));
+    expect(loadedLegacy.sim.area).toEqual(m1.area);
+    expect(loadedLegacy.sim.mission?.defId).toBe(m1.id);
+    expect(loadedLegacy.ai.difficulty).toBe(1);
+  }, 30000);
 });

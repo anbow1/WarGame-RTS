@@ -29,14 +29,14 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { type Faction, factionSide, packagesFor, type Side, START_FORCE } from '../config';
+import { PLAYER_PKG } from '../campaign/roles';
+import type { MissionDef } from '../campaign/types';
+import { AIRSTRIKE, type Faction, factionSide, PACKAGES, packagesFor, type Side, START_FORCE } from '../config';
 import {
   applyTextureBudget,
   collectMaterialTextures,
   disposeUnusedTextures,
   dropMaterialDetailMaps,
-  hasMissingCpuImages,
-  restoreTextureListFromGltf,
   type TextureBudget,
 } from './textureBudget';
 import { type AnimUniforms, createAnimUniforms, patchAnimMaterials } from './vehicleAnim';
@@ -102,14 +102,6 @@ const BASE = `${import.meta.env.BASE_URL}models/rts/`;
 const templates = new Map<string, Template>();
 const jetTemplates = new Map<Side, THREE.Group>();
 const droneTemplates = new Map<DroneModelKey, THREE.Group>();
-
-interface RestorableGlb {
-  file: string;
-  textures: THREE.Texture[];
-  skipFree: Set<THREE.Texture>;
-  budget: TextureBudget;
-}
-const restorableUnits: RestorableGlb[] = [];
 
 /** Fit, turn and lift a loaded scene: the result faces +z with its base on y = 0. */
 export function fitModel(scene: THREE.Object3D, entry: GlbEntry, length: number): THREE.Group {
@@ -440,6 +432,43 @@ export function matchUnitKeys(factions: readonly Faction[], extraKeys: Iterable<
   return [...keys];
 }
 
+/**
+ * Returns only the unit, jet and drone manifest keys that can appear in a campaign mission.
+ * Avoids loading unused faction/shop GLBs when a mission restricts enemy buying or player roles.
+ */
+export function missionUnitKeys(
+  def: MissionDef,
+  playerFaction: 'pl' | 'nato',
+  extraKeys: Iterable<string> = [],
+): string[] {
+  const keys = new Set<string>(extraKeys);
+  const addPkg = (id: string) => {
+    const pkg = PACKAGES.find((p) => p.id === id);
+    if (!pkg) return;
+    for (const u of pkg.units) keys.add(u);
+    for (const p of pkg.passengers) keys.add(p);
+  };
+  for (const f of [...def.player.forces, ...def.enemy.forces, ...(def.enemy.hardForces ?? [])]) {
+    for (const u of f.units ?? []) keys.add(u);
+    if (f.role) addPkg(PLAYER_PKG[f.role][playerFaction]);
+    else if (f.pkg) addPkg(f.pkg);
+  }
+  for (const role of def.player.roles) {
+    addPkg(PLAYER_PKG[role][playerFaction]);
+  }
+  if (def.enemy.buy !== false) {
+    for (const pkg of packagesFor(def.enemy.faction)) addPkg(pkg.id);
+    for (const pkg of START_FORCE[def.enemy.faction]) addPkg(pkg.id);
+  }
+  keys.add('jet_west');
+  if (def.enemy.buy !== false || def.enemy.points >= AIRSTRIKE[def.enemy.faction].cost) {
+    keys.add(factionSide(def.enemy.faction) === 0 ? 'jet_west' : 'jet_east');
+  }
+  keys.add('drone_fpv');
+  if (def.enemy.faction === 'ru') keys.add('drone_orlan');
+  return [...keys];
+}
+
 /** Returns all loaded unit, jet and drone template roots (for memory inspection). */
 export function loadedUnitTemplateRoots(): THREE.Object3D[] {
   const roots: THREE.Object3D[] = [];
@@ -463,7 +492,6 @@ export async function loadUnitModels(
   templates.clear();
   jetTemplates.clear();
   droneTemplates.clear();
-  restorableUnits.length = 0;
   let manifest: Record<string, GlbEntry>;
   try {
     const res = await fetch(`${BASE}models.json`, { cache: 'no-cache' });
@@ -497,12 +525,10 @@ export async function loadUnitModels(
         if (before) disposeUnusedTextures(before, gltf.scene);
         if (budget) {
           const skipFree = collectTrackTextures(gltf.scene);
-          const kept = [...collectMaterialTextures(gltf.scene, file).keys()];
           await applyTextureBudget(gltf.scene, budget, {
             skipFreeTextures: skipFree,
             label: file,
           });
-          restorableUnits.push({ file, textures: kept, skipFree, budget });
         }
         return { scene: gltf.scene, side, k };
       });
@@ -544,28 +570,6 @@ export async function loadUnitModels(
   ktx2.dispose();
   if (skipped.length > 0 && import.meta.env.DEV) console.debug(`models.json: skipped keys the game does not know: ${skipped.join(', ')}`);
   return templates.size + jetTemplates.size + droneTemplates.size;
-}
-
-/** Re-uploads any unit GLB textures whose CPU image was freed before a WebGL context loss. */
-export async function restoreUnitTextures(renderer: THREE.WebGLRenderer): Promise<number> {
-  if (!restorableUnits.some((e) => hasMissingCpuImages(e.textures))) return 0;
-  const ktx2 = new KTX2Loader().setTranscoderPath(`${import.meta.env.BASE_URL}basis/`).detectSupport(renderer);
-  const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
-  let restored = 0;
-  try {
-    for (const entry of restorableUnits) {
-      if (!hasMissingCpuImages(entry.textures)) continue;
-      try {
-        const gltf = await loader.loadAsync(BASE + entry.file);
-        restored += await restoreTextureListFromGltf(entry.textures, gltf.scene, entry.budget, entry.skipFree);
-      } catch (e) {
-        console.warn(`models: failed to restore textures for ${entry.file}`, e);
-      }
-    }
-  } finally {
-    ktx2.dispose();
-  }
-  return restored;
 }
 
 export function hasGlb(key: string): boolean {

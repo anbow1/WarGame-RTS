@@ -12,20 +12,9 @@ import { normaliseMaterials } from './glbModels';
 import {
   applyTextureBudget,
   collectMaterialTextures,
-  disposeTempScene,
   disposeUnusedTextures,
-  hasMissingCpuImages,
-  restoreTextureListFromGltf,
   type TextureBudget,
 } from './textureBudget';
-
-interface RestorableBuildingGlb {
-  file: string;
-  filterCatalog: boolean;
-  textures: THREE.Texture[];
-  budget: TextureBudget;
-}
-const restorableBuildings: RestorableBuildingGlb[] = [];
 
 export type BuildingSetName = 'rural' | 'brown' | 'down' | 'pl_set';
 export type FacadeSide = 'px' | 'nx' | 'pz' | 'nz';
@@ -415,37 +404,56 @@ interface Primitive {
   material: THREE.Material;
 }
 
-interface LoadedBuildingSet {
-  catalog: BuildingCatalogEntry[];
-  primitives: Map<string, Primitive[]>;
-}
-
-async function loadBuildingSet(prefix: BuildingSetName, loader: GLTFLoader, budget?: TextureBudget): Promise<LoadedBuildingSet> {
-  const [res, gltf] = await Promise.all([
-    fetch(`${BASE}${prefix}.json`),
-    loader.loadAsync(`${BASE}${prefix}.glb`),
-  ]);
+async function loadBuildingCatalog(prefix: BuildingSetName): Promise<BuildingCatalogEntry[]> {
+  const res = await fetch(`${BASE}${prefix}.json`);
   if (!res.ok) throw new Error(`HTTP ${res.status} loading ${prefix}.json`);
   const rawCatalog = (await res.json()) as BuildingCatalogEntry[];
-  const catalog = rawCatalog.filter(isAllowedBuilding).map((entry) => ({ ...entry, set: prefix }));
+  return rawCatalog.filter(isAllowedBuilding).map((entry) => ({ ...entry, set: prefix }));
+}
+
+async function loadBuildingSet(
+  prefix: BuildingSetName,
+  catalog: readonly BuildingCatalogEntry[],
+  usedVariants: ReadonlySet<string>,
+  loader: GLTFLoader,
+  budget?: TextureBudget,
+): Promise<Map<string, Primitive[]>> {
+  const gltf = await loader.loadAsync(`${BASE}${prefix}.glb`);
 
   const keptGroup = new THREE.Group();
   const keptNodes = new Map<string, THREE.Object3D>();
   for (const entry of catalog) {
+    if (!usedVariants.has(entry.name)) continue;
     const node = gltf.scene.getObjectByName(entry.name);
     if (!node) continue;
     keptNodes.set(entry.name, node);
     keptGroup.add(node);
   }
 
-  // Normalise brightness and apply texture budget only to kept buildings; dispose excluded textures
+  // Normalise brightness and apply texture budget only to placed buildings; dispose excluded assets
   const allTextures = collectMaterialTextures(gltf.scene, `${prefix}.glb`);
   normaliseMaterials(keptGroup, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
   disposeUnusedTextures(allTextures, keptGroup);
+  const keptGeos = new Set<THREE.BufferGeometry>();
+  const keptMats = new Set<THREE.Material>();
+  keptGroup.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.geometry) keptGeos.add(m.geometry);
+    if (m.material) {
+      if (Array.isArray(m.material)) for (const mat of m.material) keptMats.add(mat);
+      else keptMats.add(m.material);
+    }
+  });
+  gltf.scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.geometry && !keptGeos.has(m.geometry)) m.geometry.dispose();
+    if (m.material) {
+      const ms = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of ms) if (!keptMats.has(mat)) mat.dispose();
+    }
+  });
   if (budget) {
-    const kept = [...collectMaterialTextures(keptGroup, `${prefix}.glb`).keys()];
     await applyTextureBudget(keptGroup, budget, { label: `${prefix}.glb` });
-    restorableBuildings.push({ file: `${prefix}.glb`, filterCatalog: true, textures: kept, budget });
   }
 
   const primitives = new Map<string, Primitive[]>();
@@ -472,7 +480,7 @@ async function loadBuildingSet(prefix: BuildingSetName, loader: GLTFLoader, budg
     });
     if (prims.length > 0) primitives.set(entry.name, prims);
   }
-  return { catalog, primitives };
+  return primitives;
 }
 
 /** Gable roof geometry with ridge along local Z. */
@@ -564,9 +572,7 @@ async function buildChurches(
   normaliseMaterials(gltf.scene, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
   if (before) disposeUnusedTextures(before, gltf.scene);
   if (budget) {
-    const kept = [...collectMaterialTextures(gltf.scene, 'church_pl.glb').keys()];
     await applyTextureBudget(gltf.scene, budget, { label: 'church_pl.glb' });
-    restorableBuildings.push({ file: 'church_pl.glb', filterCatalog: false, textures: kept, budget });
   }
   gltf.scene.updateMatrixWorld(true);
   const prims: Primitive[] = [];
@@ -624,15 +630,15 @@ export async function buildGlbBuildings(
   budget?: TextureBudget,
   refsOut?: BuildingInstanceRef[][],
 ): Promise<THREE.Group> {
-  restorableBuildings.length = 0;
   const loader = new GLTFLoader();
-  const loaded = await Promise.all(SETS.map((s) => loadBuildingSet(s, loader, budget)));
+  const catalogEntries = await Promise.all(SETS.map((s) => loadBuildingCatalog(s)));
+  const catalogBySet = new Map<BuildingSetName, BuildingCatalogEntry[]>();
   const catalog: BuildingCatalogEntry[] = [];
-  const primitivesByVariant = new Map<string, Primitive[]>();
-  for (const set of loaded) {
-    catalog.push(...set.catalog);
-    for (const [name, prims] of set.primitives) primitivesByVariant.set(name, prims);
-  }
+  SETS.forEach((s, i) => {
+    const list = catalogEntries[i]!;
+    catalogBySet.set(s, list);
+    catalog.push(...list);
+  });
 
   interface Placement {
     mat: THREE.Matrix4;
@@ -646,6 +652,8 @@ export async function buildGlbBuildings(
     sz: number;
   }
   const instancesByVariant = new Map<string, Placement[]>();
+  const usedSets = new Set<BuildingSetName>();
+  const usedVariants = new Set<string>();
   const plinthPlacements: Placement[] = [];
   const q = new THREE.Quaternion();
   const pos = new THREE.Vector3();
@@ -658,8 +666,10 @@ export async function buildGlbBuildings(
     const neighbours = findBuildingNeighbours(b, map.buildings, 3);
     const choice = chooseBuildingVariant(b, catalog, { streetDir, neighbours });
     if (!choice) continue;
-    const prims = primitivesByVariant.get(choice.variant.name);
-    if (!prims) continue;
+
+    const set = choice.variant.set ?? setOf(choice.variant);
+    if (set) usedSets.add(set);
+    usedVariants.add(choice.variant.name);
 
     const [sx, sy, sz] = fitBuildingScale(b, choice.variant, choice.rotated90);
     const y = minCornerTerrainY(map, b) - 0.3;
@@ -683,6 +693,14 @@ export async function buildGlbBuildings(
       mat: new THREE.Matrix4().compose(pos, q, plinthScale),
       bi, x: b.x, y, z: b.z, yaw: choice.yaw, sx: psx, sy: 1, sz: psz,
     });
+  }
+
+  const loadedSets = await Promise.all(
+    [...usedSets].map((s) => loadBuildingSet(s, catalogBySet.get(s)!, usedVariants, loader, budget)),
+  );
+  const primitivesByVariant = new Map<string, Primitive[]>();
+  for (const primsMap of loadedSets) {
+    for (const [name, prims] of primsMap) primitivesByVariant.set(name, prims);
   }
 
   const group = new THREE.Group();
@@ -729,37 +747,4 @@ export async function buildGlbBuildings(
   if (churches) group.add(churches);
 
   return group;
-}
-
-/** Re-uploads building GLB textures whose CPU image was freed before a WebGL context loss. */
-export async function restoreBuildingTextures(): Promise<number> {
-  if (!restorableBuildings.some((e) => hasMissingCpuImages(e.textures))) return 0;
-  const loader = new GLTFLoader();
-  let restored = 0;
-  for (const entry of restorableBuildings) {
-    if (!hasMissingCpuImages(entry.textures)) continue;
-    try {
-      const gltf = await loader.loadAsync(BASE + entry.file);
-      if (entry.filterCatalog) {
-        const res = await fetch(`${BASE}${entry.file.replace(/\.glb$/i, '.json')}`);
-        if (!res.ok) {
-          disposeTempScene(gltf.scene);
-          continue;
-        }
-        const catalog = ((await res.json()) as BuildingCatalogEntry[]).filter(isAllowedBuilding);
-        const keptGroup = new THREE.Group();
-        for (const item of catalog) {
-          const node = gltf.scene.getObjectByName(item.name);
-          if (node) keptGroup.add(node);
-        }
-        restored += await restoreTextureListFromGltf(entry.textures, keptGroup, entry.budget);
-        disposeTempScene(gltf.scene);
-      } else {
-        restored += await restoreTextureListFromGltf(entry.textures, gltf.scene, entry.budget);
-      }
-    } catch (e) {
-      console.warn(`buildings: failed to restore textures for ${entry.file}`, e);
-    }
-  }
-  return restored;
 }
