@@ -15,7 +15,7 @@ import type { Effects } from './effects';
 import { burnGlb, type GlbInstance, glbDrone, glbInstance, glbJet, poseTurret, turnNode } from './glbModels';
 import {
   ANIM_RANGE_M, bankTarget, directElevation, ELEV_RATE, heliPitchTarget, indirectElevation, KIND_RAMP, MISSION_HOLD_S,
-  recoilFor, recoilOffset, type RampState, rotorSpunUp, stepRamp, stepRotor, stepToward,
+  recoilFor, recoilOffset, type RampState, rotorSpunUp, stepRamp, stepRotor, stepToward, trackShiftUv, wheelUniformTravel,
 } from './vehicleAnim';
 import type { SimEvent } from '../sim/sim';
 import {
@@ -381,9 +381,9 @@ export class UnitView {
     }
     const a = glb.anim;
     if (!a) return;
-    a.uni.uWheelAngle.value = -view.dist;
+    a.uni.uWheelAngle.value = wheelUniformTravel(view.dist);
     const sc = glb.trackScroll;
-    a.uni.uTrackShift.value.set((((view.distL * sc) % 1) + 1) % 1, (((view.distR * sc) % 1) + 1) % 1);
+    a.uni.uTrackShift.value.set(trackShiftUv(view.distL, sc), trackShiftUv(view.distR, sc));
     if (u.spec.capacity > 0 && a.kinds & (1 << KIND_RAMP)) {
       const n = u.passengers.length;
       const trigger = n !== view.lastPassengers || this.boardingPrev.has(u.id) || this.boarding.has(u.id)

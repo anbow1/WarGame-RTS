@@ -37,7 +37,8 @@
  "m2a4": {
   "file": "ifv_west.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": -0.25
  },
  "borsuk": {
   "file": "ifv_borsuk.glb",
@@ -52,12 +53,14 @@
  "m3a3": {
   "file": "ifv_west.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": -0.25
  },
  "bradley": {
   "file": "ifv_west.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": -0.25
  },
  "bmp2m": {
   "file": "ifv_east.glb",
@@ -202,12 +205,14 @@
  "chosta": {
   "file": "art_chosta.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": -0.25
  },
  "paladin": {
   "file": "art_paladin.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": -0.25
  },
  "tornado": {
   "file": "mlrs_tornado.glb",

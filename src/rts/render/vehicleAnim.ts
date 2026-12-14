@@ -115,6 +115,25 @@ export function heliPitchTarget(speed: number, accel: number): number {
   return clamp(Math.min(0.25, speed / 260) + accel * 0.012, -0.2, 0.35);
 }
 
+/** Wheel travel uniform value passed to `uWheelAngle` (negative so forward travel rolls top toward local -Z nose). */
+export function wheelUniformTravel(dist: number): number {
+  return -dist;
+}
+
+/** Wrapped track UV shift in `[0, 1)` for travel `dist` (m) and per-metre `scroll` rate. */
+export function trackShiftUv(dist: number, scroll: number): number {
+  return (((dist * scroll) % 1) + 1) % 1;
+}
+
+/** Exact CPU mirror of GLSL `vaRot`: rotates `(y, z)` about `(hubY, hubZ)` by `angle` (rad). */
+export function rotateAnimYZ(y: number, z: number, hubY: number, hubZ: number, angle: number): [number, number] {
+  const s = Math.sin(angle);
+  const c = Math.cos(angle);
+  const dy = y - hubY;
+  const dz = z - hubZ;
+  return [hubY + dy * c - dz * s, hubZ + dy * s + dz * c];
+}
+
 // ---------------------------------------------------------------------------------------------
 // shader patch
 

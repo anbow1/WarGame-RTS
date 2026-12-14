@@ -786,20 +786,25 @@ def classify_and_decimate_rosomak(budget, bone_heads, xform):
     tlo, thi, tc, _ = box(turret_mesh)
     glo, ghi, gc, _ = box(gun_mesh)
 
-    # Use transformed rig bone heads if available, clamped cleanly to mesh geometry
+    # Use transformed rig bone heads when they lie inside the mesh bounds; otherwise fall back to mesh geometry
     turret_bone = next((pt for (arm, bname), pt in bone_heads.items() if bname == 'Turret_013'), None)
     gun_bone = next((pt for (arm, bname), pt in bone_heads.items() if bname == 'Gun_014'), None)
-    if turret_bone is not None:
-        tp = xform @ turret_bone
+    tp = (xform @ turret_bone) if turret_bone is not None else None
+    if tp is not None and tlo.z <= tp.z <= thi.z:
         turret_pivot = Vector((0.0, tlo.y, tp.z))
     else:
-        turret_pivot = Vector((0.0, tlo.y, (tlo.z + thi.z) * 0.5))
+        bot_zs = [v.co.z for v in turret_mesh.data.vertices if v.co.y <= tlo.y + 0.08]
+        ring_z = 0.5 * (min(bot_zs) + max(bot_zs)) if bot_zs else 0.5 * (tlo.z + thi.z)
+        turret_pivot = Vector((0.0, tlo.y, ring_z))
 
-    if gun_bone is not None:
-        gp = xform @ gun_bone
+    gp = (xform @ gun_bone) if gun_bone is not None else None
+    if gp is not None and glo.y <= gp.y <= ghi.y and glo.z <= gp.z <= ghi.z:
         gun_pivot_hull = Vector((gc.x, gp.y, gp.z))
     else:
-        gun_pivot_hull = Vector((gc.x, gc.y, ghi.z - 0.15))
+        # Center of the gun mantlet / breech (max z end of gun mesh)
+        breech = [v.co for v in gun_mesh.data.vertices if v.co.z >= ghi.z - 0.5]
+        by = 0.5 * (min(v.y for v in breech) + max(v.y for v in breech)) if breech else gc.y
+        gun_pivot_hull = Vector((gc.x, by, 0.5 * (ghi.z - 0.3)))
 
     return hull_parts, turret_obs, gun_obs, turret_pivot, gun_pivot_hull
 

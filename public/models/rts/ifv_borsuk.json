@@ -63,7 +63,7 @@
  "anim": {
   "wheels": 16,
   "ramp": true,
-  "tracks": true,
+  "tracks": false,
   "axis": "x",
   "groups": [
    [
