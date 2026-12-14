@@ -10,6 +10,7 @@ import { GARRISON_SMALLARMS_PROT, garrisonWindow } from './garrison';
 import { wrapPi } from './movement';
 import { Projectile } from './projectiles';
 import type { Sim } from './sim';
+import { isCounterBatteryReady, isRevealedArtillery } from './spotting';
 import { type Unit, weaponCanEngage, type WeaponState } from './unit';
 
 const TURRET_RATE = 0.75;
@@ -150,17 +151,19 @@ function pickIndirect(sim: Sim, u: Unit, w: WeaponState, forced: number): Unit |
   let bestScore = 0;
   for (const t of sim.unitList) {
     if (!t.onMap || t.side === u.side || t.isAir || !t.visibleTo[u.side]) continue;
+    if (t.id !== forced && !isCounterBatteryReady(sim, t, u.side)) continue;
     const d = Math.hypot(t.x - u.x, t.z - u.z);
     if (d > w.spec.range || d < minR) continue;
     let nearby = 0;
     if (w.spec.kind !== 'mortar') {
       sim.hash.query(t.x, t.z, 110, (e) => {
-        if (e !== t && e.onMap && e.side !== u.side && !e.isAir && e.visibleTo[u.side] && Math.hypot(e.x - t.x, e.z - t.z) < 110) {
+        if (e !== t && e.onMap && e.side !== u.side && !e.isAir && e.visibleTo[u.side] && isCounterBatteryReady(sim, e, u.side) && Math.hypot(e.x - t.x, e.z - t.z) < 110) {
           nearby += indirectValue(e) * 0.5;
         }
       });
     }
     let score = (indirectValue(t) + nearby) / (1 + d / 3000);
+    if (isRevealedArtillery(sim, t, u.side)) score *= 4;
     if (t.id === forced) score *= 100;
     if (score <= bestScore) continue;
     // danger close: no rounds where our own troops are
@@ -345,12 +348,12 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   p *= 1 - u.suppression * 0.6;
   if (t.isInfantry) {
     const prot = t.garrison >= 0 ? GARRISON_SMALLARMS_PROT : sim.coverProtectionAt(t.x, t.z);
-    p *= prot * (t.moving ? 1 : 0.6);
+    p *= prot * (t.moving ? 1 : 0.6) * (t.dugIn ? 0.6 : 1);
   }
   let hits = 0;
   for (let i = 0; i < rounds; i++) if (sim.rng.next() < p) hits++;
   if (t.isInfantry) {
-    const suppScale = t.garrison >= 0 ? GARRISON_SMALLARMS_PROT : 1;
+    const suppScale = (t.garrison >= 0 ? GARRISON_SMALLARMS_PROT : 1) * (t.dugIn ? 0.6 : 1);
     t.suppression = Math.min(1, t.suppression + (0.08 + hits * 0.12) * suppScale);
     for (let i = 0; i < hits; i++) {
       if (sim.rng.next() > 0.6) continue;
@@ -362,7 +365,7 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   } else if (!t.armoured || t.isAir) {
     t.hitAt = sim.time;
     noteThreat(sim, t, u.x, u.z);
-    t.hp -= hits * (t.isAir ? 0.004 : 0.012);
+    t.hp -= hits * (t.isAir ? 0.004 : 0.012) * (t.dugIn ? 0.8 : 1);
     if (t.hp <= 0) sim.destroy(t, sim.rng.next() < 0.3, u.side);
   }
   const tracers = Math.min(6, 1 + Math.floor(rounds / 6));

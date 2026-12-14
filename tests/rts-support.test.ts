@@ -151,7 +151,7 @@ describe('indirect fire, smoke and supply', () => {
     expect(truck.supplyLeft).toBeLessThan(600);
   });
 
-  it('firing an artillery unit reveals it to the enemy for 20 s', () => {
+  it('firing an artillery unit reveals it to the enemy for 40 s', () => {
     const sim = new Sim(map, 13);
     const [, z] = openSpot();
     const msta = sim.spawn('msta', 1, 3000, z, -Math.PI / 2);
@@ -161,9 +161,9 @@ describe('indirect fire, smoke and supply', () => {
     expect(orderFireMission(sim, [msta], -3000, z, false, 1)).toBe(1);
     run(sim, 2);
     expect(msta.visibleTo[0]).toBe(true);
-    // finish the 3-round burst (~8 s) then wait past the 20 s reveal window
+    // finish the 3-round burst (~8 s) then wait past the 40 s reveal window
     msta.holdFire = true;
-    run(sim, 30);
+    run(sim, 50);
     expect(msta.visibleTo[0]).toBe(false);
   });
 

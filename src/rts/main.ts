@@ -225,9 +225,12 @@ function openBriefing(def: MissionDef, faction: 'pl' | 'nato'): void {
     forcesList.append(li);
   }
 
+  const holdObj = def.objectives.find((o) => o.kind === 'hold');
   $('briefing-time').textContent = def.fail.timeLimit !== undefined
     ? `Limit czasu: ${Math.round(def.fail.timeLimit / 60)} min`
-    : '';
+    : holdObj
+      ? `Czas obrony: ${Math.round(holdObj.seconds / 60)} min`
+      : '';
   briefingStatus.textContent = '';
 
   briefingStartBtn.onclick = () => launch(null, { id: def.id, faction, difficulty });
@@ -397,9 +400,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     setStatus('Wczytywanie zapisu…');
     await nextFrame();
     ({ sim, ai } = loadGame(saved, map));
+    sim.playerSide = side;
     activeDifficulty = parseCampaignDifficulty(saved.meta.mission?.difficulty);
   } else if (missionOpt && missionDef) {
     sim = new Sim(map, CAMPAIGN_LAYOUT.seed * 31 + 7, factions, missionDef);
+    sim.playerSide = side;
     activeDifficulty = missionOpt.difficulty;
     setupMission(sim, missionDef, missionOpt.faction, missionOpt.difficulty);
     ai = new AiCommander(enemy, campaignAiDifficulty(missionOpt.difficulty), {
@@ -409,11 +414,10 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     });
   } else {
     sim = new Sim(map, seed * 31 + 7, factions);
+    sim.playerSide = side;
     for (const s of [0, 1] as Side[]) START_FORCE[factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
     ai = new AiCommander(enemy, difficulty);
   }
-
-  sim.playerSide = side;
   terrain.setMissionArea(sim.area);
   const cam = new RtsCamera(map, sim.area);
   if (saved) {

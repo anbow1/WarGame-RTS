@@ -2,6 +2,7 @@
 // of them it can actually make out: range scales with the target's signature, its cover, whether
 // it moves and whether it has just fired. A side sees what any of its units sees.
 
+import { isIndirectWeapon, type Side } from '../config';
 import { COVER } from '../map/gameMap';
 import { garrisonWindow, RUBBLE_INFANTRY_SIG } from './garrison';
 import type { Sim } from './sim';
@@ -14,6 +15,18 @@ export const SPOT_SLICES = 12;
 const SIGHTING_HOLD_S = 0.9;
 /** Enemies this close are always noticed when in line of sight. */
 const POINT_BLANK_M = 120;
+
+export function isVisuallySpotted(sim: Sim, t: Unit, side: Side): boolean {
+  return sim.time - t.lastSpotted[side] < SIGHTING_HOLD_S;
+}
+
+export function isRevealedArtillery(sim: Sim, t: Unit, side: Side): boolean {
+  return sim.time < t.revealedUntil[side] && t.weapons.some((w) => isIndirectWeapon(w.spec.kind));
+}
+
+export function isCounterBatteryReady(sim: Sim, t: Unit, side: Side): boolean {
+  return isVisuallySpotted(sim, t, side) || sim.time >= t.counterBatteryReadyAt[side];
+}
 
 /** Warm-vehicle thermal persistence window after moving (s). */
 const HOT_VEHICLE_S = 30;
@@ -39,6 +52,7 @@ export function signatureOf(sim: Sim, t: Unit, observer?: SpotObserver): number 
       if (c === COVER.FOREST) sig *= t.isInfantry ? (thermal ? 0.45 : 0.22) : (thermal ? 0.75 : 0.5);
       else if (c === COVER.TOWN) sig *= t.isInfantry ? (thermal ? 0.45 : 0.3) : 0.6;
     }
+    if (t.dugIn) sig *= 0.8;
   }
   if (t.moving) sig *= t.marching ? (t.isInfantry ? 1.25 : 1.12) : t.isInfantry ? 1.6 : 1.3;
   if (thermal && !t.isInfantry && sim.time - t.movedAt < HOT_VEHICLE_S) sig *= 1.15;

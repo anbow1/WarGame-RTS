@@ -173,7 +173,7 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
       const qy = u.y + 0.7;
       const t = Math.max(0, Math.min(1, ((qx - p.px) * sx + (qy - p.py) * sy + (qz - p.pz) * sz) / len2));
       const d = Math.hypot(p.px + sx * t - qx, p.py + sy * t - qy, p.pz + sz * t - qz);
-      if (d < MAN_HIT_M && t < manT && sim.rng.next() < sim.coverProtectionAt(qx, qz) * (u.moving ? 1 : MAN_HIT_STILL)) {
+      if (d < MAN_HIT_M && t < manT && sim.rng.next() < sim.coverProtectionAt(qx, qz) * (u.moving ? 1 : MAN_HIT_STILL) * (u.dugIn ? 0.6 : 1)) {
         manT = t;
         manAt = { x: p.px + sx * t, y: p.py + sy * t, z: p.pz + sz * t };
         manOf = u;

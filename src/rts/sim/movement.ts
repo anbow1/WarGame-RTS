@@ -11,6 +11,18 @@ import type { Unit } from './unit';
 const DECEL = 4;
 /** speed of the march pace against full speed ("bieg") */
 export const MARCH_PACE = 0.7;
+/** seconds a ground unit must stay stationary (not garrisoned) to become dug in */
+export const DIG_IN_SECONDS = 60;
+
+export function updateDigIn(u: Unit, dt: number): void {
+  if (!u.alive || !u.onMap || u.isAir || u.garrison >= 0 || Math.abs(u.speed) > 0.05) {
+    u.stillTime = 0;
+    u.dugIn = false;
+    return;
+  }
+  u.stillTime += dt;
+  if (u.stillTime >= DIG_IN_SECONDS) u.dugIn = true;
+}
 
 export function updateMovement(sim: Sim, u: Unit, dt: number): void {
   if (u.garrison >= 0) {

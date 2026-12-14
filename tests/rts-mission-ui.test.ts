@@ -15,6 +15,7 @@ import { Sim } from '../src/rts/sim/sim';
 import { clampCameraTarget } from '../src/rts/ui/camera';
 
 const m1 = MISSIONS[0]!;
+const m2 = MISSIONS[1]!;
 
 describe('mission UI helpers', () => {
   it('clampCameraTarget clamps to map without bounds and to area + 150 m margin with bounds', () => {
@@ -106,5 +107,33 @@ describe('mission UI helpers', () => {
       { x: 0, y: 0, z: -10 },
       { x: 0, y: 0, z: -2 },
     ]);
+  });
+
+  it('describeMissionForces and buildMissionPanel handle Mission 2 forces and hold countdown', () => {
+    expect(describeMissionForces(m2, 'pl')).toEqual([
+      '3× Czołg K2GF',
+      '2× BWP Borsuk',
+      '2× Drużyna piechoty',
+      'Moździerz M120K Rak',
+      'Jelcz z amunicją',
+    ]);
+    expect(describeMissionForces(m2, 'nato')).toEqual([
+      '3× Czołg M1A2 SEPv3',
+      '2× BWP M2A4 Bradley',
+      '2× Drużyna piechoty zmech.',
+      'Moździerz Stryker M1129 120 mm',
+      'HEMTT z amunicją',
+    ]);
+
+    const map = new GameMap(CAMPAIGN_LAYOUT.seed, CAMPAIGN_LAYOUT);
+    const sim = new Sim(map, 2, ['pl', 'ru'], m2);
+    setupMission(sim, m2, 'pl');
+    const p0 = buildMissionPanel(sim)!;
+    expect(p0.objectives[0]!.text).toBe('☐ Utrzymaj Lipnik przez 20 minut (20:00)');
+    expect(p0.timeLeft).toBeNull();
+
+    sim.time = 125;
+    const p1 = buildMissionPanel(sim)!;
+    expect(p1.objectives[0]!.text).toBe('☐ Utrzymaj Lipnik przez 20 minut (17:55)');
   });
 });

@@ -29,8 +29,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { PLAYER_PKG } from '../campaign/roles';
-import type { MissionDef } from '../campaign/types';
+import { PLAYER_PKG, resolveForceSpec } from '../campaign/roles';
+import type { ForceDef, MissionDef } from '../campaign/types';
 import { AIRSTRIKE, type Faction, factionSide, PACKAGES, packagesFor, type Side, START_FORCE } from '../config';
 import {
   applyTextureBudget,
@@ -448,10 +448,23 @@ export function missionUnitKeys(
     for (const u of pkg.units) keys.add(u);
     for (const p of pkg.passengers) keys.add(p);
   };
+  const addForce = (f: ForceDef) => {
+    const spec = resolveForceSpec(f, playerFaction);
+    for (const u of spec.units) keys.add(u);
+    for (const p of spec.passengers) keys.add(p);
+  };
   for (const f of [...def.player.forces, ...def.enemy.forces, ...(def.enemy.hardForces ?? [])]) {
-    for (const u of f.units ?? []) keys.add(u);
-    if (f.role) addPkg(PLAYER_PKG[f.role][playerFaction]);
-    else if (f.pkg) addPkg(f.pkg);
+    addForce(f);
+  }
+  for (const ev of def.events ?? []) {
+    for (const act of ev.actions) {
+      if (act.kind === 'reinforce') {
+        for (const f of act.forces) addForce(f);
+      } else if (act.kind === 'wave') {
+        for (const f of act.wave.forces) addForce(f);
+        for (const f of act.wave.hardForces ?? []) addForce(f);
+      }
+    }
   }
   for (const role of def.player.roles) {
     addPkg(PLAYER_PKG[role][playerFaction]);

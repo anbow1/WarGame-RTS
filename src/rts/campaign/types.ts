@@ -35,8 +35,11 @@ export type PlayerRole = 'tank' | 'ifv' | 'truck' | 'mortar' | 'supply' | 'aa' |
 
 export interface ForceDef {
   pkg?: string;
+  pkgFor?: Record<'pl' | 'nato', string>;
   role?: PlayerRole;
   units?: UnitKey[];
+  unitsFor?: Record<'pl' | 'nato', UnitKey[]>;
+  passengers?: UnitKey[];
   at: Place;
   heading?: number;
   spacing?: number;
@@ -45,7 +48,33 @@ export interface ForceDef {
 export type ObjectiveDef =
   | { id: string; kind: 'capture'; site: string; label: string; primary: boolean }
   | { id: string; kind: 'clear'; site: string; radius?: number; holdSeconds?: number; label: string; primary: boolean }
+  | { id: string; kind: 'hold'; site: string; seconds: number; label: string; primary: boolean }
+  | { id: string; kind: 'buildings'; site: string; dx: number; dz: number; radius: number; label: string; primary: boolean }
   | { id: string; kind: 'preserve'; maxVehicleLosses: number; label: string; primary: boolean };
+
+export type TriggerWhen =
+  | { kind: 'time'; seconds: number }
+  | { kind: 'objective'; id: string };
+
+export interface WaveDef {
+  forces: ForceDef[];
+  hardForces?: ForceDef[];
+  route?: Place[];
+  target?: string | Place;
+  fpvDrones?: number;
+}
+
+export type TriggerAction =
+  | { kind: 'message'; text: string }
+  | { kind: 'reinforce'; forces: ForceDef[]; rally?: Place }
+  | { kind: 'wave'; wave: WaveDef }
+  | { kind: 'bombardment'; weapon: 'mortar' | 'mlrs'; at: Place; radius: number; duration: number };
+
+export interface TriggerDef {
+  id: string;
+  when: TriggerWhen;
+  actions: TriggerAction[];
+}
 
 export interface MissionDef {
   id: string;
@@ -65,11 +94,12 @@ export interface MissionDef {
     forces: ForceDef[];
     /** extra enemy forces spawned only on the 'hard' campaign difficulty */
     hardForces?: ForceDef[];
-    posture: 'defend' | 'attack';
+    posture: 'defend' | 'attack' | 'waves';
     buy: boolean;
     points: number;
     defendSites: string[];
   };
   objectives: ObjectiveDef[];
+  events?: TriggerDef[];
   fail: { timeLimit?: number; maxLossFraction?: number };
 }

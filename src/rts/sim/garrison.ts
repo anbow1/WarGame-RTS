@@ -22,6 +22,8 @@ export interface BuildingState {
   hp: number;
   maxHp: number;
   wrecked: boolean;
+  /** bitmask (1 << side) of sides that have ever garrisoned this building */
+  garrisonMask?: number;
 }
 
 /** Squad capacity by building kind: 0,1,3,7 -> 1; 2,4,5 -> 2; 6 (tower) -> 3. */
@@ -209,6 +211,8 @@ export function enterBuilding(sim: Sim, u: Unit, bi: number): boolean {
   if (sim.buildingOccupants(bi).length >= buildingCapacity(b.kind)) return false;
   if (u.groupId >= 0) leaveGroup(sim, u);
   u.garrison = bi;
+  const st = sim.buildings[bi];
+  if (st) st.garrisonMask = (st.garrisonMask ?? 0) | (1 << u.side);
   u.orders = [];
   u.path = null;
   u.formationTarget = null;

@@ -92,11 +92,12 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
     drones: sim.drones,
     shells: sim.shells.map((sh) => ({ ...sh, round: sh.round ? sh.round.label : null })),
     smokes: sim.smokes,
+    radarWarnAt: sim.radarWarnAt,
   };
   if (sim.mission) s.mission = sim.mission.toPlain();
   if (sim.area) s.area = sim.area;
   const buildings = sim.buildings
-    .map((b, i) => (b.wrecked || b.hp < b.maxHp ? { i, hp: b.hp, wrecked: b.wrecked } : null))
+    .map((b, i) => (b.wrecked || b.hp < b.maxHp || b.garrisonMask ? { i, hp: b.hp, wrecked: b.wrecked, ...(b.garrisonMask ? { garrisonMask: b.garrisonMask } : {}) } : null))
     .filter(Boolean);
   if (buildings.length > 0) s.buildings = buildings;
   return { version: VERSION, meta, sim: JSON.parse(JSON.stringify(s)) as Plain, ai: ai.saveState() };
@@ -154,12 +155,16 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   sim.drones = (s.drones as Sim['drones'] | undefined) ?? [];
   sim.shells = (s.shells as Plain[]).map((p) => ({ ...p, round: p.round ? roundByLabel(p.round as string) : null }) as Sim['shells'][number]);
   sim.smokes = s.smokes as Sim['smokes'];
+  if (Array.isArray(s.radarWarnAt)) {
+    sim.radarWarnAt = [Number(s.radarWarnAt[0] ?? -100), Number(s.radarWarnAt[1] ?? -100)];
+  }
   if (Array.isArray(s.buildings)) {
-    for (const entry of s.buildings as { i: number; hp: number; wrecked: boolean }[]) {
+    for (const entry of s.buildings as { i: number; hp: number; wrecked: boolean; garrisonMask?: number }[]) {
       const b = sim.buildings[entry.i];
       if (b) {
         b.hp = entry.hp;
         b.wrecked = Boolean(entry.wrecked);
+        if (entry.garrisonMask) b.garrisonMask = entry.garrisonMask;
       }
     }
   }

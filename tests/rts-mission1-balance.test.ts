@@ -5,7 +5,7 @@ import { MISSIONS } from '../src/rts/campaign/missions';
 import type { MissionDef } from '../src/rts/campaign/types';
 import { GameMap } from '../src/rts/map/gameMap';
 import { AiCommander } from '../src/rts/sim/ai';
-import { orderMove } from '../src/rts/sim/orders';
+import { orderFireMission, orderMove } from '../src/rts/sim/orders';
 import { Sim } from '../src/rts/sim/sim';
 
 const m1 = MISSIONS[0]!;
@@ -45,12 +45,40 @@ function runMission(def: MissionDef, faction: 'pl' | 'nato', seed: number): RunR
   const combat = () => sim.unitList.filter((u) => u.side === 0 && u.onMap && u.alive && u.carrierId < 0 && u.spec.cls !== 'mortar' && u.spec.cls !== 'supply');
   orderMove(sim, combat(), lipnik.x - 700, lipnik.z, { aggressive: true });
   let nextOrderAt = 0;
+  let mortarShiftDir = 1;
   const ticks = SECONDS * 30;
   for (let i = 0; i < ticks && sim.winner < 0; i++) {
     sim.step();
     enemyAi.update(sim);
     for (const e of sim.events) if (e.t === 'aps') aps++;
     sim.events.length = 0;
+    if (i % 30 === 0) {
+      // Sensible mortar play: order fire missions onto spotted enemies (clear of friendlies), then shoot-and-move
+      for (const m of sim.unitList) {
+        if (m.side !== 0 || !m.alive || !m.onMap || m.spec.cls !== 'mortar') continue;
+        const w = m.weapons[0];
+        if (!w || m.orders.length > 0 || m.path || w.burstLeft > 0) continue;
+        if (sim.time < m.revealedUntil[1]) {
+          orderMove(sim, [m], m.x, m.z + mortarShiftDir * 140);
+          mortarShiftDir *= -1;
+          continue;
+        }
+        if (w.ammo <= 0 || w.cooldown > 0) continue;
+        const minR = w.spec.minRange ?? 400;
+        const target = sim.unitList
+          .filter((e) => {
+            if (e.side !== 1 || !e.alive || !e.onMap || e.isAir || !e.visibleTo[0]) return false;
+            const d = Math.hypot(e.x - m.x, e.z - m.z);
+            if (d < minR || d > w.spec.range * 0.95) return false;
+            return !sim.unitList.some((f) => f.side === 0 && f.onMap && f.alive && Math.hypot(f.x - e.x, f.z - e.z) < 90);
+          })
+          .sort((a, b) => {
+            const val = (u: typeof a) => (u.isInfantry ? 10 : u.spec.cls === 'mortar' ? 9 : u.spec.cls === 'ifv' ? 6 : 2);
+            return val(b) - val(a);
+          })[0];
+        if (target) orderFireMission(sim, [m], target.x, target.z, false, 1);
+      }
+    }
     if (sim.time >= ATTACK_AT && sim.time >= nextOrderAt) {
       // the player keeps pushing survivors into the town centre
       nextOrderAt = sim.time + 45;

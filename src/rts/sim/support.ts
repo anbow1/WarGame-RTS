@@ -5,7 +5,7 @@
 // guided missile. Supply vehicles that stand still rearm the units around them and refill near
 // their own map edge.
 
-import { type Round, type Side, SMOKE, SUPPLY, type WeaponSpec } from '../config';
+import { isIndirectWeapon, type Round, type Side, SMOKE, SUPPLY, type WeaponSpec } from '../config';
 import { applyBlast } from './damage';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
@@ -94,6 +94,12 @@ export function popSmoke(sim: Sim, u: Unit): boolean {
 
 // --- indirect fire ----------------------------------------------------------------------------
 
+const MORTAR_REVEAL_S = 25;
+const ARTILLERY_REVEAL_S = 40;
+const RADAR_WARN_THROTTLE_S = 30;
+const COUNTER_BATTERY_DELAY_MIN_S = 8;
+const COUNTER_BATTERY_DELAY_MAX_S = 15;
+
 /** Indirect shell/rocket: lands after a flight time that grows with range, scattered about (x, z). */
 export function fireIndirect(sim: Sim, u: Unit, w: WeaponSpec, x: number, z: number, smoke: boolean): void {
   const d = Math.hypot(x - u.x, z - u.z);
@@ -106,12 +112,21 @@ export function fireIndirect(sim: Sim, u: Unit, w: WeaponSpec, x: number, z: num
     round: smoke ? null : w.round ?? null, topPen, size, warned: false,
   });
   u.firedAt = sim.time;
-  // artillery launches give away the shooter's position to the enemy side for 20 s
-  if (w.kind === 'howitzer' || w.kind === 'mlrs') {
+  // indirect shots give away the shooter's position to the enemy side as artillery radar would
+  if (isIndirectWeapon(w.kind)) {
     const enemy = (1 - u.side) as Side;
-    u.revealedUntil[enemy] = Math.max(u.revealedUntil[enemy], sim.time + 20);
+    const duration = w.kind === 'mortar' ? MORTAR_REVEAL_S : ARTILLERY_REVEAL_S;
+    if (sim.time >= u.revealedUntil[enemy]) {
+      u.counterBatteryReadyAt[enemy] =
+        sim.time + COUNTER_BATTERY_DELAY_MIN_S + sim.rng.next() * (COUNTER_BATTERY_DELAY_MAX_S - COUNTER_BATTERY_DELAY_MIN_S);
+    }
+    u.revealedUntil[enemy] = Math.max(u.revealedUntil[enemy], sim.time + duration);
     u.visibleTo[enemy] = true;
     u.ghost[enemy] = { x: u.x, z: u.z, time: sim.time };
+    if (sim.time - sim.radarWarnAt[u.side] >= RADAR_WARN_THROTTLE_S) {
+      sim.radarWarnAt[u.side] = sim.time;
+      sim.message(u.side, 'Nasza artyleria namierzona przez radar wroga');
+    }
   }
   sim.emit({ t: 'shot', x: u.x, y: u.y + 2, z: u.z, kind: w.kind, side: u.side, unitId: u.id });
 }

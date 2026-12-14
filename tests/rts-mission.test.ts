@@ -9,14 +9,20 @@ import {
   parseCampaignDifficulty,
 } from '../src/rts/campaign/missionUi';
 import { MISSIONS } from '../src/rts/campaign/missions';
-import { type Faction, type Side } from '../src/rts/config';
+import type { MissionDef } from '../src/rts/campaign/types';
+import { SPEC, type Faction, type Side } from '../src/rts/config';
 import { COVER, GameMap } from '../src/rts/map/gameMap';
+import { missionUnitKeys } from '../src/rts/render/glbModels';
 import { AiCommander } from '../src/rts/sim/ai';
+import { applyBlast, applyPenetration } from '../src/rts/sim/damage';
+import { damageBuilding, enterBuilding } from '../src/rts/sim/garrison';
 import { orderFront, orderMove } from '../src/rts/sim/orders';
 import { loadGame, mapForSave, saveGame, type SaveMeta } from '../src/rts/sim/save';
 import { Sim } from '../src/rts/sim/sim';
+import { signatureOf } from '../src/rts/sim/spotting';
 
 const m1 = MISSIONS[0]!;
+const m2 = MISSIONS[1]!;
 
 function stepSeconds(sim: Sim, seconds: number, ai?: AiCommander): void {
   const ticks = Math.round(seconds * 30);
@@ -363,4 +369,324 @@ describe('campaign mission engine', () => {
     expect(loadedLegacy.sim.mission?.defId).toBe(m1.id);
     expect(loadedLegacy.ai.difficulty).toBe(1);
   }, 30000);
+
+  it('triggers fire once on time and objective completion, persist in save.ts, and keep old saves loadable', () => {
+    const trigMission: MissionDef = {
+      ...m1,
+      id: 'test-triggers',
+      enemy: { ...m1.enemy, posture: 'waves', forces: [], hardForces: [], defendSites: [] },
+      objectives: [
+        { id: 'cap', kind: 'capture', site: 'Kamionka', label: 'Zdobądź Kamionkę', primary: false },
+        { id: 'hold', kind: 'hold', site: 'Lipnik', seconds: 300, label: 'Utrzymaj Lipnik', primary: true },
+      ],
+      events: [
+        {
+          id: 'ev-time',
+          when: { kind: 'time', seconds: 5 },
+          actions: [
+            { kind: 'message', text: 'Wiadomość czasowa' },
+            { kind: 'reinforce', forces: [{ pkg: 'p-apc', at: { entry: 1 } }] },
+            { kind: 'wave', wave: { forces: [{ pkg: 'r-ifv', at: { site: 'Kamionka', dx: 0, dz: 0 } }], target: 'Lipnik' } },
+            { kind: 'bombardment', weapon: 'mortar', at: { site: 'Lipnik', dx: 120, dz: 0 }, radius: 120, duration: 15 },
+          ],
+        },
+        {
+          id: 'ev-obj',
+          when: { kind: 'objective', id: 'cap' },
+          actions: [{ kind: 'message', text: 'Wiadomość po celu' }],
+        },
+      ],
+    };
+
+    const sim = new Sim(map, 110, ['pl', 'ru'], trigMission);
+    const state = setupMission(sim, trigMission, 'pl');
+    const ai = new AiCommander(1, 1, { posture: 'waves', buy: false, defendSites: [] });
+    const messages: string[] = [];
+    const run = (sec: number) => {
+      for (let i = 0; i < sec * 30; i++) {
+        sim.step();
+        ai.update(sim);
+        for (const e of sim.events) if (e.t === 'message' && e.side === 0) messages.push(e.text);
+        sim.events.length = 0;
+      }
+    };
+
+    run(4);
+    expect(state.firedTriggers).toEqual([]);
+    run(2);
+    expect(state.firedTriggers).toEqual(['ev-time']);
+    expect(messages.filter((m) => m === 'Wiadomość czasowa')).toHaveLength(1);
+    expect(sim.unitList.some((u) => u.side === 0 && u.key === 'rosomak')).toBe(true);
+    expect(sim.unitList.some((u) => u.side === 1 && u.key === 'bmp2m')).toBe(true);
+    expect(state.bombardments).toHaveLength(1);
+
+    // Stepping further does not refire ev-time
+    run(3);
+    expect(messages.filter((m) => m === 'Wiadomość czasowa')).toHaveLength(1);
+
+    // Objective completion fires ev-obj once
+    sim.objectives[0]!.owner = 0;
+    sim.objectives[0]!.control = 1;
+    run(2);
+    expect(state.firedTriggers).toContain('ev-obj');
+    expect(messages.filter((m) => m === 'Wiadomość po celu')).toHaveLength(1);
+
+    // Save/load preserves firedTriggers & bombardments, and old save without them still loads
+    const meta: SaveMeta = {
+      seed: CAMPAIGN_LAYOUT.seed,
+      side: 0 as Side,
+      factions: ['pl', 'ru'] as [Faction, Faction],
+      difficulty: 1,
+      savedAt: 1,
+      camera: { tx: -2500, tz: 300, dist: 900, yaw: 0, tilt: 0 },
+      mission: { id: m1.id, faction: 'pl' },
+    };
+    const raw = JSON.parse(JSON.stringify(saveGame(sim, ai, meta)));
+    expect(raw.sim.mission.firedTriggers).toEqual(['ev-time', 'ev-obj']);
+    const loaded = loadGame(raw, map);
+    expect(loaded.sim.mission!.firedTriggers).toEqual(['ev-time', 'ev-obj']);
+
+    delete raw.sim.mission.firedTriggers;
+    delete raw.sim.mission.bombardments;
+    delete raw.sim.mission.pendingWaves;
+    const loadedOld = loadGame(raw, map);
+    expect(loadedOld.sim.mission!.firedTriggers).toEqual([]);
+    expect(loadedOld.sim.mission!.bombardments).toEqual([]);
+  }, 30000);
+
+  it('enemy waves move together along route waypoints, dismount infantry near target, and advance onto Lipnik', () => {
+    const waveMission: MissionDef = {
+      ...m2,
+      id: 'test-wave',
+      fail: {},
+      events: [
+        {
+          id: 'w1',
+          when: { kind: 'time', seconds: 1 },
+          actions: [
+            {
+              kind: 'wave',
+              wave: {
+                forces: [
+                  { pkg: 'r-ifv', at: { site: 'Lipnik', dx: 1100, dz: 100 }, heading: -Math.PI / 2 },
+                  { pkg: 'r-ifv', at: { site: 'Lipnik', dx: 1100, dz: 180 }, heading: -Math.PI / 2 },
+                ],
+                route: [{ site: 'Lipnik', dx: 650, dz: 120 }],
+                target: 'Lipnik',
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const sim = new Sim(map, 111, ['pl', 'ru'], waveMission);
+    setupMission(sim, waveMission, 'pl');
+    // Remove player defenders so the wave completes its route and dismounts cleanly
+    for (const u of sim.unitList) if (u.side === 0) u.alive = false;
+    const ai = new AiCommander(1, 1, { posture: 'waves', buy: false, defendSites: [] });
+    const lipnik = map.settlements.find((s) => s.name === 'Lipnik')!;
+
+    stepSeconds(sim, 40, ai);
+    const bmps = sim.unitList.filter((u) => u.side === 1 && u.key === 'bmp2m' && u.alive);
+    expect(bmps).toHaveLength(2);
+    // Vehicles stayed grouped together (not streaming one by one)
+    expect(Math.hypot(bmps[0]!.x - bmps[1]!.x, bmps[0]!.z - bmps[1]!.z)).toBeLessThan(250);
+
+    stepSeconds(sim, 90, ai);
+    const infs = sim.unitList.filter((u) => u.side === 1 && u.isInfantry && u.alive);
+    expect(infs).toHaveLength(2);
+    expect(bmps.every((b) => b.passengers.length === 0)).toBe(true);
+    expect(infs.every((sq) => sq.onMap)).toBe(true);
+    expect(bmps.some((b) => Math.hypot(b.x - lipnik.x, b.z - lipnik.z) < 400)).toBe(true);
+  }, 30000);
+
+  it('hold objective completes at target seconds when owned and fails mission if enemy captures site', () => {
+    {
+      const sim = new Sim(map, 112, ['pl', 'ru'], m2);
+      const state = setupMission(sim, m2, 'pl');
+      expect(sim.objectives[0]!.owner).toBe(0);
+      sim.time = 1199;
+      updateMission(sim);
+      expect(state.objectives[0]!.status).toBe('active');
+      expect(sim.winner).toBe(-1);
+
+      sim.time = 1200;
+      updateMission(sim);
+      expect(state.objectives[0]!.status).toBe('done');
+      expect(state.objectives[1]!.status).toBe('done');
+      expect(state.result).toBe(1);
+      expect(sim.winner).toBe(0);
+    }
+
+    {
+      const sim = new Sim(map, 113, ['pl', 'ru'], m2);
+      const state = setupMission(sim, m2, 'pl');
+      sim.objectives[0]!.owner = 1;
+      sim.objectives[0]!.control = -1;
+      updateMission(sim);
+      expect(state.objectives[0]!.status).toBe('failed');
+      expect(state.result).toBe(0);
+      expect(sim.winner).toBe(1);
+    }
+  });
+
+  it('buildings objective fails only when a previously garrisoned building inside the zone is wrecked', () => {
+    const sim = new Sim(map, 114, ['pl', 'ru'], m2);
+    const state = setupMission(sim, m2, 'pl');
+    const lipnik = map.settlements.find((s) => s.name === 'Lipnik')!;
+    const objDef = m2.objectives.find((o) => o.kind === 'buildings')!;
+    expect(objDef.kind).toBe('buildings');
+    if (objDef.kind !== 'buildings') return;
+
+    const zx = lipnik.x + objDef.dx;
+    const zz = lipnik.z + objDef.dz;
+    const inZone: number[] = [];
+    const outZone: number[] = [];
+    map.buildings.forEach((b, bi) => {
+      if (Math.hypot(b.x - zx, b.z - zz) <= objDef.radius) inZone.push(bi);
+      else outZone.push(bi);
+    });
+    expect(inZone.length).toBeGreaterThanOrEqual(2);
+
+    // Wrecking an ungarrisoned building in the zone does not fail
+    damageBuilding(sim, inZone[0]!, 999, 1);
+    updateMission(sim);
+    expect(state.objectives.find((o) => o.id === objDef.id)!.status).toBe('active');
+
+    // Wrecking a garrisoned building outside the zone does not fail
+    const sqOut = sim.spawn('plInf', 0, map.buildings[outZone[0]!]!.x, map.buildings[outZone[0]!]!.z, 0);
+    expect(enterBuilding(sim, sqOut, outZone[0]!)).toBe(true);
+    damageBuilding(sim, outZone[0]!, 999, 1);
+    updateMission(sim);
+    expect(state.objectives.find((o) => o.id === objDef.id)!.status).toBe('active');
+
+    // Wrecking a building inside the zone that had a player garrison fails the objective
+    const sqIn = sim.spawn('plInf', 0, map.buildings[inZone[1]!]!.x, map.buildings[inZone[1]!]!.z, 0);
+    expect(enterBuilding(sim, sqIn, inZone[1]!)).toBe(true);
+    damageBuilding(sim, inZone[1]!, 999, 1);
+    updateMission(sim);
+    expect(state.objectives.find((o) => o.id === objDef.id)!.status).toBe('failed');
+  });
+
+  it('dig-in activates after 60 s stationary, lowers signature and damage, saves cleanly, and clears on move', () => {
+    const sim = new Sim(map, 115, ['pl', 'ru']);
+    const lipnik = map.settlements.find((s) => s.name === 'Lipnik')!;
+    const tankOpen = sim.spawn('k2', 0, lipnik.x - 1000, lipnik.z - 200, Math.PI / 2);
+    const tankDug = sim.spawn('k2', 0, lipnik.x - 1000, lipnik.z - 120, Math.PI / 2);
+    const truckOpen = sim.spawn('jelcz', 0, lipnik.x - 1000, lipnik.z - 40, Math.PI / 2);
+    const truckDug = sim.spawn('jelcz', 0, lipnik.x - 1000, lipnik.z + 40, Math.PI / 2);
+
+    stepSeconds(sim, 30);
+    expect(tankDug.dugIn).toBe(false);
+
+    // Keep tankOpen moving slightly or reset stillTime so it stays not dug in while tankDug digs in
+    stepSeconds(sim, 35);
+    expect(tankDug.dugIn).toBe(true);
+    expect(truckDug.dugIn).toBe(true);
+    expect(tankDug.stillTime).toBeGreaterThanOrEqual(60);
+
+    // Spotting signature is 0.8x when dug in (compare same unit at same spot before/after clearing dugIn)
+    const dugSig = signatureOf(sim, tankDug, true);
+    tankDug.dugIn = false;
+    const openSig = signatureOf(sim, tankDug, true);
+    tankDug.dugIn = true;
+    expect(dugSig).toBeCloseTo(openSig * 0.8, 5);
+    tankOpen.dugIn = false;
+    tankOpen.stillTime = 0;
+    truckOpen.dugIn = false;
+    truckOpen.stillTime = 0;
+
+    // Direct fire penetration damage on dug-in vehicle is 0.8x
+    const roundKe = SPEC.t90m.weapons[0]!.round!;
+    sim.rng.state = 12345;
+    applyPenetration(sim, tankOpen, roundKe, 1);
+    sim.rng.state = 12345;
+    applyPenetration(sim, tankDug, roundKe, 1);
+    expect(1 - tankDug.hp).toBeCloseTo((1 - tankOpen.hp) * 0.8, 5);
+
+    // Blast damage on dug-in vehicle is 0.5x
+    const roundHe = SPEC.chosta.weapons[0]!.round!;
+    sim.rng.state = 54321;
+    applyBlast(sim, truckOpen.x + 2, truckOpen.y, truckOpen.z, roundHe, 1);
+    sim.rng.state = 54321;
+    applyBlast(sim, truckDug.x + 2, truckDug.y, truckDug.z, roundHe, 1);
+    expect(1 - truckDug.hp).toBeCloseTo((1 - truckOpen.hp) * 0.5, 5);
+
+    // Save/load preserves dugIn
+    const ai = new AiCommander(1, 1);
+    const meta: SaveMeta = {
+      seed: CAMPAIGN_LAYOUT.seed,
+      side: 0 as Side,
+      factions: ['pl', 'ru'] as [Faction, Faction],
+      difficulty: 1,
+      savedAt: 1,
+      camera: { tx: 0, tz: 0, dist: 900, yaw: 0, tilt: 0 },
+    };
+    const raw = JSON.parse(JSON.stringify(saveGame(sim, ai, meta)));
+    const loaded = loadGame(raw, map);
+    expect(loaded.sim.units.get(tankDug.id)!.dugIn).toBe(true);
+
+    // Moving removes dugIn immediately
+    orderMove(sim, [tankDug], tankDug.x + 150, tankDug.z);
+    stepSeconds(sim, 1);
+    expect(tankDug.dugIn).toBe(false);
+    expect(tankDug.stillTime).toBe(0);
+  });
+
+  it('preparatory bombardment fires off-map mortar/MLRS shells that emit incoming/impact events and deal blast damage', () => {
+    const bombMission: MissionDef = {
+      ...m2,
+      id: 'test-bombardment',
+      events: [
+        {
+          id: 'bomb-mortar',
+          when: { kind: 'time', seconds: 1 },
+          actions: [{ kind: 'bombardment', weapon: 'mortar', at: { site: 'Lipnik', dx: 0, dz: 0 }, radius: 80, duration: 15 }],
+        },
+        {
+          id: 'bomb-mlrs',
+          when: { kind: 'time', seconds: 2 },
+          actions: [{ kind: 'bombardment', weapon: 'mlrs', at: { site: 'Lipnik', dx: 0, dz: 0 }, radius: 80, duration: 6 }],
+        },
+      ],
+    };
+    const sim = new Sim(map, 116, ['pl', 'ru'], bombMission);
+    setupMission(sim, bombMission, 'pl');
+    const lipnik = map.settlements.find((s) => s.name === 'Lipnik')!;
+    const target = sim.spawn('jelcz', 0, lipnik.x, lipnik.z, 0);
+    expect(sim.unitList.filter((u) => u.side === 1)).toHaveLength(0);
+
+    let incoming = 0;
+    let impacts = 0;
+    for (let i = 0; i < 25 * 30; i++) {
+      sim.step();
+      for (const e of sim.events) {
+        if (e.t === 'incoming') incoming++;
+        if (e.t === 'impact') impacts++;
+      }
+      sim.events.length = 0;
+    }
+    expect(incoming).toBeGreaterThanOrEqual(8);
+    expect(impacts).toBeGreaterThanOrEqual(8);
+    expect(target.hp).toBeLessThan(1);
+  });
+
+  it('Mission 2 sets up pl and nato starting forces, widened area, and model preloads', () => {
+    expect(m2.index).toBe(2);
+    expect(m2.area).toEqual({ x0: -4096, x1: -700, z0: -1600, z1: 2000 });
+    for (const faction of ['pl', 'nato'] as const) {
+      const sim = new Sim(map, 117, [faction, 'ru'], m2);
+      const state = setupMission(sim, m2, faction);
+      expect(sim.sides[0].points).toBe(100);
+      expect(state.startIds).toHaveLength(9);
+      expect(state.startVehicleIds).toHaveLength(7);
+      expect(sim.objectives[0]!.owner).toBe(0);
+      const keys = missionUnitKeys(m2, faction);
+      expect(keys).toContain('t90m');
+      expect(keys).toContain('t72b3m');
+      expect(keys).toContain('bmp2m');
+      if (faction === 'pl') expect(keys).toContain('rosomak');
+      else expect(keys).toContain('m2a4');
+    }
+  });
 });

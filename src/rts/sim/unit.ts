@@ -1,5 +1,5 @@
 import { hash2 } from '../../core/rng';
-import { type Side, type UnitKey, type UnitSpec, type WeaponSpec, SPEC } from '../config';
+import { isIndirectWeapon, type Side, type UnitKey, type UnitSpec, type WeaponSpec, SPEC } from '../config';
 
 export type OrderKind = 'move' | 'attack' | 'embark' | 'unload' | 'rearm' | 'fire' | 'garrison';
 
@@ -105,6 +105,9 @@ export class Unit {
   firedAt = -100;
   /** last time this unit moved (vehicles stay thermally warm for 30 s) */
   movedAt = -100;
+  /** consecutive seconds stationary on open/cover ground; at 60 s the unit becomes dug-in */
+  stillTime = 0;
+  dugIn = false;
   /** last time it was shot at (for the AI and the HUD) */
   hitAt = -100;
 
@@ -121,6 +124,8 @@ export class Unit {
   lastSpotted: [number, number] = [-100, -100];
   /** timed reveal until sim time (e.g. counter-battery reveal after artillery launch) */
   revealedUntil: [number, number] = [-100, -100];
+  /** sim time when counter-battery AI may react to a radar-only reveal */
+  counterBatteryReadyAt: [number, number] = [-100, -100];
   ghost: [Ghost | null, Ghost | null] = [null, null];
   /** enemy unit ids this unit has an unobstructed line of sight to (refreshed by spotting) */
   los = new Set<number>();
@@ -188,6 +193,11 @@ export class Unit {
 
   get isInfantry(): boolean {
     return this.spec.cls === 'infantry';
+  }
+
+  /** True when every weapon on this unit is indirect-fire (mortars, howitzers, MLRS). */
+  get isIndirectOnly(): boolean {
+    return this.weapons.length > 0 && this.weapons.every((w) => isIndirectWeapon(w.spec.kind));
   }
 
   get onMap(): boolean {

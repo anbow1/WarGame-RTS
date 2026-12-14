@@ -1,13 +1,16 @@
 // Campaign mission runtime: force spawning, objective tracking, win/loss rules and save state.
 
-import { PACKAGES, packagesFor, SPEC, type Package, type Side } from '../config';
+import { PACKAGES, packagesFor, type Package, type Side, SPEC } from '../config';
+import { launchOffmapFpvDrone } from '../sim/drones';
 import { createGroup } from '../sim/groups';
+import { orderMove } from '../sim/orders';
 import type { Sim } from '../sim/sim';
+import { isCounterBatteryReady, isRevealedArtillery } from '../sim/spotting';
 import type { Unit } from '../sim/unit';
 import { missionById } from './missions';
 import { findFreeSpot } from './placement';
-import { PLAYER_PKG } from './roles';
-import type { CampaignDifficulty, ForceDef, MissionDef } from './types';
+import { PLAYER_PKG, resolveForceSpec } from './roles';
+import type { CampaignDifficulty, ForceDef, MissionDef, Place } from './types';
 
 export type ObjectiveStatus = 'active' | 'done' | 'failed';
 
@@ -17,25 +20,51 @@ export interface ObjectiveProgress {
   clearTimer: number;
 }
 
+export interface ActiveBombardment {
+  weapon: 'mortar' | 'mlrs';
+  side: Side;
+  x: number;
+  z: number;
+  radius: number;
+  until: number;
+  nextShotAt: number;
+}
+
+export interface PendingWave {
+  unitIds: number[];
+  route: { x: number; z: number }[];
+  target: { x: number; z: number };
+}
+
 export interface MissionSaveData {
   defId: string;
   playerFaction: 'pl' | 'nato';
+  difficulty?: CampaignDifficulty;
   objectives: ObjectiveProgress[];
   startIds: number[];
   startVehicleIds: number[];
   result: -1 | 0 | 1;
   failReason: string;
+  firedTriggers?: string[];
+  bombardments?: ActiveBombardment[];
+  pendingWaves?: PendingWave[];
 }
 
 export class MissionState {
   defId: string;
   playerFaction: 'pl' | 'nato';
+  difficulty: CampaignDifficulty;
   objectives: ObjectiveProgress[];
   startIds: number[];
   startVehicleIds: number[];
   /** -1 = running, 1 = won, 0 = lost */
   result: -1 | 0 | 1 = -1;
   failReason = '';
+  firedTriggers: string[] = [];
+  bombardments: ActiveBombardment[] = [];
+  pendingWaves: PendingWave[] = [];
+  /** In-memory definition reference so custom/test missions work even if not in global MISSIONS. */
+  readonly def?: MissionDef;
 
   constructor(
     defId: string,
@@ -43,23 +72,35 @@ export class MissionState {
     objectives: ObjectiveProgress[],
     startIds: number[],
     startVehicleIds: number[],
+    difficulty: CampaignDifficulty = 'normal',
+    def?: MissionDef,
   ) {
     this.defId = defId;
     this.playerFaction = playerFaction;
+    this.difficulty = difficulty;
     this.objectives = objectives;
     this.startIds = startIds;
     this.startVehicleIds = startVehicleIds;
+    this.def = def;
   }
 
   toPlain(): MissionSaveData {
     return {
       defId: this.defId,
       playerFaction: this.playerFaction,
+      difficulty: this.difficulty,
       objectives: this.objectives.map((o) => ({ ...o })),
       startIds: [...this.startIds],
       startVehicleIds: [...this.startVehicleIds],
       result: this.result,
       failReason: this.failReason,
+      firedTriggers: [...this.firedTriggers],
+      bombardments: this.bombardments.map((b) => ({ ...b })),
+      pendingWaves: this.pendingWaves.map((w) => ({
+        unitIds: [...w.unitIds],
+        route: w.route.map((p) => ({ ...p })),
+        target: { ...w.target },
+      })),
     };
   }
 
@@ -70,85 +111,90 @@ export class MissionState {
       data.objectives.map((o) => ({ id: o.id, status: o.status, clearTimer: o.clearTimer })),
       [...data.startIds],
       [...data.startVehicleIds],
+      data.difficulty ?? 'normal',
     );
     st.result = data.result;
     st.failReason = data.failReason ?? '';
+    st.firedTriggers = [...(data.firedTriggers ?? [])];
+    st.bombardments = (data.bombardments ?? []).map((b) => ({ ...b }));
+    st.pendingWaves = (data.pendingWaves ?? []).map((w) => ({
+      unitIds: [...w.unitIds],
+      route: w.route.map((p) => ({ ...p })),
+      target: { ...w.target },
+    }));
     return st;
   }
 }
 
-function resolvePackage(force: ForceDef, playerFaction: 'pl' | 'nato'): Package | null {
-  const id = force.role ? PLAYER_PKG[force.role][playerFaction] : force.pkg;
-  if (!id) return null;
-  const pkg = PACKAGES.find((p) => p.id === id);
-  if (!pkg) throw new Error(`mission: unknown package ${id}`);
-  return pkg;
+function resolvePlace(sim: Sim, place: Place, side: Side = 0): { x: number; z: number } {
+  if ('entry' in place) {
+    const entries = sim.map.entries.filter((e) => e.side === side);
+    const entry = entries[place.entry % entries.length]!;
+    const p = sim.map.alongEntryRoad(entry, 650 - (place.offset ?? 0));
+    return { x: p.x, z: p.z };
+  }
+  if ('site' in place) {
+    const site = sim.map.settlements.find((s) => s.name === place.site);
+    if (!site) throw new Error(`mission: unknown site ${place.site}`);
+    return { x: site.x + place.dx, z: site.z + place.dz };
+  }
+  return { x: place.x, z: place.z };
 }
 
 function spawnForce(sim: Sim, force: ForceDef, side: Side, playerFaction: 'pl' | 'nato'): Unit[] {
   const before = sim.unitList.length;
-  const pkg = resolvePackage(force, playerFaction);
+  const spec = resolveForceSpec(force, playerFaction);
+  const pkg = spec.pkg;
   const place = force.at;
 
   if ('entry' in place) {
-    if (pkg) {
+    if (pkg && !force.passengers) {
       sim.spawnPackage(pkg, side, place.entry, place.offset ?? 0);
-    } else if (force.units && force.units.length > 0) {
+    } else if (spec.units.length > 0) {
       const synthetic: Package = {
-        id: 'custom',
+        id: pkg?.id ?? 'custom',
         faction: sim.factions[side],
-        label: 'custom',
+        label: pkg?.label ?? 'custom',
         cost: 0,
-        units: force.units,
-        passengers: [],
-        grouped: false,
+        units: spec.units,
+        passengers: spec.passengers,
+        grouped: pkg?.grouped ?? false,
       };
       sim.spawnPackage(synthetic, side, place.entry, place.offset ?? 0);
     }
     return sim.unitList.slice(before);
   }
 
-  let bx: number;
-  let bz: number;
-  if ('site' in place) {
-    const site = sim.map.settlements.find((s) => s.name === place.site);
-    if (!site) throw new Error(`mission: unknown site ${place.site}`);
-    bx = site.x + place.dx;
-    bz = site.z + place.dz;
-  } else {
-    bx = place.x;
-    bz = place.z;
-  }
-
+  const { x: bx, z: bz } = resolvePlace(sim, place, side);
   const heading = force.heading ?? (side === 0 ? Math.PI / 2 : -Math.PI / 2);
   const spacing = force.spacing ?? 25;
-  const unitKeys = pkg ? pkg.units : (force.units ?? []);
+  const unitKeys = spec.units;
   const rx = Math.cos(heading);
   const rz = -Math.sin(heading);
 
   const vehicles: Unit[] = [];
   for (let i = 0; i < unitKeys.length; i++) {
     const key = unitKeys[i]!;
-    const spec = SPEC[key];
+    const uspec = SPEC[key];
     const lat = (i - (unitKeys.length - 1) / 2) * spacing;
     const tx = bx + rx * lat;
     const tz = bz + rz * lat;
     let sx = tx;
     let sz = tz;
-    if (spec.mobility !== 'air') {
-      const navCls = sim.map.navClass(spec.mobility, spec.amphibious);
+    if (uspec.mobility !== 'air') {
+      const navCls = sim.map.navClass(uspec.mobility, uspec.amphibious);
       const occupied = sim.unitList.filter((u) => u.onMap);
-      const spot = findFreeSpot(sim.map, tx, tz, navCls, occupied, spec.cls === 'infantry');
+      const spot = findFreeSpot(sim.map, tx, tz, navCls, occupied, uspec.cls === 'infantry');
       sx = spot.x;
       sz = spot.z;
     }
     vehicles.push(sim.spawn(key, side, sx, sz, heading));
   }
 
-  if (pkg && pkg.passengers.length > 0) {
-    for (const pkey of pkg.passengers) {
+  if (spec.passengers.length > 0) {
+    for (const pkey of spec.passengers) {
       const carrier = vehicles.find((c) => c.passengers.length < c.spec.capacity);
-      if (!carrier) throw new Error(`package ${pkg.id}: no room for ${pkey}`);
+      if (!carrier) throw new Error(`force: no room for ${pkey}`);
       const sq = sim.spawn(pkey, side, carrier.x, carrier.z, carrier.heading);
       sq.carrierId = carrier.id;
       carrier.passengers.push(sq.id);
@@ -168,6 +214,7 @@ export function setupMission(
 ): MissionState {
   const playerSide = def.playerSide;
   const enemySide = (1 - playerSide) as Side;
+  sim.playerSide = playerSide;
 
   sim.sides[playerSide].points = def.player.points;
   sim.sides[enemySide].points = def.enemy.points;
@@ -177,7 +224,7 @@ export function setupMission(
   if (sim.objectives.length === 0) {
     const seen = new Set<string>();
     for (const obj of def.objectives) {
-      if (obj.kind !== 'capture' && obj.kind !== 'clear') continue;
+      if (obj.kind !== 'capture' && obj.kind !== 'clear' && obj.kind !== 'hold') continue;
       if (seen.has(obj.site)) continue;
       seen.add(obj.site);
       const site = sim.map.settlements.find((s) => s.name === obj.site);
@@ -185,11 +232,14 @@ export function setupMission(
     }
   }
 
-  // Defended sites begin under enemy control.
+  // Defended sites begin under enemy control; hold sites begin under player control.
   for (const o of sim.objectives) {
     if (def.enemy.defendSites.includes(o.site.name)) {
       o.owner = enemySide;
       o.control = enemySide === 0 ? 1 : -1;
+    } else if (def.objectives.some((obj) => obj.kind === 'hold' && obj.site === o.site.name)) {
+      o.owner = playerSide;
+      o.control = playerSide === 0 ? 1 : -1;
     }
   }
 
@@ -216,7 +266,7 @@ export function setupMission(
     clearTimer: 0,
   }));
 
-  const state = new MissionState(def.id, playerFaction, objectives, startIds, startVehicleIds);
+  const state = new MissionState(def.id, playerFaction, objectives, startIds, startVehicleIds, difficulty, def);
   sim.mission = state;
   return state;
 }
@@ -240,11 +290,12 @@ export function missionPackages(sim: Sim, side: Side): Package[] {
 export function updateMission(sim: Sim): void {
   const state = sim.mission;
   if (!state || state.result !== -1 || sim.winner >= 0) return;
-  const def = missionById(state.defId);
+  const def = state.def ?? missionById(state.defId);
   if (!def) return;
 
   const playerSide = def.playerSide;
   const enemySide = (1 - playerSide) as Side;
+  sim.playerSide = playerSide;
   const startVehSet = new Set(state.startVehicleIds);
 
   for (const objDef of def.objectives) {
@@ -278,6 +329,40 @@ export function updateMission(sim: Sim): void {
           prog.clearTimer = 0;
         }
       }
+    } else if (objDef.kind === 'hold') {
+      const ob = sim.objectives.find((o) => o.site.name === objDef.site);
+      if (ob && ob.owner === enemySide) {
+        prog.status = 'failed';
+        state.result = 0;
+        state.failReason = `Nieprzyjaciel zajął ${objDef.site}.`;
+        sim.winner = enemySide;
+        sim.message(playerSide, `Cel nieudany: ${objDef.label}`);
+        sim.message(playerSide, `Misja nieudana: ${state.failReason}`);
+        return;
+      }
+      if (prog.status === 'active' && sim.time >= objDef.seconds && ob && ob.owner === playerSide) {
+        prog.status = 'done';
+        sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+      }
+    } else if (objDef.kind === 'buildings') {
+      if (prog.status === 'active') {
+        const site = sim.map.settlements.find((s) => s.name === objDef.site);
+        if (site) {
+          const zx = site.x + objDef.dx;
+          const zz = site.z + objDef.dz;
+          const bit = 1 << playerSide;
+          const wreckedGarrison = sim.map.buildings.some(
+            (b, bi) =>
+              Math.hypot(b.x - zx, b.z - zz) <= objDef.radius &&
+              sim.isBuildingWrecked(bi) &&
+              ((sim.buildings[bi]?.garrisonMask ?? 0) & bit) !== 0,
+          );
+          if (wreckedGarrison) {
+            prog.status = 'failed';
+            sim.message(playerSide, `Cel nieudany: ${objDef.label}`);
+          }
+        }
+      }
     } else if (objDef.kind === 'preserve') {
       if (prog.status !== 'failed') {
         let deadVehicles = 0;
@@ -305,7 +390,7 @@ export function updateMission(sim: Sim): void {
     primaries.every((o) => state.objectives.find((p) => p.id === o.id)?.status === 'done');
   if (allPrimariesDone) {
     for (const objDef of def.objectives) {
-      if (objDef.kind !== 'preserve') continue;
+      if (objDef.kind !== 'preserve' && objDef.kind !== 'buildings') continue;
       const prog = state.objectives.find((p) => p.id === objDef.id);
       if (prog && prog.status === 'active') {
         prog.status = 'done';
@@ -341,4 +426,149 @@ export function updateMission(sim: Sim): void {
       return;
     }
   }
+
+  runTriggers(sim, def, state, playerSide, enemySide);
+  updateBombardments(sim, state);
+}
+
+function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide: Side, enemySide: Side): void {
+  if (!def.events || def.events.length === 0) return;
+  const fired = new Set(state.firedTriggers);
+  for (const trig of def.events) {
+    if (fired.has(trig.id)) continue;
+    const when = trig.when;
+    const ready =
+      when.kind === 'time'
+        ? sim.time >= when.seconds
+        : state.objectives.find((o) => o.id === when.id)?.status === 'done';
+    if (!ready) continue;
+
+    state.firedTriggers.push(trig.id);
+    fired.add(trig.id);
+
+    for (const action of trig.actions) {
+      if (action.kind === 'message') {
+        sim.message(playerSide, action.text);
+      } else if (action.kind === 'reinforce') {
+        const spawned: Unit[] = [];
+        for (const f of action.forces) {
+          spawned.push(...spawnForce(sim, f, playerSide, state.playerFaction));
+        }
+        const ground = spawned.filter((u) => u.onMap && !u.isAir);
+        if (ground.length > 0) {
+          let rx: number;
+          let rz: number;
+          if (action.rally) {
+            ({ x: rx, z: rz } = resolvePlace(sim, action.rally, playerSide));
+          } else {
+            const first = action.forces[0]?.at;
+            const entries = sim.map.entries.filter((e) => e.side === playerSide);
+            const entry = first && 'entry' in first ? entries[first.entry % entries.length]! : entries[0]!;
+            rx = entry.x + (playerSide === 0 ? 450 : -450);
+            rz = entry.z;
+          }
+          orderMove(sim, ground, rx, rz);
+        }
+      } else if (action.kind === 'wave') {
+        const wave = action.wave;
+        const unitIds: number[] = [];
+        const allForces = state.difficulty === 'hard' && wave.hardForces
+          ? [...wave.forces, ...wave.hardForces]
+          : wave.forces;
+        for (const f of allForces) {
+          const spawned = spawnForce(sim, f, enemySide, state.playerFaction);
+          for (const u of spawned) unitIds.push(u.id);
+        }
+        const route = (wave.route ?? []).map((p) => resolvePlace(sim, p, enemySide));
+        let target: { x: number; z: number };
+        if (typeof wave.target === 'string') {
+          const site = sim.map.settlements.find((s) => s.name === wave.target);
+          if (!site) throw new Error(`mission: unknown wave target site ${wave.target}`);
+          target = { x: site.x, z: site.z };
+        } else if (wave.target) {
+          target = resolvePlace(sim, wave.target, enemySide);
+        } else {
+          const ob = sim.objectives[0]?.site;
+          target = ob ? { x: ob.x, z: ob.z } : { x: 0, z: 0 };
+        }
+        state.pendingWaves.push({ unitIds, route, target });
+
+        if (wave.fpvDrones && wave.fpvDrones > 0) {
+          const anchor = unitIds.map((id) => sim.units.get(id)).find((u) => u && u.onMap);
+          const fromX = anchor ? anchor.x : route[0]?.x ?? target.x + 1200;
+          const fromZ = anchor ? anchor.z : route[0]?.z ?? target.z;
+          const seenTargets = sim.unitList
+            .filter(
+              (u) =>
+                u.onMap &&
+                u.side === playerSide &&
+                !u.isAir &&
+                !u.isInfantry &&
+                u.visibleTo[enemySide] &&
+                isCounterBatteryReady(sim, u, enemySide),
+            )
+            .sort((a, b) => (isRevealedArtillery(sim, b, enemySide) ? 1 : 0) - (isRevealedArtillery(sim, a, enemySide) ? 1 : 0));
+          for (let i = 0; i < wave.fpvDrones; i++) {
+            const pick = seenTargets.length > 0 ? seenTargets[i % seenTargets.length]! : null;
+            const tx = pick ? pick.x : target.x + (sim.rng.next() - 0.5) * 200;
+            const tz = pick ? pick.z : target.z + (sim.rng.next() - 0.5) * 200;
+            launchOffmapFpvDrone(sim, enemySide, fromX, fromZ + (i - (wave.fpvDrones - 1) / 2) * 30, tx, tz, pick?.id ?? -1);
+          }
+        }
+      } else if (action.kind === 'bombardment') {
+        const pt = resolvePlace(sim, action.at, enemySide);
+        state.bombardments.push({
+          weapon: action.weapon,
+          side: enemySide,
+          x: pt.x,
+          z: pt.z,
+          radius: action.radius,
+          until: sim.time + action.duration,
+          nextShotAt: sim.time,
+        });
+      }
+    }
+  }
+}
+
+function updateBombardments(sim: Sim, state: MissionState): void {
+  if (state.bombardments.length === 0) return;
+  const mortarRound = SPEC.chosta.weapons[0]!.round!;
+  const mlrsRound = SPEC.tornado.weapons[0]!.round!;
+  for (const b of state.bombardments) {
+    while (sim.time <= b.until && sim.time >= b.nextShotAt) {
+      if (b.weapon === 'mortar') {
+        for (let i = 0; i < 3; i++) {
+          const ang = sim.rng.next() * Math.PI * 2;
+          const r = Math.sqrt(sim.rng.next()) * b.radius;
+          sim.shells.push({
+            x: b.x + Math.cos(ang) * r,
+            z: b.z + Math.sin(ang) * r,
+            t: sim.time + 3.5 + i * 0.7 + sim.rng.next() * 0.8,
+            side: b.side,
+            round: mortarRound,
+            topPen: 25,
+            size: 0.9,
+            warned: false,
+          });
+        }
+        b.nextShotAt += 6;
+      } else {
+        const ang = sim.rng.next() * Math.PI * 2;
+        const r = Math.sqrt(sim.rng.next()) * b.radius;
+        sim.shells.push({
+          x: b.x + Math.cos(ang) * r,
+          z: b.z + Math.sin(ang) * r,
+          t: sim.time + 4.5 + sim.rng.next() * 0.8,
+          side: b.side,
+          round: mlrsRound,
+          topPen: 90,
+          size: 1.8,
+          warned: false,
+        });
+        b.nextShotAt += 1;
+      }
+    }
+  }
+  state.bombardments = state.bombardments.filter((b) => sim.time <= b.until);
 }

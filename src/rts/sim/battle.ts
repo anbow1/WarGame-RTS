@@ -15,7 +15,7 @@ export function updateBattle(sim: Sim, dt: number): void {
   sim.secondAcc -= 1;
   updateObjectives(sim);
   if (sim.mission) {
-    const def = missionById(sim.mission.defId);
+    const def = sim.mission.def ?? missionById(sim.mission.defId);
     sim.incomeAcc += 1;
     if (sim.incomeAcc >= 10) {
       sim.incomeAcc = 0;

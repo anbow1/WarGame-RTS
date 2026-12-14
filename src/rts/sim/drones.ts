@@ -9,6 +9,7 @@ import { applyBlast, applyPenetration } from './damage';
 import { garrisonWindow } from './garrison';
 import { wrapPi } from './movement';
 import type { Sim } from './sim';
+import { isCounterBatteryReady, isRevealedArtillery } from './spotting';
 import type { Unit } from './unit';
 
 export type DroneKind = 'recon' | 'fpv' | 'mission';
@@ -121,13 +122,14 @@ export function launchFpvDrone(sim: Sim, squad: Unit, x: number, z: number, targ
     tx = t.x;
     tz = t.z;
   } else {
-    // snap to a spotted enemy unit near the clicked point if present
-    let bestD = 40;
+    // snap to a spotted enemy unit near the clicked point if present (prefer revealed artillery)
+    let bestScore = 40;
     for (const u of sim.unitList) {
       if (!u.onMap || u.side === squad.side || !u.visibleTo[squad.side] || u.isAir) continue;
       const dist = Math.hypot(u.x - x, u.z - z);
-      if (dist < bestD) {
-        bestD = dist;
+      const score = isRevealedArtillery(sim, u, squad.side) ? dist - 25 : dist;
+      if (dist < 40 && score < bestScore) {
+        bestScore = score;
         lockId = u.id;
         tx = u.x;
         tz = u.z;
@@ -178,6 +180,69 @@ export function launchFpvDrone(sim: Sim, squad: Unit, x: number, z: number, targ
   };
   sim.drones.push(d);
   sim.message(squad.side, `${name}: leci na cel`);
+  return d;
+}
+
+/** Launches an off-map FPV strike drone from `(fromX, fromZ)` toward `(tx, tz)` or a spotted `targetId`. */
+export function launchOffmapFpvDrone(
+  sim: Sim,
+  side: Side,
+  fromX: number,
+  fromZ: number,
+  tx: number,
+  tz: number,
+  targetId = -1,
+): Drone | null {
+  if (sim.winner >= 0) return null;
+  const lim = MAP_HALF_M - 80;
+  let goalX = Math.max(-lim, Math.min(lim, tx));
+  let goalZ = Math.max(-lim, Math.min(lim, tz));
+  let lockId = -1;
+  if (targetId >= 0) {
+    const t = sim.units.get(targetId);
+    if (t && t.onMap && t.side !== side && t.visibleTo[side]) {
+      lockId = t.id;
+      goalX = t.x;
+      goalZ = t.z;
+    }
+  }
+  const heading = Math.atan2(goalX - fromX, goalZ - fromZ);
+  const sy = Math.max(sim.map.heightAt(fromX, fromZ), WATER_LEVEL_M) + DRONE.fpvAlt;
+  const d: Drone = {
+    id: sim.nextId++,
+    kind: 'fpv',
+    side,
+    name: DRONE_NAMES[sim.factions[side]].fpv,
+    ownerId: -1,
+    homeX: fromX,
+    homeZ: fromZ,
+    x: fromX,
+    y: sy,
+    z: fromZ,
+    prevX: fromX,
+    prevY: sy,
+    prevZ: fromZ,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    heading,
+    prevHeading: heading,
+    tx: goalX,
+    tz: goalZ,
+    targetId: lockId,
+    alt: DRONE.fpvAlt,
+    speed: DRONE.fpvSpeed,
+    visionRadius: 0,
+    thermal: false,
+    phase: 'fly',
+    loiterLeft: 0,
+    orbitAngle: 0,
+    hp: 1,
+    shotDown: false,
+    done: false,
+    visibleTo: [side === 0, side === 1],
+  };
+  sim.drones.push(d);
   return d;
 }
 
@@ -357,6 +422,19 @@ function updateDrone(sim: Sim, d: Drone, dt: number): void {
 }
 
 function updateFpv(sim: Sim, d: Drone, dt: number): void {
+  if (d.targetId < 0 && d.ownerId < 0 && d.phase === 'fly') {
+    let bestScore = 500;
+    for (const u of sim.unitList) {
+      if (!u.onMap || u.side === d.side || u.isAir || u.isInfantry || !u.visibleTo[d.side]) continue;
+      if (!isCounterBatteryReady(sim, u, d.side)) continue;
+      const dist = Math.hypot(u.x - d.x, u.z - d.z);
+      const score = isRevealedArtillery(sim, u, d.side) ? dist - 250 : dist;
+      if (dist < 500 && score < bestScore) {
+        bestScore = score;
+        d.targetId = u.id;
+      }
+    }
+  }
   const locked = d.targetId >= 0 ? sim.units.get(d.targetId) : undefined;
   if (locked && locked.onMap && locked.visibleTo[d.side]) {
     d.tx = locked.x;

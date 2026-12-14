@@ -533,6 +533,21 @@ export class Overlay {
       ctx.fillStyle = s > 0.6 ? '#7ee07e' : s > 0.3 ? '#e8c84a' : '#e85a4a';
       ctx.fillRect(x - 13 * scale, y + 11 * scale, 26 * scale * s, 3);
     }
+    if (u.dugIn) {
+      const ty = y + (friend || s < 1 ? 19 : 14) * scale;
+      const tw = 9 * scale;
+      ctx.beginPath();
+      ctx.moveTo(x - tw, ty);
+      ctx.lineTo(x - tw * 0.55, ty - 4 * scale);
+      ctx.lineTo(x + tw * 0.55, ty - 4 * scale);
+      ctx.lineTo(x + tw, ty);
+      ctx.strokeStyle = '#1d1a12';
+      ctx.lineWidth = 3 * scale;
+      ctx.stroke();
+      ctx.strokeStyle = '#d9be6c';
+      ctx.lineWidth = 1.6 * scale;
+      ctx.stroke();
+    }
     if (friend) {
       // passengers, hold fire, damage marks
       ctx.font = `600 ${Math.round(10 * scale)}px system-ui`;

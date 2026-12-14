@@ -17,7 +17,7 @@ import {
   buildingMaxHp, type BuildingState, exitBuilding, RUBBLE_COVER_PROT, RUBBLE_INFANTRY_COVER, segmentVsBuilding,
 } from './garrison';
 import { type BattleGroup, createGroup, leaveGroup, updateGroup } from './groups';
-import { updateMovement } from './movement';
+import { updateMovement, updateDigIn } from './movement';
 import { updateOrders } from './orders';
 import { updateProjectiles, type Projectile } from './projectiles';
 import { SpatialHash } from './spatial';
@@ -86,6 +86,8 @@ export class Sim {
   readonly threat = new ThreatMap();
   /** the human player's side (not saved; set by the game screen). Its idle squads only shuffle a short way to cover. */
   playerSide: Side | null = null;
+  /** last sim time each side received the counter-battery radar warning */
+  radarWarnAt: [number, number] = [-100, -100];
   readonly sides: [SideState, SideState];
   readonly objectives: Objective[];
   /** building HP and wrecked flags (indexed like map.buildings) */
@@ -114,7 +116,7 @@ export class Sim {
       const seen = new Set<string>();
       this.objectives = [];
       for (const obj of mission.objectives) {
-        if (obj.kind !== 'capture' && obj.kind !== 'clear') continue;
+        if (obj.kind !== 'capture' && obj.kind !== 'clear' && obj.kind !== 'hold') continue;
         if (seen.has(obj.site)) continue;
         seen.add(obj.site);
         const site = map.settlements.find((s) => s.name === obj.site);
@@ -141,6 +143,7 @@ export class Sim {
     const u = new Unit(this.nextId++, key, side, x, z, heading);
     u.y = u.prevY = this.map.groundY(x, z);
     if (u.isAir) u.y = u.prevY = u.y + 1;
+    if (side === this.playerSide && u.isIndirectOnly) u.holdFire = true;
     this.units.set(u.id, u);
     this.unitList.push(u);
     return u;
@@ -190,7 +193,10 @@ export class Sim {
       if (u) this.repathNow(u);
     }
     this.repath.clear();
-    for (const u of this.unitList) if (u.onMap) updateMovement(this, u, dt);
+    for (const u of this.unitList) {
+      if (u.onMap) updateMovement(this, u, dt);
+      updateDigIn(u, dt);
+    }
     for (const u of this.unitList) if (u.alive) updateCombat(this, u, dt);
     updateProjectiles(this, dt);
     updateAirstrikes(this, dt);

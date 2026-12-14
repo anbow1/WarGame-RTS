@@ -50,7 +50,7 @@ export function resolveHit(round: Round, armour: Armour, part: 'hull' | 'turret'
 export function applyPenetration(sim: Sim, target: Unit, round: Round, shooterSide: number): boolean {
   const rng = sim.rng;
   target.hitAt = sim.time;
-  target.hp -= round.damage * (0.75 + rng.next() * 0.5);
+  target.hp -= round.damage * (0.75 + rng.next() * 0.5) * (target.dugIn ? 0.8 : 1);
   for (const pid of target.passengers) {
     const sq = sim.units.get(pid);
     if (sq) for (const s of sq.soldiers) if (s.alive && rng.next() < 0.25) s.alive = false;
@@ -132,8 +132,9 @@ export function applyBlast(
     if (!u.alive) continue;
     if (u.isInfantry) {
       if (u.garrison >= 0) continue;
+      const dugF = u.dugIn ? 0.6 : 1;
       const dSquad = Math.hypot(u.x - x, u.z - z);
-      if (dSquad < L * 2 + 15) u.suppression = Math.min(1, u.suppression + 0.5 * (1 - dSquad / (L * 2 + 15)));
+      if (dSquad < L * 2 + 15) u.suppression = Math.min(1, u.suppression + 0.5 * (1 - dSquad / (L * 2 + 15)) * dugF);
       if (L <= 0) continue;
       const c = Math.cos(u.heading);
       const s = Math.sin(u.heading);
@@ -143,7 +144,7 @@ export function applyBlast(
         const mz = u.z - man.ox * s + man.oz * c;
         const d = Math.hypot(mx - x, mz - z, (u.y - y) * 0.5);
         if (d >= L) continue;
-        const exposure = sim.coverProtectionAt(mx, mz) * (u.moving ? 1 : 0.6);
+        const exposure = sim.coverProtectionAt(mx, mz) * (u.moving ? 1 : 0.6) * dugF;
         if (rng.next() < 0.45 * (1 - d / L) ** 1.3 * exposure) man.alive = false;
       }
       if (u.men === 0) sim.destroy(u, false, shooterSide);
@@ -160,7 +161,7 @@ export function applyBlast(
     const soft = u.spec.armour.hullSide < 20;
     if (!soft) continue;
     u.hitAt = sim.time;
-    u.hp -= round.damage * 1.6 * (1 - d / R) * (u.spec.armour.hullSide < 8 ? 1 : 0.4);
+    u.hp -= round.damage * 1.6 * (1 - d / R) * (u.spec.armour.hullSide < 8 ? 1 : 0.4) * (u.dugIn ? 0.5 : 1);
     if (u.hp <= 0) sim.destroy(u, rng.next() < 0.4, shooterSide);
   }
 }

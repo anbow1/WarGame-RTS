@@ -1,10 +1,10 @@
 // Pure UI helpers for campaign briefing, mission HUD panel, and area overlay geometry.
 
-import { PACKAGES, SPEC, type UnitKey } from '../config';
+import { SPEC, type UnitKey } from '../config';
 import type { Sim } from '../sim/sim';
 import { type ObjectiveStatus } from './mission';
 import { missionById } from './missions';
-import { PLAYER_PKG } from './roles';
+import { resolveForceSpec } from './roles';
 import type { Area, CampaignDifficulty, MissionDef } from './types';
 
 /** Normalises a stored value (select, localStorage, old save) to a campaign difficulty. */
@@ -88,18 +88,9 @@ export function describeMissionForces(def: MissionDef, faction: 'pl' | 'nato'): 
   const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
 
   for (const force of def.player.forces) {
-    const pkgId = force.role ? PLAYER_PKG[force.role][faction] : force.pkg;
-    if (pkgId) {
-      const pkg = PACKAGES.find((p) => p.id === pkgId);
-      if (pkg) {
-        for (const k of pkg.units) add(k);
-        for (const k of pkg.passengers) add(k);
-        continue;
-      }
-    }
-    if (force.units) {
-      for (const k of force.units) add(k);
-    }
+    const { units, passengers } = resolveForceSpec(force, faction);
+    for (const k of units) add(k);
+    for (const k of passengers) add(k);
   }
 
   const out: string[] = [];
@@ -124,6 +115,9 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
     let suffix = '';
     if (objDef.kind === 'clear' && status === 'active' && prog && prog.clearTimer > 0) {
       suffix = ` (${prog.clearTimer}/${objDef.holdSeconds ?? 20} s)`;
+    } else if (objDef.kind === 'hold' && status === 'active') {
+      const rem = Math.max(0, Math.ceil(objDef.seconds - sim.time));
+      suffix = ` (${formatClock(rem)})`;
     }
     return {
       text: `${mark} ${objDef.label}${suffix}`,
