@@ -1,9 +1,11 @@
 // Tactical drones: infantry squad recon quadcopters (60 m, 700 m vision, return and recover),
 // infantry squad FPV strike drones (30 m, 5 km range, top-attack HEAT dive), and support-panel
-// fixed-wing recon missions (4 per battle, 300 m, 900 m vision). All drones are air targets
-// engaged by air defence (and squad-level drones also by small arms within 300 m).
+// fixed-wing recon missions (4 per battle, 300 m, 900 m vision). AA engages all altitude bands;
+// IFVs engage low drones normally and high non-mission drones at reduced autocannon effectiveness;
+// infantry small arms/HMG engage low squad drones only.
 
 import { DRONE, DRONE_NAMES, FPV_ROUND, MAP_HALF_M, type Round, type Side, WATER_LEVEL_M } from '../config';
+import { tryApsInterceptDrone } from './aps';
 import { PINNED } from './cover';
 import { applyBlast, applyPenetration } from './damage';
 import { garrisonWindow } from './garrison';
@@ -469,10 +471,14 @@ function updateFpv(sim: Sim, d: Drone, dt: number): void {
   const dist3 = Math.hypot(dx, dy, dz);
   const diveV = DRONE.fpvDiveSpeed;
   if (dist3 <= Math.max(4, diveV * dt * 1.25) || d.y <= Math.max(sim.map.heightAt(d.x, d.z), WATER_LEVEL_M) + 0.5) {
+    const vLen = Math.hypot(d.vx, d.vy, d.vz);
+    const dirX = vLen > 0.1 ? d.vx / vLen : dist3 > 1e-3 ? dx / dist3 : 0;
+    const dirY = vLen > 0.1 ? d.vy / vLen : dist3 > 1e-3 ? dy / dist3 : -1;
+    const dirZ = vLen > 0.1 ? d.vz / vLen : dist3 > 1e-3 ? dz / dist3 : 0;
     d.x = d.tx;
     d.y = targetY;
     d.z = d.tz;
-    detonateFpv(sim, d, d.tx, targetY, d.tz);
+    detonateFpv(sim, d, d.tx, targetY, d.tz, dirX, dirY, dirZ);
     d.done = true;
     return;
   }
@@ -485,9 +491,7 @@ function updateFpv(sim: Sim, d: Drone, dt: number): void {
   if (horiz > 0.2) d.heading = Math.atan2(dx, dz);
 }
 
-function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number): void {
-  const ground = sim.map.heightAt(x, z);
-  sim.emit({ t: 'impact', x, y: Math.max(y, ground), z, size: 1.15, water: ground < WATER_LEVEL_M });
+function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number, dirX: number, dirY: number, dirZ: number): void {
   // find struck vehicle directly under the dive
   let victim: Unit | null = null;
   let bestD = 6;
@@ -500,8 +504,16 @@ function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number): void 
       victim = u;
     }
   });
-  if (victim) {
-    const u = victim as Unit;
+  const hitUnit = victim as Unit | null;
+  if (hitUnit && tryApsInterceptDrone(sim, hitUnit, d.side, x, y, z, dirX, dirY, dirZ)) {
+    d.hp = 0;
+    d.shotDown = true;
+    return;
+  }
+  const ground = sim.map.heightAt(x, z);
+  sim.emit({ t: 'impact', x, y: Math.max(y, ground), z, size: 1.15, water: ground < WATER_LEVEL_M });
+  if (hitUnit) {
+    const u = hitUnit;
     const pen = DRONE.fpvPen * (0.9 + sim.rng.next() * 0.2);
     if (pen >= u.spec.armour.top) {
       sim.emit({ t: 'hit', x: u.x, y: u.y + u.spec.size.hullH, z: u.z, pen: true });
@@ -552,29 +564,36 @@ function updateDroneVisibility(sim: Sim, d: Drone): void {
 }
 
 /**
- * Enemy air defence (SAM, AA guns, AA autocannons) engages all drones in range; IFV autocannons
- * engage low squad drones; infantry small arms and vehicle MGs engage low squad drones within 300 m.
+ * Counter-drone fire:
+ * - AA (cls 'aa', plus any 'sam' or 'aagun' weapon including infantry MANPADS): low and high bands
+ * - IFVs (cls 'ifv'): low band (autocannon, coax, HMG); high band only with autocannon at ~1/3 hitP (not vs 'mission')
+ * - Infantry (small arms, HMG): low band only, low effectiveness
+ * - All other units (tanks, trucks, supply, artillery, mortars, helis): do not fire at drones
  */
 function droneGroundFire(sim: Sim, d: Drone): void {
+  const ground = Math.max(sim.map.heightAt(d.x, d.z), WATER_LEVEL_M);
+  const isLow = d.y - ground < DRONE.lowBandAlt;
+
   for (const u of sim.unitList) {
     if (!u.onMap || u.side === d.side || u.holdFire || u.rearmLeft > 0) continue;
     if (u.garrison >= 0 && u.suppression >= PINNED) continue;
-    // helicopters prefer vehicles and do not waste cannon on tiny drones
-    if (u.spec.cls === 'heli') continue;
     const isAa = u.spec.cls === 'aa';
+    const isIfv = u.spec.cls === 'ifv';
+    if (!isAa && !isIfv && !u.isInfantry) continue;
     const horiz = Math.hypot(d.x - u.x, d.z - u.z);
     const dist3 = Math.hypot(d.x - u.x, d.y - u.y, d.z - u.z);
 
     for (const w of u.weapons) {
       if (w.cooldown > 0 || w.ammo <= 0 || w.burstLeft > 0 || w.guiding >= 0) continue;
+      const k = w.spec.kind;
+      const isAaWeapon = isAa || k === 'sam' || k === 'aagun';
       // do not pull a weapon away from an active higher-priority target (AA still shoots drones if not busy with a heli)
       if (w.targetId >= 0) {
-        if (!isAa) continue;
+        if (!isAaWeapon) continue;
         const cur = sim.units.get(w.targetId);
         if (cur && cur.onMap && cur.isAir) continue;
       }
 
-      const k = w.spec.kind;
       let effRange = 0;
       let hitP = 0;
       let tracerCount = 2;
@@ -593,20 +612,21 @@ function droneGroundFire(sim: Sim, d: Drone): void {
         hitP = (k === 'aagun' ? 0.48 : 0.38) * (1 - 0.45 * (dist3 / effRange));
         tracerCount = 3;
         ammoUse = Math.min(w.ammo, w.spec.burst);
-      } else if (k === 'autocannon' && w.spec.airRange > 0 && d.kind !== 'mission') {
+      } else if (isIfv && k === 'autocannon' && w.spec.airRange > 0 && d.kind !== 'mission') {
         effRange = Math.min(w.spec.airRange, 1000);
         if (dist3 > effRange) continue;
-        hitP = 0.22 * (1 - 0.55 * (dist3 / effRange));
+        const baseHit = isLow ? 0.22 : 0.09;
+        hitP = baseHit * (1 - 0.55 * (dist3 / effRange));
         tracerCount = 2;
         ammoUse = Math.min(w.ammo, w.spec.burst);
-      } else if (k === 'smallarms' && w.spec.hmg && d.kind !== 'mission') {
+      } else if (isLow && k === 'smallarms' && w.spec.hmg && d.kind !== 'mission') {
         effRange = DRONE.hmgRange;
         if (horiz > effRange) continue;
         const scale = u.isInfantry ? u.men / u.spec.hp : 1;
         hitP = 0.12 * scale * (1 - 0.5 * (horiz / effRange)) * (u.moving ? 0.4 : 1) * (1 - u.suppression * 0.6);
         tracerCount = 3;
         ammoUse = 0;
-      } else if (k === 'smallarms' && d.kind !== 'mission') {
+      } else if (isLow && k === 'smallarms' && d.kind !== 'mission') {
         if (horiz > DRONE.smallArmsRange) continue;
         const scale = u.isInfantry ? u.men / u.spec.hp : 1;
         hitP = (u.isInfantry ? 0.055 * scale : 0.06) * (1 - 0.6 * (horiz / DRONE.smallArmsRange)) * (u.moving ? 0.4 : 1) * (1 - u.suppression * 0.6);

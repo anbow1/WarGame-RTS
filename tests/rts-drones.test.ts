@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Faction, Side } from '../src/rts/config';
+import { WATER_LEVEL_M, type Faction, type Side } from '../src/rts/config';
 import { GameMap } from '../src/rts/map/gameMap';
 import { AiCommander } from '../src/rts/sim/ai';
 import { callReconMission, launchFpvDrone, launchReconDrone } from '../src/rts/sim/drones';
@@ -242,5 +242,123 @@ describe('drones', () => {
     runTicks(sim, 30 * 25);
     expect(squad.reconDrones).toBe(1);
     expect(squad.fpvDrones).toBe(1);
+  });
+
+  it('a tank no longer fires at a low FPV drone', () => {
+    const [x, z] = openPoint(-1000, 1000);
+    const sim = new Sim(map, 701);
+    const tank = sim.spawn('t90m', 1, x, z, -Math.PI / 2);
+    // spawn launching squad outside tank optics/LOS so tank cannot shoot at the squad
+    const squad = sim.spawn('usInf', 0, x - 3500, z, Math.PI / 2);
+    squad.holdFire = true;
+    const fpv = launchFpvDrone(sim, squad, x + 500, z)!;
+    expect(fpv).not.toBeNull();
+    fpv.x = fpv.prevX = x - 120;
+    fpv.z = fpv.prevZ = z;
+    fpv.y = fpv.prevY = Math.max(map.heightAt(fpv.x, fpv.z), WATER_LEVEL_M) + 30;
+    runTicks(sim, 30 * 5);
+    expect(tank.firedAt).toBeLessThan(0);
+    expect(sim.droneFire).toEqual({});
+  });
+
+  it('infantry fires at a low drone (30 m) but not at a high recon drone (60 m)', () => {
+    const [x, z] = openPoint(-1000, 1000);
+    // Low FPV drone within small-arms range -> infantry fires
+    const simLow = new Sim(map, 702);
+    const infLow = simLow.spawn('ruInf', 1, x, z, -Math.PI / 2);
+    const launcherLow = simLow.spawn('usInf', 0, x - 1500, z, Math.PI / 2);
+    launcherLow.holdFire = true;
+    const fpv = launchFpvDrone(simLow, launcherLow, x + 500, z)!;
+    fpv.x = fpv.prevX = x - 100;
+    fpv.z = fpv.prevZ = z;
+    fpv.y = fpv.prevY = Math.max(map.heightAt(fpv.x, fpv.z), WATER_LEVEL_M) + 30;
+    runTicks(simLow, 30 * 4);
+    expect(infLow.firedAt).toBeGreaterThanOrEqual(0);
+    expect(simLow.droneFire.smallarms?.shots ?? 0).toBeGreaterThan(0);
+
+    // High recon drone at 60 m directly above infantry -> infantry does not fire
+    const simHigh = new Sim(map, 703);
+    const infHigh = simHigh.spawn('ruInf', 1, x, z, -Math.PI / 2);
+    const launcherHigh = simHigh.spawn('usInf', 0, x - 1500, z, Math.PI / 2);
+    launcherHigh.holdFire = true;
+    const recon = launchReconDrone(simHigh, launcherHigh, x, z)!;
+    recon.x = recon.prevX = x;
+    recon.z = recon.prevZ = z;
+    recon.y = recon.prevY = Math.max(map.heightAt(x, z), WATER_LEVEL_M) + 60;
+    recon.phase = 'loiter';
+    runTicks(simHigh, 30 * 8);
+    expect(infHigh.firedAt).toBeLessThan(0);
+    expect(simHigh.droneFire).toEqual({});
+  });
+
+  it('an IFV autocannon engages a high recon drone with lower hit probability than at low altitude', () => {
+    const [x, z] = openPoint(-1000, 1000);
+    const runBand = (alt: number) => {
+      let shots = 0;
+      let hits = 0;
+      for (let seed = 1; seed <= 120; seed++) {
+        const sim = new Sim(map, seed);
+        const ifv = sim.spawn('borsuk', 0, x, z, Math.PI / 2);
+        for (const w of ifv.weapons) w.cooldown = 0;
+        const squad = sim.spawn('ruInf', 1, x - 2500, z, -Math.PI / 2);
+        squad.holdFire = true;
+        const recon = launchReconDrone(sim, squad, x + 120, z)!;
+        recon.x = recon.prevX = x + 120;
+        recon.z = recon.prevZ = z;
+        recon.y = recon.prevY = Math.max(map.heightAt(recon.x, recon.z), WATER_LEVEL_M) + alt;
+        recon.phase = 'loiter';
+        sim.step();
+        sim.events.length = 0;
+        const f = sim.droneFire.autocannon;
+        if (f) {
+          shots += f.shots;
+          hits += f.hits;
+        }
+        expect(ifv.firedAt).toBeGreaterThanOrEqual(0);
+      }
+      return { shots, hits, rate: hits / shots };
+    };
+
+    const low = runBand(25);
+    const high = runBand(60);
+    expect(low.shots).toBe(120);
+    expect(high.shots).toBe(120);
+    expect(high.hits).toBeGreaterThan(0);
+    expect(high.rate).toBeLessThan(low.rate);
+  });
+
+  it('AA (including infantry MANPADS teams) engages both low and high bands', () => {
+    const [x, z] = openPoint(-1000, 1000);
+    // Dedicated AA vehicle engages low FPV drone
+    const simAaLow = new Sim(map, 704);
+    const poprad = simAaLow.spawn('poprad', 0, x, z, Math.PI / 2);
+    for (const w of poprad.weapons) w.cooldown = 0;
+    const ruSq = simAaLow.spawn('ruInf', 1, x - 2500, z, -Math.PI / 2);
+    ruSq.holdFire = true;
+    const fpv = launchFpvDrone(simAaLow, ruSq, x + 500, z)!;
+    fpv.x = fpv.prevX = x + 100;
+    fpv.z = fpv.prevZ = z;
+    fpv.y = fpv.prevY = Math.max(map.heightAt(fpv.x, fpv.z), WATER_LEVEL_M) + 30;
+    simAaLow.step();
+    simAaLow.events.length = 0;
+    expect(poprad.firedAt).toBeGreaterThanOrEqual(0);
+    expect(simAaLow.droneFire.sam?.shots ?? 0).toBeGreaterThan(0);
+
+    // Infantry AA team (Zespól Piorun + WKM) engages high recon drone with SAM, and only low band with WKM
+    const simManpadsHigh = new Sim(map, 705);
+    const aaInf = simManpadsHigh.spawn('plAaInf', 0, x, z, Math.PI / 2);
+    for (const w of aaInf.weapons) w.cooldown = 0;
+    const ruSq2 = simManpadsHigh.spawn('ruInf', 1, x - 2500, z, -Math.PI / 2);
+    ruSq2.holdFire = true;
+    const recon = launchReconDrone(simManpadsHigh, ruSq2, x + 120, z)!;
+    recon.x = recon.prevX = x + 120;
+    recon.z = recon.prevZ = z;
+    recon.y = recon.prevY = Math.max(map.heightAt(recon.x, recon.z), WATER_LEVEL_M) + 60;
+    recon.phase = 'loiter';
+    simManpadsHigh.step();
+    simManpadsHigh.events.length = 0;
+    expect(aaInf.firedAt).toBeGreaterThanOrEqual(0);
+    expect(simManpadsHigh.droneFire.sam?.shots ?? 0).toBeGreaterThan(0);
+    expect(simManpadsHigh.droneFire.hmg).toBeUndefined();
   });
 });

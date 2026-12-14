@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { SPEC, type Round, type UnitKey } from '../src/rts/config';
+import { SPEC, WATER_LEVEL_M, type Round, type UnitKey } from '../src/rts/config';
 import { GameMap } from '../src/rts/map/gameMap';
+import { launchFpvDrone } from '../src/rts/sim/drones';
 import { Projectile, updateProjectiles } from '../src/rts/sim/projectiles';
 import { Sim } from '../src/rts/sim/sim';
 
@@ -44,8 +45,8 @@ function volley(key: UnitKey, round: Round, n: number, seed: number): { sim: Sim
 }
 
 describe('active protection (ASOP)', () => {
-  it('only the chosen tanks carry it', () => {
-    for (const k of ['m1a2', 'm1a2pl', 'k2'] as const) expect(SPEC[k].aps?.charges).toBeGreaterThan(0);
+  it('only the chosen tanks carry it, each with 2 charges', () => {
+    for (const k of ['m1a2', 'm1a2pl', 'k2'] as const) expect(SPEC[k].aps?.charges).toBe(2);
     for (const k of ['borsuk', 'rosomak', 'm2a4', 't72b3m', 't90m', 'bmp2m'] as const) expect(SPEC[k].aps).toBeUndefined();
   });
 
@@ -134,5 +135,102 @@ describe('active protection (ASOP)', () => {
       sim.events.length = 0;
     }
     expect(tank.apsLeft).toBeGreaterThan(0);
+  });
+
+  it('intercepts a shallow-diving FPV drone on an ASOP tank and consumes one charge', () => {
+    let intercepted = 0;
+    let passed = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const sim = new Sim(map, seed);
+      const tank = sim.spawn('k2', 0, 0, 0, 0);
+      tank.holdFire = true;
+      const squad = sim.spawn('ruInf', 1, -200, 0, 0);
+      squad.holdFire = true;
+      sim.step();
+      tank.visibleTo[1] = true;
+      sim.events.length = 0;
+      const d = launchFpvDrone(sim, squad, tank.x, tank.z, tank.id)!;
+      expect(d).not.toBeNull();
+      // place FPV just before terminal dive (~18° angle)
+      d.x = d.prevX = tank.x - 80;
+      d.z = d.prevZ = tank.z;
+      d.y = d.prevY = Math.max(map.heightAt(d.x, d.z), WATER_LEVEL_M) + 28;
+      let sawAps = false;
+      let ownerMsg = false;
+      let attackerMsg = false;
+      for (let t = 0; t < 120 && !d.done; t++) {
+        sim.step();
+        for (const e of sim.events) {
+          if (e.t === 'aps') sawAps = true;
+          if (e.t === 'message' && e.side === 0 && e.text === 'ASOP przechwycił drona') ownerMsg = true;
+          if (e.t === 'message' && e.side === 1 && e.text === 'Dron zestrzelony przez ASOP') attackerMsg = true;
+        }
+        sim.events.length = 0;
+      }
+      if (sawAps) {
+        intercepted++;
+        expect(tank.apsLeft).toBe(1);
+        expect(tank.alive).toBe(true);
+        expect(ownerMsg).toBe(true);
+        expect(attackerMsg).toBe(true);
+      } else {
+        passed++;
+        expect(tank.apsLeft).toBe(2);
+      }
+    }
+    expect(intercepted).toBeGreaterThan(10);
+    expect(passed).toBeGreaterThan(3);
+  });
+
+  it('does not intercept a steep top-down FPV dive (> 60 deg)', () => {
+    for (let seed = 1; seed <= 15; seed++) {
+      const sim = new Sim(map, seed);
+      const tank = sim.spawn('m1a2', 0, 0, 0, 0);
+      tank.holdFire = true;
+      const squad = sim.spawn('ruInf', 1, -200, 0, 0);
+      squad.holdFire = true;
+      sim.step();
+      tank.visibleTo[1] = true;
+      sim.events.length = 0;
+      const d = launchFpvDrone(sim, squad, tank.x, tank.z, tank.id)!;
+      // drop straight down from directly above the tank (90° dive)
+      d.x = d.prevX = tank.x;
+      d.z = d.prevZ = tank.z;
+      d.y = d.prevY = Math.max(map.heightAt(tank.x, tank.z), WATER_LEVEL_M) + 25;
+      let sawAps = false;
+      for (let t = 0; t < 60 && !d.done; t++) {
+        sim.step();
+        if (sim.events.some((e) => e.t === 'aps')) sawAps = true;
+        sim.events.length = 0;
+      }
+      expect(sawAps).toBe(false);
+      expect(tank.apsLeft).toBe(2);
+    }
+  });
+
+  it('never protects an IFV without ASOP from an FPV drone', () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const sim = new Sim(map, seed);
+      const ifv = sim.spawn('borsuk', 0, 0, 0, 0);
+      ifv.holdFire = true;
+      const squad = sim.spawn('ruInf', 1, -200, 0, 0);
+      squad.holdFire = true;
+      sim.step();
+      ifv.visibleTo[1] = true;
+      sim.events.length = 0;
+      const d = launchFpvDrone(sim, squad, ifv.x, ifv.z, ifv.id)!;
+      d.x = d.prevX = ifv.x - 80;
+      d.z = d.prevZ = ifv.z;
+      d.y = d.prevY = Math.max(map.heightAt(d.x, d.z), WATER_LEVEL_M) + 28;
+      let sawAps = false;
+      for (let t = 0; t < 120 && !d.done; t++) {
+        sim.step();
+        if (sim.events.some((e) => e.t === 'aps')) sawAps = true;
+        sim.events.length = 0;
+      }
+      expect(sawAps).toBe(false);
+      expect(ifv.apsLeft).toBe(0);
+      expect(ifv.alive).toBe(false);
+    }
   });
 });

@@ -259,6 +259,7 @@ const W = {
 
 const LIGHT = (f: number, s: number): Armour => ({ hullFront: f, hullSide: s, hullRear: s * 0.8, top: s * 0.6, turretFront: f, turretSide: s, turretRear: s });
 const SOFT: Armour = LIGHT(4, 3);
+const TANK_APS = { charges: 2, arc: Math.PI * 2, chance: 0.7 };
 
 // --- units ----------------------------------------------------------------------------------
 export const UNITS = {
@@ -267,7 +268,7 @@ export const UNITS = {
     roadSpeed: 18.8, offSpeed: 12.5, turnRate: 35 * DEG, accel: 2.5, amphibious: false,
     armour: { hullFront: 680, hullSide: 85, hullRear: 45, top: 40, turretFront: 760, turretSide: 240, turretRear: 70 },
     size: { l: 7.93, w: 3.66, hullH: 1.45, h: 2.44 }, optics: 3800, thermal: true, signature: 1,
-    weapons: [W.m256, W.coax], capacity: 0, smoke: 2, aps: { charges: 1, arc: Math.PI * 2, chance: 0.7 },
+    weapons: [W.m256, W.coax], capacity: 0, smoke: 2, aps: TANK_APS,
   },
   m2a4: {
     key: 'm2a4', name: 'BWP M2A4 Bradley', short: 'M2A4', side: 0, cls: 'ifv', mobility: 'tracked', hp: 1,
@@ -328,14 +329,14 @@ export const UNITS = {
     roadSpeed: 19.5, offSpeed: 13.8, turnRate: 38 * DEG, accel: 2.8, amphibious: false,
     armour: { hullFront: 620, hullSide: 80, hullRear: 40, top: 38, turretFront: 700, turretSide: 220, turretRear: 65 },
     size: { l: 7.5, w: 3.6, hullH: 1.35, h: 2.24 }, optics: 3800, thermal: true, signature: 0.95,
-    weapons: [W.cn08, W.coax], capacity: 0, smoke: 2, aps: { charges: 2, arc: Math.PI * 2, chance: 0.7 },
+    weapons: [W.cn08, W.coax], capacity: 0, smoke: 2, aps: TANK_APS,
   },
   m1a2pl: {
     key: 'm1a2pl', name: 'Czołg M1A2 SEPv3', short: 'M1A2 SEPv3', side: 0, cls: 'tank', mobility: 'tracked', hp: 1,
     roadSpeed: 18.8, offSpeed: 12.5, turnRate: 35 * DEG, accel: 2.5, amphibious: false,
     armour: { hullFront: 680, hullSide: 85, hullRear: 45, top: 40, turretFront: 760, turretSide: 240, turretRear: 70 },
     size: { l: 7.93, w: 3.66, hullH: 1.45, h: 2.44 }, optics: 3800, thermal: true, signature: 1,
-    weapons: [W.m256, W.coax], capacity: 0, smoke: 2, aps: { charges: 1, arc: Math.PI * 2, chance: 0.7 },
+    weapons: [W.m256, W.coax], capacity: 0, smoke: 2, aps: TANK_APS,
   },
   borsuk: {
     key: 'borsuk', name: 'BWP Borsuk', short: 'Borsuk', side: 0, cls: 'ifv', mobility: 'tracked', hp: 1,
@@ -611,6 +612,8 @@ export const DRONE = {
   missionVision: 900,
   missionOrbitR: 160,
   missionThermal: true,
+  /** drones below this height above ground (m) are low-band; at or above are high-band */
+  lowBandAlt: 40,
   /** small-arms engagement envelope against low squad drones (m) */
   smallArmsRange: 300,
   /** 12.7 mm heavy machine guns engage low drones out to this range (m) */
