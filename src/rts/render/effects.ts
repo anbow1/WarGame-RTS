@@ -37,6 +37,15 @@ export function smokeSizeAlphaCap(psize: number): number {
   return 1 - 0.7 * smoothstep(6, 20, psize);
 }
 
+/**
+ * Screen-share fade for non-additive smoke puffs so a billboard cannot fill the viewport
+ * as a dark veil when zoomed in close, regardless of quality preset or puff size.
+ */
+export function smokeScreenAlphaFade(depth: number, psize: number): number {
+  if (depth <= 0) return 0;
+  return 1 - smoothstep(0.68, 1.25, psize / depth);
+}
+
 class Particles {
   readonly points: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   private readonly pos: Float32Array;
@@ -105,7 +114,8 @@ class Particles {
           float depthFade = smoothstep(nearStart, nearEnd, depth) * smoothstep(1.8, 2.4, depth);
           #if !ADDITIVE
             float alphaCap = 1.0 - 0.70 * smoothstep(6.0, 20.0, psize);
-            vColor.a = min(vColor.a, alphaCap) * depthFade;
+            float screenFade = 1.0 - smoothstep(0.68, 1.25, psize / max(depth, 0.001));
+            vColor.a = min(vColor.a, alphaCap) * depthFade * screenFade;
             float worldY = (modelMatrix * vec4(center, 1.0)).y
               + (viewMatrix[1][0] * position.x + viewMatrix[1][1] * position.y) * psize * 0.5;
             vGround = vec4(worldY, pbasey, psize, camUpY);
@@ -140,6 +150,8 @@ class Particles {
           #endif
           float a = 1.0 - smoothstep(0.1, 1.0, r2);
           a *= a;
+          // Ensure alpha always reaches 0 before the quad perimeter so close billboards never show a straight edge.
+          a *= 1.0 - smoothstep(0.62, 1.0, r);
           #if !ADDITIVE
             float groundMask = step(-1e4, vGround.y);
             float hFade = smoothstep(vGround.y, vGround.y + max(0.5, 0.22 * vGround.z * max(0.25, vGround.w)), vGround.x);

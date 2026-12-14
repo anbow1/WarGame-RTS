@@ -104,10 +104,20 @@ describe('RtsScene canvas metrics and initial quality', () => {
     });
   });
 
-  it('resolves viewport size preferring visualViewport, then canvas layout box, then inner size', () => {
+  it('resolves viewport size using visualViewport only when scale is 1, falling back to layout viewport when zoomed', () => {
     expect(
-      resolveViewportSize({ visualWidth: 1080, visualHeight: 730, clientWidth: 1080, clientHeight: 810, innerWidth: 1080, innerHeight: 810, devicePixelRatio: 2 }),
+      resolveViewportSize({ visualWidth: 1080, visualHeight: 730, visualScale: 1, clientWidth: 1080, clientHeight: 810, innerWidth: 1080, innerHeight: 810, devicePixelRatio: 2 }),
     ).toEqual({ width: 1080, height: 730, dpr: 2 });
+
+    // iOS pinch zoom: visualViewport shrinks to 810x607 at scale 1.333 while layout stays 1080x810
+    expect(
+      resolveViewportSize({ visualWidth: 810, visualHeight: 607, visualScale: 1.333, clientWidth: 1080, clientHeight: 810, innerWidth: 1080, innerHeight: 810, devicePixelRatio: 2 }),
+    ).toEqual({ width: 1080, height: 810, dpr: 2 });
+
+    // Once scale returns to 1, visualViewport is used again cleanly
+    expect(
+      resolveViewportSize({ visualWidth: 1080, visualHeight: 810, visualScale: 1, clientWidth: 1080, clientHeight: 810, innerWidth: 1080, innerHeight: 810, devicePixelRatio: 2 }),
+    ).toEqual({ width: 1080, height: 810, dpr: 2 });
 
     expect(
       resolveViewportSize({ visualWidth: 0, visualHeight: 0, clientWidth: 1080, clientHeight: 810, innerWidth: 100, innerHeight: 100, devicePixelRatio: 2 }),

@@ -104,21 +104,26 @@ export interface ViewportMetricsInput {
   clientHeight?: number;
   visualWidth?: number;
   visualHeight?: number;
+  visualScale?: number;
   innerWidth: number;
   innerHeight: number;
   devicePixelRatio?: number;
 }
 
-/** Resolves the logical CSS viewport size and devicePixelRatio, preferring positive visualViewport/layout dimensions. */
+/**
+ * Resolves the logical CSS viewport size and devicePixelRatio from the layout viewport,
+ * only using visualViewport when unzoomed (scale === 1).
+ */
 export function resolveViewportSize(input: ViewportMetricsInput): { width: number; height: number; dpr: number } {
+  const visualUnzoomed = input.visualScale === undefined || Math.abs(input.visualScale - 1) < 1e-3;
   const width =
-    input.visualWidth && input.visualWidth > 0
+    visualUnzoomed && input.visualWidth && input.visualWidth > 0
       ? input.visualWidth
       : input.clientWidth && input.clientWidth > 0
         ? input.clientWidth
         : input.innerWidth;
   const height =
-    input.visualHeight && input.visualHeight > 0
+    visualUnzoomed && input.visualHeight && input.visualHeight > 0
       ? input.visualHeight
       : input.clientHeight && input.clientHeight > 0
         ? input.clientHeight
@@ -130,13 +135,16 @@ export function resolveViewportSize(input: ViewportMetricsInput): { width: numbe
   };
 }
 
-function viewportSize(canvas?: HTMLCanvasElement): { width: number; height: number; dpr: number } {
+/** Reads the current layout-safe viewport size and DPR for a full-screen canvas. */
+export function readViewportSize(canvas?: HTMLCanvasElement): { width: number; height: number; dpr: number } {
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+  const docEl = typeof document !== 'undefined' ? document.documentElement : null;
   return resolveViewportSize({
-    clientWidth: canvas?.clientWidth,
-    clientHeight: canvas?.clientHeight,
+    clientWidth: (canvas && canvas.clientWidth > 0 ? canvas.clientWidth : undefined) ?? docEl?.clientWidth,
+    clientHeight: (canvas && canvas.clientHeight > 0 ? canvas.clientHeight : undefined) ?? docEl?.clientHeight,
     visualWidth: vv?.width,
     visualHeight: vv?.height,
+    visualScale: vv?.scale,
     innerWidth: window.innerWidth,
     innerHeight: window.innerHeight,
     devicePixelRatio: window.devicePixelRatio,
@@ -174,7 +182,7 @@ export class RtsScene {
     public quality: RtsQuality,
   ) {
     this.quality = capIosQuality(quality, this.isIos);
-    const vp = viewportSize(canvas);
+    const vp = readViewportSize(canvas);
     const initial = computeCanvasMetrics(vp.width, vp.height, vp.dpr, this.quality.pixelRatioCap);
     // Size the canvas before WebGL context creation so Safari does not lock a 300x150 backing store;
     // keep CSS layout driven by #view { position: fixed; inset: 0; width: 100%; height: 100% }.
@@ -232,7 +240,7 @@ export class RtsScene {
   }
 
   resize(): void {
-    const { width, height, dpr } = viewportSize(this.canvas);
+    const { width, height, dpr } = readViewportSize(this.canvas);
     const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap);
     this.lastViewportW = m.cssWidth;
     this.lastViewportH = m.cssHeight;
@@ -268,7 +276,7 @@ export class RtsScene {
 
   render(): void {
     if (this.contextLost || this.renderer.getContext().isContextLost()) return;
-    const { width, height, dpr } = viewportSize(this.canvas);
+    const { width, height, dpr } = readViewportSize(this.canvas);
     const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap);
     if (
       m.cssWidth !== this.lastViewportW ||

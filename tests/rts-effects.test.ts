@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { impactCloud, isRocketRound, particleDepthAlpha, smokeSizeAlphaCap, trailSpacing } from '../src/rts/render/effects';
+import { impactCloud, isRocketRound, particleDepthAlpha, smokeScreenAlphaFade, smokeSizeAlphaCap, trailSpacing } from '../src/rts/render/effects';
 
 describe('effects helpers', () => {
   it('small rounds leave no lingering cloud', () => {
@@ -38,5 +38,12 @@ describe('effects helpers', () => {
     expect(smokeSizeAlphaCap(6)).toBe(1);
     expect(smokeSizeAlphaCap(15)).toBeLessThan(0.6);
     expect(smokeSizeAlphaCap(24)).toBeCloseTo(0.3, 5);
+  });
+  it('fades smoke puffs whose screen-space size dominates the viewport while leaving distant smoke intact', () => {
+    expect(smokeScreenAlphaFade(150, 22)).toBe(1);
+    expect(smokeScreenAlphaFade(6, 4)).toBe(1);
+    expect(smokeScreenAlphaFade(5, 5)).toBeLessThan(0.5);
+    expect(smokeScreenAlphaFade(4, 8)).toBe(0);
+    expect(smokeScreenAlphaFade(0, 4)).toBe(0);
   });
 });

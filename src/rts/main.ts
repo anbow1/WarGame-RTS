@@ -24,7 +24,7 @@ import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys, restoreUnitText
 import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels, restoreInfantryTextures } from './render/infantryModels';
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
-import { qualityForDevice, resolveInitialQuality, RtsScene } from './render/scene';
+import { qualityForDevice, readViewportSize, resolveInitialQuality, RtsScene } from './render/scene';
 import { computeTextureBudget, logTextureMemory } from './render/textureBudget';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
@@ -71,6 +71,33 @@ const setLaunchDisabled = (disabled: boolean) => {
   briefingStartBtn.disabled = disabled;
   briefingBackBtn.disabled = disabled;
 };
+
+// Prevent iOS Safari page pinch-zoom and double-tap zoom across the whole document, including HUD panels.
+for (const type of ['gesturestart', 'gesturechange', 'gestureend'] as const) {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+}
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
+document.addEventListener(
+  'touchmove',
+  (e) => {
+    if (e.touches.length > 1) e.preventDefault();
+  },
+  { passive: false },
+);
+let lastTouchEndAt = 0;
+document.addEventListener(
+  'touchend',
+  (e) => {
+    if (e.touches.length > 0 || e.changedTouches.length !== 1) return;
+    const now = performance.now();
+    const target = e.target instanceof Element ? e.target : null;
+    if (now - lastTouchEndAt < 350 && !target?.closest('button, a, select, input, #clock')) {
+      e.preventDefault();
+    }
+    lastTouchEndAt = now;
+  },
+  { passive: false },
+);
 
 // audio may only start inside a click: the start button, or the first click after a reload
 const sound = new BattleSound();
@@ -365,6 +392,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   }
 
   sim.playerSide = side;
+  terrain.setMissionArea(sim.area);
   const cam = new RtsCamera(map, sim.area);
   if (saved) {
     const c = saved.meta.camera;
@@ -441,7 +469,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   const onResize = () => {
     view.resize();
     overlay.resize();
-    effects.setViewport(window.visualViewport?.height || window.innerHeight, view.camera.fov);
+    effects.setViewport(readViewportSize(view.canvas).height, view.camera.fov);
   };
   let settleTimer = 0;
   const scheduleSettledResize = () => {
@@ -456,7 +484,8 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') scheduleSettledResize();
   });
-  window.visualViewport?.addEventListener('resize', onResize);
+  window.visualViewport?.addEventListener('resize', scheduleSettledResize);
+  document.addEventListener('gestureend', scheduleSettledResize);
   onResize();
 
   // Recover from iOS WebGL context loss: restore freed GLB textures in place on restore,

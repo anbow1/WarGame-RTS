@@ -3,9 +3,10 @@
 // last known enemy positions, objectives with their capture state, the drag box and markers.
 
 import * as THREE from 'three';
-import { clipPolygonNearZ, clipSegmentNearZ, sampleAreaPerimeter, type Vec3Plain } from '../campaign/missionUi';
+import { clipSegmentNearZ, sampleAreaPerimeter, type Vec3Plain } from '../campaign/missionUi';
 import type { Area } from '../campaign/types';
 import { ECONOMY, type Side, type UnitClass } from '../config';
+import { readViewportSize } from '../render/scene';
 import { buildingCapacity } from '../sim/garrison';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
@@ -29,8 +30,7 @@ export class ScreenCache {
   private readonly v = new THREE.Vector3();
 
   update(sim: Sim, camera: THREE.Camera, alpha: number): void {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const { width: w, height: h } = readViewportSize();
     const fov = (camera as THREE.PerspectiveCamera).fov ?? 50;
     const byBldg = new Map<number, Unit[]>();
     for (const u of sim.unitList) {
@@ -99,6 +99,8 @@ export class Overlay {
   private readonly v = new THREE.Vector3();
   private cachedArea: Area | null = null;
   private areaPts3D: Vec3Plain[] = [];
+  private viewW = window.innerWidth;
+  private viewH = window.innerHeight;
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -110,20 +112,22 @@ export class Overlay {
   }
 
   resize(): void {
-    const vv = window.visualViewport;
-    const w = Math.max(1, Math.round(vv?.width && vv.width > 0 ? vv.width : window.innerWidth));
-    const h = Math.max(1, Math.round(vv?.height && vv.height > 0 ? vv.height : window.innerHeight));
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const { width, height, dpr: rawDpr } = readViewportSize(this.canvas);
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const dpr = Math.min(2, rawDpr);
+    this.viewW = w;
+    this.viewH = h;
     this.canvas.width = Math.max(1, Math.floor(w * dpr));
     this.canvas.height = Math.max(1, Math.floor(h * dpr));
-    this.canvas.style.width = `${w}px`;
-    this.canvas.style.height = `${h}px`;
+    this.canvas.style.width = '';
+    this.canvas.style.height = '';
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
   draw(sim: Sim, camera: THREE.Camera, controls: Controls, camDist: number): void {
     const ctx = this.ctx;
-    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    ctx.clearRect(0, 0, this.viewW, this.viewH);
     if (sim.area) this.drawArea(sim, sim.area, camera);
     this.drawObjectives(sim, camera);
     this.drawGarrisons(sim, camera);
@@ -273,15 +277,15 @@ export class Overlay {
   private project(camera: THREE.Camera, x: number, y: number, z: number): [number, number] | null {
     this.v.set(x, y, z).project(camera);
     if (this.v.z > 1) return null;
-    return [(this.v.x * 0.5 + 0.5) * window.innerWidth, (-this.v.y * 0.5 + 0.5) * window.innerHeight];
+    return [(this.v.x * 0.5 + 0.5) * this.viewW, (-this.v.y * 0.5 + 0.5) * this.viewH];
   }
 
   private projectView(camera: THREE.Camera, p: Vec3Plain): [number, number] {
     this.v.set(p.x, p.y, p.z).applyMatrix4(camera.projectionMatrix);
-    return [(this.v.x * 0.5 + 0.5) * window.innerWidth, (-this.v.y * 0.5 + 0.5) * window.innerHeight];
+    return [(this.v.x * 0.5 + 0.5) * this.viewW, (-this.v.y * 0.5 + 0.5) * this.viewH];
   }
 
-  /** Darkens ground outside the mission area and draws the area border as a dashed line. */
+  /** Draws the mission area border as a dashed line (ground outside is darkened in TerrainView). */
   private drawArea(sim: Sim, area: Area, camera: THREE.Camera): void {
     if (this.cachedArea !== area) {
       this.cachedArea = area;
@@ -303,24 +307,8 @@ export class Overlay {
     const near = Math.max(0.5, (camera as THREE.PerspectiveCamera).near ?? 1);
     const nearZ = -near;
     const ctx = this.ctx;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-    ctx.beginPath();
-    ctx.rect(0, 0, w, h);
-    const poly = clipPolygonNearZ(viewPts, nearZ);
-    if (poly.length >= 3) {
-      for (let i = 0; i < poly.length; i++) {
-        const [sx, sy] = this.projectView(camera, poly[i]!);
-        if (i === 0) ctx.moveTo(sx, sy);
-        else ctx.lineTo(sx, sy);
-      }
-      ctx.closePath();
-    }
-    ctx.fill('evenodd');
-
     ctx.strokeStyle = 'rgba(255, 195, 90, 0.8)';
     ctx.lineWidth = 2;
     ctx.setLineDash([10, 7]);
@@ -442,8 +430,8 @@ export class Overlay {
       const z = cz + Math.cos(a) * radius;
       this.v.set(x, sim.map.groundY(x, z) + 1.5, z).project(camera);
       if (this.v.z > 1) { pen = false; continue; }
-      const sx = (this.v.x * 0.5 + 0.5) * window.innerWidth;
-      const sy = (-this.v.y * 0.5 + 0.5) * window.innerHeight;
+      const sx = (this.v.x * 0.5 + 0.5) * this.viewW;
+      const sy = (-this.v.y * 0.5 + 0.5) * this.viewH;
       if (pen) ctx.lineTo(sx, sy);
       else ctx.moveTo(sx, sy);
       pen = true;
@@ -465,8 +453,8 @@ export class Overlay {
       const z = cz + Math.cos(a) * rr;
       this.v.set(x, sim.map.groundY(x, z) + 1.5, z).project(camera);
       if (this.v.z > 1) { ok = false; break; }
-      const sx = (this.v.x * 0.5 + 0.5) * window.innerWidth;
-      const sy = (-this.v.y * 0.5 + 0.5) * window.innerHeight;
+      const sx = (this.v.x * 0.5 + 0.5) * this.viewW;
+      const sy = (-this.v.y * 0.5 + 0.5) * this.viewH;
       if (apex) ctx.moveTo(sx, sy);
       else ctx.lineTo(sx, sy);
     }

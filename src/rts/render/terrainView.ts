@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { tileableFbm } from '../../core/noise';
+import type { Area } from '../campaign/types';
 import { CELL_M, MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
 import type { GameMap } from '../map/gameMap';
 import { GROUND_TEX, makeSplatData, SPLAT_TEX } from './groundColor';
@@ -37,6 +38,7 @@ export class TerrainView {
   readonly colourTexture: THREE.Texture;
   splatTexture: THREE.DataTexture | null = null;
   private readonly chunks: Chunk[] = [];
+  private readonly areaUniform = { value: new THREE.Vector4(-1e9, 1e9, -1e9, 1e9) };
 
   constructor(
     private readonly map: GameMap,
@@ -93,13 +95,14 @@ export class TerrainView {
       shader.uniforms.tkAux = uniforms.tkAux;
       shader.uniforms.tkSeed = uniforms.tkSeed;
       shader.uniforms.tkCrops = uniforms.tkCrops;
+      shader.uniforms.tkArea = this.areaUniform;
       if (photo) Object.assign(shader.uniforms, { tkReady: uniforms.tkReady, tkSplat: uniforms.tkSplat, tkColA: uniforms.tkColA, tkMean: uniforms.tkMean });
       if (full) shader.uniforms.tkNrmA = uniforms.tkNrmA;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWorldXZ;')
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldXZ = (modelMatrix * vec4(transformed, 1.0)).xyz;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nvarying vec3 vWorldXZ;\nuniform sampler2D detailMap;\n${fieldDecl()}\n${photo ? photoDecl(full) : ''}`)
+        .replace('#include <common>', `#include <common>\nvarying vec3 vWorldXZ;\nuniform sampler2D detailMap;\nuniform vec4 tkArea;\n${fieldDecl()}\n${photo ? photoDecl(full) : ''}`)
         .replace(
           '#include <map_fragment>',
           `// colour map read through a small noise warp, so forest and meadow edges are not 4 m stair steps
@@ -111,7 +114,15 @@ export class TerrainView {
           }
           ${groundBody(photo, full)}
           // wet, dark banks just above the water line
-          diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(${(WATER_LEVEL_M + 0.2).toFixed(2)}, ${(WATER_LEVEL_M + 1.6).toFixed(2)}, vWorldXZ.y));`,
+          diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(${(WATER_LEVEL_M + 0.2).toFixed(2)}, ${(WATER_LEVEL_M + 1.6).toFixed(2)}, vWorldXZ.y));
+          // darken ground outside the active mission area without screen-space clipping artifacts
+          {
+            float tkOut = max(
+              max(1.0 - smoothstep(tkArea.x - 2.0, tkArea.x + 2.0, vWorldXZ.x), smoothstep(tkArea.y - 2.0, tkArea.y + 2.0, vWorldXZ.x)),
+              max(1.0 - smoothstep(tkArea.z - 2.0, tkArea.z + 2.0, vWorldXZ.z), smoothstep(tkArea.w - 2.0, tkArea.w + 2.0, vWorldXZ.z))
+            );
+            diffuseColor.rgb *= mix(1.0, 0.55, tkOut);
+          }`,
         );
       if (full) {
         shader.fragmentShader = shader.fragmentShader.replace(
@@ -134,6 +145,12 @@ export class TerrainView {
         this.group.add(mesh);
       }
     }
+  }
+
+  /** Darkens terrain outside `area` (or clears the mask when `area` is null). */
+  setMissionArea(area: Area | null): void {
+    if (area) this.areaUniform.value.set(area.x0, area.x1, area.z0, area.z1);
+    else this.areaUniform.value.set(-1e9, 1e9, -1e9, 1e9);
   }
 
   /** Picks each chunk's level of detail from its distance to the camera. */
