@@ -81,32 +81,40 @@ RIFLE_SCALE = 1.8 / 1.95   # Beryl is modelled for the 1.95 m Polish figure
 # Rifle per faction. rot = Z rotation (deg) that turns the model's muzzle to +X (up must be +Z); scale = size factor;
 # grip = (fraction of the length from the butt, fraction of the height from the bottom) of the pistol grip.
 RIFLES = {
-    'beryl': dict(file=POL_FILE, pick=lambda n: n == 'WZ96 Beryl_0', rot=0, scale=RIFLE_SCALE, grip=(0.36, 0.50),
-                  credit='WZ96 Beryl by buh (part of the Polish soldier model), CC BY 4.0',
+    'beryl': dict(file=POL_FILE, pick=lambda n: n == 'WZ96 Beryl_0', rot=0, scale=RIFLE_SCALE, clean=True,
+                  tris=1050, voxel_size=0.0045, symmetry_axis='Y',
+                  grip=(0.36, 0.50), credit='WZ96 Beryl by buh (part of the Polish soldier model), CC BY 4.0',
                   url='https://sketchfab.com/3d-models/polish-soldier-low-poly-edbb9f756d0f4414a6426137685cdfb2'),
-    'grot': dict(file=os.path.join(DL, 'msbs_grot_a2.glb'), pick=lambda n: True, rot=90, scale=1.0,
+    'grot': dict(file=os.path.join(DL, 'msbs_grot_a2.glb'), pick=lambda n: True, rot=90, scale=1.0, clean=True,
+                 remove_interior=False, tris=1050, voxel_size=0.004,
                  grip=(0.28, 0.33), credit='MSBS Grot A2 by Armored Wave, CC BY 4.0',
                  url='https://sketchfab.com/3d-models/msbs-grot-a2-23d206387e36465fb06cec2e11034d6d'),
-    'm4': dict(file=os.path.join(DL, 'classic_m4.glb'), pick=lambda n: 'Sling' not in n, rot=90, scale=1.2,
+    'm4': dict(file=os.path.join(DL, 'classic_m4.glb'),
+               pick=lambda n: all(k not in n for k in ('Sling', 'BoltCarrier', 'ChargingHandle')),
+               rot=90, scale=1.2, clean=True, tris=1050, dissolve_deg=10, protect_ends=False, symmetry_axis='Y',
                grip=(0.35, 0.25), credit='Classic M4 by Mateusz Wolinski (jeandiz), CC BY 4.0',
                url='https://sketchfab.com/3d-models/classic-m4-a747ebdbb3d941ecb09b459c62865a75'),
 }
 FACTION_RIFLE = {'ru': 'beryl', 'pl': 'grot', 'us': 'm4'}
 RIFLE_TRIS = 900
+M4_TRIS = 1050
 # Anti-tank launcher per faction. rot = XYZ Euler rotation (deg) turning muzzle to +X and up to +Z;
 # grip = (x_frac, [y_frac,] z_frac) of the right-hand grip inside the rotated bounding box.
 LAUNCHERS = {
-    'rpg7': dict(file=os.path.join(DL, 'rpg-7.glb'), pick=lambda n: True, rot=(0, 0, 90), scale=0.14,
+    'rpg7': dict(file=os.path.join(DL, 'rpg-7.glb'), pick=lambda n: True, rot=(0, 0, 90), scale=0.14, clean=True,
+                 tris=850, dissolve_deg=8, protect_ends=False,
                  grip=(0.54, 0.50, 0.25), credit='RPG-7 by ArtEast., CC BY 4.0',
                  url='https://sketchfab.com/3d-models/rpg-7-23d13d69b7ab4ea1a438c57ca3a234b4'),
     'carl_gustaf': dict(file=os.path.join(DL, 'carl_gustaf_8.4_cm_recoilless_rifle.glb'),
                         pick=lambda n: n not in ('Object_47', 'Object_49', 'Object_52', 'Object_58'),
-                        rot=(0, -90, -90), scale=0.064, grip=(0.65, 0.35, 0.25),
+                        rot=(0, -90, -90), scale=0.064, clean=True, tris=850, voxel_size=0.005,
+                        grip=(0.65, 0.35, 0.25),
                         credit='Carl Gustaf 8.4 cm recoilless rifle by ardickasaretas, Sketchfab Standard',
                         url='https://sketchfab.com/3d-models/carl-gustaf-84-cm-recoilless-rifle-86cc431fcfba44899edb47463abbdf93'),
     'javelin': dict(file=os.path.join(DL, 'fgm-148_javelin_low-poly.glb'),
                     pick=lambda n: n not in ('Object_7', 'Object_8', 'Object_9', 'Object_15'),
-                    rot=(19.58, 0, -90), scale=0.78, grip=(0.27, 0.66, 0.38),
+                    rot=(19.58, 0, -90), scale=0.78, clean=True, tris=850, voxel_size=0.005,
+                    grip=(0.27, 0.66, 0.38),
                     credit='FGM-148 Javelin (Low-Poly) by GoldbergR, CC BY 4.0',
                     url='https://sketchfab.com/3d-models/fgm-148-javelin-low-poly-140a6ed5943b4b668401a46750fb0686'),
 }
@@ -412,35 +420,114 @@ def decimate(o, target):
     bpy.ops.object.modifier_apply(modifier=m.name)
 
 
-def decimate_rifle(o, target):
-    """The Beryl is thousands of tiny islands with a thin barrel: dissolve flat faces first, then collapse with the
-    stock and the muzzle end protected (low vertex-group weight) so the silhouette survives."""
+def _drop_small_components(bm, obj_name, min_dim=0.015, thin_max=0.025):
+    """Delete tiny/thin disconnected components (and top flip-up scope caps on Scope meshes)."""
+    bm.verts.ensure_lookup_table()
+    seen = set()
+    drop_verts = []
+    for v in bm.verts:
+        if v.index in seen:
+            continue
+        stack = [v]
+        comp = []
+        seen.add(v.index)
+        while stack:
+            cur = stack.pop()
+            comp.append(cur)
+            for e in cur.link_edges:
+                ov = e.other_vert(cur)
+                if ov.index not in seen:
+                    seen.add(ov.index)
+                    stack.append(ov)
+        cpts = [u.co for u in comp]
+        dims = sorted(max(p[i] for p in cpts) - min(p[i] for p in cpts) for i in range(3))
+        if dims[2] < min_dim or (dims[0] < 0.003 and dims[2] < thin_max):
+            drop_verts.extend(comp)
+        elif 'Scope' in obj_name and min(p.z for p in cpts) > 0.080:
+            drop_verts.extend(comp)
+    if drop_verts:
+        bmesh.ops.delete(bm, geom=drop_verts, context='VERTS')
+
+
+def clean_weapon_part(o, min_dim=0.015, remove_interior=True):
+    """Merge split seam verts, drop tiny/internal parts (<1.5 cm, thin lenses, top lens caps), recalc normals, drop interior faces."""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=2e-4)
+    bmesh.ops.dissolve_degenerate(bm, edges=bm.edges[:], dist=1e-5)
+    _drop_small_components(bm, o.name, min_dim=min_dim)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.to_mesh(o.data)
+    bm.free()
+    if remove_interior:
+        select_only(o)
+        bpy.ops.object.mode_set(mode='EDIT')
+        bpy.ops.mesh.select_all(action='DESELECT')
+        bpy.ops.mesh.select_interior_faces()
+        bpy.ops.mesh.delete(type='FACE')
+        bpy.ops.object.mode_set(mode='OBJECT')
+
+
+def decimate_rifle(o, target, dissolve_deg=8, protect_ends=True, symmetry_axis=None, voxel_size=None):
+    """Simplify a weapon mesh to target tris via voxel remesh (when watertight closure is needed) or planar dissolve + collapse."""
     import bmesh
     select_only(o)
-    m = o.modifiers.new('diss', 'DECIMATE')
-    m.decimate_type = 'DISSOLVE'
-    m.angle_limit = math.radians(8)
-    bpy.ops.object.modifier_apply(modifier=m.name)
+    if voxel_size:
+        m = o.modifiers.new('vox', 'REMESH')
+        m.mode = 'VOXEL'
+        m.voxel_size = voxel_size
+        bpy.ops.object.modifier_apply(modifier=m.name)
+    elif dissolve_deg > 0:
+        m = o.modifiers.new('diss', 'DECIMATE')
+        m.decimate_type = 'DISSOLVE'
+        m.angle_limit = math.radians(dissolve_deg)
+        bpy.ops.object.modifier_apply(modifier=m.name)
     bm = bmesh.new()
     bm.from_mesh(o.data)
     bmesh.ops.triangulate(bm, faces=bm.faces[:])
     bm.to_mesh(o.data)
     bm.free()
     me = o.data
-    xs = [v.co.x for v in me.vertices]
-    x0, x1 = min(xs), max(xs)
-    g = o.vertex_groups.new(name='keep')
-    for v in me.vertices:
-        t = (v.co.x - x0) / (x1 - x0)
-        g.add([v.index], 0.02 if (t > 0.62 or t < 0.14) else 1.0, 'REPLACE')
+    if protect_ends and not voxel_size:
+        xs = [v.co.x for v in me.vertices]
+        x0, x1 = min(xs), max(xs)
+        g = o.vertex_groups.new(name='keep')
+        for v in me.vertices:
+            t = (v.co.x - x0) / (x1 - x0)
+            g.add([v.index], 0.02 if (t > 0.62 or t < 0.14) else 1.0, 'REPLACE')
     m = o.modifiers.new('dec', 'DECIMATE')
     m.decimate_type = 'COLLAPSE'
     m.ratio = min(1.0, target / len(me.polygons))
-    m.vertex_group = 'keep'
+    if protect_ends and not voxel_size:
+        m.vertex_group = 'keep'
+    if symmetry_axis:
+        m.use_symmetry = True
+        m.symmetry_axis = symmetry_axis
     m.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=m.name)
     if 'keep' in o.vertex_groups:
         o.vertex_groups.remove(o.vertex_groups['keep'])
+    if symmetry_axis or voxel_size:
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        if voxel_size:
+            _drop_small_components(bm, o.name, min_dim=0.020, thin_max=0.030)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        bm.to_mesh(o.data)
+        bm.free()
+    o.data.validate()
+
+
+def decimate_weapon(o, cfg, default_tris):
+    """Decimate a rifle or launcher using per-weapon config thresholds."""
+    decimate_rifle(
+        o,
+        cfg.get('tris', default_tris),
+        dissolve_deg=cfg.get('dissolve_deg', 8),
+        protect_ends=cfg.get('protect_ends', True),
+        symmetry_axis=cfg.get('symmetry_axis'),
+        voxel_size=cfg.get('voxel_size'),
+    )
 
 
 def decimate_launcher(o, target):
@@ -458,6 +545,10 @@ def load_weapon(cfg, name, park_pos, prescale=False):
     wparts = [o for o in objs if o.type == 'MESH' and not o.name.startswith('Icosphere') and cfg['pick'](o.name)]
     for o in wparts:
         bake_world(o)
+        if prescale and cfg['scale'] != 1.0:
+            o.data.transform(Matrix.Scale(cfg['scale'], 4))
+        if cfg.get('clean'):
+            clean_weapon_part(o, remove_interior=cfg.get('remove_interior', True))
     if len(wparts) > 1:
         select_only(*wparts)
         bpy.ops.object.join()
@@ -469,8 +560,6 @@ def load_weapon(cfg, name, park_pos, prescale=False):
         w.data.transform(Euler([math.radians(a) for a in rot], 'XYZ').to_matrix().to_4x4())
     elif rot:
         w.data.transform(Matrix.Rotation(math.radians(rot), 4, 'Z'))
-    if prescale and cfg['scale'] != 1.0:
-        w.data.transform(Matrix.Scale(cfg['scale'], 4))
     pts = [v.co for v in w.data.vertices]
     ctr = Vector(((min(p.x for p in pts) + max(p.x for p in pts)) / 2,
                   (min(p.y for p in pts) + max(p.y for p in pts)) / 2,
@@ -525,14 +614,11 @@ def stage_mesh(faction, cache):
     for o in list(bpy.data.objects):
         if o.type == 'ARMATURE':
             bpy.data.objects.remove(o)
-    # rigid parts (no skin) -> Head ; rifle -> Rifle ; launcher -> Launcher
-    for o in (parts if faction != 'us' else []) + [rifle, launcher]:
+    # rigid body parts (no skin) -> Head
+    for o in (parts if faction != 'us' else []):
         if not o.vertex_groups:
-            bn = 'Rifle' if o is rifle else ('Launcher' if o is launcher else 'Head')
-            g = o.vertex_groups.new(name='RIGID:' + bn)
+            g = o.vertex_groups.new(name='RIGID:Head')
             g.add(list(range(len(o.data.vertices))), 1.0, 'REPLACE')
-    rifle.vertex_groups.new(name='RIFLE_TAG').add(list(range(len(rifle.data.vertices))), 1.0, 'REPLACE')
-    launcher.vertex_groups.new(name='LAUNCHER_TAG').add(list(range(len(launcher.data.vertices))), 1.0, 'REPLACE')
 
     # bake source = copies of the high parts, converted to emission
     hi = []
@@ -554,8 +640,13 @@ def stage_mesh(faction, cache):
     # decimate the low parts
     for o in parts:
         decimate(o, budget[o.name])
-    decimate_rifle(rifle, RIFLE_TRIS)
-    decimate_launcher(launcher, LAUNCHER_TRIS)
+    decimate_weapon(rifle, rcfg, RIFLE_TRIS)
+    decimate_weapon(launcher, lcfg, LAUNCHER_TRIS)
+    # Tag weapon vertices after decimation/voxel remesh so the groups survive remeshing.
+    for o, bn, tag in ((rifle, 'Rifle', 'RIFLE_TAG'), (launcher, 'Launcher', 'LAUNCHER_TAG')):
+        o.vertex_groups.clear()
+        o.vertex_groups.new(name='RIGID:' + bn).add(list(range(len(o.data.vertices))), 1.0, 'REPLACE')
+        o.vertex_groups.new(name=tag).add(list(range(len(o.data.vertices))), 1.0, 'REPLACE')
     for o in parts + [rifle, launcher]:
         o.name = ('lo_' + o.name)
     log('parts', {o.name: tris(o) for o in parts + [rifle, launcher]})
@@ -1611,6 +1702,7 @@ def make_lod(ob, arm):
     lod.parent = arm
     m = lod.modifiers.new('Armature', 'ARMATURE')
     m.object = arm
+    lod.data.validate()
     log('lod tris', tris(lod))
     return lod
 

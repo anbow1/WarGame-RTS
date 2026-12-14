@@ -99,11 +99,48 @@ export function resolveInitialQuality(
   return isIosDevice(device) || coarseNoFine ? 'minimal' : 'high';
 }
 
-function viewportSize(): { width: number; height: number; dpr: number } {
+export interface ViewportMetricsInput {
+  clientWidth?: number;
+  clientHeight?: number;
+  visualWidth?: number;
+  visualHeight?: number;
+  innerWidth: number;
+  innerHeight: number;
+  devicePixelRatio?: number;
+}
+
+/** Resolves the logical CSS viewport size and devicePixelRatio, preferring positive visualViewport/layout dimensions. */
+export function resolveViewportSize(input: ViewportMetricsInput): { width: number; height: number; dpr: number } {
+  const width =
+    input.visualWidth && input.visualWidth > 0
+      ? input.visualWidth
+      : input.clientWidth && input.clientWidth > 0
+        ? input.clientWidth
+        : input.innerWidth;
+  const height =
+    input.visualHeight && input.visualHeight > 0
+      ? input.visualHeight
+      : input.clientHeight && input.clientHeight > 0
+        ? input.clientHeight
+        : input.innerHeight;
+  return {
+    width,
+    height,
+    dpr: input.devicePixelRatio && input.devicePixelRatio > 0 ? input.devicePixelRatio : 1,
+  };
+}
+
+function viewportSize(canvas?: HTMLCanvasElement): { width: number; height: number; dpr: number } {
   const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-  const width = vv?.width && vv.width > 0 ? vv.width : window.innerWidth;
-  const height = vv?.height && vv.height > 0 ? vv.height : window.innerHeight;
-  return { width, height, dpr: window.devicePixelRatio || 1 };
+  return resolveViewportSize({
+    clientWidth: canvas?.clientWidth,
+    clientHeight: canvas?.clientHeight,
+    visualWidth: vv?.width,
+    visualHeight: vv?.height,
+    innerWidth: window.innerWidth,
+    innerHeight: window.innerHeight,
+    devicePixelRatio: window.devicePixelRatio,
+  });
 }
 
 export const SUN_COLOR = 0xfff1dc;
@@ -122,7 +159,11 @@ export class RtsScene {
   /** sun direction (towards the sun) */
   readonly sunDir = SUN_DIR.clone();
 
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
+
   private readonly isIos = isIosDevice(detectDeviceInfo());
+  private contextLost = false;
   private lastViewportW = 0;
   private lastViewportH = 0;
   private lastDpr = 0;
@@ -133,13 +174,14 @@ export class RtsScene {
     public quality: RtsQuality,
   ) {
     this.quality = capIosQuality(quality, this.isIos);
-    const vp = viewportSize();
+    const vp = viewportSize(canvas);
     const initial = computeCanvasMetrics(vp.width, vp.height, vp.dpr, this.quality.pixelRatioCap);
-    // Size the canvas before WebGL context creation so Safari does not lock a 300x150 backing store.
+    // Size the canvas before WebGL context creation so Safari does not lock a 300x150 backing store;
+    // keep CSS layout driven by #view { position: fixed; inset: 0; width: 100%; height: 100% }.
     canvas.width = initial.bufferWidth;
     canvas.height = initial.bufferHeight;
-    canvas.style.width = `${initial.cssWidth}px`;
-    canvas.style.height = `${initial.cssHeight}px`;
+    canvas.style.width = '';
+    canvas.style.height = '';
 
     const antialias = this.quality.antialias ?? this.quality.shadows;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
@@ -149,6 +191,22 @@ export class RtsScene {
     this.renderer.shadowMap.enabled = this.quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.resize();
+
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+      this.onContextLost?.();
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      const oldEnv = this.scene.environment;
+      this.scene.environment = this.makeEnvironment();
+      oldEnv?.dispose();
+      this.renderer.shadowMap.enabled = this.quality.shadows;
+      this.renderer.shadowMap.needsUpdate = this.quality.shadows;
+      this.resize();
+      this.onContextRestored?.();
+    });
 
     this.scene.background = this.makeSkyTexture();
     this.scene.fog = new THREE.Fog(SKY_HORIZON.clone(), 6000, 22000);
@@ -174,15 +232,14 @@ export class RtsScene {
   }
 
   resize(): void {
-    const { width, height, dpr } = viewportSize();
+    const { width, height, dpr } = viewportSize(this.canvas);
     const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap);
     this.lastViewportW = m.cssWidth;
     this.lastViewportH = m.cssHeight;
     this.lastDpr = dpr;
     this.lastCap = this.quality.pixelRatioCap;
-    this.renderer.setPixelRatio(m.pixelRatio);
-    this.renderer.setSize(m.cssWidth, m.cssHeight, true);
-    this.renderer.setViewport(0, 0, m.cssWidth, m.cssHeight);
+    // Update size and pixelRatio in one step without overriding CSS width/height 100%.
+    this.renderer.setDrawingBufferSize(m.cssWidth, m.cssHeight, m.pixelRatio);
     this.renderer.setScissor(0, 0, m.cssWidth, m.cssHeight);
     this.renderer.setScissorTest(false);
     this.camera.aspect = m.cssWidth / m.cssHeight;
@@ -210,14 +267,16 @@ export class RtsScene {
   }
 
   render(): void {
-    const { width, height, dpr } = viewportSize();
-    const cssW = Math.max(1, Math.round(width));
-    const cssH = Math.max(1, Math.round(height));
+    if (this.contextLost || this.renderer.getContext().isContextLost()) return;
+    const { width, height, dpr } = viewportSize(this.canvas);
+    const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap);
     if (
-      cssW !== this.lastViewportW ||
-      cssH !== this.lastViewportH ||
+      m.cssWidth !== this.lastViewportW ||
+      m.cssHeight !== this.lastViewportH ||
       dpr !== this.lastDpr ||
-      this.quality.pixelRatioCap !== this.lastCap
+      this.quality.pixelRatioCap !== this.lastCap ||
+      this.canvas.width !== m.bufferWidth ||
+      this.canvas.height !== m.bufferHeight
     ) {
       this.resize();
     }

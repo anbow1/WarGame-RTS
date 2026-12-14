@@ -30,6 +30,7 @@ import math
 import os
 import random
 import sys
+import tempfile
 
 import bmesh
 import bpy
@@ -40,6 +41,11 @@ import numpy as np
 PARIS_VEHICLES_DIR = r'C:\Users\bigbo\Documents\AI\FPS\paris\tools\vehicles'
 if os.path.isdir(PARIS_VEHICLES_DIR) and PARIS_VEHICLES_DIR not in sys.path:
     sys.path.insert(0, PARIS_VEHICLES_DIR)
+
+TOOLS_PAINT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'paint'))
+if os.path.isdir(TOOLS_PAINT_DIR) and TOOLS_PAINT_DIR not in sys.path:
+    sys.path.insert(0, TOOLS_PAINT_DIR)
+import glbtool as _glbtool
 
 try:
     import prepare_vehicle as pv
@@ -588,6 +594,7 @@ def classify_and_decimate_k2(budget):
     tracks_joined = join_objects(track_obs, 'K2_Tracks')
     if tracks_joined is not None:
         tracks_joined['role'] = ROLE_TRACK
+        tracks_joined['is_belt'] = True
         weld_and_planar(tracks_joined, weld_dist=0.022, angle_deg=15.0)
         decimate_symmetric(tracks_joined, remaining)
         track_obs = [tracks_joined]
@@ -677,6 +684,7 @@ def classify_and_decimate_borsuk(budget):
     tracks_joined = join_objects(track_obs, 'Borsuk_Tracks')
     if tracks_joined is not None:
         tracks_joined['role'] = ROLE_TRACK
+        tracks_joined['is_belt'] = True
         weld_and_planar(tracks_joined, weld_dist=0.008, angle_deg=12.0)
         decimate_symmetric(tracks_joined, remaining)
         track_obs = [tracks_joined]
@@ -1305,6 +1313,7 @@ def classify_and_decimate_krab(budget, xform):
     tracks_joined = join_objects(track_obs, 'Krab_Tracks')
     if tracks_joined is not None:
         tracks_joined['role'] = ROLE_TRACK
+        tracks_joined['is_belt'] = True
         weld_and_planar(tracks_joined, weld_dist=0.05, angle_deg=35.0)
         collapse_to_budget(tracks_joined, remaining)   # QEM stalls on the non-manifold link soup at ~10k triangles
         print(f'Krab tracks: {tri_count(tracks_joined)} tris (budget {remaining})')
@@ -2502,18 +2511,186 @@ def prepare_bake_materials_on_parts(hull_obs, turret_obs, gun_obs, seed, muzzle_
                 me.materials[slot_idx] = cache[key]
 
 
+def _bilinear_resize_rgb(arr, out_h, out_w):
+    """Resize an (H, W, 3) float32 array using bilinear interpolation without PIL."""
+    in_h, in_w, _ = arr.shape
+    ys = np.linspace(0.0, in_h - 1.0, out_h, dtype=np.float32)
+    xs = np.linspace(0.0, in_w - 1.0, out_w, dtype=np.float32)
+    y0 = np.floor(ys).astype(np.int32)
+    x0 = np.floor(xs).astype(np.int32)
+    y1 = np.minimum(y0 + 1, in_h - 1)
+    x1 = np.minimum(x0 + 1, in_w - 1)
+    wy = (ys - y0)[:, None, None]
+    wx = (xs - x0)[None, :, None]
+    top = arr[y0][:, x0] * (1.0 - wx) + arr[y0][:, x1] * wx
+    bot = arr[y1][:, x0] * (1.0 - wx) + arr[y1][:, x1] * wx
+    return top * (1.0 - wy) + bot * wy
+
+
+def build_polish_track_image():
+    """Extract the tiling tread strip from art_paladin.glb, crop overhangs, and tint to dark steel / muddy grey."""
+    paladin_glb = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', 'public', 'models', 'rts', 'art_paladin.glb'))
+    g = _glbtool.Glb.load(paladin_glb)
+    png_bytes = g.image_bytes(3)
+    with tempfile.NamedTemporaryFile(suffix='.png', delete=False) as tf:
+        tf.write(png_bytes)
+        tmp_path = tf.name
+    try:
+        src_img = bpy.data.images.load(tmp_path)
+        w, h = src_img.size
+        px = np.empty(w * h * 4, dtype=np.float32)
+        src_img.pixels.foreach_get(px)
+        bpy.data.images.remove(src_img)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+    arr = px.reshape(h, w, 4)
+    # Crop outer dual-pad tread (cols 2..218 out of 512), excluding end-connector overhang
+    x_lo = max(0, int(round(w * 2 / 512)))
+    x_hi = min(w, int(round(w * 218 / 512)))
+    crop = arr[:, x_lo:x_hi, :]
+    alpha = crop[:, :, 3:4]
+    bg = np.array([28.0 / 255.0, 29.0 / 255.0, 27.0 / 255.0], dtype=np.float32)
+    rgb = crop[:, :, :3] * alpha + bg * (1.0 - alpha)
+    resized = _bilinear_resize_rgb(rgb, 256, 256)
+
+    # Recolour to dark steel / muddy dark grey (sRGB values stored in 'sRGB' Blender image)
+    lum = resized.mean(axis=2, keepdims=True)
+    steel = np.clip(lum * np.array([0.96, 0.98, 1.00], dtype=np.float32) * 1.15 + (6.0 / 255.0), 0.0, 1.0)
+    mud = np.array([48.0, 45.0, 39.0], dtype=np.float32) / 255.0
+    final_rgb = np.clip(steel * 0.8 + mud * 0.2 * (lum / (50.0 / 255.0)), 0.0, 1.0)
+
+    rgba = np.ones((256, 256, 4), dtype=np.float32)
+    rgba[:, :, :3] = final_rgb
+    track_img = bpy.data.images.new('polish_track_albedo', width=256, height=256, alpha=False, float_buffer=False)
+    track_img.colorspace_settings.name = 'sRGB'
+    track_img.pixels.foreach_set(rgba.ravel())
+    track_img.pack()
+    return track_img
+
+
+def build_polish_track_material(track_img):
+    """PBR material using the repeating tread strip texture."""
+    mat = bpy.data.materials.new('polish_track')
+    mat.use_nodes = True
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    bsdf = next(n for n in nodes if n.type == 'BSDF_PRINCIPLED')
+    bsdf.inputs['Roughness'].default_value = 0.80
+    bsdf.inputs['Metallic'].default_value = 0.10
+    tex = nodes.new('ShaderNodeTexImage')
+    tex.image = track_img
+    tex.extension = 'REPEAT'
+    links.new(tex.outputs['Color'], bsdf.inputs['Base Color'])
+    return mat
+
+
+def compute_belt_uvs(P, target_pitch=0.70):
+    """Parameterize one closed track belt loop: U across tread width (X), V arc-length along loop (integer repeats)."""
+    cy = 0.5 * (P[:, 1].min() + P[:, 1].max())
+    cz = 0.5 * (P[:, 2].min() + P[:, 2].max())
+    ry = max(0.5 * (P[:, 1].max() - P[:, 1].min()), 1e-3)
+    rz = max(0.5 * (P[:, 2].max() - P[:, 2].min()), 1e-3)
+    th = np.arctan2((P[:, 1] - cy) / ry, (P[:, 2] - cz) / rz)
+
+    nb = 128
+    bi = np.clip(((th + np.pi) / (2.0 * np.pi) * nb).astype(np.int32), 0, nb - 1)
+    pts = np.zeros((nb, 2), dtype=np.float64)
+    has = np.zeros(nb, dtype=bool)
+    for b in range(nb):
+        bm = bi == b
+        if bm.any():
+            pts[b, 0] = np.median(P[bm, 1])
+            pts[b, 1] = np.median(P[bm, 2])
+            has[b] = True
+    idx_valid = np.where(has)[0]
+    if len(idx_valid) < nb and len(idx_valid) > 0:
+        ang_valid = np.concatenate([idx_valid - nb, idx_valid, idx_valid + nb])
+        pts_valid = np.vstack([pts[idx_valid], pts[idx_valid], pts[idx_valid]])
+        all_b = np.arange(nb)
+        pts[:, 0] = np.interp(all_b, ang_valid, pts_valid[:, 0])
+        pts[:, 1] = np.interp(all_b, ang_valid, pts_valid[:, 1])
+    for _ in range(4):
+        pts = 0.25 * np.roll(pts, -1, axis=0) + 0.5 * pts + 0.25 * np.roll(pts, 1, axis=0)
+
+    diffs = np.diff(np.vstack([pts, pts[:1]]), axis=0)
+    seg = np.hypot(diffs[:, 0], diffs[:, 1])
+    perim = float(seg.sum())
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    n_rep = max(1, int(round(perim / target_pitch)))
+
+    t_bin = (th + np.pi) / (2.0 * np.pi) * nb
+    s = np.interp(t_bin, np.arange(nb + 1), cum)
+    v = (s / max(perim, 1e-4)) * n_rep
+    x0, x1 = P[:, 0].min(), P[:, 0].max()
+    u = 0.02 + 0.96 * (P[:, 0] - x0) / max(x1 - x0, 1e-4)
+    return u, v, n_rep, perim
+
+
+def uv_unwrap_track_belt(ob, track_mat, target_pitch=0.70):
+    """Give a track-belt object clean loop UVs in 'UVMap' and assign the tiling polish_track material."""
+    me = ob.data
+    for ca in list(me.color_attributes):
+        me.color_attributes.remove(ca)
+    while len(me.uv_layers) > 0:
+        me.uv_layers.remove(me.uv_layers[-1])
+    me.uv_layers.new(name='UVMap')
+
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    uv_lay = bm.loops.layers.uv.verify()
+
+    left_faces, right_faces = [], []
+    for f in bm.faces:
+        (left_faces if f.calc_center_median().x < 0.0 else right_faces).append(f)
+
+    for side_name, faces in (('L', left_faces), ('R', right_faces)):
+        if not faces:
+            continue
+        vert_ids = sorted({l.vert.index for f in faces for l in f.loops})
+        g2l = {vi: idx for idx, vi in enumerate(vert_ids)}
+        P = np.array([bm.verts[vi].co[:] for vi in vert_ids], dtype=np.float64)
+        u_vert, v_vert, n_rep, perim = compute_belt_uvs(P, target_pitch=target_pitch)
+        print(f'Track belt {ob.name} [{side_name}]: perim={perim:.2f}m, repeats={n_rep}, pitch={perim / n_rep:.3f}m')
+        for f in faces:
+            l_idxs = [g2l[l.vert.index] for l in f.loops]
+            vs = [v_vert[k] for k in l_idxs]
+            if max(vs) - min(vs) > 0.5 * n_rep:
+                vs = [v + n_rep if v < 0.5 * n_rep else v for v in vs]
+            for l, k, vv in zip(f.loops, l_idxs, vs):
+                l[uv_lay].uv = (float(u_vert[k]), float(vv))
+
+    bm.to_mesh(me)
+    bm.free()
+    me.materials.clear()
+    me.materials.append(track_mat)
+    me.polygons.foreach_set('material_index', [0] * len(me.polygons))
+
+
 def unwrap_and_bake_vehicle(hull_obs, turret_obs, gun_obs, tex_size, samples, seed, muzzle_pos):
     """Join parts temporarily, Smart UV Project into one 2048x2048 layout, bake in Cycles, assign clean PBR material,
-    and split back into hull, turret, gun."""
-    hull_paint_obs = [o for o in hull_obs if o.get('role') == ROLE_PAINT]
-    szach_spot = find_szachownica_spot(hull_paint_obs or hull_obs)
+    and split back into hull, turret, gun. Separate belt meshes keep their own tiling tread material and loop UVs."""
+    belt_obs = [o for o in hull_obs if o.get('is_belt')]
+    bake_hull_obs = [o for o in hull_obs if not o.get('is_belt')]
+
+    if belt_obs:
+        track_img = build_polish_track_image()
+        track_mat = build_polish_track_material(track_img)
+        for ob in belt_obs:
+            uv_unwrap_track_belt(ob, track_mat)
+
+    hull_paint_obs = [o for o in bake_hull_obs if o.get('role') == ROLE_PAINT]
+    szach_spot = find_szachownica_spot(hull_paint_obs or bake_hull_obs)
 
     bake_img = bpy.data.images.new('polish_camo_albedo', width=tex_size, height=tex_size, alpha=False, float_buffer=False)
     bake_img.colorspace_settings.name = 'sRGB'
 
-    prepare_bake_materials_on_parts(hull_obs, turret_obs, gun_obs, seed, muzzle_pos, szach_spot, bake_img)
+    prepare_bake_materials_on_parts(bake_hull_obs, turret_obs, gun_obs, seed, muzzle_pos, szach_spot, bake_img)
 
-    combined = join_objects(hull_obs + turret_obs + gun_obs, '_vehicle_bake')
+    combined = join_objects(bake_hull_obs + turret_obs + gun_obs, '_vehicle_bake')
     me = combined.data
 
     # Strip any imported vertex colour attributes so Three.js GLTFLoader won't double-multiply COLOR_0
@@ -2605,6 +2782,9 @@ def unwrap_and_bake_vehicle(hull_obs, turret_obs, gun_obs, tex_size, samples, se
         split_out[pname] = ob_p
 
     bpy.data.objects.remove(combined)
+    if belt_obs:
+        split_out['hull'] = join_objects([split_out['hull']] + belt_obs, 'hull')
+        split_out['hull'].data.uv_layers[0].name = 'UVMap'
     return split_out['hull'], split_out['turret'], split_out['gun'], bake_img
 
 
@@ -2771,11 +2951,11 @@ def export_game_glb(out_base, source_filename, obs, turret_pivot, gun_pivot_hull
         gun_ob.data.transform(Matrix.Translation(-gun_pivot_hull))
 
     # Purge unused images/materials before exporting so old high-res textures are not bundled
-    keep_imgs = {'polish_camo_albedo'}
+    keep_imgs = {'polish_camo_albedo', 'polish_track_albedo'}
     for im in list(bpy.data.images):
         if im.name not in keep_imgs:
             bpy.data.images.remove(im)
-    keep_mats = {'polish_camo'}
+    keep_mats = {'polish_camo', 'polish_track'}
     for m in list(bpy.data.materials):
         if m.name not in keep_mats:
             bpy.data.materials.remove(m)

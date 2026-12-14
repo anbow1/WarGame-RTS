@@ -35,6 +35,8 @@ import {
   collectMaterialTextures,
   disposeUnusedTextures,
   dropMaterialDetailMaps,
+  hasMissingCpuImages,
+  restoreTextureListFromGltf,
   type TextureBudget,
 } from './textureBudget';
 import { type AnimUniforms, createAnimUniforms, patchAnimMaterials } from './vehicleAnim';
@@ -100,6 +102,14 @@ const BASE = `${import.meta.env.BASE_URL}models/rts/`;
 const templates = new Map<string, Template>();
 const jetTemplates = new Map<Side, THREE.Group>();
 const droneTemplates = new Map<DroneModelKey, THREE.Group>();
+
+interface RestorableGlb {
+  file: string;
+  textures: THREE.Texture[];
+  skipFree: Set<THREE.Texture>;
+  budget: TextureBudget;
+}
+const restorableUnits: RestorableGlb[] = [];
 
 /** Fit, turn and lift a loaded scene: the result faces +z with its base on y = 0. */
 export function fitModel(scene: THREE.Object3D, entry: GlbEntry, length: number): THREE.Group {
@@ -453,6 +463,7 @@ export async function loadUnitModels(
   templates.clear();
   jetTemplates.clear();
   droneTemplates.clear();
+  restorableUnits.length = 0;
   let manifest: Record<string, GlbEntry>;
   try {
     const res = await fetch(`${BASE}models.json`, { cache: 'no-cache' });
@@ -485,10 +496,13 @@ export async function loadUnitModels(
         });
         if (before) disposeUnusedTextures(before, gltf.scene);
         if (budget) {
+          const skipFree = collectTrackTextures(gltf.scene);
+          const kept = [...collectMaterialTextures(gltf.scene, file).keys()];
           await applyTextureBudget(gltf.scene, budget, {
-            skipFreeTextures: collectTrackTextures(gltf.scene),
+            skipFreeTextures: skipFree,
             label: file,
           });
+          restorableUnits.push({ file, textures: kept, skipFree, budget });
         }
         return { scene: gltf.scene, side, k };
       });
@@ -530,6 +544,28 @@ export async function loadUnitModels(
   ktx2.dispose();
   if (skipped.length > 0 && import.meta.env.DEV) console.debug(`models.json: skipped keys the game does not know: ${skipped.join(', ')}`);
   return templates.size + jetTemplates.size + droneTemplates.size;
+}
+
+/** Re-uploads any unit GLB textures whose CPU image was freed before a WebGL context loss. */
+export async function restoreUnitTextures(renderer: THREE.WebGLRenderer): Promise<number> {
+  if (!restorableUnits.some((e) => hasMissingCpuImages(e.textures))) return 0;
+  const ktx2 = new KTX2Loader().setTranscoderPath(`${import.meta.env.BASE_URL}basis/`).detectSupport(renderer);
+  const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
+  let restored = 0;
+  try {
+    for (const entry of restorableUnits) {
+      if (!hasMissingCpuImages(entry.textures)) continue;
+      try {
+        const gltf = await loader.loadAsync(BASE + entry.file);
+        restored += await restoreTextureListFromGltf(entry.textures, gltf.scene, entry.budget, entry.skipFree);
+      } catch (e) {
+        console.warn(`models: failed to restore textures for ${entry.file}`, e);
+      }
+    }
+  } finally {
+    ktx2.dispose();
+  }
+  return restored;
 }
 
 export function hasGlb(key: string): boolean {

@@ -12,9 +12,20 @@ import { normaliseMaterials } from './glbModels';
 import {
   applyTextureBudget,
   collectMaterialTextures,
+  disposeTempScene,
   disposeUnusedTextures,
+  hasMissingCpuImages,
+  restoreTextureListFromGltf,
   type TextureBudget,
 } from './textureBudget';
+
+interface RestorableBuildingGlb {
+  file: string;
+  filterCatalog: boolean;
+  textures: THREE.Texture[];
+  budget: TextureBudget;
+}
+const restorableBuildings: RestorableBuildingGlb[] = [];
 
 export type BuildingSetName = 'rural' | 'brown' | 'down' | 'pl_set';
 export type FacadeSide = 'px' | 'nx' | 'pz' | 'nz';
@@ -431,7 +442,11 @@ async function loadBuildingSet(prefix: BuildingSetName, loader: GLTFLoader, budg
   const allTextures = collectMaterialTextures(gltf.scene, `${prefix}.glb`);
   normaliseMaterials(keptGroup, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
   disposeUnusedTextures(allTextures, keptGroup);
-  if (budget) await applyTextureBudget(keptGroup, budget, { label: `${prefix}.glb` });
+  if (budget) {
+    const kept = [...collectMaterialTextures(keptGroup, `${prefix}.glb`).keys()];
+    await applyTextureBudget(keptGroup, budget, { label: `${prefix}.glb` });
+    restorableBuildings.push({ file: `${prefix}.glb`, filterCatalog: true, textures: kept, budget });
+  }
 
   const primitives = new Map<string, Primitive[]>();
   for (const entry of catalog) {
@@ -548,7 +563,11 @@ async function buildChurches(
   const before = budget?.dropDetailMaps ? collectMaterialTextures(gltf.scene, 'church_pl.glb') : null;
   normaliseMaterials(gltf.scene, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
   if (before) disposeUnusedTextures(before, gltf.scene);
-  if (budget) await applyTextureBudget(gltf.scene, budget, { label: 'church_pl.glb' });
+  if (budget) {
+    const kept = [...collectMaterialTextures(gltf.scene, 'church_pl.glb').keys()];
+    await applyTextureBudget(gltf.scene, budget, { label: 'church_pl.glb' });
+    restorableBuildings.push({ file: 'church_pl.glb', filterCatalog: false, textures: kept, budget });
+  }
   gltf.scene.updateMatrixWorld(true);
   const prims: Primitive[] = [];
   gltf.scene.traverse((child) => {
@@ -605,6 +624,7 @@ export async function buildGlbBuildings(
   budget?: TextureBudget,
   refsOut?: BuildingInstanceRef[][],
 ): Promise<THREE.Group> {
+  restorableBuildings.length = 0;
   const loader = new GLTFLoader();
   const loaded = await Promise.all(SETS.map((s) => loadBuildingSet(s, loader, budget)));
   const catalog: BuildingCatalogEntry[] = [];
@@ -709,4 +729,37 @@ export async function buildGlbBuildings(
   if (churches) group.add(churches);
 
   return group;
+}
+
+/** Re-uploads building GLB textures whose CPU image was freed before a WebGL context loss. */
+export async function restoreBuildingTextures(): Promise<number> {
+  if (!restorableBuildings.some((e) => hasMissingCpuImages(e.textures))) return 0;
+  const loader = new GLTFLoader();
+  let restored = 0;
+  for (const entry of restorableBuildings) {
+    if (!hasMissingCpuImages(entry.textures)) continue;
+    try {
+      const gltf = await loader.loadAsync(BASE + entry.file);
+      if (entry.filterCatalog) {
+        const res = await fetch(`${BASE}${entry.file.replace(/\.glb$/i, '.json')}`);
+        if (!res.ok) {
+          disposeTempScene(gltf.scene);
+          continue;
+        }
+        const catalog = ((await res.json()) as BuildingCatalogEntry[]).filter(isAllowedBuilding);
+        const keptGroup = new THREE.Group();
+        for (const item of catalog) {
+          const node = gltf.scene.getObjectByName(item.name);
+          if (node) keptGroup.add(node);
+        }
+        restored += await restoreTextureListFromGltf(entry.textures, keptGroup, entry.budget);
+        disposeTempScene(gltf.scene);
+      } else {
+        restored += await restoreTextureListFromGltf(entry.textures, gltf.scene, entry.budget);
+      }
+    } catch (e) {
+      console.warn(`buildings: failed to restore textures for ${entry.file}`, e);
+    }
+  }
+  return restored;
 }

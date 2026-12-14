@@ -7,7 +7,8 @@
  "k2": {
   "file": "mbt_k2.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": -0.25
  },
  "m1a2pl": {
   "file": "mbt_west.glb",
@@ -43,7 +44,8 @@
  "borsuk": {
   "file": "ifv_borsuk.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": -0.25
  },
  "rosomak": {
   "file": "apc_rosomak.glb",
@@ -175,7 +177,8 @@
  "krab": {
   "file": "art_krab.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": -0.25
  },
  "homar": {
   "file": "mlrs_homar.glb",

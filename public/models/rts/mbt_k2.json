@@ -59,11 +59,11 @@
   }
  },
  "triangles": 57451,
- "albedo": 0.088,
+ "albedo": 0.0955,
  "anim": {
   "wheels": 16,
   "ramp": false,
-  "tracks": false,
+  "tracks": true,
   "axis": "x",
   "groups": [
    [

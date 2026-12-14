@@ -18,9 +18,10 @@ import { missionById, MISSIONS } from './campaign/missions';
 import type { CampaignDifficulty, MissionDef } from './campaign/types';
 import { type Faction, FACTION_NAME, factionSide, PACKAGES, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
+import { restoreBuildingTextures } from './render/buildingModels';
 import { Effects } from './render/effects';
-import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys } from './render/glbModels';
-import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } from './render/infantryModels';
+import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys, restoreUnitTextures } from './render/glbModels';
+import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels, restoreInfantryTextures } from './render/infantryModels';
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
 import { qualityForDevice, resolveInitialQuality, RtsScene } from './render/scene';
@@ -417,12 +418,14 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   controls.onMenu = () => setMenu(!menuOpen);
   $('btn-menu').onclick = () => setMenu(!menuOpen);
   $('ig-resume').onclick = () => setMenu(false);
-  $('ig-save').onclick = () => {
-    const data = saveGame(sim, ai, {
+  const buildSaveData = (): SaveData =>
+    saveGame(sim, ai, {
       seed, side, factions, difficulty, savedAt: Date.now(),
       camera: { tx: cam.tx, tz: cam.tz, dist: cam.dist, yaw: cam.yaw, tilt: cam.tilt },
       ...(sim.mission ? { mission: { id: sim.mission.defId, faction: sim.mission.playerFaction, difficulty: activeDifficulty } } : {}),
     });
+  $('ig-save').onclick = () => {
+    const data = buildSaveData();
     igStatus.textContent = storeSave(data) ? 'Zapisano' : 'Przeglądarka nie przyjęła zapisu';
     const save = readSave();
     $('ingame-info').textContent = save ? `Zapis: ${describeSave(save)}` : '';
@@ -440,14 +443,50 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     overlay.resize();
     effects.setViewport(window.visualViewport?.height || window.innerHeight, view.camera.fov);
   };
-  window.addEventListener('resize', onResize);
-  window.addEventListener('orientationchange', () => {
+  let settleTimer = 0;
+  const scheduleSettledResize = () => {
     onResize();
     requestAnimationFrame(onResize);
-    setTimeout(onResize, 150);
+    clearTimeout(settleTimer);
+    settleTimer = window.setTimeout(onResize, 150);
+  };
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', scheduleSettledResize);
+  window.addEventListener('pageshow', scheduleSettledResize);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') scheduleSettledResize();
   });
   window.visualViewport?.addEventListener('resize', onResize);
   onResize();
+
+  // Recover from iOS WebGL context loss: restore freed GLB textures in place on restore,
+  // or autosave and reload if the browser never restores the context.
+  let contextLossTimer = 0;
+  let restoringTextures = false;
+  view.onContextLost = () => {
+    clearTimeout(contextLossTimer);
+    contextLossTimer = window.setTimeout(() => {
+      if (storeSave(buildSaveData())) {
+        sessionStorage.setItem(LOAD_FLAG, '1');
+        location.reload();
+      }
+    }, 5000);
+  };
+  view.onContextRestored = () => {
+    clearTimeout(contextLossTimer);
+    scheduleSettledResize();
+    if (restoringTextures) return;
+    restoringTextures = true;
+    void (async () => {
+      try {
+        await restoreUnitTextures(view.renderer);
+        await restoreBuildingTextures();
+        await restoreInfantryTextures(view.renderer);
+      } finally {
+        restoringTextures = false;
+      }
+    })();
+  };
 
   // compile every material before the first frame of play
   cam.apply(view.camera);
@@ -464,6 +503,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   let last = performance.now();
   let acc = 0;
   let ended = false;
+  let firstFrameSettled = false;
   const loop = (now: number) => {
     requestAnimationFrame(loop);
     const dt = Math.min(0.1, (now - last) / 1000);
@@ -494,11 +534,15 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
     units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
-    view.render();
+    if (!restoringTextures) view.render();
 
     screen.update(sim, view.camera, alpha);
     overlay.draw(sim, view.camera, controls, cam.dist);
     hud.update(SPEEDS[speedIdx]!, paused || menuOpen);
+    if (!firstFrameSettled) {
+      firstFrameSettled = true;
+      scheduleSettledResize();
+    }
 
     if (sim.winner >= 0 && !ended) {
       ended = true;

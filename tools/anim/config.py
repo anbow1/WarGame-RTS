@@ -6,8 +6,7 @@ import math
 import numpy as np
 from animlib import island_stats
 
-# mbt_k2, ifv_borsuk, art_krab use the baked non-tiling polish_camo atlas rather than a repeating track strip
-TR = 'mbt_west mbt_east ifv_west ifv_east art_msta art_paladin art_chosta'.split()
+TR = 'mbt_west mbt_east mbt_k2 ifv_west ifv_east ifv_borsuk art_krab art_msta art_paladin art_chosta'.split()
 CFG = {n: {'tracks': True} for n in TR}
 
 

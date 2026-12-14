@@ -248,6 +248,114 @@ async function downscaleImage(
   return canvas;
 }
 
+function attachFreeOnUpload(tex: THREE.Texture): void {
+  tex.onUpdate = () => {
+    closeImage(tex.image);
+    tex.image = null;
+    tex.onUpdate = null;
+  };
+}
+
+async function applySingleTextureBudget(
+  tex: THREE.Texture,
+  budget: TextureBudget,
+  skipFree: boolean,
+): Promise<void> {
+  const dims = getImageDimensions(tex.image);
+  if (dims) {
+    const target = computeTargetTextureSize(dims.width, dims.height, budget.maxTextureSize);
+    if (target.resized) {
+      const resized = await downscaleImage(tex.image, target.width, target.height, tex);
+      if (resized) {
+        closeImage(tex.image);
+        tex.image = resized;
+        tex.needsUpdate = true;
+        tex.userData.__texSize = { width: target.width, height: target.height };
+      } else {
+        tex.userData.__texSize = { width: dims.width, height: dims.height };
+      }
+    } else {
+      tex.userData.__texSize = { width: dims.width, height: dims.height };
+    }
+  }
+
+  if (budget.freeCpuImagesAfterUpload && !skipFree) {
+    attachFreeOnUpload(tex);
+  }
+}
+
+/** True when any non-compressed, non-data texture in the list has lost its CPU image. */
+export function hasMissingCpuImages(textures: readonly THREE.Texture[]): boolean {
+  return textures.some(
+    (tex) => !(tex as THREE.CompressedTexture).isCompressedTexture && !(tex as THREE.DataTexture).isDataTexture && !tex.image,
+  );
+}
+
+/** Disposes geometries, materials, and remaining textures of a temporary GLTF scene. */
+export function disposeTempScene(root: THREE.Object3D, extraTextures?: Iterable<THREE.Texture>): void {
+  const geos = new Set<THREE.BufferGeometry>();
+  const mats = new Set<THREE.Material>();
+  const texs = new Set<THREE.Texture>(collectMaterialTextures(root).keys());
+  if (extraTextures) {
+    for (const tex of extraTextures) texs.add(tex);
+  }
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.geometry) geos.add(mesh.geometry);
+    for (const m of materialsOf(o)) mats.add(m);
+  });
+  for (const tex of texs) {
+    if (!(tex as THREE.CompressedTexture).isCompressedTexture && tex.image) {
+      closeImage(tex.image);
+      tex.image = null;
+    }
+    tex.dispose();
+  }
+  for (const m of mats) m.dispose();
+  for (const g of geos) g.dispose();
+}
+
+/**
+ * Restores any freed non-compressed textures in `targetTextures` from a freshly loaded `freshRoot`,
+ * downscaling to `budget.maxTextureSize` and re-attaching CPU cleanup after upload.
+ */
+export async function restoreTextureListFromGltf(
+  targetTextures: readonly THREE.Texture[],
+  freshRoot: THREE.Object3D,
+  budget: TextureBudget,
+  skipFreeTextures?: Set<THREE.Texture>,
+): Promise<number> {
+  const allFresh = [...collectMaterialTextures(freshRoot).keys()];
+  if (budget.dropDetailMaps) {
+    const mats = new Set<THREE.Material>();
+    freshRoot.traverse((o) => {
+      for (const m of materialsOf(o)) mats.add(m);
+    });
+    for (const m of mats) dropMaterialDetailMaps(m);
+  }
+  const freshTextures = [...collectMaterialTextures(freshRoot).keys()];
+  let restored = 0;
+  for (let i = 0; i < targetTextures.length; i++) {
+    const oldTex = targetTextures[i]!;
+    if (
+      (oldTex as THREE.CompressedTexture).isCompressedTexture ||
+      (oldTex as THREE.DataTexture).isDataTexture ||
+      oldTex.image
+    ) {
+      continue;
+    }
+    const freshTex = freshTextures[i];
+    if (!freshTex?.image) continue;
+    oldTex.image = freshTex.image;
+    freshTex.image = null;
+    oldTex.needsUpdate = true;
+    await applySingleTextureBudget(oldTex, budget, skipFreeTextures?.has(oldTex) ?? false);
+    restored++;
+  }
+  disposeTempScene(freshRoot, allFresh);
+  return restored;
+}
+
 export interface ApplyTextureBudgetOptions {
   /** Textures whose CPU image must stay intact (e.g. shared track maps cloned per instance). */
   skipFreeTextures?: Set<THREE.Texture>;
@@ -291,31 +399,7 @@ export async function applyTextureBudget(
 
       if ((tex as THREE.DataTexture).isDataTexture) return;
 
-      const dims = getImageDimensions(tex.image);
-      if (dims) {
-        const target = computeTargetTextureSize(dims.width, dims.height, budget.maxTextureSize);
-        if (target.resized) {
-          const resized = await downscaleImage(tex.image, target.width, target.height, tex);
-          if (resized) {
-            closeImage(tex.image);
-            tex.image = resized;
-            tex.needsUpdate = true;
-            tex.userData.__texSize = { width: target.width, height: target.height };
-          } else {
-            tex.userData.__texSize = { width: dims.width, height: dims.height };
-          }
-        } else {
-          tex.userData.__texSize = { width: dims.width, height: dims.height };
-        }
-      }
-
-      if (budget.freeCpuImagesAfterUpload && !options.skipFreeTextures?.has(tex)) {
-        tex.onUpdate = () => {
-          closeImage(tex.image);
-          tex.image = null;
-          tex.onUpdate = null;
-        };
-      }
+      await applySingleTextureBudget(tex, budget, options.skipFreeTextures?.has(tex) ?? false);
     }),
   );
 }

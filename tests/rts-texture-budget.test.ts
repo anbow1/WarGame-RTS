@@ -7,8 +7,10 @@ import {
   computeTargetTextureSize,
   computeTextureBudget,
   dropMaterialDetailMaps,
+  hasMissingCpuImages,
   isIosDevice,
   measureTextureMemory,
+  restoreTextureListFromGltf,
 } from '../src/rts/render/textureBudget';
 
 afterEach(() => {
@@ -240,5 +242,54 @@ describe('textureBudget helpers', () => {
     expect(plRu.has('m2a4')).toBe(false);
     expect(plRu.has('paladin')).toBe(false);
     expect(plRu.has('himars')).toBe(false);
+  });
+
+  it('restores freed non-compressed textures from a fresh GLTF scene while respecting budget and skipFree', async () => {
+    const closeSpy = vi.fn();
+    const downscaledBitmap = { width: 512, height: 512, close: closeSpy };
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(downscaledBitmap));
+
+    const camoTex = new THREE.Texture(null);
+    const trackTex = new THREE.Texture({ width: 256, height: 256, close: vi.fn() } as unknown as TexImageSource);
+    const ktxTex = new THREE.CompressedTexture(
+      [{ data: new Uint8Array(64), width: 256, height: 256 }] as unknown as ImageData[],
+      256,
+      256,
+    );
+    expect(hasMissingCpuImages([camoTex, trackTex, ktxTex])).toBe(true);
+    expect(hasMissingCpuImages([trackTex, ktxTex])).toBe(false);
+
+    const freshCamoClose = vi.fn();
+    const freshCamoTex = new THREE.Texture({ width: 2048, height: 2048, close: freshCamoClose } as unknown as TexImageSource);
+    const freshDetailClose = vi.fn();
+    const freshDetailTex = new THREE.Texture({ width: 1024, height: 1024, close: freshDetailClose } as unknown as TexImageSource);
+    const freshTrackTex = new THREE.Texture({ width: 256, height: 256, close: vi.fn() } as unknown as TexImageSource);
+    const freshKtxTex = new THREE.CompressedTexture(
+      [{ data: new Uint8Array(64), width: 256, height: 256 }] as unknown as ImageData[],
+      256,
+      256,
+    );
+
+    const freshRoot = new THREE.Group();
+    freshRoot.add(
+      new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map: freshCamoTex, normalMap: freshDetailTex })),
+      new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map: freshTrackTex })),
+      new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ map: freshKtxTex })),
+    );
+
+    const budget = computeTextureBudget('minimal', { userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)' });
+    const count = await restoreTextureListFromGltf([camoTex, trackTex, ktxTex], freshRoot, budget, new Set([trackTex]));
+
+    expect(count).toBe(1);
+    expect(camoTex.image).toBe(downscaledBitmap);
+    expect(camoTex.userData.__texSize).toEqual({ width: 512, height: 512 });
+    expect(typeof camoTex.onUpdate).toBe('function');
+    expect(freshCamoClose).toHaveBeenCalledTimes(1);
+    expect(freshDetailClose).toHaveBeenCalledTimes(1);
+
+    // Re-uploading frees CPU image again
+    camoTex.onUpdate!(camoTex);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(camoTex.image).toBeNull();
   });
 });

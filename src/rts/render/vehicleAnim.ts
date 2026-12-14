@@ -195,13 +195,15 @@ uniform float uRampOpen;
 uniform vec2 uTrackShift;
 uniform vec2 uTrackAxis;
 uniform vec3 uAnimGroups[64];
+int vaGroupIdx() { return clamp(int(_anim.y + 0.5), 0, 63); }
 float vaAngle() {
   float k = _anim.x;
-  if (k > 0.5 && k < 1.5) return uWheelAngle / max(uAnimGroups[int(_anim.y + 0.5)].z, 0.05);
-  if (k > 1.5 && k < 2.5) return uAnimGroups[int(_anim.y + 0.5)].z * uRampOpen;
-  return 0.0;
+  float a = 0.0;
+  if (k > 0.5 && k < 1.5) a = uWheelAngle / max(uAnimGroups[vaGroupIdx()].z, 0.05);
+  else if (k > 1.5 && k < 2.5) a = uAnimGroups[vaGroupIdx()].z * uRampOpen;
+  return a;
 }
-vec2 vaHub() { return uAnimGroups[int(_anim.y + 0.5)].xy; }
+vec2 vaHub() { return uAnimGroups[vaGroupIdx()].xy; }
 vec3 vaRot(vec3 p, vec2 hub, float a) {
   float s = sin(a);
   float c = cos(a);

@@ -4,6 +4,7 @@ import {
   isCoarseTouchDevice,
   qualityForDevice,
   resolveInitialQuality,
+  resolveViewportSize,
 } from '../src/rts/render/scene';
 
 afterEach(() => {
@@ -80,5 +81,40 @@ describe('RtsScene canvas metrics and initial quality', () => {
       matchMedia: (q: string) => ({ matches: q.includes('coarse') || q.includes('fine') }),
     });
     expect(isCoarseTouchDevice()).toBe(false);
+  });
+
+  it('computes canvas metrics consistently for every stored quality on iPad', () => {
+    const ipad = { userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)', platform: 'MacIntel', maxTouchPoints: 5 };
+    for (const stored of ['minimal', 'low', 'high'] as const) {
+      const preset = resolveInitialQuality(stored, ipad, true);
+      const q = qualityForDevice(preset, ipad);
+      const m = computeCanvasMetrics(1000, 730, 2, q.pixelRatioCap);
+      expect(m.cssWidth).toBe(1000);
+      expect(m.cssHeight).toBe(730);
+      expect(m.bufferWidth).toBe(Math.floor(1000 * m.pixelRatio));
+      expect(m.bufferHeight).toBe(Math.floor(730 * m.pixelRatio));
+      expect(m.pixelRatio).toBeLessThanOrEqual(q.pixelRatioCap);
+    }
+    expect(computeCanvasMetrics(0, -10, Number.NaN, 0)).toEqual({
+      cssWidth: 1,
+      cssHeight: 1,
+      pixelRatio: 1,
+      bufferWidth: 1,
+      bufferHeight: 1,
+    });
+  });
+
+  it('resolves viewport size preferring visualViewport, then canvas layout box, then inner size', () => {
+    expect(
+      resolveViewportSize({ visualWidth: 1080, visualHeight: 730, clientWidth: 1080, clientHeight: 810, innerWidth: 1080, innerHeight: 810, devicePixelRatio: 2 }),
+    ).toEqual({ width: 1080, height: 730, dpr: 2 });
+
+    expect(
+      resolveViewportSize({ visualWidth: 0, visualHeight: 0, clientWidth: 1080, clientHeight: 810, innerWidth: 100, innerHeight: 100, devicePixelRatio: 2 }),
+    ).toEqual({ width: 1080, height: 810, dpr: 2 });
+
+    expect(
+      resolveViewportSize({ innerWidth: 1280, innerHeight: 800, devicePixelRatio: 0 }),
+    ).toEqual({ width: 1280, height: 800, dpr: 1 });
   });
 });
