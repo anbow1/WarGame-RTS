@@ -7,10 +7,11 @@ import { orderMove } from '../sim/orders';
 import type { Sim } from '../sim/sim';
 import { isCounterBatteryReady, isRevealedArtillery } from '../sim/spotting';
 import type { Unit } from '../sim/unit';
+import { applyMissionFloor } from './campaignSave';
 import { missionById } from './missions';
 import { findFreeSpot } from './placement';
 import { PLAYER_PKG, resolveForceSpec } from './roles';
-import type { CampaignDifficulty, ForceDef, MissionDef, Place } from './types';
+import type { CampaignDifficulty, CarriedUnit, ForceDef, MissionDef, Place } from './types';
 
 export type ObjectiveStatus = 'active' | 'done' | 'failed';
 
@@ -40,6 +41,8 @@ export interface MissionSaveData {
   defId: string;
   playerFaction: 'pl' | 'nato';
   difficulty?: CampaignDifficulty;
+  campaign?: boolean;
+  toppedUp?: boolean;
   objectives: ObjectiveProgress[];
   startIds: number[];
   startVehicleIds: number[];
@@ -54,6 +57,8 @@ export class MissionState {
   defId: string;
   playerFaction: 'pl' | 'nato';
   difficulty: CampaignDifficulty;
+  campaign = false;
+  toppedUp = false;
   objectives: ObjectiveProgress[];
   startIds: number[];
   startVehicleIds: number[];
@@ -89,6 +94,8 @@ export class MissionState {
       defId: this.defId,
       playerFaction: this.playerFaction,
       difficulty: this.difficulty,
+      ...(this.campaign ? { campaign: true } : {}),
+      ...(this.toppedUp ? { toppedUp: true } : {}),
       objectives: this.objectives.map((o) => ({ ...o })),
       startIds: [...this.startIds],
       startVehicleIds: [...this.startVehicleIds],
@@ -113,6 +120,8 @@ export class MissionState {
       [...data.startVehicleIds],
       data.difficulty ?? 'normal',
     );
+    st.campaign = Boolean(data.campaign);
+    st.toppedUp = Boolean(data.toppedUp);
     st.result = data.result;
     st.failReason = data.failReason ?? '';
     st.firedTriggers = [...(data.firedTriggers ?? [])];
@@ -205,12 +214,126 @@ function spawnForce(sim: Sim, force: ForceDef, side: Side, playerFaction: 'pl' |
   return sim.unitList.slice(before);
 }
 
+export interface SetupMissionOptions {
+  carriedUnits?: readonly CarriedUnit[];
+  campaign?: boolean;
+  skipFloor?: boolean;
+}
+
+function applyCarriedState(u: Unit, cu: CarriedUnit): void {
+  if (!u.isInfantry) {
+    u.hp = Math.max(0.05, Math.min(u.spec.hp, cu.hp));
+    u.immobilized = Boolean(cu.immobilized);
+    u.gunDamaged = Boolean(cu.gunDamaged);
+  } else {
+    const targetMen = Math.max(1, Math.min(u.spec.hp, Math.round(cu.men)));
+    for (let i = 0; i < u.soldiers.length; i++) {
+      u.soldiers[i]!.alive = i < targetMen;
+    }
+  }
+  for (let i = 0; i < u.weapons.length; i++) {
+    const v = cu.ammo[i];
+    if (v !== undefined) {
+      u.weapons[i]!.ammo = Math.max(0, Math.min(u.weapons[i]!.spec.ammo, v));
+    }
+  }
+  if (cu.smokeLeft !== undefined) u.smokeLeft = Math.max(0, Math.min(u.spec.smoke ?? 0, cu.smokeLeft));
+  if (cu.apsLeft !== undefined) u.apsLeft = Math.max(0, Math.min(u.spec.aps?.charges ?? 0, cu.apsLeft));
+  if (cu.supplyLeft !== undefined) u.supplyLeft = Math.max(0, Math.min(u.spec.supply ?? 0, cu.supplyLeft));
+  if (cu.reconDrones !== undefined) u.reconDrones = Math.max(0, Math.min(u.spec.reconDrones ?? 0, cu.reconDrones));
+  if (cu.fpvDrones !== undefined) u.fpvDrones = Math.max(0, Math.min(u.spec.fpvDrones ?? 0, cu.fpvDrones));
+}
+
+function spawnCarriedUnits(sim: Sim, units: readonly CarriedUnit[], anchorPlace: Place, side: Side): Unit[] {
+  const anchor = resolvePlace(sim, anchorPlace, side);
+  const heading = side === 0 ? Math.PI / 2 : -Math.PI / 2;
+  const spawnedByIdx = new Map<number, Unit>();
+  const clsCount = new Map<string, number>();
+  const nextIdx = (k: string) => {
+    const n = clsCount.get(k) ?? 0;
+    clsCount.set(k, n + 1);
+    return n;
+  };
+  const tanks: Unit[] = [];
+
+  const placeOffset = (cls: string, idx: number): { dx: number; dz: number } => {
+    if (cls === 'tank') return { dx: 60 - Math.floor(idx / 3) * 45, dz: 60 + ((idx % 3) - 1) * 35 };
+    if (cls === 'ifv') return { dx: 110 - Math.floor(idx / 2) * 45, dz: idx % 2 === 0 ? -80 : 140 };
+    if (cls === 'mortar' || cls === 'artillery') return { dx: -180, dz: -40 + idx * 45 };
+    if (cls === 'supply') return { dx: -150, dz: 70 + idx * 45 };
+    if (cls === 'truck') return { dx: -150, dz: -110 + idx * 45 };
+    if (cls === 'aa') return { dx: -70, dz: 115 + idx * 45 };
+    return { dx: 90 - Math.floor(idx / 3) * 45, dz: -60 + (idx % 3) * 60 };
+  };
+
+  // First pass: spawn non-passenger units (or passengers whose carrier index is out of range).
+  const deferredPassengers: number[] = [];
+  for (let i = 0; i < units.length; i++) {
+    const cu = units[i]!;
+    if (cu.carrierIndex !== undefined && cu.carrierIndex >= 0 && cu.carrierIndex < units.length && cu.carrierIndex !== i) {
+      deferredPassengers.push(i);
+      continue;
+    }
+    const uspec = SPEC[cu.key];
+    let sx: number;
+    let sz: number;
+    if (uspec.mobility === 'air') {
+      const pad = sim.pads[side];
+      sx = pad.x;
+      sz = pad.z + nextIdx('heli') * 30;
+    } else {
+      const idx = nextIdx(uspec.cls);
+      const off = placeOffset(uspec.cls, idx);
+      const tx = anchor.x + off.dx;
+      const tz = anchor.z + off.dz;
+      const navCls = sim.map.navClass(uspec.mobility, uspec.amphibious);
+      const occupied = sim.unitList.filter((u) => u.onMap);
+      const spot = findFreeSpot(sim.map, tx, tz, navCls, occupied, uspec.cls === 'infantry');
+      sx = spot.x;
+      sz = spot.z;
+    }
+    const u = sim.spawn(cu.key, side, sx, sz, heading);
+    applyCarriedState(u, cu);
+    spawnedByIdx.set(i, u);
+    if (uspec.cls === 'tank') tanks.push(u);
+  }
+
+  // Second pass: place passengers inside their carried-over carriers when capacity allows, else on foot.
+  for (const i of deferredPassengers) {
+    const cu = units[i]!;
+    const carrier = cu.carrierIndex !== undefined ? spawnedByIdx.get(cu.carrierIndex) : undefined;
+    if (carrier && carrier.alive && carrier.passengers.length < carrier.spec.capacity) {
+      const sq = sim.spawn(cu.key, side, carrier.x, carrier.z, carrier.heading);
+      applyCarriedState(sq, cu);
+      sq.carrierId = carrier.id;
+      carrier.passengers.push(sq.id);
+      spawnedByIdx.set(i, sq);
+    } else {
+      const uspec = SPEC[cu.key];
+      const idx = nextIdx(uspec.cls);
+      const off = placeOffset(uspec.cls, idx);
+      const navCls = sim.map.navClass(uspec.mobility, uspec.amphibious);
+      const occupied = sim.unitList.filter((u) => u.onMap);
+      const spot = findFreeSpot(sim.map, anchor.x + off.dx, anchor.z + off.dz, navCls, occupied, true);
+      const sq = sim.spawn(cu.key, side, spot.x, spot.z, heading);
+      applyCarriedState(sq, cu);
+      spawnedByIdx.set(i, sq);
+    }
+  }
+
+  if (tanks.length >= 2) {
+    createGroup(sim, tanks, `${++sim.sides[side].platoons}. pluton czołgów`);
+  }
+  return [...spawnedByIdx.values()];
+}
+
 /** Spawns mission forces, sets starting command points, mission area and MissionState on `sim`. */
 export function setupMission(
   sim: Sim,
   def: MissionDef,
   playerFaction: 'pl' | 'nato',
   difficulty: CampaignDifficulty = 'normal',
+  options?: SetupMissionOptions,
 ): MissionState {
   const playerSide = def.playerSide;
   const enemySide = (1 - playerSide) as Side;
@@ -245,11 +368,24 @@ export function setupMission(
 
   const startIds: number[] = [];
   const startVehicleIds: number[] = [];
-  for (const f of def.player.forces) {
-    const spawned = spawnForce(sim, f, playerSide, playerFaction);
+  let toppedUp = false;
+  if (options?.carriedUnits !== undefined) {
+    const floorResult = options.skipFloor
+      ? { units: [...options.carriedUnits], toppedUp: false }
+      : applyMissionFloor(def, options.carriedUnits, playerFaction);
+    toppedUp = floorResult.toppedUp;
+    const spawned = spawnCarriedUnits(sim, floorResult.units, def.player.carryOverAt ?? { site: 'Lipnik', dx: 0, dz: 0 }, playerSide);
     for (const u of spawned) {
       startIds.push(u.id);
       if (!u.isInfantry) startVehicleIds.push(u.id);
+    }
+  } else {
+    for (const f of def.player.forces) {
+      const spawned = spawnForce(sim, f, playerSide, playerFaction);
+      for (const u of spawned) {
+        startIds.push(u.id);
+        if (!u.isInfantry) startVehicleIds.push(u.id);
+      }
     }
   }
 
@@ -267,6 +403,8 @@ export function setupMission(
   }));
 
   const state = new MissionState(def.id, playerFaction, objectives, startIds, startVehicleIds, difficulty, def);
+  state.campaign = Boolean(options?.campaign);
+  state.toppedUp = toppedUp;
   sim.mission = state;
   return state;
 }

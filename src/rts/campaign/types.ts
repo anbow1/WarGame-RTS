@@ -33,6 +33,71 @@ export type Place =
 
 export type PlayerRole = 'tank' | 'ifv' | 'truck' | 'mortar' | 'supply' | 'aa' | 'aaTeam';
 
+export type FloorRole = PlayerRole | 'infantry';
+
+export interface CarriedUnit {
+  id: string;
+  key: UnitKey;
+  /** vehicles: current hp (0..spec.hp); infantry: spec.hp */
+  hp: number;
+  /** infantry: surviving soldiers (1..spec.hp); vehicles: 1 */
+  men: number;
+  /** remaining ammo per weapon slot (matches SPEC[key].weapons order) */
+  ammo: number[];
+  immobilized?: boolean;
+  gunDamaged?: boolean;
+  smokeLeft?: number;
+  apsLeft?: number;
+  supplyLeft?: number;
+  reconDrones?: number;
+  fpvDrones?: number;
+  /** index in survivors array when embarked in a carried-over carrier */
+  carrierIndex?: number;
+  /** reserved for fuel mechanic (later stage) */
+  fuel: number | null;
+  /** reserved for unit experience (later stage) */
+  xp: number | null;
+}
+
+export interface CampaignCatalogEntry {
+  index: number;
+  id: string;
+  title: string;
+  available: boolean;
+}
+
+export interface CampaignPointsBreakdown {
+  win: number;
+  secondary: number;
+  secondaryDone: number;
+  noVehicleLosses: number;
+  total: number;
+}
+
+export type CampaignPhase = 'briefing' | 'refit' | 'complete';
+
+export interface CampaignSnapshot {
+  missionIndex: number;
+  points: number;
+  survivors: CarriedUnit[];
+  effects: Record<string, unknown>;
+  completedMissions: string[];
+  phase: CampaignPhase;
+}
+
+export interface CampaignSave extends CampaignSnapshot {
+  version: number;
+  faction: 'pl' | 'nato';
+  difficulty: CampaignDifficulty;
+  nextUnitSeq: number;
+  lastSummary?: {
+    missionId: string;
+    pointsEarned: CampaignPointsBreakdown;
+    carriedCount: number;
+  };
+  preMissionSnapshot: CampaignSnapshot;
+}
+
 export interface ForceDef {
   pkg?: string;
   pkgFor?: Record<'pl' | 'nato', string>;
@@ -88,7 +153,16 @@ export interface MissionDef {
   playerSide: Side;
   area: Area;
   /** roles = buyable package roles for the player */
-  player: { forces: ForceDef[]; points: number; income: boolean; roles: PlayerRole[] };
+  player: {
+    forces: ForceDef[];
+    points: number;
+    income: boolean;
+    roles: PlayerRole[];
+    /** minimum starting force per role in campaign mode (topped up with fresh units if below) */
+    minFloor?: Partial<Record<FloorRole, number>>;
+    /** deployment anchor when starting with carried-over campaign survivors */
+    carryOverAt?: Place;
+  };
   enemy: {
     faction: Faction;
     forces: ForceDef[];

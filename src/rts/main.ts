@@ -3,20 +3,42 @@
 
 import * as THREE from 'three';
 import { CAMPAIGN_LAYOUT } from './campaign/campaignMap';
+import {
+  applyMissionFloor,
+  buyRefitPackage,
+  commitPreMissionSnapshot,
+  createNewCampaign,
+  needsRearm,
+  readCampaignSave,
+  rearmAllUnits,
+  rearmUnit,
+  recordMissionVictory,
+  refillUnit,
+  refitPackagesForMission,
+  repairUnit,
+  restorePreMissionSnapshot,
+  storeCampaignSave,
+  unitRearmCost,
+  infantryRefillCost,
+  vehicleRepairCost,
+} from './campaign/campaignSave';
 import { setupMission } from './campaign/mission';
 import {
   campaignAiDifficulty,
   campaignDifficultyLabel,
   decodeRetryFlag,
+  describeCarriedForces,
   describeMissionForces,
   encodeRetryFlag,
+  formatCarriedUnitSummary,
   formatClock,
   missionBriefing,
   objectiveStatusMark,
   parseCampaignDifficulty,
+  unitAmmoFraction,
 } from './campaign/missionUi';
-import { missionById, MISSIONS } from './campaign/missions';
-import type { CampaignDifficulty, MissionDef } from './campaign/types';
+import { CAMPAIGN_CATALOG, CAMPAIGN_TOTAL_MISSIONS, missionById, MISSIONS } from './campaign/missions';
+import type { CampaignDifficulty, CampaignSave, MissionDef } from './campaign/types';
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
@@ -60,6 +82,8 @@ const briefingBackBtn = $<HTMLButtonElement>('btn-briefing-back');
 const LOAD_FLAG = 'zelazna-kurtyna-load';
 /** set before a reload that should immediately restart the same campaign mission */
 const RETRY_FLAG = 'zelazna-kurtyna-retry';
+/** set before a reload that launches the next campaign mission cleanly */
+const CAMPAIGN_LAUNCH_FLAG = 'zelazna-kurtyna-camp-launch';
 
 const setStatus = (msg: string) => {
   status.textContent = msg;
@@ -192,9 +216,243 @@ campDiffSel.onchange = () => {
 };
 /** difficulty of the mission currently running (kept for the retry flag) */
 let activeDifficulty: CampaignDifficulty = 'normal';
+let activeCampaign: CampaignSave | null = null;
+let battleLaunched = false;
 
-function openBriefing(def: MissionDef, faction: 'pl' | 'nato'): void {
-  const difficulty = parseCampaignDifficulty(campDiffSel.value);
+function renderCampaignMenu(): void {
+  const camp = readCampaignSave();
+  const progressEl = $('camp-progress');
+  const continueBtn = $<HTMLButtonElement>('btn-camp-continue');
+  const trackEl = $('camp-track');
+
+  if (camp) {
+    if (camp.phase === 'complete') {
+      progressEl.textContent = `Ukończono ${camp.completedMissions.length} z ${CAMPAIGN_TOTAL_MISSIONS} misji (${FACTION_NAME[camp.faction]}, ${campaignDifficultyLabel(camp.difficulty)}, ${camp.points} pkt) — Kolejne misje wkrótce`;
+      continueBtn.style.display = '';
+      continueBtn.disabled = true;
+      continueBtn.textContent = 'Kontynuuj kampanię — kolejne misje wkrótce';
+      continueBtn.onclick = null;
+    } else {
+      const mNum = Math.min(camp.missionIndex, CAMPAIGN_TOTAL_MISSIONS);
+      progressEl.textContent = `Misja ${mNum} z ${CAMPAIGN_TOTAL_MISSIONS} (${FACTION_NAME[camp.faction]}, ${campaignDifficultyLabel(camp.difficulty)}, ${camp.points} pkt)`;
+      continueBtn.style.display = '';
+      continueBtn.disabled = false;
+      continueBtn.textContent =
+        camp.phase === 'refit'
+          ? `Kontynuuj kampanię (Uzupełnienia przed misją ${mNum})`
+          : `Kontynuuj kampanię (Misja ${mNum} z ${CAMPAIGN_TOTAL_MISSIONS})`;
+      continueBtn.onclick = () => {
+        const fresh = readCampaignSave();
+        if (!fresh || fresh.phase === 'complete') return;
+        activeCampaign = fresh;
+        if (fresh.phase === 'refit') {
+          openRefit(fresh);
+          return;
+        }
+        const def = MISSIONS.find((m) => m.index === fresh.missionIndex) ?? MISSIONS[0]!;
+        openBriefing(def, fresh.faction, fresh.difficulty, fresh, false);
+      };
+    }
+  } else {
+    progressEl.textContent = `Postęp: misja 1 z ${CAMPAIGN_TOTAL_MISSIONS}`;
+    continueBtn.style.display = 'none';
+    continueBtn.onclick = null;
+  }
+
+  trackEl.replaceChildren();
+  for (const entry of CAMPAIGN_CATALOG) {
+    const row = document.createElement('div');
+    const done = Boolean(camp?.completedMissions.includes(entry.id));
+    const current = Boolean(camp && camp.phase !== 'complete' && camp.missionIndex === entry.index);
+    row.className = `camp-track-item${done ? ' done' : current ? ' current' : !entry.available ? ' locked' : ''}`;
+    const label = document.createElement('span');
+    label.textContent = entry.title;
+    const badge = document.createElement('small');
+    badge.textContent = done ? '✓' : !entry.available ? '🔒 Zablokowana' : current ? '▶ Teraz' : 'Dostępna';
+    row.append(label, badge);
+    trackEl.append(row);
+  }
+}
+
+function openRefit(camp: CampaignSave): void {
+  const nextDef = MISSIONS.find((m) => m.index === camp.missionIndex);
+  if (!nextDef) {
+    $('refit').style.display = 'none';
+    $('menu').style.display = '';
+    renderCampaignMenu();
+    return;
+  }
+  activeCampaign = camp;
+  $('menu').style.display = 'none';
+  $('briefing').style.display = 'none';
+  $('end').style.display = 'none';
+  $('hud').style.display = 'none';
+  $('refit').style.display = '';
+
+  const render = () => {
+    $('refit-sub').textContent = `Przed: ${nextDef.title} · Frakcja: ${FACTION_NAME[camp.faction]} · Poziom: ${campaignDifficultyLabel(camp.difficulty)}`;
+    $('refit-points').textContent = `Punkty kampanii: ${camp.points} pkt`;
+
+    const rearmAllBtn = $<HTMLButtonElement>('btn-refit-rearm-all');
+    const anyNeedsRearm = camp.survivors.some(needsRearm);
+    rearmAllBtn.style.display = anyNeedsRearm ? '' : 'none';
+    rearmAllBtn.onclick = () => {
+      rearmAllUnits(camp);
+      storeCampaignSave(camp);
+      render();
+    };
+
+    const unitsBox = $('refit-units');
+    unitsBox.replaceChildren();
+    if (camp.survivors.length === 0) {
+      const empty = document.createElement('p');
+      empty.className = 'sub';
+      empty.textContent = 'Brak ocalałych jednostek z poprzedniej misji. Dowództwo zapewni podstawowe siły przed walką.';
+      unitsBox.append(empty);
+    } else {
+      for (const u of camp.survivors) {
+        const spec = SPEC[u.key];
+        const card = document.createElement('div');
+        card.className = 'refit-unit';
+
+        const top = document.createElement('div');
+        top.className = 'refit-unit-top';
+        const nameEl = document.createElement('span');
+        nameEl.textContent = spec.name;
+        const badgeEl = document.createElement('span');
+        badgeEl.className = 'refit-badge';
+        badgeEl.textContent = u.carrierIndex !== undefined ? 'desant w pojeździe' : '';
+        top.append(nameEl, badgeEl);
+
+        const stats = document.createElement('div');
+        stats.className = 'refit-unit-stats';
+        const ammoPct = Math.round(unitAmmoFraction(u) * 100);
+        if (spec.cls === 'infantry') {
+          const menSpan = document.createElement('span');
+          menSpan.className = u.men < spec.hp ? 'warn' : '';
+          menSpan.textContent = `Ludzie: ${u.men}/${spec.hp}`;
+          stats.append(menSpan);
+        } else {
+          const hpPct = Math.round((u.hp / spec.hp) * 100);
+          const hpSpan = document.createElement('span');
+          hpSpan.className = hpPct < 100 || u.immobilized || u.gunDamaged ? 'warn' : '';
+          const crits: string[] = [];
+          if (u.immobilized) crits.push('unieruch.');
+          if (u.gunDamaged) crits.push('uszk. działo');
+          hpSpan.textContent = `Stan: ${hpPct}%${crits.length > 0 ? ` (${crits.join(', ')})` : ''}`;
+          stats.append(hpSpan);
+        }
+        const ammoSpan = document.createElement('span');
+        ammoSpan.className = ammoPct < 100 ? 'warn' : '';
+        ammoSpan.textContent = `Amunicja: ${ammoPct}%`;
+        stats.append(ammoSpan);
+
+        const btns = document.createElement('div');
+        btns.className = 'refit-unit-btns';
+
+        const repCost = vehicleRepairCost(u);
+        if (repCost > 0) {
+          const b = document.createElement('button');
+          b.textContent = `Napraw (${repCost} pkt)`;
+          b.disabled = camp.points < repCost;
+          b.onclick = () => {
+            if (repairUnit(camp, u.id).ok) {
+              storeCampaignSave(camp);
+              render();
+            }
+          };
+          btns.append(b);
+        }
+
+        const refCost = infantryRefillCost(u);
+        if (refCost > 0) {
+          const b = document.createElement('button');
+          b.textContent = `Uzupełnij ludzi (${refCost} pkt)`;
+          b.disabled = camp.points < refCost;
+          b.onclick = () => {
+            if (refillUnit(camp, u.id).ok) {
+              storeCampaignSave(camp);
+              render();
+            }
+          };
+          btns.append(b);
+        }
+
+        if (needsRearm(u)) {
+          const rCost = unitRearmCost(u);
+          const b = document.createElement('button');
+          b.textContent = `Amunicja (${rCost} pkt)`;
+          b.disabled = camp.points < rCost;
+          b.onclick = () => {
+            if (rearmUnit(camp, u.id).ok) {
+              storeCampaignSave(camp);
+              render();
+            }
+          };
+          btns.append(b);
+        }
+
+        card.append(top, stats);
+        if (btns.childElementCount > 0) card.append(btns);
+        unitsBox.append(card);
+      }
+    }
+
+    const shopBox = $('refit-shop');
+    shopBox.replaceChildren();
+    for (const item of refitPackagesForMission(nextDef, camp.faction)) {
+      const row = document.createElement('div');
+      row.className = 'refit-shop-item';
+      const meta = document.createElement('div');
+      meta.className = 'refit-shop-meta';
+      const title = document.createElement('strong');
+      title.textContent = item.pkg.label;
+      const price = document.createElement('small');
+      price.textContent = `${item.cost} pkt`;
+      meta.append(title, price);
+      const buyBtn = document.createElement('button');
+      buyBtn.textContent = 'Kup';
+      buyBtn.disabled = camp.points < item.cost;
+      buyBtn.onclick = () => {
+        if (buyRefitPackage(camp, nextDef, item.role).ok) {
+          storeCampaignSave(camp);
+          render();
+        }
+      };
+      row.append(meta, buyBtn);
+      shopBox.append(row);
+    }
+  };
+
+  render();
+
+  $('btn-refit-next').onclick = () => {
+    camp.phase = 'briefing';
+    commitPreMissionSnapshot(camp);
+    storeCampaignSave(camp);
+    $('refit').style.display = 'none';
+    openBriefing(nextDef, camp.faction, camp.difficulty, camp, true);
+  };
+  $('btn-refit-menu').onclick = () => {
+    storeCampaignSave(camp);
+    if (battleLaunched) {
+      location.reload();
+      return;
+    }
+    $('refit').style.display = 'none';
+    $('menu').style.display = '';
+    renderCampaignMenu();
+  };
+}
+
+function openBriefing(
+  def: MissionDef,
+  faction: 'pl' | 'nato',
+  difficulty: CampaignDifficulty = parseCampaignDifficulty(campDiffSel.value),
+  campaign: CampaignSave | null = null,
+  backToRefit = false,
+): void {
+  activeCampaign = campaign;
   $('briefing-title').textContent = def.title;
   $('briefing-faction').textContent = `Frakcja: ${FACTION_NAME[faction]} | Poziom: ${campaignDifficultyLabel(difficulty)}`;
 
@@ -217,12 +475,31 @@ function openBriefing(def: MissionDef, faction: 'pl' | 'nato'): void {
   }
   $('briefing-secondary-wrap').style.display = secondaryList.childElementCount > 0 ? '' : 'none';
 
+  const noteEl = $('briefing-reinforce-note');
   const forcesList = $('briefing-forces');
   forcesList.replaceChildren();
-  for (const line of describeMissionForces(def, faction)) {
-    const li = document.createElement('li');
-    li.textContent = line;
-    forcesList.append(li);
+  if (campaign && def.index > 1) {
+    const floorRes = applyMissionFloor(def, campaign.survivors, faction);
+    if (floorRes.toppedUp) {
+      noteEl.style.display = '';
+      noteEl.textContent = 'Dowództwo przysłało uzupełnienia';
+    } else {
+      noteEl.style.display = 'none';
+      noteEl.textContent = '';
+    }
+    for (const line of describeCarriedForces(floorRes.units)) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      forcesList.append(li);
+    }
+  } else {
+    noteEl.style.display = 'none';
+    noteEl.textContent = '';
+    for (const line of describeMissionForces(def, faction)) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      forcesList.append(li);
+    }
   }
 
   const holdObj = def.objectives.find((o) => o.kind === 'hold');
@@ -233,15 +510,47 @@ function openBriefing(def: MissionDef, faction: 'pl' | 'nato'): void {
       : '';
   briefingStatus.textContent = '';
 
-  briefingStartBtn.onclick = () => launch(null, { id: def.id, faction, difficulty });
+  briefingStartBtn.onclick = () => {
+    if (campaign) {
+      campaign.phase = 'briefing';
+      commitPreMissionSnapshot(campaign);
+      storeCampaignSave(campaign);
+      launch(null, { id: def.id, faction, difficulty, campaign: true });
+    } else {
+      launch(null, { id: def.id, faction, difficulty, campaign: false });
+    }
+  };
   briefingBackBtn.onclick = () => {
+    if (backToRefit && campaign) {
+      $('briefing').style.display = 'none';
+      openRefit(campaign);
+      return;
+    }
+    if (battleLaunched) {
+      location.reload();
+      return;
+    }
     $('briefing').style.display = 'none';
     $('menu').style.display = '';
+    renderCampaignMenu();
   };
 
   $('menu').style.display = 'none';
   $('briefing').style.display = '';
+  setLaunchDisabled(false);
 }
+
+$('btn-camp-new').onclick = () => {
+  const faction = campFactionSel.value === 'nato' ? 'nato' : 'pl';
+  const difficulty = parseCampaignDifficulty(campDiffSel.value);
+  const fresh = createNewCampaign(faction, difficulty);
+  storeCampaignSave(fresh);
+  activeCampaign = fresh;
+  renderCampaignMenu();
+  openBriefing(MISSIONS[0]!, faction, difficulty, fresh, false);
+};
+
+renderCampaignMenu();
 
 const campaignList = $('campaign-list');
 for (const def of MISSIONS) {
@@ -252,7 +561,7 @@ for (const def of MISSIONS) {
   const title = document.createElement('span');
   title.textContent = def.title;
   btn.append(idx, title);
-  btn.onclick = () => openBriefing(def, campFactionSel.value === 'nato' ? 'nato' : 'pl');
+  btn.onclick = () => openBriefing(def, campFactionSel.value === 'nato' ? 'nato' : 'pl', parseCampaignDifficulty(campDiffSel.value), null);
   campaignList.append(btn);
 }
 
@@ -272,9 +581,15 @@ interface MissionLaunch {
   id: string;
   faction: 'pl' | 'nato';
   difficulty: CampaignDifficulty;
+  campaign?: boolean;
 }
 
 function launch(saved: SaveData | null, missionOpt?: MissionLaunch): void {
+  if (battleLaunched && missionOpt?.campaign) {
+    sessionStorage.setItem(CAMPAIGN_LAUNCH_FLAG, '1');
+    location.reload();
+    return;
+  }
   setLaunchDisabled(true);
   sound.unlock();
   start(saved, missionOpt).catch((e: unknown) => {
@@ -301,7 +616,24 @@ if (sessionStorage.getItem(LOAD_FLAG)) {
   sessionStorage.removeItem(RETRY_FLAG);
   const retry = decodeRetryFlag(raw);
   if (retry && missionById(retry.missionId)) {
-    launch(null, { id: retry.missionId, faction: retry.faction, difficulty: retry.difficulty });
+    if (retry.campaign) {
+      const camp = readCampaignSave();
+      if (camp) {
+        restorePreMissionSnapshot(camp);
+        storeCampaignSave(camp);
+        activeCampaign = camp;
+      }
+    }
+    launch(null, { id: retry.missionId, faction: retry.faction, difficulty: retry.difficulty, campaign: Boolean(retry.campaign) });
+  }
+} else if (sessionStorage.getItem(CAMPAIGN_LAUNCH_FLAG)) {
+  sessionStorage.removeItem(CAMPAIGN_LAUNCH_FLAG);
+  const camp = readCampaignSave();
+  const def = camp ? MISSIONS.find((m) => m.index === camp.missionIndex) : undefined;
+  if (camp && def && camp.phase !== 'complete') {
+    activeCampaign = camp;
+    openBriefing(def, camp.faction, camp.difficulty, camp, false);
+    launch(null, { id: def.id, faction: camp.faction, difficulty: camp.difficulty, campaign: true });
   }
 }
 
@@ -310,6 +642,7 @@ function qualityKey(v: string): 'high' | 'low' | 'minimal' {
 }
 
 async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promise<void> {
+  battleLaunched = true;
   const savedMissionId = saved?.meta.mission?.id ?? (saved?.sim.mission as { defId?: string } | undefined)?.defId;
   const missionDef = savedMissionId
     ? missionById(savedMissionId)
@@ -376,6 +709,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   }
   const missionFaction: 'pl' | 'nato' =
     saved?.meta.mission?.faction ?? missionOpt?.faction ?? (factions[side] === 'nato' ? 'nato' : 'pl');
+  const activeCamp = missionOpt?.campaign ? (activeCampaign ?? readCampaignSave()) : null;
+  if (activeCamp && missionDef && missionDef.index > 1) {
+    const floorRes = applyMissionFloor(missionDef, activeCamp.survivors, missionFaction);
+    for (const cu of floorRes.units) extraKeys.add(cu.key);
+  }
   const keys = missionDef ? missionUnitKeys(missionDef, missionFaction, extraKeys) : matchUnitKeys(factions, extraKeys);
   const models = await loadUnitModels(view.renderer, (k) => {
     const g = unitModel(k as UnitKey, SPEC[k as UnitKey].side).hull;
@@ -402,11 +740,21 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     ({ sim, ai } = loadGame(saved, map));
     sim.playerSide = side;
     activeDifficulty = parseCampaignDifficulty(saved.meta.mission?.difficulty);
+    if (sim.mission?.campaign || saved.meta.mission?.campaign) {
+      if (sim.mission) sim.mission.campaign = true;
+      activeCampaign = readCampaignSave();
+    }
   } else if (missionOpt && missionDef) {
     sim = new Sim(map, CAMPAIGN_LAYOUT.seed * 31 + 7, factions, missionDef);
     sim.playerSide = side;
     activeDifficulty = missionOpt.difficulty;
-    setupMission(sim, missionDef, missionOpt.faction, missionOpt.difficulty);
+    const isCampaign = Boolean(missionOpt.campaign);
+    const camp = isCampaign ? (activeCampaign ?? readCampaignSave()) : null;
+    const carriedUnits = isCampaign && camp && missionDef.index > 1 ? camp.survivors : undefined;
+    setupMission(sim, missionDef, missionOpt.faction, missionOpt.difficulty, {
+      campaign: isCampaign,
+      carriedUnits,
+    });
     ai = new AiCommander(enemy, campaignAiDifficulty(missionOpt.difficulty), {
       posture: missionDef.enemy.posture,
       buy: missionDef.enemy.buy,
@@ -484,6 +832,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
               id: sim.mission.defId,
               faction: sim.mission.playerFaction,
               difficulty: activeDifficulty,
+              ...(sim.mission.campaign ? { campaign: true } : {}),
               ...(missionDef?.fail.timeLimit !== undefined ? { timeLimit: missionDef.fail.timeLimit } : {}),
             },
           }
@@ -643,12 +992,100 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
         }
         $('end-stats').innerHTML = `Czas misji: ${formatClock(sim.time)}<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b>`;
         $('btn-end-new').style.display = 'none';
+        const ptsBox = $('end-campaign-points');
+        const carryBox = $('end-carryover');
+        const doneNote = $('end-campaign-done');
+        const refitBtn = $<HTMLButtonElement>('btn-end-refit');
         const retryBtn = $<HTMLButtonElement>('btn-end-retry');
-        retryBtn.style.display = '';
-        retryBtn.onclick = () => {
-          sessionStorage.setItem(RETRY_FLAG, encodeRetryFlag({ missionId: mState.defId, faction: mState.playerFaction, difficulty: activeDifficulty }));
-          location.reload();
-        };
+        ptsBox.style.display = 'none';
+        carryBox.style.display = 'none';
+        doneNote.style.display = 'none';
+        refitBtn.style.display = 'none';
+        retryBtn.style.display = 'none';
+
+        if (mState.campaign && def) {
+          if (won) {
+            const camp = activeCampaign ?? readCampaignSave() ?? createNewCampaign(mState.playerFaction, activeDifficulty);
+            let pointsEarned = camp.lastSummary?.missionId === def.id ? camp.lastSummary.pointsEarned : null;
+            let survivors = camp.survivors;
+            if (!camp.completedMissions.includes(def.id) || camp.missionIndex === def.index) {
+              const rec = recordMissionVictory(camp, def, sim, mState.objectives, mState.startVehicleIds);
+              pointsEarned = rec.pointsEarned;
+              survivors = rec.survivors;
+              storeCampaignSave(camp);
+              activeCampaign = camp;
+            }
+            if (pointsEarned) {
+              ptsBox.style.display = '';
+              ptsBox.replaceChildren();
+              const h = document.createElement('h3');
+              h.textContent = 'Punkty kampanii';
+              const list = document.createElement('ul');
+              const addLine = (txt: string) => {
+                const li = document.createElement('li');
+                li.textContent = txt;
+                list.append(li);
+              };
+              addLine(`Wykonanie misji: +${pointsEarned.win} pkt`);
+              if (pointsEarned.secondaryDone > 0) {
+                addLine(`Cele dodatkowe (${pointsEarned.secondaryDone}): +${pointsEarned.secondary} pkt`);
+              }
+              if (pointsEarned.noVehicleLosses > 0) {
+                addLine(`Premia bez strat pojazdów: +${pointsEarned.noVehicleLosses} pkt`);
+              }
+              addLine(`Razem zdobyto: +${pointsEarned.total} pkt (saldo: ${camp.points} pkt)`);
+              ptsBox.append(h, list);
+            }
+            carryBox.style.display = '';
+            carryBox.replaceChildren();
+            const ch = document.createElement('h3');
+            ch.textContent = `Ocalałe siły przechodzące dalej (${survivors.length})`;
+            carryBox.append(ch);
+            if (survivors.length === 0) {
+              const p = document.createElement('p');
+              p.textContent = 'Brak ocalałych jednostek.';
+              carryBox.append(p);
+            } else {
+              const ul = document.createElement('ul');
+              for (const cu of survivors) {
+                const li = document.createElement('li');
+                li.textContent = formatCarriedUnitSummary(cu);
+                ul.append(li);
+              }
+              carryBox.append(ul);
+            }
+            if (camp.phase === 'refit') {
+              refitBtn.style.display = '';
+              refitBtn.onclick = () => openRefit(camp);
+            } else {
+              doneNote.style.display = '';
+              doneNote.textContent = 'Kolejne misje wkrótce';
+            }
+          } else {
+            retryBtn.style.display = '';
+            retryBtn.onclick = () => {
+              const camp = activeCampaign ?? readCampaignSave();
+              if (camp) {
+                restorePreMissionSnapshot(camp);
+                storeCampaignSave(camp);
+              }
+              sessionStorage.setItem(
+                RETRY_FLAG,
+                encodeRetryFlag({ missionId: mState.defId, faction: mState.playerFaction, difficulty: activeDifficulty, campaign: true }),
+              );
+              location.reload();
+            };
+          }
+        } else {
+          retryBtn.style.display = '';
+          retryBtn.onclick = () => {
+            sessionStorage.setItem(
+              RETRY_FLAG,
+              encodeRetryFlag({ missionId: mState.defId, faction: mState.playerFaction, difficulty: activeDifficulty, campaign: false }),
+            );
+            location.reload();
+          };
+        }
         $('btn-end-menu').style.display = '';
       } else {
         const won = sim.winner === side;

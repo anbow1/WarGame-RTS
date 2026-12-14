@@ -5,7 +5,7 @@ import type { Sim } from '../sim/sim';
 import { type ObjectiveStatus } from './mission';
 import { missionById } from './missions';
 import { resolveForceSpec } from './roles';
-import type { Area, CampaignDifficulty, MissionDef } from './types';
+import type { Area, CampaignDifficulty, CarriedUnit, MissionDef } from './types';
 
 /** Normalises a stored value (select, localStorage, old save) to a campaign difficulty. */
 export function parseCampaignDifficulty(v: unknown): CampaignDifficulty {
@@ -30,6 +30,7 @@ export interface RetryInfo {
   missionId: string;
   faction: 'pl' | 'nato';
   difficulty: CampaignDifficulty;
+  campaign?: boolean;
 }
 
 export function encodeRetryFlag(info: RetryInfo): string {
@@ -39,9 +40,15 @@ export function encodeRetryFlag(info: RetryInfo): string {
 /** Parses the retry flag; returns null when malformed. A missing difficulty means normal. */
 export function decodeRetryFlag(raw: string | null): RetryInfo | null {
   try {
-    const p = JSON.parse(raw ?? '') as { missionId?: unknown; faction?: unknown; difficulty?: unknown };
+    const p = JSON.parse(raw ?? '') as { missionId?: unknown; faction?: unknown; difficulty?: unknown; campaign?: unknown };
     if (typeof p.missionId !== 'string' || (p.faction !== 'pl' && p.faction !== 'nato')) return null;
-    return { missionId: p.missionId, faction: p.faction, difficulty: parseCampaignDifficulty(p.difficulty) };
+    const out: RetryInfo = {
+      missionId: p.missionId,
+      faction: p.faction,
+      difficulty: parseCampaignDifficulty(p.difficulty),
+    };
+    if (p.campaign === true) out.campaign = true;
+    return out;
   } catch {
     return null;
   }
@@ -99,6 +106,50 @@ export function describeMissionForces(def: MissionDef, faction: 'pl' | 'nato'): 
     out.push(count > 1 ? `${count}× ${name}` : name);
   }
   return out;
+}
+
+/** Lists carried-over (and floor-topped-up) campaign forces grouped by unit name for the briefing screen. */
+export function describeCarriedForces(units: readonly CarriedUnit[]): string[] {
+  const counts = new Map<UnitKey, number>();
+  for (const u of units) counts.set(u.key, (counts.get(u.key) ?? 0) + 1);
+  const out: string[] = [];
+  for (const [key, count] of counts) {
+    const name = SPEC[key].name;
+    out.push(count > 1 ? `${count}× ${name}` : name);
+  }
+  return out;
+}
+
+/** Overall ammo fraction (0..1) across a carried unit's finite-ammo weapons. */
+export function unitAmmoFraction(u: CarriedUnit): number {
+  const spec = SPEC[u.key];
+  let cur = 0;
+  let max = 0;
+  for (let i = 0; i < spec.weapons.length; i++) {
+    const w = spec.weapons[i]!;
+    if (w.ammo >= 9999) continue;
+    max += w.ammo;
+    cur += Math.min(w.ammo, u.ammo[i] ?? w.ammo);
+  }
+  if (max === 0 && spec.supply !== undefined) {
+    return Math.max(0, Math.min(1, (u.supplyLeft ?? spec.supply) / spec.supply));
+  }
+  return max > 0 ? Math.max(0, Math.min(1, cur / max)) : 1;
+}
+
+/** Concise Polish status summary of a carried unit for the debrief screen. */
+export function formatCarriedUnitSummary(u: CarriedUnit): string {
+  const spec = SPEC[u.key];
+  const ammoPct = Math.round(unitAmmoFraction(u) * 100);
+  if (spec.cls === 'infantry') {
+    return `${spec.name} (${u.men}/${spec.hp} ludzi, amun. ${ammoPct}%)`;
+  }
+  const hpPct = Math.round((u.hp / spec.hp) * 100);
+  const dmgFlags: string[] = [];
+  if (u.immobilized) dmgFlags.push('unieruch.');
+  if (u.gunDamaged) dmgFlags.push('uszk. działo');
+  const extra = dmgFlags.length > 0 ? `, ${dmgFlags.join(', ')}` : '';
+  return `${spec.name} (stan ${hpPct}%, amun. ${ammoPct}%${extra})`;
 }
 
 /** Builds the mission HUD panel state and a cache key so the DOM only updates when text changes. */

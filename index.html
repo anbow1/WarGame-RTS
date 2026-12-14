@@ -120,18 +120,27 @@
           </div>
           <div class="menu-campaign">
             <h2>Kampania</h2>
-            <label>Frakcja w kampanii
-              <select id="camp-faction">
-                <option value="pl" selected>Polska</option>
-                <option value="nato">NATO (USA)</option>
-              </select>
-            </label>
-            <label>Poziom trudności kampanii
-              <select id="camp-difficulty">
-                <option value="normal" selected>normalny</option>
-                <option value="hard">trudny</option>
-              </select>
-            </label>
+            <div class="camp-selectors">
+              <label>Frakcja w kampanii
+                <select id="camp-faction">
+                  <option value="pl" selected>Polska</option>
+                  <option value="nato">NATO (USA)</option>
+                </select>
+              </label>
+              <label>Poziom trudności kampanii
+                <select id="camp-difficulty">
+                  <option value="normal" selected>normalny</option>
+                  <option value="hard">trudny</option>
+                </select>
+              </label>
+            </div>
+            <div id="camp-progress" class="camp-progress"></div>
+            <div class="camp-actions">
+              <button id="btn-camp-new">Nowa kampania</button>
+              <button id="btn-camp-continue" style="display: none">Kontynuuj kampanię</button>
+            </div>
+            <div id="camp-track" class="camp-track"></div>
+            <h3 class="camp-subhead">Pojedyncze misje</h3>
             <div id="campaign-list"></div>
           </div>
         </div>
@@ -256,6 +265,7 @@
           </div>
           <div>
             <h3>Siły własne</h3>
+            <p id="briefing-reinforce-note" class="briefing-note" style="display: none"></p>
             <ul id="briefing-forces"></ul>
             <p id="briefing-time" class="briefing-meta"></p>
           </div>
@@ -268,14 +278,47 @@
       </div>
     </div>
 
+    <div id="refit" style="display: none">
+      <div class="box refit-box">
+        <div class="refit-head">
+          <div>
+            <h1>Uzupełnienia</h1>
+            <p class="sub" id="refit-sub"></p>
+          </div>
+          <div id="refit-points" class="refit-points"></div>
+        </div>
+        <div class="refit-grid">
+          <div class="refit-col">
+            <div class="refit-col-head">
+              <h3>Ocalałe jednostki</h3>
+              <button id="btn-refit-rearm-all" style="display: none">Amunicja wszystkim (0 pkt)</button>
+            </div>
+            <div id="refit-units"></div>
+          </div>
+          <div class="refit-col">
+            <h3>Nowe jednostki</h3>
+            <div id="refit-shop"></div>
+          </div>
+        </div>
+        <div class="refit-actions">
+          <button id="btn-refit-next">Dalej</button>
+          <button id="btn-refit-menu">Menu główne</button>
+        </div>
+      </div>
+    </div>
+
     <div id="end" style="display: none">
       <div class="box">
         <h1 id="end-title"></h1>
         <p id="end-text" style="display: none"></p>
         <ul id="end-objectives" style="display: none"></ul>
         <p id="end-stats"></p>
+        <div id="end-campaign-points" class="end-section" style="display: none"></div>
+        <div id="end-carryover" class="end-section" style="display: none"></div>
+        <p id="end-campaign-done" class="end-notice" style="display: none"></p>
         <div id="end-actions">
           <button id="btn-end-new" onclick="location.reload()">Nowa bitwa</button>
+          <button id="btn-end-refit" style="display: none">Uzupełnienia</button>
           <button id="btn-end-retry" style="display: none">Powtórz misję</button>
           <button id="btn-end-menu" style="display: none" onclick="location.reload()">Menu główne</button>
         </div>

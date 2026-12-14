@@ -1,0 +1,592 @@
+// Campaign persistence, survivor extraction, scoring, refit economy, and minimum-force floors.
+
+import { PACKAGES, type Package, type Side, SPEC, type UnitKey } from '../config';
+import type { Sim } from '../sim/sim';
+import type { Unit } from '../sim/unit';
+import { CAMPAIGN_POINTS, CAMPAIGN_ROLE_COST, MISSIONS } from './missions';
+import { PLAYER_PKG } from './roles';
+import type {
+  CampaignDifficulty,
+  CampaignPhase,
+  CampaignPointsBreakdown,
+  CampaignSave,
+  CampaignSnapshot,
+  CarriedUnit,
+  FloorRole,
+  MissionDef,
+  PlayerRole,
+} from './types';
+
+export const CAMPAIGN_SAVE_KEY = 'zelazna-kurtyna-campaign-save';
+export const CAMPAIGN_SAVE_VERSION = 2;
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+const LEGACY_KEYS: Record<string, UnitKey> = { leo2pl: 'm1a2pl' };
+
+function normalizeUnitKey(raw: unknown): UnitKey | null {
+  if (typeof raw !== 'string') return null;
+  const mapped = (LEGACY_KEYS[raw] ?? raw) as UnitKey;
+  return mapped in SPEC ? mapped : null;
+}
+
+function defaultStorage(): StorageLike | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function makeFreshCarriedUnit(id: string, key: UnitKey, carrierIndex?: number): CarriedUnit {
+  const spec = SPEC[key];
+  const isInf = spec.cls === 'infantry';
+  const unit: CarriedUnit = {
+    id,
+    key,
+    hp: spec.hp,
+    men: isInf ? spec.hp : 1,
+    ammo: spec.weapons.map((w) => w.ammo),
+    fuel: null,
+    xp: null,
+  };
+  if (!isInf) {
+    unit.immobilized = false;
+    unit.gunDamaged = false;
+  }
+  if (spec.smoke !== undefined) unit.smokeLeft = spec.smoke;
+  if (spec.aps !== undefined) unit.apsLeft = spec.aps.charges;
+  if (spec.supply !== undefined) unit.supplyLeft = spec.supply;
+  if (spec.reconDrones !== undefined) unit.reconDrones = spec.reconDrones;
+  if (spec.fpvDrones !== undefined) unit.fpvDrones = spec.fpvDrones;
+  if (carrierIndex !== undefined) unit.carrierIndex = carrierIndex;
+  return unit;
+}
+
+function cloneCarriedUnit(u: CarriedUnit): CarriedUnit {
+  return {
+    ...u,
+    ammo: [...u.ammo],
+  };
+}
+
+function cloneSnapshot(s: CampaignSnapshot): CampaignSnapshot {
+  return {
+    missionIndex: s.missionIndex,
+    points: s.points,
+    survivors: s.survivors.map(cloneCarriedUnit),
+    effects: JSON.parse(JSON.stringify(s.effects ?? {})) as Record<string, unknown>,
+    completedMissions: [...s.completedMissions],
+    phase: s.phase,
+  };
+}
+
+function nextSeqFromUnits(units: readonly CarriedUnit[]): number {
+  let maxSeq = 0;
+  for (const u of units) {
+    const m = /^u(\d+)$/.exec(u.id);
+    if (m) {
+      const n = Number.parseInt(m[1]!, 10);
+      if (n > maxSeq) maxSeq = n;
+    }
+  }
+  return maxSeq + 1;
+}
+
+function migrateCarriedUnit(raw: unknown, fallbackId: string): CarriedUnit | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const key = normalizeUnitKey(r.key);
+  if (!key) return null;
+  const spec = SPEC[key];
+  const isInf = spec.cls === 'infantry';
+  const rawHp = typeof r.hp === 'number' && Number.isFinite(r.hp) ? r.hp : spec.hp;
+  const hp = isInf ? spec.hp : Math.max(0.05, Math.min(spec.hp, rawHp));
+  const rawMen = typeof r.men === 'number' && Number.isFinite(r.men) ? Math.round(r.men) : spec.hp;
+  const men = isInf ? Math.max(1, Math.min(spec.hp, rawMen)) : 1;
+  const rawAmmo = Array.isArray(r.ammo) ? r.ammo : [];
+  const ammo = spec.weapons.map((w, i) => {
+    const v = rawAmmo[i];
+    return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(w.ammo, v)) : w.ammo;
+  });
+  const out: CarriedUnit = {
+    id: typeof r.id === 'string' && r.id.length > 0 ? r.id : fallbackId,
+    key,
+    hp,
+    men,
+    ammo,
+    fuel: typeof r.fuel === 'number' && Number.isFinite(r.fuel) ? r.fuel : null,
+    xp: typeof r.xp === 'number' && Number.isFinite(r.xp) ? r.xp : null,
+  };
+  if (!isInf) {
+    out.immobilized = Boolean(r.immobilized);
+    out.gunDamaged = Boolean(r.gunDamaged);
+  }
+  if (spec.smoke !== undefined) {
+    out.smokeLeft = typeof r.smokeLeft === 'number' && Number.isFinite(r.smokeLeft) ? r.smokeLeft : spec.smoke;
+  }
+  if (spec.aps !== undefined) {
+    out.apsLeft = typeof r.apsLeft === 'number' && Number.isFinite(r.apsLeft) ? r.apsLeft : spec.aps.charges;
+  }
+  if (spec.supply !== undefined) {
+    out.supplyLeft = typeof r.supplyLeft === 'number' && Number.isFinite(r.supplyLeft) ? r.supplyLeft : spec.supply;
+  }
+  if (spec.reconDrones !== undefined) {
+    out.reconDrones = typeof r.reconDrones === 'number' && Number.isFinite(r.reconDrones) ? r.reconDrones : spec.reconDrones;
+  }
+  if (spec.fpvDrones !== undefined) {
+    out.fpvDrones = typeof r.fpvDrones === 'number' && Number.isFinite(r.fpvDrones) ? r.fpvDrones : spec.fpvDrones;
+  }
+  if (typeof r.carrierIndex === 'number' && Number.isInteger(r.carrierIndex) && r.carrierIndex >= 0) {
+    out.carrierIndex = r.carrierIndex;
+  }
+  return out;
+}
+
+function migrateSnapshot(raw: unknown, fallbackPhase: CampaignPhase): CampaignSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const missionIndex = typeof r.missionIndex === 'number' && Number.isInteger(r.missionIndex) && r.missionIndex >= 1 ? r.missionIndex : 1;
+  const points = typeof r.points === 'number' && Number.isFinite(r.points) ? Math.max(0, Math.round(r.points)) : 0;
+  const rawUnits = Array.isArray(r.survivors) ? r.survivors : [];
+  const survivors: CarriedUnit[] = [];
+  rawUnits.forEach((u, idx) => {
+    const m = migrateCarriedUnit(u, `u${idx + 1}`);
+    if (m) survivors.push(m);
+  });
+  const effects = r.effects && typeof r.effects === 'object' && !Array.isArray(r.effects)
+    ? (JSON.parse(JSON.stringify(r.effects)) as Record<string, unknown>)
+    : {};
+  const completedMissions = Array.isArray(r.completedMissions)
+    ? r.completedMissions.filter((id): id is string => typeof id === 'string')
+    : [];
+  const phase: CampaignPhase =
+    r.phase === 'briefing' || r.phase === 'refit' || r.phase === 'complete' ? r.phase : fallbackPhase;
+  return { missionIndex, points, survivors, effects, completedMissions, phase };
+}
+
+/** Upgrades a v1 or v2 campaign save object to the current CampaignSave format, or returns null if invalid. */
+export function migrateCampaignSave(raw: unknown): CampaignSave | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.version !== 1 && r.version !== CAMPAIGN_SAVE_VERSION) return null;
+  const faction = r.faction === 'pl' || r.faction === 'nato' ? r.faction : null;
+  if (!faction) return null;
+  const difficulty: CampaignDifficulty = r.difficulty === 'hard' ? 'hard' : 'normal';
+  const missionIndex = typeof r.missionIndex === 'number' && Number.isInteger(r.missionIndex) && r.missionIndex >= 1 ? r.missionIndex : 1;
+  const fallbackPhase: CampaignPhase =
+    missionIndex > MISSIONS.length ? 'complete' : missionIndex === 1 ? 'briefing' : 'refit';
+  const snap = migrateSnapshot(r, fallbackPhase);
+  if (!snap) return null;
+  const preSnap = migrateSnapshot(r.preMissionSnapshot, 'briefing') ?? cloneSnapshot(snap);
+  const nextUnitSeq =
+    typeof r.nextUnitSeq === 'number' && Number.isInteger(r.nextUnitSeq) && r.nextUnitSeq >= 1
+      ? Math.max(r.nextUnitSeq, nextSeqFromUnits(snap.survivors), nextSeqFromUnits(preSnap.survivors))
+      : Math.max(nextSeqFromUnits(snap.survivors), nextSeqFromUnits(preSnap.survivors));
+
+  const save: CampaignSave = {
+    version: CAMPAIGN_SAVE_VERSION,
+    faction,
+    difficulty,
+    ...snap,
+    nextUnitSeq,
+    preMissionSnapshot: preSnap,
+  };
+  if (r.lastSummary && typeof r.lastSummary === 'object') {
+    const ls = r.lastSummary as Record<string, unknown>;
+    if (typeof ls.missionId === 'string' && ls.pointsEarned && typeof ls.pointsEarned === 'object') {
+      const pe = ls.pointsEarned as Record<string, unknown>;
+      save.lastSummary = {
+        missionId: ls.missionId,
+        pointsEarned: {
+          win: Number(pe.win ?? 0),
+          secondary: Number(pe.secondary ?? 0),
+          secondaryDone: Number(pe.secondaryDone ?? 0),
+          noVehicleLosses: Number(pe.noVehicleLosses ?? 0),
+          total: Number(pe.total ?? 0),
+        },
+        carriedCount: Number(ls.carriedCount ?? snap.survivors.length),
+      };
+    }
+  }
+  return save;
+}
+
+export function readCampaignSave(storage = defaultStorage()): CampaignSave | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(CAMPAIGN_SAVE_KEY);
+    if (!raw) return null;
+    return migrateCampaignSave(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function storeCampaignSave(save: CampaignSave, storage = defaultStorage()): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(CAMPAIGN_SAVE_KEY, JSON.stringify({ ...save, version: CAMPAIGN_SAVE_VERSION }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearCampaignSave(storage = defaultStorage()): void {
+  if (!storage || !storage.removeItem) return;
+  try {
+    storage.removeItem(CAMPAIGN_SAVE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function createNewCampaign(faction: 'pl' | 'nato', difficulty: CampaignDifficulty): CampaignSave {
+  const initial: CampaignSnapshot = {
+    missionIndex: 1,
+    points: 0,
+    survivors: [],
+    effects: {},
+    completedMissions: [],
+    phase: 'briefing',
+  };
+  return {
+    version: CAMPAIGN_SAVE_VERSION,
+    faction,
+    difficulty,
+    ...cloneSnapshot(initial),
+    nextUnitSeq: 1,
+    preMissionSnapshot: cloneSnapshot(initial),
+  };
+}
+
+/** Captures the current campaign state as the retry checkpoint before a mission starts. */
+export function commitPreMissionSnapshot(save: CampaignSave): void {
+  save.preMissionSnapshot = cloneSnapshot(save);
+}
+
+/** Restores the exact pre-mission snapshot (used when retrying a mission after defeat). */
+export function restorePreMissionSnapshot(save: CampaignSave): CampaignSave {
+  const snap = cloneSnapshot(save.preMissionSnapshot);
+  save.missionIndex = snap.missionIndex;
+  save.points = snap.points;
+  save.survivors = snap.survivors;
+  save.effects = snap.effects;
+  save.completedMissions = snap.completedMissions;
+  save.phase = snap.phase;
+  save.nextUnitSeq = Math.max(save.nextUnitSeq, nextSeqFromUnits(save.survivors));
+  return save;
+}
+
+/** Extracts surviving player units from `sim`, preserving hp, ammo, men, carrier links, and reserved fields. */
+export function extractSurvivors(sim: Sim, side: Side, startSeq = 1): { survivors: CarriedUnit[]; nextSeq: number } {
+  const alive = sim.unitList.filter((u) => u.alive && u.side === side);
+  const indexByUnitId = new Map<number, number>();
+  alive.forEach((u, idx) => indexByUnitId.set(u.id, idx));
+
+  let seq = startSeq;
+  const survivors: CarriedUnit[] = alive.map((u: Unit) => {
+    const isInf = u.isInfantry;
+    const cu: CarriedUnit = {
+      id: `u${seq++}`,
+      key: u.key,
+      hp: isInf ? u.spec.hp : Math.max(0.05, Math.min(u.spec.hp, Number(u.hp.toFixed(4)))),
+      men: isInf ? Math.max(1, u.men) : 1,
+      ammo: u.weapons.map((w) => w.ammo),
+      fuel: null,
+      xp: null,
+    };
+    if (!isInf) {
+      cu.immobilized = u.immobilized;
+      cu.gunDamaged = u.gunDamaged;
+    }
+    if (u.spec.smoke !== undefined) cu.smokeLeft = u.smokeLeft;
+    if (u.spec.aps !== undefined) cu.apsLeft = u.apsLeft;
+    if (u.spec.supply !== undefined) cu.supplyLeft = Math.round(u.supplyLeft);
+    if (u.spec.reconDrones !== undefined) cu.reconDrones = u.reconDrones;
+    if (u.spec.fpvDrones !== undefined) cu.fpvDrones = u.fpvDrones;
+    if (u.carrierId >= 0) {
+      const ci = indexByUnitId.get(u.carrierId);
+      if (ci !== undefined) cu.carrierIndex = ci;
+    }
+    return cu;
+  });
+  return { survivors, nextSeq: seq };
+}
+
+export function countPlayerVehicleLosses(sim: Sim, playerSide: Side, startVehicleIds: readonly number[]): number {
+  const startVehSet = new Set(startVehicleIds);
+  let deadVehicles = 0;
+  for (const id of startVehicleIds) {
+    const u = sim.units.get(id);
+    if (!u || !u.alive) deadVehicles++;
+  }
+  for (const u of sim.unitList) {
+    if (u.side === playerSide && !u.isInfantry && !u.alive && !startVehSet.has(u.id)) {
+      deadVehicles++;
+    }
+  }
+  return deadVehicles;
+}
+
+export function computeMissionPoints(
+  def: MissionDef,
+  objectives: readonly { id: string; status: string }[],
+  result: -1 | 0 | 1,
+  vehicleLosses: number,
+): CampaignPointsBreakdown {
+  if (result !== 1) {
+    return { win: 0, secondary: 0, secondaryDone: 0, noVehicleLosses: 0, total: 0 };
+  }
+  const win = CAMPAIGN_POINTS.win;
+  let secondaryDone = 0;
+  for (const objDef of def.objectives) {
+    if (objDef.primary) continue;
+    const prog = objectives.find((o) => o.id === objDef.id);
+    if (prog?.status === 'done') secondaryDone++;
+  }
+  const secondary = secondaryDone * CAMPAIGN_POINTS.secondaryObjective;
+  const hasPreserveDone = def.objectives.some(
+    (o) => o.kind === 'preserve' && objectives.find((p) => p.id === o.id)?.status === 'done',
+  );
+  const noVehicleLosses = hasPreserveDone && vehicleLosses === 0 ? CAMPAIGN_POINTS.noVehicleLossesBonus : 0;
+  return {
+    win,
+    secondary,
+    secondaryDone,
+    noVehicleLosses,
+    total: win + secondary + noVehicleLosses,
+  };
+}
+
+export function recordMissionVictory(
+  save: CampaignSave,
+  def: MissionDef,
+  sim: Sim,
+  objectives: readonly { id: string; status: string }[],
+  startVehicleIds: readonly number[],
+): { save: CampaignSave; pointsEarned: CampaignPointsBreakdown; survivors: CarriedUnit[] } {
+  const vehicleLosses = countPlayerVehicleLosses(sim, def.playerSide, startVehicleIds);
+  const pointsEarned = computeMissionPoints(def, objectives, 1, vehicleLosses);
+  const { survivors, nextSeq } = extractSurvivors(sim, def.playerSide, save.nextUnitSeq);
+  save.nextUnitSeq = nextSeq;
+  save.points += pointsEarned.total;
+  save.survivors = survivors;
+  if (!save.completedMissions.includes(def.id)) {
+    save.completedMissions.push(def.id);
+  }
+  save.missionIndex = def.index + 1;
+  const hasNext = MISSIONS.some((m) => m.index === save.missionIndex);
+  save.phase = hasNext ? 'refit' : 'complete';
+  save.lastSummary = {
+    missionId: def.id,
+    pointsEarned,
+    carriedCount: survivors.length,
+  };
+  return { save, pointsEarned, survivors };
+}
+
+// --- Refit economy ----------------------------------------------------------------------------
+
+export function vehicleRepairCost(u: CarriedUnit): number {
+  const spec = SPEC[u.key];
+  if (spec.cls === 'infantry') return 0;
+  const missingRatio = Math.max(0, 1 - u.hp / spec.hp);
+  const needsCrit = Boolean(u.immobilized || u.gunDamaged);
+  if (missingRatio <= 1e-6 && !needsCrit) return 0;
+  const cost = Math.ceil(missingRatio * CAMPAIGN_POINTS.repairFullCost);
+  return needsCrit ? Math.max(CAMPAIGN_POINTS.repairCriticalMinCost, cost) : cost;
+}
+
+export function infantryRefillCost(u: CarriedUnit): number {
+  const spec = SPEC[u.key];
+  if (spec.cls !== 'infantry') return 0;
+  const missing = Math.max(0, spec.hp - u.men);
+  return missing * CAMPAIGN_POINTS.infantryPerManCost;
+}
+
+export function needsRearm(u: CarriedUnit): boolean {
+  const spec = SPEC[u.key];
+  for (let i = 0; i < spec.weapons.length; i++) {
+    const w = spec.weapons[i]!;
+    if (w.ammo < 9999 && (u.ammo[i] ?? w.ammo) < w.ammo) return true;
+  }
+  if (spec.smoke !== undefined && (u.smokeLeft ?? spec.smoke) < spec.smoke) return true;
+  if (spec.aps !== undefined && (u.apsLeft ?? spec.aps.charges) < spec.aps.charges) return true;
+  if (spec.supply !== undefined && (u.supplyLeft ?? spec.supply) < spec.supply) return true;
+  if (spec.reconDrones !== undefined && (u.reconDrones ?? spec.reconDrones) < spec.reconDrones) return true;
+  if (spec.fpvDrones !== undefined && (u.fpvDrones ?? spec.fpvDrones) < spec.fpvDrones) return true;
+  return false;
+}
+
+export function unitRearmCost(u: CarriedUnit): number {
+  return needsRearm(u) ? CAMPAIGN_POINTS.rearmCost : 0;
+}
+
+export function repairUnit(save: CampaignSave, unitId: string): { ok: boolean; cost: number } {
+  const u = save.survivors.find((x) => x.id === unitId);
+  if (!u) return { ok: false, cost: 0 };
+  const cost = vehicleRepairCost(u);
+  if (cost <= 0 || save.points < cost) return { ok: false, cost };
+  save.points -= cost;
+  u.hp = SPEC[u.key].hp;
+  u.immobilized = false;
+  u.gunDamaged = false;
+  return { ok: true, cost };
+}
+
+export function refillUnit(save: CampaignSave, unitId: string): { ok: boolean; cost: number } {
+  const u = save.survivors.find((x) => x.id === unitId);
+  if (!u) return { ok: false, cost: 0 };
+  const cost = infantryRefillCost(u);
+  if (cost <= 0 || save.points < cost) return { ok: false, cost };
+  save.points -= cost;
+  u.men = SPEC[u.key].hp;
+  return { ok: true, cost };
+}
+
+export function rearmUnit(save: CampaignSave, unitId: string): { ok: boolean; cost: number } {
+  const u = save.survivors.find((x) => x.id === unitId);
+  if (!u || !needsRearm(u)) return { ok: false, cost: 0 };
+  const cost = unitRearmCost(u);
+  if (save.points < cost) return { ok: false, cost };
+  save.points -= cost;
+  const spec = SPEC[u.key];
+  u.ammo = spec.weapons.map((w) => w.ammo);
+  if (spec.smoke !== undefined) u.smokeLeft = spec.smoke;
+  if (spec.aps !== undefined) u.apsLeft = spec.aps.charges;
+  if (spec.supply !== undefined) u.supplyLeft = spec.supply;
+  if (spec.reconDrones !== undefined) u.reconDrones = spec.reconDrones;
+  if (spec.fpvDrones !== undefined) u.fpvDrones = spec.fpvDrones;
+  return { ok: true, cost };
+}
+
+export function rearmAllUnits(save: CampaignSave): number {
+  let count = 0;
+  for (const u of save.survivors) {
+    if (needsRearm(u) && rearmUnit(save, u.id).ok) count++;
+  }
+  return count;
+}
+
+export function refitPackagesForMission(
+  def: MissionDef,
+  faction: 'pl' | 'nato',
+): { role: PlayerRole; pkg: Package; cost: number }[] {
+  const out: { role: PlayerRole; pkg: Package; cost: number }[] = [];
+  for (const role of def.player.roles) {
+    const pkgId = PLAYER_PKG[role][faction];
+    const pkg = PACKAGES.find((p) => p.id === pkgId);
+    if (!pkg) continue;
+    out.push({ role, pkg, cost: CAMPAIGN_ROLE_COST[role] });
+  }
+  return out;
+}
+
+export function buyRefitPackage(
+  save: CampaignSave,
+  def: MissionDef,
+  role: PlayerRole,
+): { ok: boolean; cost: number; added: CarriedUnit[] } {
+  if (!def.player.roles.includes(role)) return { ok: false, cost: 0, added: [] };
+  const pkgId = PLAYER_PKG[role][save.faction];
+  const pkg = PACKAGES.find((p) => p.id === pkgId);
+  if (!pkg) return { ok: false, cost: 0, added: [] };
+  const cost = CAMPAIGN_ROLE_COST[role];
+  if (save.points < cost) return { ok: false, cost, added: [] };
+
+  save.points -= cost;
+  const added: CarriedUnit[] = [];
+  const startIdx = save.survivors.length;
+  for (const uKey of pkg.units) {
+    const cu = makeFreshCarriedUnit(`u${save.nextUnitSeq++}`, uKey);
+    save.survivors.push(cu);
+    added.push(cu);
+  }
+  // Attach passengers to the first spawned vehicle in the package with remaining capacity.
+  const capLeft = pkg.units.map((uKey) => SPEC[uKey].capacity);
+  for (const pKey of pkg.passengers) {
+    let carrierIdx: number | undefined;
+    for (let i = 0; i < capLeft.length; i++) {
+      if (capLeft[i]! > 0) {
+        capLeft[i]!--;
+        carrierIdx = startIdx + i;
+        break;
+      }
+    }
+    const cu = makeFreshCarriedUnit(`u${save.nextUnitSeq++}`, pKey, carrierIdx);
+    save.survivors.push(cu);
+    added.push(cu);
+  }
+  return { ok: true, cost, added };
+}
+
+// --- Minimum-force floor ----------------------------------------------------------------------
+
+export function unitFloorRole(key: UnitKey): FloorRole | null {
+  if (key === 'plAaInf' || key === 'usAaInf') return 'aaTeam';
+  const cls = SPEC[key].cls;
+  if (cls === 'tank' || cls === 'ifv' || cls === 'truck' || cls === 'mortar' || cls === 'supply' || cls === 'aa' || cls === 'infantry') {
+    return cls;
+  }
+  return null;
+}
+
+function floorUnitKeyForRole(role: FloorRole, faction: 'pl' | 'nato'): UnitKey {
+  if (role === 'infantry') return faction === 'pl' ? 'plInf' : 'usInf';
+  const pkgId = PLAYER_PKG[role][faction];
+  const pkg = PACKAGES.find((p) => p.id === pkgId);
+  if (!pkg || pkg.units.length === 0) throw new Error(`campaign: missing unit key for role ${role}/${faction}`);
+  return pkg.units[0]!;
+}
+
+/**
+ * Ensures the player force entering `def` satisfies `def.player.minFloor` by topping up any
+ * under-strength role with fresh units. Does not mutate the input array.
+ */
+export function applyMissionFloor(
+  def: MissionDef,
+  units: readonly CarriedUnit[],
+  faction: 'pl' | 'nato',
+  nextSeqStart = 1,
+): { units: CarriedUnit[]; added: CarriedUnit[]; toppedUp: boolean; nextSeq: number } {
+  const out = units.map(cloneCarriedUnit);
+  const floor = def.player.minFloor;
+  if (!floor) {
+    return { units: out, added: [], toppedUp: false, nextSeq: nextSeqStart };
+  }
+
+  const counts = new Map<FloorRole, number>();
+  for (const u of out) {
+    const r = unitFloorRole(u.key);
+    if (r) counts.set(r, (counts.get(r) ?? 0) + 1);
+  }
+
+  let seq = Math.max(nextSeqStart, nextSeqFromUnits(out));
+  const added: CarriedUnit[] = [];
+  for (const [role, minCount] of Object.entries(floor) as [FloorRole, number | undefined][]) {
+    if (!minCount || minCount <= 0) continue;
+    const have = counts.get(role) ?? 0;
+    const need = minCount - have;
+    if (need <= 0) continue;
+    const unitKey = floorUnitKeyForRole(role, faction);
+    for (let i = 0; i < need; i++) {
+      const cu = makeFreshCarriedUnit(`f${seq++}`, unitKey);
+      out.push(cu);
+      added.push(cu);
+    }
+    counts.set(role, minCount);
+  }
+
+  return {
+    units: out,
+    added,
+    toppedUp: added.length > 0,
+    nextSeq: seq,
+  };
+}

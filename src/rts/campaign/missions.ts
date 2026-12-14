@@ -1,6 +1,41 @@
-// Campaign mission definitions.
+// Campaign mission definitions and campaign-level economy constants.
 
-import type { MissionDef } from './types';
+import type { CampaignCatalogEntry, MissionDef, PlayerRole } from './types';
+
+export const CAMPAIGN_TOTAL_MISSIONS = 7;
+
+export const CAMPAIGN_POINTS = {
+  win: 60,
+  secondaryObjective: 40,
+  noVehicleLossesBonus: 20,
+  rearmCost: 0,
+  /** Cost to repair 100% missing HP (so 0.5 missing HP costs 30 points). */
+  repairFullCost: 60,
+  /** Minimum repair cost when HP is full but tracks/gun are damaged. */
+  repairCriticalMinCost: 10,
+  /** Cost per missing soldier in an infantry squad. */
+  infantryPerManCost: 5,
+} as const;
+
+export const CAMPAIGN_ROLE_COST: Record<PlayerRole, number> = {
+  aaTeam: 35,
+  supply: 40,
+  aa: 60,
+  truck: 65,
+  mortar: 90,
+  ifv: 95,
+  tank: 180,
+};
+
+export const CAMPAIGN_CATALOG: CampaignCatalogEntry[] = [
+  { index: 1, id: 'm1-lipnik', title: 'Misja 1: Odbij Lipnik', available: true },
+  { index: 2, id: 'm2-lipnik', title: 'Misja 2: Utrzymaj Lipnik', available: true },
+  { index: 3, id: 'm3-konwoj', title: 'Misja 3: Konwój', available: false },
+  { index: 4, id: 'm4-magazyny', title: 'Misja 4: Rajdy na magazyny', available: false },
+  { index: 5, id: 'm5-okrazenie', title: 'Misja 5: Okrążenie', available: false },
+  { index: 6, id: 'm6-kociol', title: 'Misja 6: Likwidacja kotła', available: false },
+  { index: 7, id: 'm7-mostki', title: 'Misja 7: Mostki', available: false },
+];
 
 export const MISSIONS: MissionDef[] = [
   {
@@ -86,6 +121,8 @@ export const MISSIONS: MissionDef[] = [
       points: 100,
       income: false,
       roles: ['ifv', 'truck', 'supply', 'aa', 'aaTeam'],
+      minFloor: { tank: 2, ifv: 2, infantry: 2, mortar: 1, supply: 1 },
+      carryOverAt: { site: 'Lipnik', dx: 0, dz: 0 },
     },
     enemy: {
       faction: 'ru',
