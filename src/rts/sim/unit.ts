@@ -9,6 +9,8 @@ export interface Order {
   z: number;
   /** attack / embark target */
   targetId?: number;
+  /** attack order targeting a depot id */
+  targetDepotId?: string;
   /** move: engage what is met on the way (attack-move) instead of driving through */
   aggressive?: boolean;
   /** final facing (rad) at the end of a move, if set */
@@ -29,6 +31,8 @@ export interface WeaponState {
   burstLeft: number;
   burstTimer: number;
   targetId: number;
+  /** id of targeted depot when firing at a depot, else '' */
+  targetDepotId: string;
   /** id of the missile this launcher is guiding, -1 when none */
   guiding: number;
   retargetIn: number;
@@ -94,6 +98,12 @@ export class Unit {
   detourIdx = 0;
   detourUntil = 0;
   detourStuck = 0;
+  /** progress check and last-resort reverse backout when detouring around houses */
+  detourRefX = 0;
+  detourRefZ = 0;
+  detourCheckT = 0;
+  detourBackT = 0;
+  detourFails = 0;
   /** vehicle far from its formation slot with a house in between: a path round the houses (groups.ts) */
   slotPath: [number, number][] | null = null;
   slotPathIdx = 0;
@@ -152,6 +162,10 @@ export class Unit {
   /** infantry squads: squad-level recon and FPV strike drone charges */
   reconDrones: number;
   fpvDrones: number;
+  /** temporary AI-controlled friendly unit (e.g. mission air support): not selectable/orderable by player */
+  aiControlled = false;
+  /** optional engagement zone constraint (units/depots outside radius are ignored) */
+  engageZone: { x: number; z: number; radius: number } | null = null;
 
   constructor(
     readonly id: number,
@@ -175,7 +189,7 @@ export class Unit {
     // per-unit scatter from the id, so a battle replays the same from the same start
     const rnd = (k: number) => hash2(id, k, 9173);
     this.weapons = this.spec.weapons.map((w, i) => ({
-      spec: w, ammo: w.ammo, cooldown: rnd(i) * 2, burstLeft: 0, burstTimer: 0, targetId: -1, guiding: -1, retargetIn: rnd(i + 10), aimX: 0, aimZ: 0, aimSmoke: false,
+      spec: w, ammo: w.ammo, cooldown: rnd(i) * 2, burstLeft: 0, burstTimer: 0, targetId: -1, targetDepotId: '', guiding: -1, retargetIn: rnd(i + 10), aimX: 0, aimZ: 0, aimSmoke: false,
     }));
     if (this.spec.cls === 'infantry') {
       // a loose wedge 5 m between men
@@ -252,10 +266,21 @@ export class Unit {
   canFireAt(target: Unit): boolean {
     return this.weapons.some((w) => w.ammo > 0 && weaponCanEngage(w.spec, target));
   }
+
+  canFireAtDepot(): boolean {
+    return this.weapons.some((w) => w.ammo > 0 && weaponCanEngageDepot(w.spec));
+  }
 }
 
 export function weaponCanEngage(w: WeaponSpec, target: Unit): boolean {
   if (target.isAir) return w.airRange > 0;
   if (w.range <= 0) return false;
   return target.armoured ? w.vsArmour : w.vsSoft;
+}
+
+/** Direct-fire weapons that carry HE/HEAT warheads can engage supply depots (small arms & SAMs cannot). */
+export function weaponCanEngageDepot(w: WeaponSpec): boolean {
+  if (w.kind === 'smallarms' || w.kind === 'sam' || w.range <= 0 || isIndirectWeapon(w.kind)) return false;
+  const r = w.roundSoft ?? w.round;
+  return Boolean(r && r.effect !== 'ke');
 }

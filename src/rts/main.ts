@@ -23,7 +23,7 @@ import {
   vehicleRepairCost,
 } from './campaign/campaignSave';
 import { setupMission } from './campaign/mission';
-import { describeCarriedForces, describeConvoyForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, formatCarriedUnitSummary, formatClock, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel } from './campaign/missionUi';
+import { describeCarriedForces, describeConvoyForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, formatCarriedUnitSummary, formatClock, formatEnemySupplyChanges, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel } from './campaign/missionUi';
 import { CAMPAIGN_CATALOG, CAMPAIGN_TOTAL_MISSIONS, missionById, MISSIONS } from './campaign/missions';
 import type { CampaignDifficulty, CampaignSave, MissionDef } from './campaign/types';
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
@@ -746,6 +746,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     setupMission(sim, missionDef, missionOpt.faction, missionOpt.difficulty, {
       campaign: isCampaign,
       carriedUnits,
+      enemySupply: camp?.enemySupply,
     });
     ai = new AiCommander(enemy, campaignAiDifficulty(missionOpt.difficulty), {
       posture: missionDef.enemy.posture,
@@ -940,6 +941,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     terrain.update(view.camera.position);
     world.update(view.camera.position, cam.dist);
     world.syncBuildings(sim);
+    world.syncDepots(sim, side);
     grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
     units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
@@ -999,10 +1001,12 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
           if (won) {
             const camp = activeCampaign ?? readCampaignSave() ?? createNewCampaign(mState.playerFaction, activeDifficulty);
             let pointsEarned = camp.lastSummary?.missionId === def.id ? camp.lastSummary.pointsEarned : null;
+            let supplyChanged = camp.lastSummary?.missionId === def.id ? camp.lastSummary.supplyChanged : undefined;
             let survivors = camp.survivors;
             if (!camp.completedMissions.includes(def.id) || camp.missionIndex === def.index) {
               const rec = recordMissionVictory(camp, def, sim, mState.objectives, mState.startVehicleIds);
               pointsEarned = rec.pointsEarned;
+              supplyChanged = rec.supplyChanged;
               survivors = rec.survivors;
               storeCampaignSave(camp);
               activeCampaign = camp;
@@ -1029,6 +1033,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
                 addLine(`Dodatkowe ciężarówki (${pointsEarned.escortExtraCount ?? 0}): +${pointsEarned.escortBonus} pkt`);
               }
               addLine(`Razem zdobyto: +${pointsEarned.total} pkt (saldo: ${camp.points} pkt)`);
+              for (const line of formatEnemySupplyChanges(Boolean(supplyChanged?.ammo), Boolean(supplyChanged?.fuel))) {
+                addLine(line);
+              }
               ptsBox.append(h, list);
             }
             carryBox.style.display = '';

@@ -23,11 +23,12 @@ export function resolveForceSpec(
     : force.pkgFor
       ? force.pkgFor[playerFaction]
       : force.pkg;
+  const explicitPassengers = force.passengersFor ? force.passengersFor[playerFaction] : force.passengers;
   if (pkgId) {
     const pkg = PACKAGES.find((p) => p.id === pkgId);
     if (!pkg) throw new Error(`mission: unknown package ${pkgId}`);
-    return { pkg, units: pkg.units, passengers: force.passengers ?? pkg.passengers };
+    return { pkg, units: pkg.units, passengers: explicitPassengers ?? pkg.passengers };
   }
   const units = force.unitsFor ? force.unitsFor[playerFaction] : (force.units ?? []);
-  return { pkg: null, units, passengers: force.passengers ?? [] };
+  return { pkg: null, units, passengers: explicitPassengers ?? [] };
 }

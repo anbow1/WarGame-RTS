@@ -68,7 +68,12 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   // an attack-move halts to fight whatever it has in its sights
   const halt = u.immobilized || (order?.kind === 'move' && order.aggressive === true && isEngaging(sim, u));
   let goal = halt ? null : steerGoal(sim, u);
-  const detouring = u.detourPts.length > 0;
+  if (!goal && u.detourBackT > 0) {
+    u.detourBackT = 0;
+    if (u.speed < 0) u.speed = 0;
+  }
+  const backingUp = !u.isInfantry && u.detourBackT > 0;
+  const detouring = !backingUp && u.detourPts.length > 0;
   if (detouring && !u.isInfantry) {
     const pts = u.detourPts;
     while (u.detourIdx < pts.length - 1 && Math.hypot(pts[u.detourIdx]![0] - u.x, pts[u.detourIdx]![1] - u.z) < 5) u.detourIdx++;
@@ -76,7 +81,33 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     if (!goal || sim.time > u.detourUntil || (u.detourIdx === pts.length - 1 && Math.hypot(wx - u.x, wz - u.z) < 5)) {
       u.detourPts = [];
       u.detourStuck = 0;
-    } else goal = { x: wx, z: wz, final: false, cap: goal.cap };
+      u.detourCheckT = 0;
+      if (goal && sim.time <= u.detourUntil) u.detourFails = 0;
+    } else {
+      u.detourCheckT += dt;
+      if (u.detourCheckT >= 4) {
+        if (Math.hypot(u.x - u.detourRefX, u.z - u.detourRefZ) >= 2) {
+          u.detourRefX = u.x;
+          u.detourRefZ = u.z;
+          u.detourCheckT = 0;
+          u.detourFails = 0;
+        } else {
+          // detour made < 2 m progress in 4 s: drop it and retry, or back up as last resort
+          u.detourPts = [];
+          u.detourIdx = 0;
+          u.detourCheckT = 0;
+          u.detourFails++;
+          if (u.detourFails >= 2) {
+            u.detourBackT = 1.8;
+            u.speed = Math.min(u.speed, 0);
+            u.detourFails = 0;
+          } else {
+            u.detourStuck = 1;
+          }
+        }
+      }
+      if (u.detourPts.length > 0) goal = { x: wx, z: wz, final: false, cap: goal.cap };
+    }
   }
   let targetSpeed = 0;
   const cover = map.coverAt(u.x, u.z);
@@ -90,7 +121,11 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   const paceScale = explicitScale !== undefined && !u.formationTarget ? explicitScale : u.marching && !u.formationTarget ? MARCH_PACE : 1;
   const maxV = (onRoad ? u.spec.roadSpeed : u.spec.offSpeed * Math.max(factor, 0.15)) * paceScale;
 
-  if (goal) {
+  if (backingUp && goal) {
+    u.detourBackT = Math.max(0, u.detourBackT - dt);
+    targetSpeed = -4;
+    u.wantHeading = null;
+  } else if (goal) {
     const dx = goal.x - u.x;
     const dz = goal.z - u.z;
     const dist = Math.hypot(dx, dz);
@@ -131,6 +166,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     nx = u.x;
     nz = u.z;
     u.speed = 0;
+    u.detourBackT = 0;
     if (u.path || u.formationTarget) sim.requestRepath(u);
   }
   if (!u.isInfantry) {
@@ -158,26 +194,60 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     if (out) {
       nx = out.x;
       nz = out.z;
+      u.speed = Math.min(u.speed, 4);
       if (u.path || u.formationTarget) sim.requestRepath(u);
-      // pressed against a wall for a while: plan a way out on the exact footprints
-      u.detourStuck += dt;
-      if (u.detourStuck > 1 && u.detourPts.length === 0 && goal) {
-        const route = map.routeAroundBuildings(u.x, u.z, goal.x, goal.z, hullRadius(u) * 0.8 + 0.15);
-        if (route && route.length > 0) {
-          u.detourPts = route;
-          u.detourIdx = 0;
-          u.detourUntil = sim.time + 20;
+      if (backingUp) {
+        if (u.speed < -0.5) {
+          u.detourBackT = 0;
+          u.speed = 0;
         }
-        u.detourStuck = 0;
+      } else {
+        // pressed against a wall for a while: plan a way out on the exact footprints
+        u.detourStuck += dt;
+        if (u.detourStuck > 1 && u.detourPts.length === 0 && goal) {
+          if (!planDetour(map, u, nx, nz, goal.x, goal.z, sim.time)) {
+            u.detourFails++;
+            if (u.detourFails >= 2) {
+              u.detourBackT = 1.8;
+              u.speed = Math.min(u.speed, 0);
+              u.detourFails = 0;
+            }
+          }
+          u.detourStuck = 0;
+        }
       }
-    } else u.detourStuck = Math.max(0, u.detourStuck - dt);
+    } else {
+      u.detourStuck = Math.max(0, u.detourStuck - dt);
+      if (u.detourStuck === 0 && u.detourPts.length === 0 && !backingUp) u.detourFails = 0;
+    }
   }
   const lim = MAP_HALF_M - EDGE_MARGIN_M;
   u.x = Math.max(-lim, Math.min(lim, nx));
   u.z = Math.max(-lim, Math.min(lim, nz));
+  if (backingUp && u.detourBackT === 0) {
+    u.speed = Math.max(0, u.speed);
+    u.detourStuck = 0;
+    if (goal) planDetour(map, u, u.x, u.z, goal.x, goal.z, sim.time);
+    if (u.path || u.formationTarget) sim.requestRepath(u);
+  }
   const ground = map.groundY(u.x, u.z);
   // swimming hulls ride low in the water
   u.y = ground < WATER_LEVEL_M - 0.8 && !u.isInfantry ? WATER_LEVEL_M - u.spec.size.hullH * 0.55 : ground;
+}
+
+/** Plans a short exact detour starting from a point pushed clear of buildings at the route radius. */
+function planDetour(map: Sim['map'], u: Unit, x: number, z: number, gx: number, gz: number, time: number): boolean {
+  const r = hullRadius(u) * 0.8 + 0.15;
+  const start = map.pushOutOfBuildings(x, z, r) ?? { x, z };
+  const route = map.routeAroundBuildings(start.x, start.z, gx, gz, r);
+  if (!route || route.length === 0) return false;
+  u.detourPts = route;
+  u.detourIdx = 0;
+  u.detourUntil = time + 20;
+  u.detourRefX = x;
+  u.detourRefZ = z;
+  u.detourCheckT = 0;
+  return true;
 }
 
 /** Radius of the circle a hull takes up on the ground, m. */

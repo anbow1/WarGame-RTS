@@ -4,6 +4,7 @@
 // and one line buffer carry all of it in three draw calls.
 
 import * as THREE from 'three';
+import type { DepotKind } from '../campaign/types';
 import type { Side } from '../config';
 import type { Sim, SimEvent } from '../sim/sim';
 import { smokeRadius } from '../sim/support';
@@ -258,6 +259,7 @@ interface Fire {
   until: number;
   big: boolean;
   unitId: number;
+  scale?: number;
 }
 
 /** Lingering ground haze left by a heavy impact (howitzer, MLRS, bomb); none for small rounds. */
@@ -347,6 +349,9 @@ export class Effects {
           if (u && !u.isInfantry) this.death(u.x, u.y, u.z, e.catastrophic, u.id);
           break;
         }
+        case 'depotDestroyed':
+          this.depotDestroyed(e.x, e.y, e.z, e.kind);
+          break;
         default: break;
       }
     }
@@ -357,8 +362,25 @@ export class Effects {
     // burning wrecks and damaged vehicles
     this.fires = this.fires.filter((f) => f.until > this.time);
     for (const f of this.fires) {
-      if (Math.random() < dt * (f.big ? 7 : 4)) this.smoke.spawn(f.x + rnd(0.7), f.y + 2, f.z + rnd(0.7), rnd(0.4) + 1.0, 6 + Math.random() * 3, rnd(0.4), (this.highQuality ? 14 : 10) + Math.random() * 6, 3, f.big ? 3.2 : 2.4, 0.16, 0.15, 0.14, 0.45, 1.6, f.y);
-      if (Math.random() < dt * (f.big ? 8 : 3)) this.fire.spawn(f.x + rnd(0.8), f.y + 1.5, f.z + rnd(0.8), rnd(0.3), 2.5, rnd(0.3), 0.5, 1.6, 0.6, 1.0, 0.45, 0.12, 0.9);
+      const sc = f.scale ?? 1;
+      const fuelColumn = sc > 1.5;
+      if (Math.random() < dt * (f.big ? 7 : 4) * Math.min(2, sc)) {
+        this.smoke.spawn(
+          f.x + rnd(0.7 * sc), f.y + 2 * Math.min(1.5, sc), f.z + rnd(0.7 * sc),
+          rnd(0.4) + 1.0, (6 + Math.random() * 3) * (fuelColumn ? 1.5 : 1), rnd(0.4),
+          ((this.highQuality ? 14 : 10) + Math.random() * 6) * (fuelColumn ? 1.4 : 1),
+          3 * sc, (f.big ? 3.2 : 2.4) * Math.min(1.5, sc),
+          fuelColumn ? 0.08 : 0.16, fuelColumn ? 0.075 : 0.15, fuelColumn ? 0.075 : 0.14,
+          fuelColumn ? 0.62 : 0.45, 1.6 * Math.min(1.6, sc), f.y,
+        );
+      }
+      if (Math.random() < dt * (f.big ? 8 : 3) * Math.min(2, sc)) {
+        this.fire.spawn(
+          f.x + rnd(0.8 * sc), f.y + 1.5, f.z + rnd(0.8 * sc),
+          rnd(0.3), 2.5 * Math.min(1.8, sc), rnd(0.3),
+          0.55, 1.6 * sc, 0.6 * sc, 1.0, 0.45, 0.12, 0.9,
+        );
+      }
     }
     for (const u of sim.unitList) {
       if (u.alive && u.burning > 0 && u.onMap && Math.random() < dt * 4) this.smoke.spawn(u.x, u.y + 2.5, u.z, rnd(0.4), 2.5, rnd(0.4), 6, 4, 2, 0.1, 0.1, 0.1, 0.5, 0.4, u.y);
@@ -525,6 +547,24 @@ export class Effects {
     for (let i = 0; i < (catastrophic ? 26 : 10); i++) this.fire.spawn(x + rnd(2), y + 2, z + rnd(2), rnd(10), 5 + Math.random() * 14, rnd(10), 0.8, 4, 3, 1, 0.5, 0.15, 0.9);
     for (let i = 0; i < 12; i++) this.smoke.spawn(x + rnd(3), y + 2, z + rnd(3), rnd(5), 4 + Math.random() * 6, rnd(5), 5, 8, 5, 0.18, 0.17, 0.16, 0.6, 0.5, y);
     this.fires.push({ x, y, z, until: this.time + (catastrophic ? 150 : 70), big: catastrophic, unitId });
+  }
+
+  private depotDestroyed(x: number, y: number, z: number, kind: DepotKind): void {
+    this.fire.spawn(x, y + 4, z, 0, 0, 0, 0.55, 32, 42, 1, 0.58, 0.22, 1);
+    for (let i = 0; i < 20; i++) {
+      this.fire.spawn(x + rnd(5), y + 3, z + rnd(5), rnd(14), Math.random() * 18, rnd(14), 0.8, 6, 5, 1, 0.45, 0.12, 0.9);
+    }
+    for (let i = 0; i < 28; i++) {
+      this.smoke.spawn(x + rnd(6), y + 2, z + rnd(6), rnd(10), 6 + Math.random() * 18, rnd(10), 5 + Math.random() * 3, 10, 8, 0.2, 0.18, 0.17, 0.68, -0.5, y);
+    }
+    this.lingeringCloud(x, y, z, 8);
+    if (kind === 'fuel') {
+      // Large lasting fire and tall black smoke column over the ruptured fuel tanks
+      this.fires.push({ x: x - 2.5, y, z, until: this.time + 300, big: true, unitId: -1, scale: 2.2 });
+      this.fires.push({ x: x + 2.5, y, z, until: this.time + 300, big: true, unitId: -1, scale: 2.0 });
+    } else {
+      this.fires.push({ x, y, z, until: this.time + 45, big: true, unitId: -1, scale: 1.3 });
+    }
   }
 }
 

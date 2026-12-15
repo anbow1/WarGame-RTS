@@ -2,10 +2,11 @@
 // embark into trucks/IFVs, unload, stop, rearm; plus the per-tick upkeep of the orders in progress.
 
 import { isIndirectWeapon, type Side } from '../config';
+import type { DepotState } from './depots';
 import { canGarrison, distToBuildingFootprint, enterBuilding, exitBuilding, nearestDoorPoint } from './garrison';
 import { type BattleGroup, createGroup, disband, groupMove, joinGroup, leaveGroup } from './groups';
 import type { Sim } from './sim';
-import type { Order, Unit } from './unit';
+import { type Order, type Unit, weaponCanEngageDepot } from './unit';
 
 export interface MoveOptions {
   queue?: boolean;
@@ -266,6 +267,19 @@ export function orderAttack(sim: Sim, units: Unit[], target: Unit): void {
   }
 }
 
+/** Orders selected units to attack a depot (fire mission for indirect-only units, attack-ground for direct fire). */
+export function orderAttackDepot(sim: Sim, units: Unit[], depot: DepotState): void {
+  const indirect = units.filter((u) => u.isIndirectOnly);
+  if (indirect.length > 0) orderFireMission(sim, indirect, depot.x, depot.z, false);
+  for (const u of units) {
+    if (u.isIndirectOnly || !u.canFireAtDepot()) continue;
+    if (u.groupId >= 0) leaveGroup(sim, u);
+    u.orders = [{ kind: 'attack', x: depot.x, z: depot.z, targetDepotId: depot.id }];
+    u.path = null;
+    for (const w of u.weapons) w.retargetIn = 0;
+  }
+}
+
 /** Mortars and artillery fire `salvos` salvos on a point (smoke or high explosive), driving into range first. */
 export function orderFireMission(sim: Sim, units: Unit[], x: number, z: number, smoke: boolean, salvos?: number): number {
   let n = 0;
@@ -394,7 +408,7 @@ export function updateOrders(sim: Sim, dt: number): void {
   for (const u of sim.unitList) {
     if (!u.onMap) continue;
     const o = u.orders[0];
-    if (u.isAir) updateHeliSupply(sim, u, dt);
+    if (u.isAir && !u.aiControlled) updateHeliSupply(sim, u, dt);
     if (!o) continue;
     if (o.kind === 'attack') updateAttack(sim, u);
     else if (o.kind === 'fire') updateFireMission(sim, u);
@@ -470,6 +484,34 @@ function updateFireMission(sim: Sim, u: Unit): void {
 
 function updateAttack(sim: Sim, u: Unit): void {
   const o = u.orders[0]!;
+  if (o.targetDepotId) {
+    const depot = sim.depots.find((d) => d.id === o.targetDepotId);
+    if (!depot || depot.destroyed) {
+      u.orders.shift();
+      u.path = null;
+      sim.startOrder(u);
+      return;
+    }
+    const reach = Math.max(
+      ...u.weapons.filter((w) => w.ammo > 0 && weaponCanEngageDepot(w.spec)).map((w) => w.spec.range),
+      0,
+    );
+    const d = Math.hypot(depot.x - u.x, depot.z - u.z);
+    const ox = u.x;
+    const oy = u.y + u.eyeHeight;
+    const oz = u.z;
+    const hasLos = depot.knownTo[u.side] && sim.clearLine(ox, oy, oz, depot.x, depot.y + 1.8, depot.z, u.garrison);
+    if (hasLos && d < reach * 0.95) {
+      u.path = null;
+      return;
+    }
+    if (u.garrison >= 0) {
+      u.path = null;
+      return;
+    }
+    if (!u.path || sim.tick % 90 === u.id % 90) sim.setPath(u, depot.x, depot.z);
+    return;
+  }
   const t = sim.units.get(o.targetId ?? -1);
   if (!t || !t.onMap) {
     u.orders.shift();

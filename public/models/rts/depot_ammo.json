@@ -1,0 +1,17 @@
+{
+ "source": "military_supply_crate.glb",
+ "size": [
+  11.203,
+  1.32,
+  6.768
+ ],
+ "destroyedSize": [
+  11.829,
+  1.518,
+  8.127
+ ],
+ "triangles": 11780,
+ "intactTriangles": 7980,
+ "destroyedTriangles": 3800,
+ "albedo": 0.038
+}

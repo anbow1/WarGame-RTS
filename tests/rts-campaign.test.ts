@@ -36,6 +36,7 @@ import { Sim } from '../src/rts/sim/sim';
 const m1 = MISSIONS[0]!;
 const m2 = MISSIONS[1]!;
 const m3 = MISSIONS[2]!;
+const m4 = MISSIONS[3]!;
 const map = new GameMap(CAMPAIGN_LAYOUT.seed, CAMPAIGN_LAYOUT);
 
 function makeMemoryStorage(): StorageLike & { data: Map<string, string> } {
@@ -525,7 +526,7 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
       expect(nonConvoy.filter((u) => u.spec.cls === 'aa').length).toBeGreaterThanOrEqual(1);
     }
 
-    // Winning Mission 3 with 7/8 trucks awards win (60) + 2 extra trucks (2*15 = 30) = 90 and marks campaign complete.
+    // Winning Mission 3 with 7/8 trucks awards win (60) + 2 extra trucks (2*15 = 30) = 90 and opens refit for Mission 4.
     const sim3Win = new Sim(map, 703, ['pl', m3.enemy.faction], m3);
     const state3Win = setupMission(sim3Win, m3, 'pl', 'normal', { carriedUnits: camp.survivors, campaign: true });
     state3Win.convoy!.arrivedIds = state3Win.convoy!.truckIds.slice(0, 7);
@@ -544,11 +545,42 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
       total: 90,
     });
     expect(camp.missionIndex).toBe(4);
-    expect(camp.phase).toBe('complete');
+    expect(camp.phase).toBe('refit');
     expect(camp.completedMissions).toEqual(['m1-lipnik', 'm2-lipnik', 'm3-konwoj']);
     // Convoy trucks are not carried over into survivors.
     const truckSet = new Set(state3Win.convoy!.truckIds);
     expect(m3Rec.survivors.some((s) => s.key === 'jelcz')).toBe(false);
     expect(truckSet.size).toBe(8);
+
+    // Stage 4 save compatibility: missionIndex=4, phase='complete' unlocks to 'refit' now that M4 exists.
+    const stage4Save = JSON.parse(JSON.stringify(camp));
+    stage4Save.phase = 'complete';
+    expect(migrateCampaignSave(stage4Save)!.phase).toBe('refit');
+
+    // Mission 4 carries over survivors with minFloor and spawns depots + Apache support.
+    const sim4Win = new Sim(map, 704, ['pl', m4.enemy.faction], m4);
+    const state4Win = setupMission(sim4Win, m4, 'pl', 'normal', { carriedUnits: camp.survivors, campaign: true });
+    expect(state4Win.airSupport?.usesLeft).toBe(2);
+    expect(sim4Win.depots).toHaveLength(3);
+    sim4Win.depots.find((d) => d.id === 'rudnik-ammo')!.destroyed = true;
+    sim4Win.depots.find((d) => d.id === 'borowa-fuel')!.destroyed = true;
+    state4Win.objectives[0]!.status = 'done';
+    state4Win.objectives[1]!.status = 'done';
+    state4Win.objectives[2]!.status = 'active';
+    state4Win.result = 1;
+    sim4Win.winner = 0;
+    const m4Rec = recordMissionVictory(camp, m4, sim4Win, state4Win.objectives, state4Win.startVehicleIds);
+    expect(m4Rec.pointsEarned).toEqual({
+      win: 60,
+      secondary: 40,
+      secondaryDone: 1,
+      noVehicleLosses: 0,
+      total: 100,
+    });
+    expect(m4Rec.supplyChanged).toEqual({ ammo: true, fuel: true });
+    expect(camp.enemySupply).toEqual({ ammo: 0.6, fuel: 0.6 });
+    expect(camp.missionIndex).toBe(5);
+    expect(camp.phase).toBe('complete');
+    expect(camp.completedMissions).toEqual(['m1-lipnik', 'm2-lipnik', 'm3-konwoj', 'm4-magazyny']);
   });
 });

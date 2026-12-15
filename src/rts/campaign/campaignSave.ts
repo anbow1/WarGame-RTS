@@ -12,10 +12,26 @@ import type {
   CampaignSave,
   CampaignSnapshot,
   CarriedUnit,
+  DepotKind,
+  EnemySupply,
   FloorRole,
   MissionDef,
   PlayerRole,
 } from './types';
+
+export const ENEMY_SUPPLY_DROP_FACTOR = 0.6;
+
+function defaultEnemySupply(): EnemySupply {
+  return { ammo: 1, fuel: 1 };
+}
+
+/** Lowers the matching enemy supply factor by 40% (multiplies by 0.6) for a destroyed depot. */
+export function applyDestroyedDepotSupply(supply: EnemySupply, kind: DepotKind): EnemySupply {
+  const next: EnemySupply = { ammo: supply.ammo, fuel: supply.fuel };
+  if (kind === 'ammo') next.ammo = Number((next.ammo * ENEMY_SUPPLY_DROP_FACTOR).toFixed(6));
+  else if (kind === 'fuel') next.fuel = Number((next.fuel * ENEMY_SUPPLY_DROP_FACTOR).toFixed(6));
+  return next;
+}
 
 export const CAMPAIGN_SAVE_KEY = 'zelazna-kurtyna-campaign-save';
 export const CAMPAIGN_SAVE_VERSION = 2;
@@ -82,6 +98,10 @@ function cloneSnapshot(s: CampaignSnapshot): CampaignSnapshot {
     effects: JSON.parse(JSON.stringify(s.effects ?? {})) as Record<string, unknown>,
     completedMissions: [...s.completedMissions],
     phase: s.phase,
+    enemySupply: {
+      ammo: s.enemySupply?.ammo ?? 1,
+      fuel: s.enemySupply?.fuel ?? 1,
+    },
   };
 }
 
@@ -166,7 +186,12 @@ function migrateSnapshot(raw: unknown, fallbackPhase: CampaignPhase): CampaignSn
     : [];
   const phase: CampaignPhase =
     r.phase === 'briefing' || r.phase === 'refit' || r.phase === 'complete' ? r.phase : fallbackPhase;
-  return { missionIndex, points, survivors, effects, completedMissions, phase };
+  const rawSupply = r.enemySupply && typeof r.enemySupply === 'object' ? (r.enemySupply as Record<string, unknown>) : null;
+  const enemySupply: EnemySupply = {
+    ammo: rawSupply && typeof rawSupply.ammo === 'number' && Number.isFinite(rawSupply.ammo) && rawSupply.ammo >= 0 ? rawSupply.ammo : 1,
+    fuel: rawSupply && typeof rawSupply.fuel === 'number' && Number.isFinite(rawSupply.fuel) && rawSupply.fuel >= 0 ? rawSupply.fuel : 1,
+  };
+  return { missionIndex, points, survivors, effects, completedMissions, phase, enemySupply };
 }
 
 /** Upgrades a v1 or v2 campaign save object to the current CampaignSave format, or returns null if invalid. */
@@ -216,6 +241,14 @@ export function migrateCampaignSave(raw: unknown): CampaignSave | null {
           total: Number(pe.total ?? 0),
         },
         carriedCount: Number(ls.carriedCount ?? snap.survivors.length),
+        ...(ls.supplyChanged && typeof ls.supplyChanged === 'object'
+          ? {
+              supplyChanged: {
+                ...(Boolean((ls.supplyChanged as Record<string, unknown>).ammo) ? { ammo: true } : {}),
+                ...(Boolean((ls.supplyChanged as Record<string, unknown>).fuel) ? { fuel: true } : {}),
+              },
+            }
+          : {}),
       };
     }
   }
@@ -260,6 +293,7 @@ export function createNewCampaign(faction: 'pl' | 'nato', difficulty: CampaignDi
     effects: {},
     completedMissions: [],
     phase: 'briefing',
+    enemySupply: defaultEnemySupply(),
   };
   return {
     version: CAMPAIGN_SAVE_VERSION,
@@ -285,6 +319,7 @@ export function restorePreMissionSnapshot(save: CampaignSave): CampaignSave {
   save.effects = snap.effects;
   save.completedMissions = snap.completedMissions;
   save.phase = snap.phase;
+  save.enemySupply = snap.enemySupply;
   save.nextUnitSeq = Math.max(save.nextUnitSeq, nextSeqFromUnits(save.survivors));
   return save;
 }
@@ -296,7 +331,7 @@ export function extractSurvivors(
   startSeq = 1,
   excludeIds?: ReadonlySet<number>,
 ): { survivors: CarriedUnit[]; nextSeq: number } {
-  const alive = sim.unitList.filter((u) => u.alive && u.side === side && (!excludeIds || !excludeIds.has(u.id)));
+  const alive = sim.unitList.filter((u) => u.alive && u.side === side && !u.aiControlled && (!excludeIds || !excludeIds.has(u.id)));
   const indexByUnitId = new Map<number, number>();
   alive.forEach((u, idx) => indexByUnitId.set(u.id, idx));
 
@@ -385,7 +420,7 @@ export function recordMissionVictory(
   sim: Sim,
   objectives: readonly { id: string; status: string }[],
   startVehicleIds: readonly number[],
-): { save: CampaignSave; pointsEarned: CampaignPointsBreakdown; survivors: CarriedUnit[] } {
+): { save: CampaignSave; pointsEarned: CampaignPointsBreakdown; survivors: CarriedUnit[]; supplyChanged: { ammo: boolean; fuel: boolean } } {
   const vehicleLosses = countPlayerVehicleLosses(sim, def.playerSide, startVehicleIds);
   const primaryEscort = def.objectives.find((o) => o.primary && o.kind === 'escort');
   const extraEscortCount =
@@ -402,6 +437,18 @@ export function recordMissionVictory(
   if (!save.completedMissions.includes(def.id)) {
     save.completedMissions.push(def.id);
   }
+  const prevSupply = save.enemySupply ?? defaultEnemySupply();
+  let nextSupply: EnemySupply = { ammo: prevSupply.ammo, fuel: prevSupply.fuel };
+  const supplyDefById = new Map((def.depots ?? []).map((d) => [d.id, d]));
+  for (const d of sim.depots) {
+    if (!d.destroyed) continue;
+    if (!(d.campaignSupply || supplyDefById.get(d.id)?.campaignSupply)) continue;
+    nextSupply = applyDestroyedDepotSupply(nextSupply, d.kind);
+  }
+  save.enemySupply = nextSupply;
+  const ammoChanged = nextSupply.ammo < prevSupply.ammo;
+  const fuelChanged = nextSupply.fuel < prevSupply.fuel;
+  const supplyChanged = { ammo: ammoChanged, fuel: fuelChanged };
   save.missionIndex = def.index + 1;
   const hasNext = MISSIONS.some((m) => m.index === save.missionIndex);
   save.phase = hasNext ? 'refit' : 'complete';
@@ -409,8 +456,11 @@ export function recordMissionVictory(
     missionId: def.id,
     pointsEarned,
     carriedCount: survivors.length,
+    ...(ammoChanged || fuelChanged
+      ? { supplyChanged: { ...(ammoChanged ? { ammo: true } : {}), ...(fuelChanged ? { fuel: true } : {}) } }
+      : {}),
   };
-  return { save, pointsEarned, survivors };
+  return { save, pointsEarned, survivors, supplyChanged };
 }
 
 // --- Refit economy ----------------------------------------------------------------------------

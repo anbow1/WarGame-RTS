@@ -5,12 +5,15 @@
 // control groups, saved camera views. The HUD's buttons call the same command methods.
 
 import * as THREE from 'three';
+import { callMissionAirSupport } from '../campaign/mission';
+import { getAirSupportPanelState } from '../campaign/missionUi';
 import { DRONE, isIndirectWeapon, type Side } from '../config';
 import { callAirstrike } from '../sim/air';
+import { type DepotState, segmentVsDepot } from '../sim/depots';
 import { callReconMission, launchFpvDrone, launchReconDrone } from '../sim/drones';
 import { buildingCapacity, canGarrison, raycastBuildings } from '../sim/garrison';
 import { type Formation } from '../sim/groups';
-import { disbandSelection, formGroup, orderAttack, orderEmbark, orderExitBuilding, orderFireMission, orderFront, orderGarrison, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
+import { disbandSelection, formGroup, orderAttack, orderAttackDepot, orderEmbark, orderExitBuilding, orderFireMission, orderFront, orderGarrison, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
 import { popSmoke } from '../sim/support';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
@@ -172,7 +175,7 @@ export class Controls {
     const out: Unit[] = [];
     for (const id of this.selected) {
       const u = this.sim.units.get(id);
-      if (u && u.alive && u.side === this.side && u.carrierId < 0) out.push(u);
+      if (u && u.alive && u.side === this.side && u.carrierId < 0 && !u.aiControlled) out.push(u);
       else this.selected.delete(id);
     }
     return out;
@@ -301,6 +304,19 @@ export class Controls {
       return;
     }
     this.setMode('droneFpv');
+  }
+
+  airSupportMode(): void {
+    const state = getAirSupportPanelState(this.sim, this.side);
+    if (!state.offered) return;
+    if (state.kind === 'apache' && state.disabled) {
+      this.sim.message(
+        this.side,
+        state.usesLeft <= 0 ? 'Brak dostępnych śmigłowców AH-64E' : `Śmigłowce AH-64E gotowe za ${Math.ceil(state.cooldownLeft)} s`,
+      );
+      return;
+    }
+    this.setMode('airstrike');
   }
 
   reconMissionMode(): void {
@@ -507,7 +523,7 @@ export class Controls {
   }
 
   private onScreenOwnUnits(): Unit[] {
-    return this.sim.unitList.filter((u) => u.onMap && u.side === this.side && this.screen.onScreen(u.id));
+    return this.sim.unitList.filter((u) => u.onMap && u.side === this.side && !u.aiControlled && this.screen.onScreen(u.id));
   }
 
   private clickSelect(x: number, y: number, add: boolean, remove = false, clickCount = 1): void {
@@ -544,7 +560,7 @@ export class Controls {
     const maxY = Math.max(d.y0, d.y1);
     if (!add && !remove) this.selected.clear();
     for (const u of this.sim.unitList) {
-      if (!u.onMap || u.side !== this.side) continue;
+      if (!u.onMap || u.side !== this.side || u.aiControlled) continue;
       const p = this.screen.get(u.id);
       if (!p || !p.visible) continue;
       if (p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY) {
@@ -561,12 +577,48 @@ export class Controls {
     const cands: PickCandidate<Unit>[] = [];
     for (const u of this.sim.unitList) {
       if (!u.onMap) continue;
+      if (u.side === this.side && u.aiControlled) continue;
       if (u.side !== this.side && !u.visibleTo[this.side]) continue;
       const p = this.screen.get(u.id);
       if (!p || !p.visible) continue;
       cands.push({ item: u, x: p.x, y: p.y, r: p.r, ix: p.ix, iy: p.iy });
     }
     return pickNearest(cands, x, y);
+  }
+
+  /** Known intact enemy depot under screen position `(x, y)`, or null. */
+  pickDepot(x: number, y: number): DepotState | null {
+    if (this.sim.depots.length === 0) return null;
+    const vp = readViewportSize();
+    this.ndc.set((x / vp.width) * 2 - 1, -(y / vp.height) * 2 + 1);
+    this.ray.setFromCamera(this.ndc, this.camera);
+    const o = this.ray.ray.origin;
+    const dir = this.ray.ray.direction;
+    const maxDist = 40000;
+    let bestT = 2;
+    let bestRay: DepotState | null = null;
+    let bestScreen: DepotState | null = null;
+    let bestScreenD = 24;
+    const v = new THREE.Vector3();
+    for (const d of this.sim.depots) {
+      if (d.destroyed || d.side === this.side || !d.knownTo[this.side]) continue;
+      const t = segmentVsDepot(d, o.x, o.y, o.z, o.x + dir.x * maxDist, o.y + dir.y * maxDist, o.z + dir.z * maxDist);
+      if (t >= 0 && t < bestT) {
+        bestT = t;
+        bestRay = d;
+      }
+      v.set(d.x, d.y + 2.5, d.z).project(this.camera);
+      if (v.z < 1) {
+        const sx = (v.x * 0.5 + 0.5) * vp.width;
+        const sy = (-v.y * 0.5 + 0.5) * vp.height;
+        const sd = Math.hypot(sx - x, sy - y);
+        if (sd < bestScreenD) {
+          bestScreenD = sd;
+          bestScreen = d;
+        }
+      }
+    }
+    return bestRay ?? bestScreen;
   }
 
   /** Index of the intact building under screen position `(x, y)`, or -1. */
@@ -630,6 +682,12 @@ export class Controls {
       if (rest.length > 0) orderMove(this.sim, rest, target.x, target.z, { queue, fast });
       return true;
     }
+    const depot = this.pickDepot(x, y);
+    if (depot) {
+      orderAttackDepot(this.sim, sel, depot);
+      this.marker(depot.x, depot.z, 'attack');
+      return true;
+    }
     const bi = this.pickBuilding(x, y);
     if (bi >= 0 && sel.some(canGarrison)) {
       const squads = sel.filter(canGarrison);
@@ -675,8 +733,13 @@ export class Controls {
         this.marker(g[0], g[1], 'move');
         break;
       case 'airstrike':
-        if (callAirstrike(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
-        else this.sim.message(this.side, 'Lotnictwo niedostępne');
+        if (this.sim.mission) {
+          if (callMissionAirSupport(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
+          else this.sim.message(this.side, 'Wsparcie śmigłowców niedostępne');
+        } else {
+          if (callAirstrike(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
+          else this.sim.message(this.side, 'Lotnictwo niedostępne');
+        }
         break;
       case 'reconMission':
         if (callReconMission(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'drone');
@@ -697,8 +760,9 @@ export class Controls {
       case 'droneFpv': {
         const target = this.pick(x, y);
         const lock = target && target.side !== this.side && target.visibleTo[this.side] ? target : null;
-        const tx = lock ? lock.x : g[0];
-        const tz = lock ? lock.z : g[1];
+        const depot = !lock ? this.pickDepot(x, y) : null;
+        const tx = lock ? lock.x : depot ? depot.x : g[0];
+        const tz = lock ? lock.z : depot ? depot.z : g[1];
         const squads = sel.filter((u) => u.isInfantry && u.onMap && u.fpvDrones > 0);
         const inRange = squads
           .filter((u) => Math.hypot(tx - u.x, tz - u.z) <= DRONE.fpvRange)
@@ -752,7 +816,7 @@ export class Controls {
     }
     if (e.code === 'KeyA' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      this.select(this.sim.unitList.filter((u) => u.alive && u.onMap && u.side === this.side).map((u) => u.id));
+      this.select(this.sim.unitList.filter((u) => u.alive && u.onMap && u.side === this.side && !u.aiControlled).map((u) => u.id));
       return;
     }
     switch (e.code) {
@@ -764,7 +828,7 @@ export class Controls {
       case 'KeyH': case 'KeyX': if (this.can('stop')) this.stop(); break;
       case 'KeyO': if (this.can('hold')) this.toggleHoldFire(); break;
       case 'KeyB': this.togglePace(); break;
-      case 'KeyN': this.setMode('airstrike'); break;
+      case 'KeyN': this.airSupportMode(); break;
       case 'KeyK': this.reconMissionMode(); break;
       case 'KeyI': if (this.can('drone-recon')) this.droneReconMode(); break;
       case 'KeyL': if (this.can('drone-fpv')) this.droneFpvMode(); break;

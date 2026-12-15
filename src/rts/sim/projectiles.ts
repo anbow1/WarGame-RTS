@@ -8,6 +8,7 @@ import { segmentBox } from '../../game/damage';
 import { MAP_HALF_M, type Round, WATER_LEVEL_M } from '../config';
 import { tryApsIntercept } from './aps';
 import { applyBlast, applyPenetration, resolveHit } from './damage';
+import { segmentVsDepot } from './depots';
 import { garrisonWindow, segmentVsBuilding } from './garrison';
 import { noteThreat, popSmoke } from './support';
 import type { Sim } from './sim';
@@ -20,6 +21,7 @@ export class Projectile {
   pz: number;
   flown = 0;
   age = 0;
+  targetDepotId = '';
 
   constructor(
     readonly id: number,
@@ -86,6 +88,36 @@ export function updateProjectiles(sim: Sim, dt: number): void {
 /** SACLOS / fire-and-forget: missile steers towards its target. */
 function guide(sim: Sim, p: Projectile, dt: number): void {
   const shooter = sim.units.get(p.shooterId);
+  if (p.targetDepotId !== '') {
+    const depot = sim.depots.find((d) => d.id === p.targetDepotId);
+    const trackerOk =
+      p.round.fireAndForget ||
+      (shooter && shooter.onMap && depot && depot.knownTo[p.side] && (shooter.isAir || !shooter.moving));
+    if (!depot || depot.destroyed || !trackerOk) {
+      p.guided = false;
+      releaseLauncher(shooter, p.id);
+      return;
+    }
+    const v = p.round.v0;
+    const tx = depot.x;
+    const tz = depot.z;
+    const horiz = Math.hypot(tx - p.x, tz - p.z);
+    const ty = p.round.topAttack && horiz > 130 ? depot.y + Math.min(45, horiz * 0.22) : depot.y + 1.2;
+    const dx = tx - p.x;
+    const dy = ty - p.y;
+    const dz = tz - p.z;
+    const d = Math.max(1e-3, Math.hypot(dx, dy, dz));
+    const turn = v > 500 || (p.round.topAttack && horiz <= 150) ? 12 : 4;
+    const k = Math.min(1, turn * dt);
+    p.vx += ((dx / d) * v - p.vx) * k;
+    p.vy += ((dy / d) * v - p.vy) * k;
+    p.vz += ((dz / d) * v - p.vz) * k;
+    const s = Math.hypot(p.vx, p.vy, p.vz);
+    p.vx *= v / s;
+    p.vy *= v / s;
+    p.vz *= v / s;
+    return;
+  }
   const target = sim.units.get(p.targetId);
   const trackerOk = p.round.fireAndForget || (shooter && shooter.onMap && target && shooter.los.has(target.id) && (shooter.isAir || !shooter.moving));
   if (!target || !target.onMap || !trackerOk) {
@@ -199,6 +231,19 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
     }
   }
 
+  // intact depots along the step
+  let depotT = 2;
+  let depotHit = false;
+  for (const d of sim.depots) {
+    if (d.destroyed) continue;
+    if (Math.hypot(d.x - mx, d.z - mz) > seg * 0.5 + d.radius + 10) continue;
+    const t = segmentVsDepot(d, p.px, p.py, p.pz, p.x, p.y, p.z);
+    if (t >= 0 && t < depotT) {
+      depotT = t;
+      depotHit = true;
+    }
+  }
+
   // terrain (and the water surface) along the step
   let groundT = 2;
   const steps = Math.max(1, Math.ceil(seg / 8));
@@ -213,6 +258,16 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
     }
   }
 
+  if (depotHit && depotT < bestT && depotT < manT && depotT < buildingT && depotT < groundT) {
+    const hx = p.px + (p.x - p.px) * depotT;
+    const hy = p.py + (p.y - p.py) * depotT;
+    const hz = p.pz + (p.z - p.pz) * depotT;
+    p.alive = false;
+    releaseLauncher(shooter, p.id);
+    sim.emit({ t: 'impact', x: hx, y: hy, z: hz, size: p.round.effect === 'ke' ? 0.5 : Math.max(0.7, p.round.blastRadius / 4), water: false });
+    if (p.round.effect !== 'ke') applyBlast(sim, hx, hy, hz, p.round, p.side, 0);
+    return;
+  }
   if (buildingHitIdx >= 0 && buildingT < bestT && buildingT < manT && buildingT < groundT) {
     const hx = p.px + (p.x - p.px) * buildingT;
     const hy = p.py + (p.y - p.py) * buildingT;

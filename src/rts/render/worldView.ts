@@ -4,13 +4,14 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash2 } from '../../core/rng';
-import { MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
+import { MAP_HALF_M, MAP_SIZE_M, type Side, WATER_LEVEL_M } from '../config';
 import type { GameMap } from '../map/gameMap';
 import { WRECKED_HEIGHT_SCALE } from '../sim/garrison';
 import type { Sim } from '../sim/sim';
 import { buildGlbBuildings, type BuildingInstanceRef, gableRoof, paintGeometry } from './buildingModels';
 import { BushView } from './bushView';
 import { ForestView, type ForestQuality } from './forestView';
+import { glbDepot } from './glbModels';
 import type { RtsQuality } from './scene';
 import { computeTextureBudget, type TextureBudget } from './textureBudget';
 
@@ -23,6 +24,7 @@ export class WorldView {
   private shadows: boolean;
   private glbRefs: BuildingInstanceRef[][] | null = null;
   private readonly wreckedApplied = new Set<number>();
+  private readonly depotViews = new Map<string, { root: THREE.Group; intact: THREE.Object3D | null; destroyed: THREE.Object3D | null }>();
 
   constructor(map: GameMap, quality: RtsQuality, budget?: TextureBudget) {
     this.shadows = quality.shadows;
@@ -67,6 +69,32 @@ export class WorldView {
         ref.mesh.instanceMatrix.needsUpdate = true;
         if (ref.mesh.instanceColor) ref.mesh.instanceColor.needsUpdate = true;
       }
+    }
+  }
+
+  /** Creates and updates mission supply depot meshes, visibility (fog of war) and intact/destroyed state. */
+  syncDepots(sim: Sim, playerSide: Side): void {
+    for (const d of sim.depots) {
+      let view = this.depotViews.get(d.id);
+      if (!view) {
+        const model = glbDepot(d.kind);
+        if (!model) continue;
+        const root = new THREE.Group();
+        root.position.set(d.x, d.y, d.z);
+        root.rotation.y = d.rotation;
+        root.add(model);
+        setBuildingShadows(root, this.shadows);
+        this.group.add(root);
+        view = {
+          root,
+          intact: model.getObjectByName('intact') ?? null,
+          destroyed: model.getObjectByName('destroyed') ?? null,
+        };
+        this.depotViews.set(d.id, view);
+      }
+      view.root.visible = d.knownTo[playerSide];
+      if (view.intact) view.intact.visible = !d.destroyed;
+      if (view.destroyed) view.destroyed.visible = d.destroyed;
     }
   }
 

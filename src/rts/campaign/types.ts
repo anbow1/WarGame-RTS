@@ -83,6 +83,11 @@ export interface CampaignPointsBreakdown {
 
 export type CampaignPhase = 'briefing' | 'refit' | 'complete';
 
+export interface EnemySupply {
+  ammo: number;
+  fuel: number;
+}
+
 export interface CampaignSnapshot {
   missionIndex: number;
   points: number;
@@ -90,6 +95,7 @@ export interface CampaignSnapshot {
   effects: Record<string, unknown>;
   completedMissions: string[];
   phase: CampaignPhase;
+  enemySupply: EnemySupply;
 }
 
 export interface CampaignSave extends CampaignSnapshot {
@@ -101,6 +107,7 @@ export interface CampaignSave extends CampaignSnapshot {
     missionId: string;
     pointsEarned: CampaignPointsBreakdown;
     carriedCount: number;
+    supplyChanged?: { ammo?: boolean; fuel?: boolean };
   };
   preMissionSnapshot: CampaignSnapshot;
 }
@@ -116,6 +123,20 @@ export interface AmbushDef {
   retreatTo: Place;
 }
 
+export interface ReserveDef {
+  /** Seconds after first alarm before the reserve sets off. */
+  delay: number;
+  /** Optional override on 'hard' campaign difficulty. */
+  hardDelay?: number;
+}
+
+export interface PatrolDef {
+  /** Waypoints visited in order and looped (last back to first). */
+  route: Place[];
+  /** When true, after an alarm the patrol diverts to the alarmed depot and defends it. */
+  divertOnAlarm?: boolean;
+}
+
 export interface ForceDef {
   pkg?: string;
   pkgFor?: Record<'pl' | 'nato', string>;
@@ -123,10 +144,13 @@ export interface ForceDef {
   units?: UnitKey[];
   unitsFor?: Record<'pl' | 'nato', UnitKey[]>;
   passengers?: UnitKey[];
+  passengersFor?: Record<'pl' | 'nato', UnitKey[]>;
   at: Place;
   heading?: number;
   spacing?: number;
   ambush?: AmbushDef;
+  reserve?: ReserveDef;
+  patrol?: PatrolDef;
 }
 
 export interface ConvoyDef {
@@ -141,13 +165,47 @@ export interface ConvoyDef {
   bonusPerExtra?: number;
 }
 
+export type DepotKind = 'ammo' | 'fuel';
+
+export interface DepotDef {
+  id: string;
+  kind: DepotKind;
+  at: Place;
+  rotation?: number;
+  hp: number;
+  label: string;
+  /** When true, destroying this depot reduces the campaign enemy supply factor for its kind. */
+  campaignSupply?: boolean;
+}
+
+export interface MissionAirSupportDef {
+  kind: 'apache';
+  uses: number;
+  hardUses?: number;
+  cooldown: number;
+}
+
+export interface MissionSupportDef {
+  air?: MissionAirSupportDef;
+}
+
 export type ObjectiveDef =
   | { id: string; kind: 'capture'; site: string; label: string; primary: boolean }
   | { id: string; kind: 'clear'; site: string; radius?: number; holdSeconds?: number; label: string; primary: boolean }
   | { id: string; kind: 'hold'; site: string; seconds: number; label: string; primary: boolean }
   | { id: string; kind: 'buildings'; site: string; dx: number; dz: number; radius: number; label: string; primary: boolean }
   | { id: string; kind: 'preserve'; maxVehicleLosses: number; label: string; primary: boolean }
-  | { id: string; kind: 'escort'; site: string; dx?: number; dz?: number; radius: number; required: number; label: string; primary: boolean };
+  | { id: string; kind: 'escort'; site: string; dx?: number; dz?: number; radius: number; required: number; label: string; primary: boolean }
+  | {
+      id: string;
+      kind: 'destroy';
+      depots: string[];
+      required?: number;
+      /** When true, meeting `required` wins at `fail.timeLimit` while still letting the player destroy the remaining depots for an immediate win. */
+      winAtTimeout?: boolean;
+      label: string;
+      primary: boolean;
+    };
 
 export type TriggerWhen =
   | { kind: 'time'; seconds: number }
@@ -211,6 +269,9 @@ export interface MissionDef {
     defendSites: string[];
   };
   objectives: ObjectiveDef[];
+  depots?: DepotDef[];
+  support?: MissionSupportDef;
+  applyEnemySupply?: boolean;
   events?: TriggerDef[];
   fail: { timeLimit?: number; maxLossFraction?: number };
 }

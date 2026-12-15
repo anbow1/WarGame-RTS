@@ -6,14 +6,19 @@ import { aimDirection, timeOfFlight } from '../../game/ballistics';
 import { isIndirectWeapon, type Round } from '../config';
 import { fireIndirect, noteThreat, popSmoke } from './support';
 import { PINNED } from './cover';
+import type { DepotState } from './depots';
 import { GARRISON_SMALLARMS_PROT, garrisonWindow } from './garrison';
 import { wrapPi } from './movement';
 import { Projectile } from './projectiles';
 import type { Sim } from './sim';
 import { isCounterBatteryReady, isRevealedArtillery } from './spotting';
-import { type Unit, weaponCanEngage, type WeaponState } from './unit';
+import { type Unit, weaponCanEngage, weaponCanEngageDepot, type WeaponState } from './unit';
 
 const TURRET_RATE = 0.75;
+
+function findDepot(sim: Sim, id: string): DepotState | undefined {
+  return id ? sim.depots.find((d) => d.id === id) : undefined;
+}
 
 export function updateCombat(sim: Sim, u: Unit, dt: number): void {
   u.suppression = Math.max(0, u.suppression - dt * 0.12);
@@ -25,7 +30,9 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
   if (!u.onMap || u.rearmLeft > 0) return;
   const pinnedGarrison = u.garrison >= 0 && u.suppression >= PINNED;
   const forced = u.currentOrder?.kind === 'attack' ? u.currentOrder.targetId ?? -1 : -1;
+  const forcedDepot = u.currentOrder?.kind === 'attack' ? u.currentOrder.targetDepotId ?? '' : '';
   let aimTarget: Unit | null = null;
+  let aimDepot: DepotState | null = null;
   for (const w of u.weapons) {
     w.cooldown -= dt;
     if (pinnedGarrison) {
@@ -38,6 +45,15 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
     }
     if (w.burstLeft > 0) {
       w.burstTimer -= dt;
+      if (w.targetDepotId !== '') {
+        const d = findDepot(sim, w.targetDepotId);
+        if (w.burstTimer <= 0) {
+          w.burstLeft--;
+          w.burstTimer = w.spec.burstGap;
+          if (d && !d.destroyed && w.ammo > 0) fireAtDepot(sim, u, w, d);
+        }
+        continue;
+      }
       const t = sim.units.get(w.targetId);
       if (w.burstTimer <= 0) {
         w.burstLeft--;
@@ -48,35 +64,63 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
     }
     if (w.guiding >= 0) {
       aimTarget ??= sim.units.get(w.targetId) ?? null;
+      if (!aimTarget && w.targetDepotId) aimDepot ??= findDepot(sim, w.targetDepotId) ?? null;
       continue;
     }
     w.retargetIn -= dt;
-    if (w.retargetIn <= 0 || !validTarget(u, w, sim.units.get(w.targetId))) {
+    const curUnit = sim.units.get(w.targetId);
+    const curDepot = findDepot(sim, w.targetDepotId);
+    const unitOk = validTarget(u, w, curUnit);
+    const depotOk = !unitOk && validDepotTarget(sim, u, w, curDepot);
+    if (w.retargetIn <= 0 || (!unitOk && !depotOk) || (forcedDepot !== '' && w.targetDepotId !== forcedDepot)) {
       w.retargetIn = 0.5 + sim.rng.next() * 0.4;
-      w.targetId = u.holdFire && forced < 0 ? -1 : pickTarget(sim, u, w, forced);
+      if (forcedDepot !== '') {
+        w.targetId = -1;
+        w.targetDepotId = pickDepotTarget(sim, u, w, forcedDepot);
+      } else {
+        w.targetId = u.holdFire && forced < 0 ? -1 : pickTarget(sim, u, w, forced);
+        w.targetDepotId = w.targetId < 0 && !u.holdFire ? pickDepotTarget(sim, u, w, '') : '';
+      }
     }
     const target = sim.units.get(w.targetId);
-    if (!target || !validTarget(u, w, target)) continue;
-    if (w.spec.kind !== 'smallarms') aimTarget ??= target;
+    if (target && validTarget(u, w, target)) {
+      if (w.spec.kind !== 'smallarms') aimTarget ??= target;
+      if (w.cooldown > 0 || w.ammo <= 0) continue;
+      if (w.spec.movingFactor === 0 && (u.isAir ? u.speed > 4 : u.moving)) continue;
+      if (!aligned(u, w, target)) continue;
+      w.cooldown = w.spec.reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
+      w.burstLeft = w.spec.burst - 1;
+      w.burstTimer = w.spec.burstGap;
+      fire(sim, u, w, target);
+      continue;
+    }
+    const depot = findDepot(sim, w.targetDepotId);
+    if (!depot || !validDepotTarget(sim, u, w, depot)) continue;
+    aimDepot ??= depot;
     if (w.cooldown > 0 || w.ammo <= 0) continue;
-    // missiles and rockets need a halted launcher; helicopters come to a hover first
     if (w.spec.movingFactor === 0 && (u.isAir ? u.speed > 4 : u.moving)) continue;
-    if (!aligned(u, w, target)) continue;
+    if (!alignedPoint(u, w, depot.x, depot.z)) continue;
     w.cooldown = w.spec.reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
     w.burstLeft = w.spec.burst - 1;
     w.burstTimer = w.spec.burstGap;
-    fire(sim, u, w, target);
+    fireAtDepot(sim, u, w, depot);
   }
-  turnTurret(u, aimTarget, dt);
+  turnTurret(u, aimTarget, dt, aimDepot);
 }
 
 /** True while a heavy weapon (not small arms) has a live target: attack-moves halt for this. */
 export function isEngaging(sim: Sim, u: Unit): boolean {
   for (const w of u.weapons) {
-    if (w.spec.kind === 'smallarms' || isIndirectWeapon(w.spec.kind) || w.targetId < 0 || w.ammo <= 0) continue;
+    if (w.spec.kind === 'smallarms' || isIndirectWeapon(w.spec.kind) || w.ammo <= 0) continue;
     if (w.guiding >= 0) return true;
-    const t = sim.units.get(w.targetId);
-    if (t && t.onMap && validTarget(u, w, t)) return true;
+    if (w.targetId >= 0) {
+      const t = sim.units.get(w.targetId);
+      if (t && t.onMap && validTarget(u, w, t)) return true;
+    }
+    if (w.targetDepotId !== '') {
+      const d = findDepot(sim, w.targetDepotId);
+      if (d && validDepotTarget(sim, u, w, d)) return true;
+    }
   }
   return false;
 }
@@ -120,13 +164,21 @@ function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: num
     if (w.retargetIn > 0) return;
     w.retargetIn = 1;
     const t = pickIndirect(sim, u, w, forced);
-    if (!t) return;
-    // lead a moving target by part of the flight time
-    const d = Math.hypot(t.x - u.x, t.z - u.z);
-    const tof = 6 + d / (spec.shellSpeed ?? 250);
-    x = t.x + Math.sin(t.heading) * t.speed * tof * 0.6;
-    z = t.z + Math.cos(t.heading) * t.speed * tof * 0.6;
-    w.targetId = t.id;
+    if (t) {
+      // lead a moving target by part of the flight time
+      const d = Math.hypot(t.x - u.x, t.z - u.z);
+      const tof = 6 + d / (spec.shellSpeed ?? 250);
+      x = t.x + Math.sin(t.heading) * t.speed * tof * 0.6;
+      z = t.z + Math.cos(t.heading) * t.speed * tof * 0.6;
+      w.targetId = t.id;
+    } else {
+      const depot = pickIndirectDepot(sim, u, w);
+      if (!depot) return;
+      x = depot.x;
+      z = depot.z;
+      w.targetId = -1;
+      w.targetDepotId = depot.id;
+    }
   }
   w.cooldown = spec.reload * (1 + u.suppression);
   w.burstLeft = spec.burst - 1;
@@ -178,10 +230,62 @@ function pickIndirect(sim: Sim, u: Unit, w: WeaponState, forced: number): Unit |
   return best;
 }
 
+function pickIndirectDepot(sim: Sim, u: Unit, w: WeaponState): DepotState | null {
+  const minR = w.spec.minRange ?? 0;
+  const dangerClose = w.spec.kind === 'mortar' ? 70 : 130;
+  let best: DepotState | null = null;
+  let bestDist = Infinity;
+  for (const d of sim.depots) {
+    if (d.destroyed || d.side === u.side || !d.knownTo[u.side]) continue;
+    const dist = Math.hypot(d.x - u.x, d.z - u.z);
+    if (dist > w.spec.range || dist < minR || dist >= bestDist) continue;
+    let friends = false;
+    sim.hash.query(d.x, d.z, dangerClose, (f) => {
+      if (f.side === u.side && f.onMap && Math.hypot(f.x - d.x, f.z - d.z) < dangerClose) friends = true;
+    });
+    if (friends) continue;
+    bestDist = dist;
+    best = d;
+  }
+  return best;
+}
+
+function depotEyeOrigin(sim: Sim, u: Unit, tx: number, tz: number): { x: number; y: number; z: number } {
+  return u.garrison >= 0 ? garrisonWindow(sim, u.garrison, tx, tz, 0.4) : { x: u.x, y: u.y + u.eyeHeight, z: u.z };
+}
+
+function validDepotTarget(sim: Sim, u: Unit, w: WeaponState, d: DepotState | undefined): d is DepotState {
+  if (!d || d.destroyed || d.side === u.side || !d.knownTo[u.side]) return false;
+  if (!weaponCanEngageDepot(w.spec)) return false;
+  if (u.engageZone && Math.hypot(d.x - u.engageZone.x, d.z - u.engageZone.z) > u.engageZone.radius) return false;
+  const dist = Math.hypot(d.x - u.x, d.z - u.z, d.y - u.y);
+  if (dist > w.spec.range) return false;
+  const o = depotEyeOrigin(sim, u, d.x, d.z);
+  return sim.clearLine(o.x, o.y, o.z, d.x, d.y + 1.8, d.z, u.garrison);
+}
+
+function pickDepotTarget(sim: Sim, u: Unit, w: WeaponState, forcedDepotId: string): string {
+  if (!weaponCanEngageDepot(w.spec)) return '';
+  let bestId = '';
+  let bestDist = Infinity;
+  for (const d of sim.depots) {
+    if (forcedDepotId !== '' && d.id !== forcedDepotId) continue;
+    if (!validDepotTarget(sim, u, w, d)) continue;
+    const dist = Math.hypot(d.x - u.x, d.z - u.z);
+    if (forcedDepotId === '' && w.spec.kind === 'rocket' && dist > w.spec.range * 0.6) continue;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestId = d.id;
+    }
+  }
+  return bestId;
+}
+
 function validTarget(u: Unit, w: WeaponState, t: Unit | undefined): t is Unit {
   if (!t || !t.onMap || t.side === u.side) return false;
   if (!t.visibleTo[u.side] || !u.los.has(t.id)) return false;
   if (!weaponCanEngage(w.spec, t)) return false;
+  if (u.engageZone && Math.hypot(t.x - u.engageZone.x, t.z - u.engageZone.z) > u.engageZone.radius) return false;
   const range = t.isAir ? w.spec.airRange : w.spec.range;
   const d = Math.hypot(t.x - u.x, t.z - u.z, t.y - u.y);
   return d <= range;
@@ -223,32 +327,111 @@ function pickTarget(sim: Sim, u: Unit, w: WeaponState, forced: number): number {
   return best;
 }
 
-function bearingTo(u: Unit, t: Unit): number {
-  return Math.atan2(t.x - u.x, t.z - u.z);
-}
-
 /** Turreted weapons wait for the turret; hull weapons (helicopter, infantry) for the body. */
 function aligned(u: Unit, w: WeaponState, t: Unit): boolean {
+  return alignedPoint(u, w, t.x, t.z);
+}
+
+function alignedPoint(u: Unit, w: WeaponState, tx: number, tz: number): boolean {
   if (u.isInfantry || w.spec.kind === 'smallarms') return true;
-  const want = bearingTo(u, t);
+  const want = Math.atan2(tx - u.x, tz - u.z);
   if (u.isAir) return Math.abs(wrapPi(want - u.heading)) < 0.35;
   return Math.abs(wrapPi(want - u.heading - u.turretYaw)) < 0.05;
 }
 
-function turnTurret(u: Unit, t: Unit | null, dt: number): void {
+function turnTurret(u: Unit, t: Unit | null, dt: number, depot: DepotState | null = null): void {
   if (u.isInfantry) return;
+  const tx = t ? t.x : depot ? depot.x : null;
+  const tz = t ? t.z : depot ? depot.z : null;
   if (u.isAir) {
     // a hovering helicopter yaws to bring its missiles to bear
-    if (t && u.speed < 6) {
-      const err = wrapPi(bearingTo(u, t) - u.heading);
+    if (tx !== null && tz !== null && u.speed < 6) {
+      const err = wrapPi(Math.atan2(tx - u.x, tz - u.z) - u.heading);
       u.heading = wrapPi(u.heading + Math.max(-u.spec.turnRate * dt, Math.min(u.spec.turnRate * dt, err)));
     }
     return;
   }
-  const want = t ? wrapPi(bearingTo(u, t) - u.heading) : 0;
+  const want = tx !== null && tz !== null ? wrapPi(Math.atan2(tx - u.x, tz - u.z) - u.heading) : 0;
   const err = wrapPi(want - u.turretYaw);
   const step = TURRET_RATE * dt;
   u.turretYaw = wrapPi(u.turretYaw + Math.max(-step, Math.min(step, err)));
+}
+
+function fireAtDepot(sim: Sim, u: Unit, w: WeaponState, d: DepotState): void {
+  const round: Round | undefined = w.spec.roundSoft ?? w.spec.round;
+  if (!round || round.effect === 'ke') return;
+  u.firedAt = sim.time;
+  w.ammo--;
+  const mh = u.isInfantry ? 1.4 : u.isAir ? -0.5 : u.spec.size.h * 0.8;
+  const from = u.garrison >= 0 ? garrisonWindow(sim, u.garrison, d.x, d.z, 0.6) : { x: u.x, y: u.y + mh, z: u.z };
+  const aimY = d.y + 1.1;
+  if (round.guided) {
+    const dist3 = Math.max(1, Math.hypot(d.x - from.x, aimY - from.y, d.z - from.z));
+    const v = round.v0;
+    const upBoost = round.topAttack ? Math.min(v * 0.4, 36) : 8;
+    const p = new Projectile(
+      sim.nextId++,
+      round,
+      u.id,
+      u.side,
+      from.x,
+      from.y,
+      from.z,
+      ((d.x - from.x) / dist3) * v,
+      ((aimY - from.y) / dist3) * v + upBoost,
+      ((d.z - from.z) / dist3) * v,
+      -1,
+      true,
+      w.spec.range * 1.05,
+    );
+    p.targetDepotId = d.id;
+    if (!round.fireAndForget) w.guiding = p.id;
+    sim.projectiles.push(p);
+    sim.emit({ t: 'shot', x: from.x, y: from.y, z: from.z, kind: w.spec.kind, side: u.side, unitId: u.id });
+    return;
+  }
+  const dir = { x: 0, y: 0, z: 1 };
+  aimDirection(round, from, { x: d.x, y: aimY, z: d.z }, dir);
+  const sdRad = (w.spec.dispersionMil / 1000) * (u.moving ? w.spec.movingFactor : 1) * (1 + u.suppression) * (u.gunDamaged ? 2 : 1);
+  const yawErr = sim.rng.gauss() * sdRad;
+  const pitchErr = sim.rng.gauss() * sdRad;
+  const cy = Math.cos(yawErr);
+  const sy = Math.sin(yawErr);
+  let dx = dir.x * cy - dir.z * sy;
+  let dz = dir.x * sy + dir.z * cy;
+  let dy = dir.y + pitchErr;
+  const n = Math.hypot(dx, dy, dz);
+  dx /= n;
+  dy /= n;
+  dz /= n;
+  const muzzle = u.garrison >= 0 ? 0 : u.isAir ? 2 : u.spec.size.l * 0.5;
+  const v = round.v0;
+  sim.projectiles.push(
+    new Projectile(
+      sim.nextId++,
+      round,
+      u.id,
+      u.side,
+      from.x + dx * muzzle,
+      from.y + dy * muzzle,
+      from.z + dz * muzzle,
+      dx * v,
+      dy * v,
+      dz * v,
+      -1,
+      false,
+      1e9,
+    ),
+  );
+  sim.emit({
+    t: 'shot',
+    x: from.x + dx * muzzle,
+    y: from.y + dy * muzzle,
+    z: from.z + dz * muzzle,
+    kind: w.spec.kind,
+    side: u.side,
+    unitId: u.id,
+  });
 }
 
 function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {

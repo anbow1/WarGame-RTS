@@ -31,7 +31,7 @@ export const CAMPAIGN_CATALOG: CampaignCatalogEntry[] = [
   { index: 1, id: 'm1-lipnik', title: 'Misja 1: Odbij Lipnik', available: true },
   { index: 2, id: 'm2-lipnik', title: 'Misja 2: Utrzymaj Lipnik', available: true },
   { index: 3, id: 'm3-konwoj', title: 'Misja 3: Konwój', available: true },
-  { index: 4, id: 'm4-magazyny', title: 'Misja 4: Rajdy na magazyny', available: false },
+  { index: 4, id: 'm4-magazyny', title: 'Misja 4: Rajdy na magazyny', available: true },
   { index: 5, id: 'm5-okrazenie', title: 'Misja 5: Okrążenie', available: false },
   { index: 6, id: 'm6-kociol', title: 'Misja 6: Likwidacja kotła', available: false },
   { index: 7, id: 'm7-mostki', title: 'Misja 7: Mostki', available: false },
@@ -470,6 +470,159 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     fail: { timeLimit: 1500 },
+  },
+  {
+    id: 'm4-magazyny',
+    index: 4,
+    title: 'Misja 4: Rajdy na magazyny',
+    briefing: [
+      'Nieprzyjaciel zaopatruje swoje wojska na zachodnim brzegu z dwóch głównych magazynów: składu amunicji pod Rudnikiem na północy oraz składu paliwa pod Borową na południu. Przy moście w Mostkach znajduje się także mniejszy skład przyfrontowy.',
+      'Oba główne składy są chronione przez piechotę, wozy BMP-2M oraz obronę przeciwlotniczą: zestaw Pancyr-S1 pod Rudnikiem i zespół MANPADS Wierba pod Borową. Między magazynami krąży patrol wroga, a po alarmie z głębi ruszy odwód pancerny z czołgiem T-72B3M.',
+      'Najpierw przeprowadź rozpoznanie dronem, zniszcz obronę przeciwlotniczą i osłonę z bezpiecznego dystansu, a potem uderz na składy. Masz dwa przeloty śmigłowców AH-64E Apache na żądanie — użyj ich rozważnie i dopiero po uciszeniu obrony przeciwlotniczej. Każdy zniszczony główny magazyn trwale osłabi zapasy wroga w kolejnych misjach.',
+    ],
+    briefingHard: {
+      1: 'Oba główne składy są chronione przez piechotę, wozy BMP-2M oraz obronę przeciwlotniczą: zestaw Pancyr-S1 pod Rudnikiem i zespół MANPADS Wierba pod Borową. Między magazynami krąży patrol wroga, a po alarmie ruszy silny odwód z dwoma czołgami T-72B3M i wozem BMP-2M.',
+    },
+    debriefWin: 'Magazyny zaopatrzenia wroga zostały zniszczone. Siły nieprzyjaciela na zachodnim brzegu straciły zaplecze amunicyjne i paliwowe przed dalszym natarciem.',
+    debriefLose: 'Nie udało się zniszczyć żadnego głównego magazynu w wyznaczonym czasie lub grupa rajdowa poniosła zbyt ciężkie straty.',
+    playerSide: 0,
+    area: { x0: -4096, x1: 350, z0: -3400, z1: 3400 },
+    player: {
+      forces: [
+        // Fast group 1 (north)
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { site: 'Lipnik', dx: -650, dz: -180 }, heading: Math.PI / 2 },
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { site: 'Lipnik', dx: -650, dz: -230 }, heading: Math.PI / 2 },
+        { role: 'aa', at: { site: 'Lipnik', dx: -600, dz: -205 }, heading: Math.PI / 2 },
+        // Fast group 2 (south)
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { site: 'Lipnik', dx: -650, dz: -370 }, heading: Math.PI / 2 },
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { site: 'Lipnik', dx: -650, dz: -420 }, heading: Math.PI / 2 },
+        { role: 'aa', at: { site: 'Lipnik', dx: -600, dz: -395 }, heading: Math.PI / 2 },
+        // Spike ATGM / Javelin team carried in light truck
+        {
+          unitsFor: { pl: ['jelcz'], nato: ['fmtv'] },
+          passengersFor: { pl: ['plInf'], nato: ['usInf'] },
+          at: { site: 'Lipnik', dx: -690, dz: -300 },
+          heading: Math.PI / 2,
+        },
+      ],
+      points: 0,
+      income: false,
+      roles: ['ifv', 'aa', 'aaTeam', 'supply', 'truck'],
+      minFloor: { ifv: 4, infantry: 5, aa: 2, truck: 1 },
+      carryOverAt: { site: 'Lipnik', dx: -650, dz: -300 },
+    },
+    support: {
+      air: { kind: 'apache', uses: 2, hardUses: 2, cooldown: 120 },
+    },
+    depots: [
+      {
+        id: 'rudnik-ammo',
+        kind: 'ammo',
+        at: { site: 'Rudnik', dx: 850, dz: -300 },
+        hp: 280,
+        label: 'Magazyn amunicji pod Rudnikiem',
+        campaignSupply: true,
+      },
+      {
+        id: 'borowa-fuel',
+        kind: 'fuel',
+        at: { site: 'Borowa', dx: 100, dz: 350 },
+        hp: 380,
+        label: 'Skład paliwa pod Borową',
+        campaignSupply: true,
+      },
+      {
+        id: 'mostki-cache',
+        kind: 'ammo',
+        at: { site: 'Mostki', dx: -260, dz: 60 },
+        hp: 50,
+        label: 'Skład przy moście w Mostkach',
+      },
+    ],
+    enemy: {
+      faction: 'ru',
+      posture: 'defend',
+      buy: false,
+      points: 0,
+      defendSites: [],
+      forces: [
+        // Rudnik depot guards (screen the southern approach on flat open ground)
+        { units: ['bmp2m'], at: { site: 'Rudnik', dx: 780, dz: -360 }, heading: Math.PI },
+        { units: ['pancyr'], at: { site: 'Rudnik', dx: 850, dz: -240 }, heading: Math.PI },
+        // Borowa depot guards (screen the northern approach)
+        { units: ['bmp2m'], at: { site: 'Borowa', dx: 0, dz: 390 }, heading: 0 },
+        { units: ['ruAaInf'], at: { site: 'Borowa', dx: 150, dz: 310 }, heading: 0 },
+        // Mostki cache guard
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -300, dz: 30 }, heading: -Math.PI / 2 },
+        // Patrol looping along road between Rudnik and Borowa
+        {
+          units: ['bmp2m'],
+          at: { site: 'Kamionka', dx: 250, dz: 100 },
+          heading: -Math.PI,
+          spacing: 35,
+          patrol: {
+            route: [
+              { site: 'Grabowo', dx: 100, dz: 0 },
+              { site: 'Borowa', dx: 100, dz: 460 },
+              { site: 'Grabowo', dx: 100, dz: 0 },
+              { site: 'Kamionka', dx: 250, dz: 100 },
+              { site: 'Rudnik', dx: 850, dz: -450 },
+              { site: 'Kamionka', dx: 250, dz: 100 },
+            ],
+            divertOnAlarm: false,
+          },
+        },
+        // Reserve stationed on west bank south of Mostki (clear of bridge bottlenecks and the Kamionka-Grabowo road)
+        { units: ['t72b3m'], at: { site: 'Mostki', dx: -120, dz: -420 }, heading: -Math.PI / 2, reserve: { delay: 300 } },
+      ],
+      hardForces: [
+        {
+          units: ['bmp2m'],
+          at: { site: 'Kamionka', dx: 300, dz: 140 },
+          heading: -Math.PI,
+          spacing: 35,
+          patrol: {
+            route: [
+              { site: 'Grabowo', dx: 100, dz: 0 },
+              { site: 'Borowa', dx: 100, dz: 460 },
+              { site: 'Grabowo', dx: 100, dz: 0 },
+              { site: 'Kamionka', dx: 250, dz: 100 },
+              { site: 'Rudnik', dx: 850, dz: -450 },
+              { site: 'Kamionka', dx: 250, dz: 100 },
+            ],
+            divertOnAlarm: false,
+          },
+        },
+        { units: ['t72b3m'], at: { site: 'Mostki', dx: -160, dz: -400 }, heading: -Math.PI / 2, reserve: { delay: 300 } },
+        { units: ['bmp2m'], at: { site: 'Mostki', dx: -160, dz: -480 }, heading: -Math.PI / 2, reserve: { delay: 300 } },
+      ],
+    },
+    objectives: [
+      {
+        id: 'destroy-main',
+        kind: 'destroy',
+        depots: ['rudnik-ammo', 'borowa-fuel'],
+        required: 1,
+        winAtTimeout: true,
+        label: 'Zniszcz magazyny pod Rudnikiem i Borową',
+        primary: true,
+      },
+      {
+        id: 'destroy-both',
+        kind: 'destroy',
+        depots: ['rudnik-ammo', 'borowa-fuel'],
+        label: 'Zniszcz oba główne magazyny',
+        primary: false,
+      },
+      {
+        id: 'destroy-mostki',
+        kind: 'destroy',
+        depots: ['mostki-cache'],
+        label: 'Zniszcz skład przy moście w Mostkach',
+        primary: false,
+      },
+    ],
+    fail: { timeLimit: 1500, maxLossFraction: 0.6 },
   },
 ];
 

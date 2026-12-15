@@ -1,18 +1,20 @@
 // Campaign mission runtime: force spawning, objective tracking, win/loss rules and save state.
 
-import { PACKAGES, packagesFor, type Package, type Side, SPEC } from '../config';
+import { EDGE_MARGIN_M, MAP_HALF_M, PACKAGES, packagesFor, type Package, type Side, SPEC, WATER_LEVEL_M } from '../config';
+import { isEngaging } from '../sim/combat';
 import { launchLancetDrone, launchOffmapFpvDrone } from '../sim/drones';
 import { createGroup } from '../sim/groups';
-import { orderMove } from '../sim/orders';
+import { checkDepotSpottingAlarm, type DepotState, depotRadius } from '../sim/depots';
+import { orderMove, orderStop, orderUnload } from '../sim/orders';
 import type { Sim } from '../sim/sim';
 import { isCounterBatteryReady, isRevealedArtillery } from '../sim/spotting';
-import type { Unit } from '../sim/unit';
+import { type Unit, weaponCanEngage } from '../sim/unit';
 import { applyMissionFloor } from './campaignSave';
 import { type ConvoyPlain, ConvoyState } from './convoy';
 import { missionById } from './missions';
 import { findFreeSpot } from './placement';
 import { PLAYER_PKG, resolveForceSpec } from './roles';
-import type { CampaignDifficulty, CarriedUnit, ForceDef, MissionDef, Place } from './types';
+import type { CampaignDifficulty, CarriedUnit, EnemySupply, ForceDef, MissionDef, Place } from './types';
 
 export type ObjectiveStatus = 'active' | 'done' | 'failed';
 
@@ -46,6 +48,43 @@ export interface PendingAmbush {
   retreatTo: { x: number; z: number };
 }
 
+export interface ReserveGroup {
+  unitIds: number[];
+  delay: number;
+  dispatched: boolean;
+  targetDepotId: string | null;
+  messageSent: boolean;
+}
+
+export interface PatrolGroup {
+  unitIds: number[];
+  route: { x: number; z: number }[];
+  waypointIdx: number;
+  divertOnAlarm: boolean;
+  diverted: boolean;
+  targetDepotId: string | null;
+  lastCombatAt: number;
+  inCombat: boolean;
+}
+
+export interface AirSupportState {
+  kind: 'apache';
+  usesLeft: number;
+  cooldown: number;
+  readyAt: number;
+}
+
+export interface ActiveHeliSupport {
+  unitId: number;
+  side: Side;
+  tx: number;
+  tz: number;
+  exitX: number;
+  exitZ: number;
+  phase: 'inbound' | 'onStation' | 'egress';
+  stationUntil: number;
+}
+
 export interface MissionSaveData {
   defId: string;
   playerFaction: 'pl' | 'nato';
@@ -61,7 +100,14 @@ export interface MissionSaveData {
   bombardments?: ActiveBombardment[];
   pendingWaves?: PendingWave[];
   pendingAmbushes?: PendingAmbush[];
+  reserves?: ReserveGroup[];
+  patrols?: PatrolGroup[];
+  airSupport?: AirSupportState | null;
+  activeHeliSupports?: ActiveHeliSupport[];
+  enemyAmmoScale?: number;
   convoy?: ConvoyPlain | null;
+  alarmAt?: number | null;
+  alarmDepotId?: string | null;
 }
 
 export class MissionState {
@@ -80,7 +126,15 @@ export class MissionState {
   bombardments: ActiveBombardment[] = [];
   pendingWaves: PendingWave[] = [];
   pendingAmbushes: PendingAmbush[] = [];
+  reserves: ReserveGroup[] = [];
+  patrols: PatrolGroup[] = [];
+  airSupport: AirSupportState | null = null;
+  activeHeliSupports: ActiveHeliSupport[] = [];
+  enemyAmmoScale = 1;
   convoy: ConvoyState | null = null;
+  /** Sim time when an enemy depot first took damage or spotted an intruder, and which depot triggered it (for AI reserve reaction). */
+  alarmAt: number | null = null;
+  alarmDepotId: string | null = null;
   /** In-memory definition reference so custom/test missions work even if not in global MISSIONS. */
   readonly def?: MissionDef;
 
@@ -100,6 +154,17 @@ export class MissionState {
     this.startIds = startIds;
     this.startVehicleIds = startVehicleIds;
     this.def = def;
+  }
+
+  /** True when `unitId` belongs to a mission-controlled reserve or patrol group. */
+  isManagedEnemyUnit(unitId: number): boolean {
+    for (const r of this.reserves) {
+      if (r.unitIds.includes(unitId)) return true;
+    }
+    for (const p of this.patrols) {
+      if (p.unitIds.includes(unitId)) return true;
+    }
+    return false;
   }
 
   toPlain(): MissionSaveData {
@@ -122,7 +187,14 @@ export class MissionState {
         target: { ...w.target },
       })),
       ...(this.pendingAmbushes.length > 0 ? { pendingAmbushes: this.pendingAmbushes.map((a) => ({ ...a, retreatTo: { ...a.retreatTo } })) } : {}),
+      ...(this.reserves.length > 0 ? { reserves: this.reserves.map((r) => ({ ...r, unitIds: [...r.unitIds] })) } : {}),
+      ...(this.patrols.length > 0 ? { patrols: this.patrols.map((p) => ({ ...p, unitIds: [...p.unitIds], route: p.route.map((pt) => ({ ...pt })) })) } : {}),
+      ...(this.airSupport ? { airSupport: { ...this.airSupport } } : {}),
+      ...(this.activeHeliSupports.length > 0 ? { activeHeliSupports: this.activeHeliSupports.map((h) => ({ ...h })) } : {}),
+      ...(this.enemyAmmoScale !== 1 ? { enemyAmmoScale: this.enemyAmmoScale } : {}),
       ...(this.convoy ? { convoy: this.convoy.toPlain() } : {}),
+      ...(this.alarmAt !== null ? { alarmAt: this.alarmAt } : {}),
+      ...(this.alarmDepotId !== null ? { alarmDepotId: this.alarmDepotId } : {}),
     };
   }
 
@@ -147,7 +219,14 @@ export class MissionState {
       target: { ...w.target },
     }));
     st.pendingAmbushes = (data.pendingAmbushes ?? []).map((a) => ({ ...a, retreatTo: { ...a.retreatTo } }));
+    st.reserves = (data.reserves ?? []).map((r) => ({ ...r, unitIds: [...r.unitIds] }));
+    st.patrols = (data.patrols ?? []).map((p) => ({ ...p, unitIds: [...p.unitIds], route: p.route.map((pt) => ({ ...pt })) }));
+    st.airSupport = data.airSupport ? { ...data.airSupport } : null;
+    st.activeHeliSupports = (data.activeHeliSupports ?? []).map((h) => ({ ...h }));
+    st.enemyAmmoScale = data.enemyAmmoScale ?? 1;
     st.convoy = data.convoy ? ConvoyState.fromPlain(data.convoy) : null;
+    st.alarmAt = data.alarmAt ?? null;
+    st.alarmDepotId = data.alarmDepotId ?? null;
     return st;
   }
 }
@@ -174,7 +253,7 @@ function spawnForce(sim: Sim, force: ForceDef, side: Side, playerFaction: 'pl' |
   const place = force.at;
 
   if ('entry' in place) {
-    if (pkg && !force.passengers) {
+    if (pkg && !force.passengers && !force.passengersFor) {
       sim.spawnPackage(pkg, side, place.entry, place.offset ?? 0);
     } else if (spec.units.length > 0) {
       const synthetic: Package = {
@@ -235,6 +314,15 @@ export interface SetupMissionOptions {
   carriedUnits?: readonly CarriedUnit[];
   campaign?: boolean;
   skipFloor?: boolean;
+  enemySupply?: EnemySupply;
+}
+
+function scaleUnitAmmo(u: Unit, ammoScale: number): void {
+  if (ammoScale >= 1) return;
+  for (const w of u.weapons) {
+    if (w.ammo <= 0 || w.spec.ammo >= 9999) continue;
+    w.ammo = Math.max(1, Math.floor(w.ammo * ammoScale));
+  }
 }
 
 function applyCarriedState(u: Unit, cu: CarriedUnit): void {
@@ -501,9 +589,17 @@ export function setupMission(
 
   const convoy = spawnConvoyUnits(sim, def, playerSide, playerFaction);
 
+  const isCampaign = Boolean(options?.campaign);
+  const enemyAmmoScale = def.applyEnemySupply && isCampaign ? Math.max(0, options?.enemySupply?.ammo ?? 1) : 1;
+
   const pendingAmbushes: PendingAmbush[] = [];
+  const reserves: ReserveGroup[] = [];
+  const patrols: PatrolGroup[] = [];
   const spawnEnemyForce = (f: ForceDef) => {
     const spawned = spawnForce(sim, f, enemySide, playerFaction);
+    if (enemyAmmoScale < 1) {
+      for (const u of spawned) scaleUnitAmmo(u, enemyAmmoScale);
+    }
     if (f.ambush) {
       const retreatTo = resolvePlace(sim, f.ambush.retreatTo, enemySide);
       for (const u of spawned) {
@@ -517,11 +613,67 @@ export function setupMission(
         });
       }
     }
+    if (f.reserve) {
+      const delay = difficulty === 'hard' && f.reserve.hardDelay !== undefined ? f.reserve.hardDelay : f.reserve.delay;
+      reserves.push({
+        unitIds: spawned.map((u) => u.id),
+        delay,
+        dispatched: false,
+        targetDepotId: null,
+        messageSent: false,
+      });
+    }
+    if (f.patrol && f.patrol.route.length > 0) {
+      const route = f.patrol.route.map((p) => resolvePlace(sim, p, enemySide));
+      const ground = spawned.filter((u) => u.onMap && !u.isAir);
+      let startIdx = 0;
+      if (ground.length > 0 && route.length > 1) {
+        const cx = ground.reduce((a, u) => a + u.x, 0) / ground.length;
+        const cz = ground.reduce((a, u) => a + u.z, 0) / ground.length;
+        if (Math.hypot(cx - route[0]!.x, cz - route[0]!.z) <= 55) startIdx = 1;
+      }
+      patrols.push({
+        unitIds: spawned.map((u) => u.id),
+        route,
+        waypointIdx: startIdx,
+        divertOnAlarm: Boolean(f.patrol.divertOnAlarm),
+        diverted: false,
+        targetDepotId: null,
+        lastCombatAt: -100,
+        inCombat: false,
+      });
+      if (ground.length > 0) {
+        const wp = route[startIdx]!;
+        orderMove(sim, ground, wp.x, wp.z, { fast: true, aggressive: true });
+      }
+    }
   };
   for (const f of def.enemy.forces) spawnEnemyForce(f);
   if (difficulty === 'hard') {
     for (const f of def.enemy.hardForces ?? []) spawnEnemyForce(f);
   }
+
+  sim.depots = (def.depots ?? []).map((d) => {
+    const pt = resolvePlace(sim, d.at, enemySide);
+    const knownTo: [boolean, boolean] = [enemySide === 0, enemySide === 1];
+    return {
+      id: d.id,
+      kind: d.kind,
+      side: enemySide,
+      x: pt.x,
+      y: sim.map.groundY(pt.x, pt.z),
+      z: pt.z,
+      rotation: d.rotation ?? 0,
+      hp: d.hp,
+      maxHp: d.hp,
+      destroyed: false,
+      radius: depotRadius(d.kind),
+      label: d.label,
+      knownTo,
+      destroyedAt: -1,
+      ...(d.campaignSupply ? { campaignSupply: true } : {}),
+    };
+  });
 
   const objectives: ObjectiveProgress[] = def.objectives.map((o) => ({
     id: o.id,
@@ -530,10 +682,24 @@ export function setupMission(
   }));
 
   const state = new MissionState(def.id, playerFaction, objectives, startIds, startVehicleIds, difficulty, def);
-  state.campaign = Boolean(options?.campaign);
+  state.campaign = isCampaign;
   state.toppedUp = toppedUp;
   state.convoy = convoy;
   state.pendingAmbushes = pendingAmbushes;
+  state.reserves = reserves;
+  state.patrols = patrols;
+  state.enemyAmmoScale = enemyAmmoScale;
+  if (def.support?.air) {
+    const uses = difficulty === 'hard' && def.support.air.hardUses !== undefined
+      ? def.support.air.hardUses
+      : def.support.air.uses;
+    state.airSupport = {
+      kind: def.support.air.kind,
+      usesLeft: uses,
+      cooldown: def.support.air.cooldown,
+      readyAt: 0,
+    };
+  }
   sim.mission = state;
   return state;
 }
@@ -675,6 +841,14 @@ export function updateMission(sim: Sim): void {
           sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
         }
       }
+    } else if (objDef.kind === 'destroy') {
+      const targetIds = new Set(objDef.depots);
+      const req = objDef.required ?? objDef.depots.length;
+      const destroyedCount = sim.depots.filter((d) => targetIds.has(d.id) && d.destroyed).length;
+      if (destroyedCount >= req && prog.status !== 'done') {
+        prog.status = 'done';
+        sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+      }
     }
   }
 
@@ -691,8 +865,16 @@ export function updateMission(sim: Sim): void {
         return Boolean(u && u.alive && !u.immobilized);
       }),
   );
+  const waitingForMoreDepots =
+    def.fail.timeLimit !== undefined &&
+    def.objectives.some(
+      (o) =>
+        o.kind === 'destroy' &&
+        o.winAtTimeout &&
+        o.depots.some((id) => !sim.depots.find((d) => d.id === id)?.destroyed),
+    );
   const timeUp = def.fail.timeLimit !== undefined && sim.time > def.fail.timeLimit;
-  if (allPrimariesDone && (!convoyStillDriving || timeUp)) {
+  if (allPrimariesDone && ((!convoyStillDriving && !waitingForMoreDepots) || timeUp)) {
     for (const objDef of def.objectives) {
       if (objDef.kind !== 'preserve' && objDef.kind !== 'buildings') continue;
       const prog = state.objectives.find((p) => p.id === objDef.id);
@@ -731,6 +913,9 @@ export function updateMission(sim: Sim): void {
     }
   }
 
+  checkDepotSpottingAlarm(sim);
+  updateReserves(sim, state, playerSide);
+  updatePatrols(sim, state);
   runTriggers(sim, def, state, playerSide, enemySide);
   updateBombardments(sim, state);
 }
@@ -794,7 +979,10 @@ function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide:
           : wave.forces;
         for (const f of allForces) {
           const spawned = spawnForce(sim, f, enemySide, state.playerFaction);
-          for (const u of spawned) unitIds.push(u.id);
+          for (const u of spawned) {
+            if (state.enemyAmmoScale < 1) scaleUnitAmmo(u, state.enemyAmmoScale);
+            unitIds.push(u.id);
+          }
         }
         const route = (wave.route ?? []).map((p) => resolvePlace(sim, p, enemySide));
         let target: { x: number; z: number };
@@ -955,4 +1143,325 @@ function updateBombardments(sim: Sim, state: MissionState): void {
     }
   }
   state.bombardments = state.bombardments.filter((b) => sim.time <= b.until);
+}
+
+const PATROL_RESUME_DELAY_S = 20;
+const PATROL_WAYPOINT_REACH_M = 55;
+const MISSION_HELI_RADIUS_M = 600;
+const MISSION_HELI_STATION_S = 45;
+const MISSION_HELI_ARRIVE_M = 450;
+const MISSION_HELI_EXIT_M = 60;
+
+function resolveAlarmDepot(sim: Sim, state: MissionState): DepotState | null {
+  return (
+    (state.alarmDepotId ? sim.depots.find((d) => d.id === state.alarmDepotId) : undefined) ??
+    sim.depots.find((d) => !d.destroyed) ??
+    sim.depots[0] ??
+    null
+  );
+}
+
+function unitInCombat(sim: Sim, u: Unit): boolean {
+  if (isEngaging(sim, u)) return true;
+  if (u.firedAt >= 0 && sim.time - u.firedAt < 1.5) return true;
+  for (const id of u.los) {
+    const t = sim.units.get(id);
+    if (!t || !t.onMap || t.side === u.side || !t.visibleTo[u.side]) continue;
+    const d = Math.hypot(t.x - u.x, t.z - u.z, t.y - u.y);
+    if (u.weapons.some((w) => w.ammo > 0 && weaponCanEngage(w.spec, t) && d <= (t.isAir ? w.spec.airRange : w.spec.range))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function updateReserves(sim: Sim, state: MissionState, playerSide: Side): void {
+  if (state.alarmAt === null || state.reserves.length === 0) return;
+  const depot = resolveAlarmDepot(sim, state);
+  if (!depot) return;
+
+  for (const r of state.reserves) {
+    if (sim.time < state.alarmAt + r.delay) continue;
+    const units = r.unitIds
+      .map((id) => sim.units.get(id))
+      .filter((u): u is Unit => Boolean(u && u.alive && u.onMap));
+    if (units.length === 0) continue;
+    const ground = units.filter((u) => !u.isAir);
+
+    if (!r.dispatched) {
+      r.dispatched = true;
+      r.targetDepotId = depot.id;
+      if (ground.length > 0) orderMove(sim, ground, depot.x, depot.z, { fast: true, aggressive: true });
+      if (!r.messageSent && units.some((u) => u.visibleTo[playerSide])) {
+        r.messageSent = true;
+        sim.message(playerSide, 'Wykryto ruch odwodu wroga!');
+      }
+      continue;
+    }
+
+    if (r.targetDepotId !== depot.id) {
+      r.targetDepotId = depot.id;
+      if (ground.length > 0) orderMove(sim, ground, depot.x, depot.z, { fast: true, aggressive: true });
+      continue;
+    }
+
+    for (const u of ground) {
+      if (
+        u.passengers.length > 0 &&
+        (Math.hypot(u.x - depot.x, u.z - depot.z) <= 350 ||
+          (sim.time - u.hitAt < 3 && Math.hypot(u.x - depot.x, u.z - depot.z) <= 550))
+      ) {
+        orderUnload(sim, [u]);
+      } else if (
+        u.orders.length === 0 &&
+        !u.path &&
+        Math.hypot(u.x - depot.x, u.z - depot.z) > 250 &&
+        !unitInCombat(sim, u)
+      ) {
+        orderMove(sim, [u], depot.x, depot.z, { fast: true, aggressive: true });
+      }
+    }
+  }
+}
+
+function updatePatrols(sim: Sim, state: MissionState): void {
+  if (state.patrols.length === 0) return;
+  for (const p of state.patrols) {
+    const units = p.unitIds
+      .map((id) => sim.units.get(id))
+      .filter((u): u is Unit => Boolean(u && u.alive && u.onMap && !u.isAir));
+    if (units.length === 0) continue;
+
+    if (p.divertOnAlarm && state.alarmAt !== null) {
+      const depot = resolveAlarmDepot(sim, state);
+      if (depot) {
+        if (!p.diverted || p.targetDepotId !== depot.id) {
+          p.diverted = true;
+          p.inCombat = false;
+          p.targetDepotId = depot.id;
+          orderMove(sim, units, depot.x, depot.z, { fast: true, aggressive: true });
+        } else {
+          for (const u of units) {
+            if (
+              u.orders.length === 0 &&
+              !u.path &&
+              Math.hypot(u.x - depot.x, u.z - depot.z) > 250 &&
+              !unitInCombat(sim, u)
+            ) {
+              orderMove(sim, [u], depot.x, depot.z, { fast: true, aggressive: true });
+            }
+          }
+        }
+        continue;
+      }
+    }
+
+    if (p.route.length === 0) continue;
+
+    if (units.some((u) => unitInCombat(sim, u))) {
+      p.lastCombatAt = sim.time;
+      if (!p.inCombat) {
+        p.inCombat = true;
+        orderStop(sim, units);
+      }
+      continue;
+    }
+
+    const cx = units.reduce((a, u) => a + u.x, 0) / units.length;
+    const cz = units.reduce((a, u) => a + u.z, 0) / units.length;
+
+    if (p.inCombat) {
+      if (sim.time - p.lastCombatAt < PATROL_RESUME_DELAY_S) continue;
+      p.inCombat = false;
+      let bestIdx = 0;
+      let bestD = Infinity;
+      for (let i = 0; i < p.route.length; i++) {
+        const pt = p.route[i]!;
+        const d = Math.hypot(pt.x - cx, pt.z - cz);
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = i;
+        }
+      }
+      if (bestD <= PATROL_WAYPOINT_REACH_M && p.route.length > 1) {
+        bestIdx = (bestIdx + 1) % p.route.length;
+      }
+      p.waypointIdx = bestIdx;
+      const wp = p.route[p.waypointIdx]!;
+      orderMove(sim, units, wp.x, wp.z, { fast: true, aggressive: true });
+      continue;
+    }
+
+    const wp = p.route[p.waypointIdx % p.route.length]!;
+    if (Math.hypot(cx - wp.x, cz - wp.z) <= PATROL_WAYPOINT_REACH_M) {
+      p.waypointIdx = (p.waypointIdx + 1) % p.route.length;
+      const nextWp = p.route[p.waypointIdx]!;
+      orderMove(sim, units, nextWp.x, nextWp.z, { fast: true, aggressive: true });
+    } else if (units.every((u) => u.orders.length === 0 && !u.path)) {
+      orderMove(sim, units, wp.x, wp.z, { fast: true, aggressive: true });
+    }
+  }
+}
+
+/** Calls mission-defined on-demand AH-64E air support onto `(x, z)` if uses and cooldown allow. */
+export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number): boolean {
+  const state = sim.mission;
+  if (!state || sim.winner >= 0 || state.result !== -1) return false;
+  const def = state.def ?? missionById(state.defId);
+  const playerSide = def?.playerSide ?? sim.playerSide ?? 0;
+  if (side !== playerSide) return false;
+  const air = state.airSupport;
+  if (!air || air.usesLeft <= 0 || sim.time < air.readyAt) return false;
+
+  air.usesLeft -= 1;
+  air.readyAt = sim.time + air.cooldown;
+
+  const lim = MAP_HALF_M - EDGE_MARGIN_M;
+  const tx = Math.max(-lim, Math.min(lim, x));
+  const tz = Math.max(-lim, Math.min(lim, z));
+  const edgeX = side === 0 ? -lim : lim;
+  const edgeZ = tz;
+  const heading = Math.atan2(tx - edgeX, tz - edgeZ);
+
+  const u = sim.spawn('ah64', side, edgeX, edgeZ, heading);
+  u.aiControlled = true;
+  u.holdFire = true;
+  u.engageZone = { x: tx, z: tz, radius: MISSION_HELI_RADIUS_M };
+  const groundY = Math.max(sim.map.heightAt(edgeX, edgeZ), WATER_LEVEL_M);
+  u.y = u.prevY = groundY + (u.spec.flightAlt ?? 35);
+  u.altitude = u.y - sim.map.heightAt(edgeX, edgeZ);
+  u.orders = [{ kind: 'move', x: tx, z: tz, fast: true }];
+  sim.setPath(u, tx, tz);
+
+  state.activeHeliSupports.push({
+    unitId: u.id,
+    side,
+    tx,
+    tz,
+    exitX: edgeX,
+    exitZ: edgeZ,
+    phase: 'inbound',
+    stationUntil: -1,
+  });
+  sim.message(side, 'Śmigłowiec AH-64E w drodze');
+  return true;
+}
+
+function scoreHeliUnitTarget(heli: Unit, t: Unit): number {
+  const c = t.spec.cls;
+  const base =
+    c === 'aa' ? 12 : c === 'tank' ? 10 : c === 'ifv' ? 8 : c === 'artillery' || c === 'mortar' ? 7 : t.armoured ? 6 : 4;
+  return (base * (t.isAir ? 0.5 : 1)) / (1 + Math.hypot(t.x - heli.x, t.z - heli.z) / 1500);
+}
+
+/** Updates active mission air-support helicopters each tick (inbound -> 45 s on-station attack -> egress & remove). */
+export function updateMissionAirSupport(sim: Sim): void {
+  const state = sim.mission;
+  if (!state || state.activeHeliSupports.length === 0) return;
+
+  const kept: ActiveHeliSupport[] = [];
+  for (const s of state.activeHeliSupports) {
+    const u = sim.units.get(s.unitId);
+    if (!u || !u.alive) continue;
+
+    const missileWeapons = u.weapons.filter((w) => w.spec.kind === 'atgm' || w.spec.kind === 'rocket');
+    const outOfMissiles = missileWeapons.length > 0 && missileWeapons.every((w) => w.ammo <= 0);
+
+    if (s.phase === 'inbound') {
+      if (Math.hypot(u.x - s.tx, u.z - s.tz) <= MISSION_HELI_ARRIVE_M || (!u.path && u.orders.length === 0)) {
+        s.phase = 'onStation';
+        s.stationUntil = sim.time + MISSION_HELI_STATION_S;
+        u.holdFire = false;
+      } else {
+        kept.push(s);
+        continue;
+      }
+    }
+
+    if (s.phase === 'onStation') {
+      if (sim.time >= s.stationUntil || outOfMissiles) {
+        s.phase = 'egress';
+        u.holdFire = true;
+        u.orders = [{ kind: 'move', x: s.exitX, z: s.exitZ, fast: true }];
+        sim.setPath(u, s.exitX, s.exitZ);
+        sim.message(s.side, 'Śmigłowiec AH-64E wraca do bazy');
+        kept.push(s);
+        continue;
+      }
+
+      let bestUnit: Unit | null = null;
+      let bestScore = 0;
+      for (const t of sim.unitList) {
+        if (!t.onMap || t.side === s.side || !t.visibleTo[s.side]) continue;
+        if (Math.hypot(t.x - s.tx, t.z - s.tz) > MISSION_HELI_RADIUS_M) continue;
+        if (!u.canFireAt(t)) continue;
+        const sc = scoreHeliUnitTarget(u, t);
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestUnit = t;
+        }
+      }
+
+      if (bestUnit) {
+        u.holdFire = false;
+        if (u.orders[0]?.kind !== 'attack' || u.orders[0]?.targetId !== bestUnit.id) {
+          u.orders = [{ kind: 'attack', x: bestUnit.x, z: bestUnit.z, targetId: bestUnit.id }];
+          u.path = null;
+          for (const w of u.weapons) w.retargetIn = 0;
+        }
+      } else {
+        let bestDepot: DepotState | null = null;
+        let bestDepotDist = Infinity;
+        if (u.canFireAtDepot()) {
+          for (const d of sim.depots) {
+            if (d.destroyed || d.side === s.side || !d.knownTo[s.side]) continue;
+            const dz = Math.hypot(d.x - s.tx, d.z - s.tz);
+            if (dz > MISSION_HELI_RADIUS_M) continue;
+            const dh = Math.hypot(d.x - u.x, d.z - u.z);
+            if (dh < bestDepotDist) {
+              bestDepotDist = dh;
+              bestDepot = d;
+            }
+          }
+        }
+        if (bestDepot) {
+          u.holdFire = false;
+          if (u.orders[0]?.kind !== 'attack' || u.orders[0]?.targetDepotId !== bestDepot.id) {
+            u.orders = [{ kind: 'attack', x: bestDepot.x, z: bestDepot.z, targetDepotId: bestDepot.id }];
+            u.path = null;
+            for (const w of u.weapons) w.retargetIn = 0;
+          }
+        } else {
+          u.holdFire = true;
+          const distCenter = Math.hypot(u.x - s.tx, u.z - s.tz);
+          if (distCenter > 120) {
+            if (u.orders[0]?.kind !== 'move') {
+              u.orders = [{ kind: 'move', x: s.tx, z: s.tz, fast: true }];
+              sim.setPath(u, s.tx, s.tz);
+            }
+          } else if (u.orders[0]?.kind === 'attack') {
+            u.orders = [];
+            u.path = null;
+          }
+        }
+      }
+      kept.push(s);
+      continue;
+    }
+
+    // phase === 'egress'
+    u.holdFire = true;
+    const distExit = Math.hypot(u.x - s.exitX, u.z - s.exitZ);
+    if (distExit <= MISSION_HELI_EXIT_M || (!u.path && distExit <= 120)) {
+      sim.units.delete(u.id);
+      sim.unitList = sim.unitList.filter((x) => x.id !== u.id);
+      continue;
+    }
+    if (u.orders.length === 0 && !u.path) {
+      u.orders = [{ kind: 'move', x: s.exitX, z: s.exitZ, fast: true }];
+      sim.setPath(u, s.exitX, s.exitZ);
+    }
+    kept.push(s);
+  }
+  state.activeHeliSupports = kept;
 }

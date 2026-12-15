@@ -30,7 +30,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { PLAYER_PKG, resolveForceSpec } from '../campaign/roles';
-import type { ForceDef, MissionDef } from '../campaign/types';
+import type { DepotKind, ForceDef, MissionDef } from '../campaign/types';
 import { AIRSTRIKE, type Faction, factionSide, PACKAGES, packagesFor, type Side, START_FORCE } from '../config';
 import {
   applyTextureBudget,
@@ -98,10 +98,14 @@ const DRONE_LENGTH: Record<DroneModelKey, number> = {
   drone_lancet: 1.65,
 };
 
+/** Depot models have no unit key: models.json lists them as depot_ammo / depot_fuel. */
+const DEPOT_KEYS: Record<string, DepotKind> = { depot_ammo: 'ammo', depot_fuel: 'fuel' };
+
 const BASE = `${import.meta.env.BASE_URL}models/rts/`;
 const templates = new Map<string, Template>();
 const jetTemplates = new Map<Side, THREE.Group>();
 const droneTemplates = new Map<DroneModelKey, THREE.Group>();
+const depotTemplates = new Map<DepotKind, THREE.Group>();
 
 /** Fit, turn and lift a loaded scene: the result faces +z with its base on y = 0. */
 export function fitModel(scene: THREE.Object3D, entry: GlbEntry, length: number): THREE.Group {
@@ -482,15 +486,22 @@ export function missionUnitKeys(
     keys.add('drone_orlan');
     keys.add('drone_lancet');
   }
+  for (const d of def.depots ?? []) {
+    keys.add(d.kind === 'ammo' ? 'depot_ammo' : 'depot_fuel');
+  }
+  if (def.support?.air?.kind === 'apache') {
+    keys.add('ah64');
+  }
   return [...keys];
 }
 
-/** Returns all loaded unit, jet and drone template roots (for memory inspection). */
+/** Returns all loaded unit, jet, drone and depot template roots (for memory inspection). */
 export function loadedUnitTemplateRoots(): THREE.Object3D[] {
   const roots: THREE.Object3D[] = [];
   for (const t of templates.values()) roots.push(t.root);
   for (const j of jetTemplates.values()) roots.push(j);
   for (const d of droneTemplates.values()) roots.push(d);
+  for (const dp of depotTemplates.values()) roots.push(dp);
   return roots;
 }
 
@@ -508,6 +519,7 @@ export async function loadUnitModels(
   templates.clear();
   jetTemplates.clear();
   droneTemplates.clear();
+  depotTemplates.clear();
   let manifest: Record<string, GlbEntry>;
   try {
     const res = await fetch(`${BASE}models.json`, { cache: 'no-cache' });
@@ -557,6 +569,7 @@ export async function loadUnitModels(
     Object.entries(manifest).map(async ([key, entry]) => {
       const jet = JET_KEYS[key];
       const droneKey = key in DRONE_LENGTH ? (key as DroneModelKey) : undefined;
+      const depotKind = DEPOT_KEYS[key];
       if (!entry?.file || !known.has(key)) {
         skipped.push(key);
         return;
@@ -574,6 +587,8 @@ export async function loadUnitModels(
           jetTemplates.set(jet, centreFlying(fitModel(copy, entry, entry.length ?? JET_LENGTH[key]!)));
         } else if (droneKey !== undefined) {
           droneTemplates.set(droneKey, centreFlying(fitModel(copy, entry, entry.length ?? DRONE_LENGTH[droneKey])));
+        } else if (depotKind !== undefined) {
+          depotTemplates.set(depotKind, copy);
         } else {
           const fitted = fitModel(copy, entry, entry.length ?? lengthOf(key));
           templates.set(key, { root: fitted, entry, side });
@@ -585,7 +600,7 @@ export async function loadUnitModels(
   );
   ktx2.dispose();
   if (skipped.length > 0 && import.meta.env.DEV) console.debug(`models.json: skipped keys the game does not know: ${skipped.join(', ')}`);
-  return templates.size + jetTemplates.size + droneTemplates.size;
+  return templates.size + jetTemplates.size + droneTemplates.size + depotTemplates.size;
 }
 
 export function hasGlb(key: string): boolean {
@@ -600,6 +615,11 @@ export function glbJet(side: Side): THREE.Group | null {
 /** A copy of a loaded glTF drone model, or null when missing. */
 export function glbDrone(key: DroneModelKey): THREE.Group | null {
   return droneTemplates.get(key)?.clone(true) ?? null;
+}
+
+/** A copy of a loaded glTF supply depot model, or null when missing. */
+export function glbDepot(kind: DepotKind): THREE.Group | null {
+  return depotTemplates.get(kind)?.clone(true) ?? null;
 }
 
 function findNode(root: THREE.Object3D, words: string[], not: string[] = []): THREE.Object3D | null {

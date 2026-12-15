@@ -107,7 +107,7 @@ export class UnitBar {
 
   private ownUnits(): Unit[] {
     const side = this.controls.side;
-    return this.sim.unitList.filter((u) => u.onMap && u.side === side);
+    return this.sim.unitList.filter((u) => u.onMap && u.side === side && !u.aiControlled);
   }
 
   /** Throttled to a few times a second; `force` after a selection change. */

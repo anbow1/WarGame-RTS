@@ -1,0 +1,17 @@
+{
+ "source": "arctic_fuel_depot__intact_and_destroyed.glb + korean_military_drum_barrel.glb",
+ "size": [
+  13.861,
+  1.548,
+  9.452
+ ],
+ "destroyedSize": [
+  14.284,
+  1.558,
+  10.637
+ ],
+ "triangles": 11899,
+ "intactTriangles": 6700,
+ "destroyedTriangles": 5199,
+ "albedo": 0.0391
+}

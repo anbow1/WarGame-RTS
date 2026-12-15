@@ -667,6 +667,40 @@ export const SUPPLY = {
   refillRange: 600,
 };
 
+export const DEPOT = {
+  /** footprint radius (m) for blast hit detection */
+  ammoRadius: 7.5,
+  fuelRadius: 9.0,
+  /** approximate collision/aim height (m) */
+  height: 2.2,
+  /** default HP for depots */
+  defaultHp: 100,
+  /** base multiplier converting HE round power into depot HP loss */
+  damageScale: 15,
+  /** fuel depots take extra damage from HE/incendiary blasts */
+  fuelDamageMult: 1.45,
+  /** spotting signature of a depot */
+  signature: 1.3,
+  /** secondary cook-off explosions when an ammo depot is destroyed */
+  ammoSecondaryCount: 5,
+  ammoSecondarySpanS: 4.0,
+  ammoSecondaryRadius: 40,
+  ammoSecondaryLethalRadius: 40,
+  ammoSecondaryDamage: 0.55,
+  ammoSecondaryArmourDmg: 0.1,
+} as const;
+
+export const DEPOT_SECONDARY_ROUND: Round = round({
+  label: 'Ammo Depot Blast',
+  v0: 0,
+  k: 0,
+  pen0: 35,
+  damage: DEPOT.ammoSecondaryDamage,
+  blastRadius: DEPOT.ammoSecondaryRadius,
+  lethalRadius: DEPOT.ammoSecondaryLethalRadius,
+  effect: 'he',
+});
+
 const pkg = (faction: Faction, id: string) => packagesFor(faction).find((p) => p.id === id)!;
 
 /** Opening force of each faction, laid out around its deployment zone. */

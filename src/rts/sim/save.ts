@@ -11,6 +11,7 @@ import type { Area } from '../campaign/types';
 import { type Faction, packagesFor, type Round, type Side, SPEC, type UnitKey } from '../config';
 import { GameMap } from '../map/gameMap';
 import { AiCommander } from './ai';
+import type { DepotState } from './depots';
 import { BattleGroup } from './groups';
 import { Projectile } from './projectiles';
 import { Sim } from './sim';
@@ -74,7 +75,7 @@ function loadUnit(p: Plain): Unit {
   const u = new Unit(p.id as number, p.key as UnitKey, p.side as Side, p.x as number, p.z as number, p.heading as number);
   for (const [k, v] of Object.entries(p)) if (!UNIT_SKIP.has(k)) (u as unknown as Plain)[k] = v;
   const ws = p.weapons as Plain[];
-  u.weapons = u.spec.weapons.map((spec, i) => ({ spec, ...(ws[i] as object) }) as Unit["weapons"][number]);
+  u.weapons = u.spec.weapons.map((spec, i) => ({ spec, targetDepotId: '', ...(ws[i] as object) }) as Unit["weapons"][number]);
   u.los = new Set(p.los as number[]);
   return u;
 }
@@ -100,6 +101,13 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
     .map((b, i) => (b.wrecked || b.hp < b.maxHp || b.garrisonMask ? { i, hp: b.hp, wrecked: b.wrecked, ...(b.garrisonMask ? { garrisonMask: b.garrisonMask } : {}) } : null))
     .filter(Boolean);
   if (buildings.length > 0) s.buildings = buildings;
+  if (sim.depots.length > 0) {
+    s.depots = sim.depots.map((d) => ({
+      ...d,
+      knownTo: [...d.knownTo],
+      ...(d.secondaryTimes ? { secondaryTimes: [...d.secondaryTimes] } : {}),
+    }));
+  }
   return { version: VERSION, meta, sim: JSON.parse(JSON.stringify(s)) as Plain, ai: ai.saveState() };
 }
 
@@ -148,7 +156,7 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
     const pr = new Projectile(p.id as number, roundByLabel(p.round as string), p.shooterId as number, p.side as number,
       p.x as number, p.y as number, p.z as number, p.vx as number, p.vy as number, p.vz as number,
       p.targetId as number, p.guided as boolean, p.maxRange as number);
-    Object.assign(pr, { px: p.px, py: p.py, pz: p.pz, flown: p.flown, age: p.age, alive: true });
+    Object.assign(pr, { px: p.px, py: p.py, pz: p.pz, flown: p.flown, age: p.age, alive: true, targetDepotId: (p.targetDepotId as string | undefined) ?? '' });
     sim.projectiles.push(pr);
   }
   sim.airstrikes = s.airstrikes as Sim['airstrikes'];
@@ -167,6 +175,13 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
         if (entry.garrisonMask) b.garrisonMask = entry.garrisonMask;
       }
     }
+  }
+  if (Array.isArray(s.depots)) {
+    sim.depots = (s.depots as DepotState[]).map((d) => ({
+      ...d,
+      knownTo: [Boolean(d.knownTo?.[0]), Boolean(d.knownTo?.[1])],
+      ...(d.secondaryTimes ? { secondaryTimes: [...d.secondaryTimes] } : {}),
+    }));
   }
   const aiDifficulty = data.meta.mission?.difficulty
     ? campaignAiDifficulty(data.meta.mission.difficulty)

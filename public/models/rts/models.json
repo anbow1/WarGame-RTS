@@ -248,5 +248,13 @@
   "file": "mortar_rak.glb",
   "rotY": 180,
   "scale": 1
+ },
+ "depot_ammo": {
+  "file": "depot_ammo.glb",
+  "scale": 1
+ },
+ "depot_fuel": {
+  "file": "depot_fuel.glb",
+  "scale": 1
  }
 }

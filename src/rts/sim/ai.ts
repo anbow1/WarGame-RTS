@@ -286,7 +286,7 @@ export class AiCommander {
       }
     }
 
-    const own = this.own(sim);
+    const own = this.own(sim).filter((u) => !sim.mission?.isManagedEnemyUnit(u.id));
     const enemySide = (1 - this.side) as Side;
     for (const u of own) {
       if (this.ambushTasks.has(u.id)) continue;
@@ -372,6 +372,7 @@ export class AiCommander {
       const site = sim.map.settlements.find((s) => s.name === name);
       if (!site) continue;
       for (const sq of this.own(sim)) {
+        if (sim.mission?.isManagedEnemyUnit(sq.id)) continue;
         if (!sq.onMap || sq.garrison >= 0 || !canGarrison(sq) || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
         if (Math.hypot(sq.x - site.x, sq.z - site.z) > site.r + 120) continue;
         const bi = this.pickGarrisonBuilding(sim, sq, site.x, site.z, Math.max(120, site.r));
@@ -387,6 +388,7 @@ export class AiCommander {
 
       const candidates = this.own(sim)
         .filter((u) => {
+          if (sim.mission?.isManagedEnemyUnit(u.id)) return false;
           if (!u.onMap || u.isAir || u.isInfantry) return false;
           if (u.spec.cls === 'artillery' || u.spec.cls === 'mortar') return false;
           if (u.orders.length > 0 || u.path || u.moving) return false;
@@ -449,7 +451,17 @@ export class AiCommander {
 
   /** Idle armour near each other becomes a battle group of up to five. */
   private formGroups(sim: Sim): void {
-    const idle = this.own(sim).filter((u) => u.onMap && u.groupId < 0 && !u.isAir && !u.isInfantry && (u.spec.cls === 'tank' || u.spec.cls === 'ifv' || u.spec.cls === 'aa') && u.orders.length === 0 && !u.path);
+    const idle = this.own(sim).filter(
+      (u) =>
+        !sim.mission?.isManagedEnemyUnit(u.id) &&
+        u.onMap &&
+        u.groupId < 0 &&
+        !u.isAir &&
+        !u.isInfantry &&
+        (u.spec.cls === 'tank' || u.spec.cls === 'ifv' || u.spec.cls === 'aa') &&
+        u.orders.length === 0 &&
+        !u.path,
+    );
     while (idle.length >= 2) {
       const lead = idle.shift()!;
       const near = idle.filter((u) => Math.hypot(u.x - lead.x, u.z - lead.z) < 700).slice(0, 4);
@@ -488,7 +500,7 @@ export class AiCommander {
     for (const g of sim.groups.values()) {
       if (g.side !== this.side) continue;
       const units = g.units(sim);
-      if (units.length === 0) continue;
+      if (units.length === 0 || units.some((u) => sim.mission?.isManagedEnemyUnit(u.id))) continue;
       let task = this.groupTasks.get(g.id);
       if (!task || sim.time > task.retaskAt) {
         const objective = this.pickObjective(sim, g.ax, g.az);
@@ -528,6 +540,7 @@ export class AiCommander {
   /** Trucks (and loose IFVs) drive their squads to a dismount point short of an objective. */
   private runTransports(sim: Sim): void {
     for (const u of this.own(sim)) {
+      if (sim.mission?.isManagedEnemyUnit(u.id)) continue;
       if (!u.onMap || u.isAir || u.groupId >= 0 || u.spec.capacity === 0) continue;
       let task = this.truckTasks.get(u.id);
       if (!task && u.passengers.length > 0 && u.orders.length === 0) {
@@ -558,6 +571,7 @@ export class AiCommander {
     }
     // idle squads (dismounted from groups or survivors) garrison held objectives or advance to take new ones
     for (const sq of this.own(sim)) {
+      if (sim.mission?.isManagedEnemyUnit(sq.id)) continue;
       if (!sq.isInfantry || !sq.onMap || sq.garrison >= 0 || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
       if (sim.tick % 4 !== 0) continue;
       if (canGarrison(sq)) {
@@ -647,6 +661,7 @@ export class AiCommander {
     const groups = [...sim.groups.values()].filter((g) => g.side === this.side && g.members.length > 0);
     const seen = sim.unitList.filter((t) => t.onMap && t.side !== this.side && t.visibleTo[this.side] && !t.isAir);
     for (const u of this.own(sim)) {
+      if (sim.mission?.isManagedEnemyUnit(u.id)) continue;
       if (!u.onMap || u.orders.length > 0 || u.path) continue;
       if (u.spec.cls === 'mortar') {
         if (this.posture === 'defend' || sim.objectives.length === 0) continue;

@@ -133,6 +133,7 @@ export class Overlay {
     if (sim.area) this.drawArea(sim, sim.area, camera);
     this.drawConvoyZone(sim, camera);
     this.drawObjectives(sim, camera);
+    this.drawDepots(sim, camera, camDist);
     this.drawGarrisons(sim, camera);
     this.drawGhosts(sim, camera);
     const sel = new Set(controls.selection().map((u) => u.id));
@@ -173,6 +174,60 @@ export class Overlay {
     else {
       const hover = controls.hoveredGarrison();
       if (hover) this.drawGarrisonCursor(controls, hover);
+    }
+  }
+
+  private drawDepots(sim: Sim, camera: THREE.Camera, camDist: number): void {
+    if (sim.depots.length === 0) return;
+    const ctx = this.ctx;
+    const scale = camDist < 400 ? 0.8 : 1;
+    for (const d of sim.depots) {
+      if (!d.knownTo[this.side]) continue;
+      const p = this.project(camera, d.x, d.y + 3.2, d.z);
+      if (!p) continue;
+      const [bx, by] = p;
+      const x = bx;
+      const y = by - 14 * scale;
+      const r = 10 * scale;
+      ctx.save();
+      ctx.fillStyle = d.destroyed
+        ? 'rgba(90, 86, 82, 0.72)'
+        : d.kind === 'fuel'
+          ? 'rgba(255, 150, 75, 0.88)'
+          : 'rgba(255, 108, 96, 0.88)';
+      ctx.strokeStyle = d.destroyed ? '#222' : '#4a0b0b';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r * 1.15, y);
+      ctx.lineTo(x, y + r);
+      ctx.lineTo(x - r * 1.15, y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#1b0909';
+      ctx.font = `700 ${Math.round(8.5 * scale)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(d.kind === 'fuel' ? 'PAL' : 'AM', x, y + 0.5);
+      ctx.textBaseline = 'alphabetic';
+
+      if (!d.destroyed) {
+        const s = Math.max(0, Math.min(1, d.hp / Math.max(1, d.maxHp)));
+        const bw = 26 * scale;
+        ctx.fillStyle = 'rgba(0,0,0,0.65)';
+        ctx.fillRect(x - bw / 2, y + r + 2, bw, 3.5);
+        ctx.fillStyle = s > 0.6 ? '#f08a5d' : s > 0.3 ? '#e8c84a' : '#e84a4a';
+        ctx.fillRect(x - bw / 2, y + r + 2, bw * s, 3.5);
+      }
+
+      if (camDist < 1200) {
+        ctx.font = `600 ${Math.round(10 * scale)}px system-ui, sans-serif`;
+        ctx.fillStyle = d.destroyed ? 'rgba(200,195,190,0.7)' : '#ffd6c4';
+        ctx.fillText(d.label, x, y - r - 4);
+      }
+      ctx.restore();
     }
   }
 
@@ -560,15 +615,27 @@ export class Overlay {
       ctx.setLineDash([]);
     }
     if (attack) {
-      const t = sim.units.get(o.targetId ?? -1);
       const a = this.screen.get(u.id);
-      const b = t ? this.screen.get(t.id) : undefined;
-      if (a && b && a.visible && b.visible) {
-        ctx.strokeStyle = 'rgba(255, 80, 60, 0.8)';
-        ctx.beginPath();
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-        ctx.stroke();
+      if (o.targetDepotId) {
+        const d = sim.depots.find((dp) => dp.id === o.targetDepotId);
+        const b = d ? this.project(camera, d.x, d.y + 2, d.z) : null;
+        if (a && b && a.visible) {
+          ctx.strokeStyle = 'rgba(255, 80, 60, 0.8)';
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b[0], b[1]);
+          ctx.stroke();
+        }
+      } else {
+        const t = sim.units.get(o.targetId ?? -1);
+        const b = t ? this.screen.get(t.id) : undefined;
+        if (a && b && a.visible && b.visible) {
+          ctx.strokeStyle = 'rgba(255, 80, 60, 0.8)';
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+        }
       }
     }
   }

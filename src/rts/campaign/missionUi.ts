@@ -1,6 +1,7 @@
 // Pure UI helpers for campaign briefing, mission HUD panel, and area overlay geometry.
 
-import { SPEC, type UnitKey } from '../config';
+import { AIRSTRIKE, type Side, SPEC, type UnitKey } from '../config';
+import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
 import { type ObjectiveStatus } from './mission';
 import { missionById } from './missions';
@@ -190,6 +191,11 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
     } else if (objDef.kind === 'escort' && state.convoy) {
       const arrived = state.convoy.arrivedIds.length;
       suffix = ` (${arrived}/${objDef.required})`;
+    } else if (objDef.kind === 'destroy') {
+      const targetIds = new Set(objDef.depots);
+      const total = objDef.winAtTimeout ? objDef.depots.length : (objDef.required ?? objDef.depots.length);
+      const destroyedCount = sim.depots.filter((d) => targetIds.has(d.id) && d.destroyed).length;
+      suffix = ` (${Math.min(destroyedCount, total)}/${total})`;
     }
     return {
       text: `${mark} ${objDef.label}${suffix}`,
@@ -223,6 +229,56 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
   ].join('|');
 
   return { title: def.title, objectives, timeLeft, losses, key };
+}
+
+export type AirSupportPanelState =
+  | { offered: false; kind: 'none' }
+  | { offered: true; kind: 'skirmish'; text: string; cooldownLeft: number; disabled: boolean }
+  | { offered: true; kind: 'apache'; text: string; usesLeft: number; cooldownLeft: number; disabled: boolean };
+
+/**
+ * Decides what the support panel's air-support button shows:
+ * - skirmish: existing point-bought airstrike ("Nalot F-16C" / "Nalot Su-25SM3")
+ * - campaign mission with `support.air`: mission-defined AH-64E support with uses and cooldown
+ * - campaign mission without `support.air`: not offered
+ */
+export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelState {
+  if (sim.mission) {
+    const air = sim.mission.airSupport;
+    if (!air) return { offered: false, kind: 'none' };
+    const cooldownLeft = Math.max(0, air.readyAt - sim.time);
+    const text =
+      air.usesLeft > 0 && cooldownLeft > 0
+        ? `Śmigłowce AH-64E (${air.usesLeft}) — ${Math.ceil(cooldownLeft)} s`
+        : `Śmigłowce AH-64E (${air.usesLeft}) [N]`;
+    return {
+      offered: true,
+      kind: 'apache',
+      text,
+      usesLeft: air.usesLeft,
+      cooldownLeft,
+      disabled: sim.winner >= 0 || air.usesLeft <= 0 || cooldownLeft > 0,
+    };
+  }
+  const me = sim.sides[side];
+  const spec = AIRSTRIKE[sim.factions[side]];
+  const cooldownLeft = airstrikeReadyIn(sim, side);
+  const text = cooldownLeft > 0 ? `${spec.label} — ${Math.ceil(cooldownLeft)} s` : `${spec.label} (${spec.cost} PD) [N]`;
+  return {
+    offered: true,
+    kind: 'skirmish',
+    text,
+    cooldownLeft,
+    disabled: sim.winner >= 0 || cooldownLeft > 0 || me.points < spec.cost,
+  };
+}
+
+/** Polish debrief lines describing enemy campaign supply reductions from destroyed depots. */
+export function formatEnemySupplyChanges(ammoChanged: boolean, fuelChanged: boolean): string[] {
+  const lines: string[] = [];
+  if (ammoChanged) lines.push('Zapasy amunicji wroga spadły o 40%');
+  if (fuelChanged) lines.push('Zapasy paliwa wroga spadły o 40%');
+  return lines;
 }
 
 /** Samples the perimeter of `area` roughly every `stepM` metres in clockwise order. */

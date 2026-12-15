@@ -3,9 +3,9 @@
 // orders.ts. Events (shots, impacts, deaths) are queued for the renderer and the HUD.
 
 import { Rng } from '../../core/rng';
-import type { MissionState } from '../campaign/mission';
+import { type MissionState, updateMissionAirSupport } from '../campaign/mission';
 import { updateConvoy } from '../campaign/convoy';
-import type { Area, MissionDef } from '../campaign/types';
+import type { Area, DepotKind, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
 import { type GameMap, type NavClass } from '../map/gameMap';
 import type { Settlement } from '../map/mapgen';
@@ -13,6 +13,7 @@ import { type Airstrike, updateAirstrikes } from './air';
 import { updateBattle } from './battle';
 import { updateCombat } from './combat';
 import { coverProtection } from './damage';
+import { type DepotState, updateDepots } from './depots';
 import { type Drone, updateDrones } from './drones';
 import {
   buildingMaxHp, type BuildingState, exitBuilding, RUBBLE_COVER_PROT, RUBBLE_INFANTRY_COVER, segmentVsBuilding,
@@ -38,6 +39,7 @@ export type SimEvent =
   | { t: 'aps'; x: number; y: number; z: number; unitId: number }
   | { t: 'incoming'; x: number; z: number; size: number }
   | { t: 'death'; unitId: number; catastrophic: boolean; x: number; z: number }
+  | { t: 'depotDestroyed'; depotId: string; kind: DepotKind; x: number; y: number; z: number }
   | { t: 'message'; side: number; text: string };
 
 /** known enemy guns this close to a route make a combat vehicle plan tactically */
@@ -93,6 +95,8 @@ export class Sim {
   readonly objectives: Objective[];
   /** building HP and wrecked flags (indexed like map.buildings) */
   readonly buildings: BuildingState[];
+  /** destructible supply depots for the current mission */
+  depots: DepotState[] = [];
   /** helipads where helicopters rearm */
   readonly pads: [{ x: number; z: number }, { x: number; z: number }];
   events: SimEvent[] = [];
@@ -188,6 +192,7 @@ export class Sim {
     updateSpotting(this, this.tick);
     for (const g of [...this.groups.values()]) updateGroup(this, g, dt);
     updateOrders(this, dt);
+    if (this.mission?.activeHeliSupports.length) updateMissionAirSupport(this);
     if (this.mission?.convoy && this.tick % 10 === 0) updateConvoy(this, dt * 10);
     updateInfantryCover(this);
     for (const id of this.repath) {
@@ -204,6 +209,7 @@ export class Sim {
     updateAirstrikes(this, dt);
     updateDrones(this, dt);
     updateSupport(this, dt);
+    updateDepots(this);
     updateBattle(this, dt);
     if (this.tick % 300 === 0) this.prune();
   }

@@ -2,7 +2,7 @@
 // of them it can actually make out: range scales with the target's signature, its cover, whether
 // it moves and whether it has just fired. A side sees what any of its units sees.
 
-import { isIndirectWeapon, type Side } from '../config';
+import { DEPOT, isIndirectWeapon, type Side } from '../config';
 import { COVER } from '../map/gameMap';
 import { garrisonWindow, RUBBLE_INFANTRY_SIG } from './garrison';
 import type { Sim } from './sim';
@@ -147,6 +147,48 @@ export function updateSpotting(sim: Sim, tick: number): void {
       }
       u.visibleTo[s] = sim.time - u.lastSpotted[s] < SIGHTING_HOLD_S || sim.time < u.revealedUntil[s];
       if (u.visibleTo[s]) u.ghost[s] = { x: u.x, z: u.z, time: sim.time };
+    }
+  }
+  // depots: visible once any unit or drone of a side has seen their position, and stay known
+  for (const d of sim.depots) {
+    const cov = sim.map.coverAt(d.x, d.z);
+    for (const s of [0, 1] as const) {
+      if (d.knownTo[s]) continue;
+      if (s === d.side) {
+        d.knownTo[s] = true;
+        continue;
+      }
+      const topY = d.y + DEPOT.height;
+      for (const o of sim.unitList) {
+        if (!o.onMap || o.side !== s || o.id % SPOT_SLICES !== slice) continue;
+        const dist = Math.hypot(d.x - o.x, d.z - o.z);
+        const covF = cov === COVER.FOREST ? (o.spec.thermal ? 0.75 : 0.55) : cov === COVER.TOWN ? 0.65 : 1;
+        const maxD = Math.max(POINT_BLANK_M, o.spec.optics * DEPOT.signature * covF);
+        if (dist > maxD) continue;
+        let ox = o.x;
+        let oy = o.y + o.eyeHeight;
+        let oz = o.z;
+        if (o.garrison >= 0) {
+          const win = garrisonWindow(sim, o.garrison, d.x, d.z, 0.4);
+          ox = win.x;
+          oy = win.y;
+          oz = win.z;
+        }
+        if (sim.clearLine(ox, oy, oz, d.x, topY, d.z, o.garrison)) {
+          d.knownTo[s] = true;
+          break;
+        }
+      }
+      if (d.knownTo[s]) continue;
+      for (const dr of sim.drones) {
+        if (dr.done || dr.shotDown || dr.side !== s || dr.visionRadius <= 0 || dr.id % SPOT_SLICES !== slice) continue;
+        const dist = Math.hypot(d.x - dr.x, d.z - dr.z);
+        if (dist > dr.visionRadius) continue;
+        if (droneLineOfSight(sim, dr.x, dr.y, dr.z, d.x, topY, d.z)) {
+          d.knownTo[s] = true;
+          break;
+        }
+      }
     }
   }
 }
