@@ -32,7 +32,7 @@ export const CAMPAIGN_CATALOG: CampaignCatalogEntry[] = [
   { index: 2, id: 'm2-lipnik', title: 'Misja 2: Utrzymaj Lipnik', available: true },
   { index: 3, id: 'm3-konwoj', title: 'Misja 3: Konwój', available: true },
   { index: 4, id: 'm4-magazyny', title: 'Misja 4: Rajdy na magazyny', available: true },
-  { index: 5, id: 'm5-okrazenie', title: 'Misja 5: Okrążenie', available: false },
+  { index: 5, id: 'm5-okrazenie', title: 'Misja 5: Okrążenie', available: true },
   { index: 6, id: 'm6-kociol', title: 'Misja 6: Likwidacja kotła', available: false },
   { index: 7, id: 'm7-mostki', title: 'Misja 7: Mostki', available: false },
 ];
@@ -623,6 +623,138 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     fail: { timeLimit: 1500, maxLossFraction: 0.6 },
+  },
+  {
+    id: 'm5-okrazenie',
+    index: 5,
+    title: 'Misja 5: Okrążenie',
+    briefing: [
+      'Główne siły nieprzyjaciela na zachodnim brzegu utrzymują się między Lipnikiem a Mostkami, korzystając z zaopatrzenia przez dwa węzły drogowe: Kamionkę na północy oraz Grabowo na południu.',
+      'Zdobądź oba węzły i utrzymaj je jednocześnie przez 10 minut, aby zamknąć kocioł. Po utracie pierwszego z węzłów wróg wyprowadzi kontratak pancerno-zmechanizowany ze środka ugrupowania.',
+      'Prowadź natarcie obiema grupami bojowymi równolegle z zachodnich wjazdów, przejdź do ciasnej obrony po zajęciu węzłów i nie pozwól na rozbicie żadnego z zgrupowań.',
+    ],
+    briefingHard: {
+      1: 'Zdobądź oba węzły i utrzymaj je jednocześnie przez 10 minut, aby zamknąć kocioł. Oba węzły obsadzono dodatkowymi zespołami ppk Kornet, a po upadku pierwszego węzła ze środka ruszy silniejszy kontratak z dodatkowymi czołgami T-90M i wozami BMP-3.',
+    },
+    debriefWin: 'Kamionka i Grabowo pozostały w naszych rękach. Kocioł między Lipnikiem a Mostkami został zamknięty, a siły wroga straciły łączność z zapleczem.',
+    debriefLose: 'Nie udało się zamknąć kotła w wyznaczonym czasie, nieprzyjaciel odbił jeden z węzłów lub któreś ze zgrupowań zostało rozbite.',
+    playerSide: 0,
+    area: { x0: -4096, x1: 250, z0: -2200, z1: 2200 },
+    player: {
+      forces: [
+        // North battle group from entry Z2 (z = +1200)
+        { pkgFor: { pl: 'p-tank', nato: 'n-tank' }, at: { entry: 1, offset: 0 }, group: 'north' },
+        { pkgFor: { pl: 'p-ifv', nato: 'n-ifv' }, at: { entry: 1, offset: 110 }, group: 'north' },
+        { pkgFor: { pl: 'p-ifv', nato: 'n-ifv' }, at: { entry: 1, offset: 160 }, group: 'north' },
+        { role: 'aa', at: { entry: 1, offset: 210 }, group: 'north' },
+        // South battle group from entry Z1 (z = -1200)
+        { pkgFor: { pl: 'p-tank2', nato: 'n-tank' }, at: { entry: 0, offset: 0 }, group: 'south' },
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { entry: 0, offset: 110 }, group: 'south' },
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { entry: 0, offset: 160 }, group: 'south' },
+        { pkgFor: { pl: 'p-mortar', nato: 'n-mortar' }, at: { entry: 0, offset: 210 }, group: 'south' },
+      ],
+      points: 0,
+      income: true,
+      incomeScale: 0.5,
+      roles: ['tank', 'ifv', 'aa', 'aaTeam', 'mortar', 'supply', 'truck'],
+      minFloor: { tank: 6, ifv: 4, infantry: 4, aa: 1, mortar: 2 },
+      carryOverAt: { site: 'Lipnik', dx: -650, dz: -300 },
+      groupAnchors: {
+        north: { entry: 1 },
+        south: { entry: 0 },
+      },
+      groupNames: {
+        north: 'Północ',
+        south: 'Południe',
+      },
+    },
+    enemy: {
+      faction: 'ru',
+      posture: 'defend',
+      buy: false,
+      points: 0,
+      defendSites: ['Kamionka', 'Grabowo'],
+      forces: [
+        // Kamionka node defenders
+        { units: ['ruInf'], at: { site: 'Kamionka', dx: 0, dz: 0 }, heading: -Math.PI / 2 },
+        { units: ['bmp2m'], at: { site: 'Kamionka', dx: 40, dz: -50 }, heading: -Math.PI / 2 },
+        { units: ['ruAtgm'], at: { site: 'Kamionka', dx: 10, dz: 60 }, heading: -Math.PI / 2 },
+        // Grabowo node defenders
+        { units: ['ruInf'], at: { site: 'Grabowo', dx: 0, dz: 0 }, heading: -Math.PI / 2 },
+        { units: ['bmp2m'], at: { site: 'Grabowo', dx: -60, dz: 50 }, heading: -Math.PI / 2 },
+        { units: ['ruAtgm'], at: { site: 'Grabowo', dx: 40, dz: -40 }, heading: -Math.PI / 2 },
+        // Pocket centre: counter-attack group (triggered on first node capture)
+        {
+          units: ['t72b3m'],
+          at: { site: 'Mostki', dx: -520, dz: -70 },
+          heading: -Math.PI / 2,
+          counterattack: { sites: ['Kamionka', 'Grabowo'], delay: 75, hardDelay: 45 },
+        },
+        {
+          units: ['t90m'],
+          at: { site: 'Mostki', dx: -520, dz: 70 },
+          heading: -Math.PI / 2,
+          counterattack: { sites: ['Kamionka', 'Grabowo'], delay: 75, hardDelay: 45 },
+        },
+        {
+          units: ['bmp3'],
+          at: { site: 'Mostki', dx: -580, dz: 110 },
+          heading: -Math.PI / 2,
+          counterattack: { sites: ['Kamionka', 'Grabowo'], delay: 75, hardDelay: 45 },
+        },
+        // Pocket centre: garrison staying inside the pocket
+        { units: ['bmp2m'], at: { site: 'Mostki', dx: -580, dz: -110 }, heading: -Math.PI / 2 },
+        { units: ['bmp2m'], at: { site: 'Mostki', dx: -400, dz: -160 }, heading: -Math.PI / 2 },
+        { units: ['bmp3'], at: { site: 'Mostki', dx: -400, dz: 160 }, heading: -Math.PI / 2 },
+        { units: ['msta'], at: { site: 'Mostki', dx: -320, dz: -120 }, heading: -Math.PI / 2 },
+        { units: ['msta'], at: { site: 'Mostki', dx: -320, dz: 120 }, heading: -Math.PI / 2 },
+      ],
+      hardForces: [
+        {
+          units: ['t90m'],
+          at: { site: 'Mostki', dx: -470, dz: 0 },
+          heading: -Math.PI / 2,
+          counterattack: { sites: ['Kamionka', 'Grabowo'], delay: 75, hardDelay: 45 },
+        },
+        {
+          units: ['bmp3'],
+          at: { site: 'Mostki', dx: -560, dz: 0 },
+          heading: -Math.PI / 2,
+          counterattack: { sites: ['Kamionka', 'Grabowo'], delay: 75, hardDelay: 45 },
+        },
+        { units: ['ruAtgm'], at: { site: 'Kamionka', dx: 60, dz: -50 }, heading: -Math.PI / 2 },
+        { units: ['ruAtgm'], at: { site: 'Grabowo', dx: 60, dz: 50 }, heading: -Math.PI / 2 },
+      ],
+    },
+    pocket: {
+      at: { site: 'Mostki', dx: -450, dz: 0 },
+      radius: 900,
+      cutWhenHeld: ['Kamionka', 'Grabowo'],
+    },
+    objectives: [
+      { id: 'capture-kamionka', kind: 'capture', site: 'Kamionka', label: 'Zdobądź Kamionkę', primary: true },
+      { id: 'capture-grabowo', kind: 'capture', site: 'Grabowo', label: 'Zdobądź Grabowo', primary: true },
+      {
+        id: 'encircle-pocket',
+        kind: 'encircle',
+        sites: ['Kamionka', 'Grabowo'],
+        seconds: 600,
+        label: 'Utrzymaj oba węzły jednocześnie przez 10 minut',
+        primary: true,
+      },
+      {
+        id: 'group-losses',
+        kind: 'groupLosses',
+        maxFraction: 0.5,
+        label: 'Żadne zgrupowanie nie traci więcej niż połowy sił',
+        primary: false,
+      },
+    ],
+    fail: {
+      timeLimit: 2400,
+      recaptureHold: { sites: ['Kamionka', 'Grabowo'], seconds: 180 },
+      groupDestroyed: true,
+    },
   },
 ];
 

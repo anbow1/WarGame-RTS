@@ -170,7 +170,7 @@ function resupply(sim: Sim, dt: number): void {
     if (home) s.supplyLeft = Math.min(cap, s.supplyLeft + SUPPLY.refillPerSec * dt);
     if (s.moving || s.supplyLeft <= 0) continue;
     sim.hash.query(s.x, s.z, SUPPLY.radius, (u) => {
-      if (u === s || u.side !== s.side || !u.onMap || u.isAir || u.moving || s.supplyLeft <= 0) return;
+      if (u === s || u.side !== s.side || !u.onMap || u.isAir || u.moving || u.cutOff || s.supplyLeft <= 0) return;
       if (Math.hypot(u.x - s.x, u.z - s.z) > SUPPLY.radius) return;
       let missing = 0;
       for (const w of u.weapons) if (w.spec.ammo < 9999) missing += 1 - w.ammo / w.spec.ammo;

@@ -23,7 +23,7 @@ import {
   vehicleRepairCost,
 } from './campaign/campaignSave';
 import { setupMission } from './campaign/mission';
-import { describeCarriedForces, describeConvoyForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, formatCarriedUnitSummary, formatClock, formatEnemySupplyChanges, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel } from './campaign/missionUi';
+import { describeCarriedForces, describeConvoyForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, formatCarriedUnitSummary, formatClock, formatEnemySupplyChanges, formatPocketCutOffLine, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel } from './campaign/missionUi';
 import { CAMPAIGN_CATALOG, CAMPAIGN_TOTAL_MISSIONS, missionById, MISSIONS } from './campaign/missions';
 import type { CampaignDifficulty, CampaignSave, MissionDef } from './campaign/types';
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
@@ -984,7 +984,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
             endObjs.append(li);
           }
         }
-        $('end-stats').innerHTML = `Czas misji: ${formatClock(sim.time)}<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b>`;
+        const pocketLine = formatPocketCutOffLine(mState);
+        const pocketStat = pocketLine ? `<br>${pocketLine}` : '';
+        $('end-stats').innerHTML = `Czas misji: ${formatClock(sim.time)}<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b>${pocketStat}`;
         $('btn-end-new').style.display = 'none';
         const ptsBox = $('end-campaign-points');
         const carryBox = $('end-carryover');

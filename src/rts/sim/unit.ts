@@ -166,6 +166,10 @@ export class Unit {
   aiControlled = false;
   /** optional engagement zone constraint (units/depots outside radius are ignored) */
   engageZone: { x: number; z: number; radius: number } | null = null;
+  /** campaign mission group tag (e.g. 'north', 'south'); null for untagged or reinforcements */
+  missionGroup: string | null = null;
+  /** true while inside an active encirclement pocket (blocks supply-vehicle resupply) */
+  cutOff = false;
 
   constructor(
     readonly id: number,

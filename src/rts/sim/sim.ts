@@ -3,7 +3,7 @@
 // orders.ts. Events (shots, impacts, deaths) are queued for the renderer and the HUD.
 
 import { Rng } from '../../core/rng';
-import { type MissionState, updateMissionAirSupport } from '../campaign/mission';
+import { missionObjectiveSiteNames, type MissionState, updateMissionAirSupport } from '../campaign/mission';
 import { updateConvoy } from '../campaign/convoy';
 import type { Area, DepotKind, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
@@ -118,14 +118,10 @@ export class Sim {
     const side = (): SideState => ({ points: ECONOMY.startPoints, victory: 0, airReadyAt: 60, reconMissions: DRONE.missionCount, queue: [], groupsMade: 0, platoons: 0, losses: 0, kills: 0, rally: null });
     this.sides = [side(), side()];
     if (mission) {
-      const seen = new Set<string>();
       this.objectives = [];
-      for (const obj of mission.objectives) {
-        if (obj.kind !== 'capture' && obj.kind !== 'clear' && obj.kind !== 'hold') continue;
-        if (seen.has(obj.site)) continue;
-        seen.add(obj.site);
-        const site = map.settlements.find((s) => s.name === obj.site);
-        if (!site) throw new Error(`mission ${mission.id}: unknown site ${obj.site}`);
+      for (const name of missionObjectiveSiteNames(mission)) {
+        const site = map.settlements.find((s) => s.name === name);
+        if (!site) throw new Error(`mission ${mission.id}: unknown site ${name}`);
         this.objectives.push({ site, owner: -1, control: 0, contested: false });
       }
     } else {

@@ -19,7 +19,7 @@ export function updateBattle(sim: Sim, dt: number): void {
     sim.incomeAcc += 1;
     if (sim.incomeAcc >= 10) {
       sim.incomeAcc = 0;
-      if (def?.player.income) sim.sides[def.playerSide].points += ECONOMY.baseIncome;
+      if (def?.player.income) sim.sides[def.playerSide].points += ECONOMY.baseIncome * (def.player.incomeScale ?? 1);
     }
     updateMission(sim);
     return;

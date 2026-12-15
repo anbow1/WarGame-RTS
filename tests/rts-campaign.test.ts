@@ -23,7 +23,7 @@ import {
   vehicleRepairCost,
 } from '../src/rts/campaign/campaignSave';
 import { setupMission } from '../src/rts/campaign/mission';
-import { CAMPAIGN_POINTS, CAMPAIGN_ROLE_COST, MISSIONS } from '../src/rts/campaign/missions';
+import { CAMPAIGN_CATALOG, CAMPAIGN_POINTS, CAMPAIGN_ROLE_COST, MISSIONS } from '../src/rts/campaign/missions';
 import { describeCarriedForces } from '../src/rts/campaign/missionUi';
 import type { CarriedUnit, MissionDef } from '../src/rts/campaign/types';
 import { SPEC } from '../src/rts/config';
@@ -37,6 +37,7 @@ const m1 = MISSIONS[0]!;
 const m2 = MISSIONS[1]!;
 const m3 = MISSIONS[2]!;
 const m4 = MISSIONS[3]!;
+const m5 = MISSIONS[4]!;
 const map = new GameMap(CAMPAIGN_LAYOUT.seed, CAMPAIGN_LAYOUT);
 
 function makeMemoryStorage(): StorageLike & { data: Map<string, string> } {
@@ -580,7 +581,33 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
     expect(m4Rec.supplyChanged).toEqual({ ammo: true, fuel: true });
     expect(camp.enemySupply).toEqual({ ammo: 0.6, fuel: 0.6 });
     expect(camp.missionIndex).toBe(5);
-    expect(camp.phase).toBe('complete');
+    expect(camp.phase).toBe('refit');
     expect(camp.completedMissions).toEqual(['m1-lipnik', 'm2-lipnik', 'm3-konwoj', 'm4-magazyny']);
+    expect(CAMPAIGN_CATALOG.find((c) => c.id === 'm5-okrazenie')?.available).toBe(true);
+
+    // Stage 5 save compatibility: missionIndex=5, phase='complete' unlocks to 'refit' now that M5 exists.
+    const stage5Save = JSON.parse(JSON.stringify(camp));
+    stage5Save.phase = 'complete';
+    expect(migrateCampaignSave(stage5Save)!.phase).toBe('refit');
+
+    // Mission 5 carries over survivors with minFloor split across north/south groupAnchors and wins into complete.
+    const sim5Win = new Sim(map, 705, ['pl', m5.enemy.faction], m5);
+    const state5Win = setupMission(sim5Win, m5, 'pl', 'normal', { carriedUnits: camp.survivors, campaign: true });
+    expect(state5Win.groupStartIds.north?.length ?? 0).toBeGreaterThan(0);
+    expect(state5Win.groupStartIds.south?.length ?? 0).toBeGreaterThan(0);
+    for (const obj of state5Win.objectives) obj.status = 'done';
+    state5Win.result = 1;
+    sim5Win.winner = 0;
+    const m5Rec = recordMissionVictory(camp, m5, sim5Win, state5Win.objectives, state5Win.startVehicleIds);
+    expect(m5Rec.pointsEarned).toEqual({
+      win: 60,
+      secondary: 40,
+      secondaryDone: 1,
+      noVehicleLosses: 0,
+      total: 100,
+    });
+    expect(camp.missionIndex).toBe(6);
+    expect(camp.phase).toBe('complete');
+    expect(camp.completedMissions).toEqual(['m1-lipnik', 'm2-lipnik', 'm3-konwoj', 'm4-magazyny', 'm5-okrazenie']);
   });
 });

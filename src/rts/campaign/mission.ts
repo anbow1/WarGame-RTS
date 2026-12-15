@@ -9,7 +9,7 @@ import { orderMove, orderStop, orderUnload } from '../sim/orders';
 import type { Sim } from '../sim/sim';
 import { isCounterBatteryReady, isRevealedArtillery } from '../sim/spotting';
 import { type Unit, weaponCanEngage } from '../sim/unit';
-import { applyMissionFloor } from './campaignSave';
+import { applyMissionFloor, unitFloorRole } from './campaignSave';
 import { type ConvoyPlain, ConvoyState } from './convoy';
 import { missionById } from './missions';
 import { findFreeSpot } from './placement';
@@ -67,6 +67,15 @@ export interface PatrolGroup {
   inCombat: boolean;
 }
 
+export interface CounterattackGroup {
+  unitIds: number[];
+  sites: string[];
+  delay: number;
+  triggeredAt: number | null;
+  targetSite: string | null;
+  dispatched: boolean;
+}
+
 export interface AirSupportState {
   kind: 'apache';
   usesLeft: number;
@@ -102,6 +111,13 @@ export interface MissionSaveData {
   pendingAmbushes?: PendingAmbush[];
   reserves?: ReserveGroup[];
   patrols?: PatrolGroup[];
+  counterattacks?: CounterattackGroup[];
+  groupStartIds?: Record<string, number[]>;
+  capturedOnceSites?: string[];
+  recaptureTimers?: Record<string, number>;
+  pocketClosed?: boolean;
+  pocketAnnounced?: boolean;
+  cutOffEnemyCount?: number;
   airSupport?: AirSupportState | null;
   activeHeliSupports?: ActiveHeliSupport[];
   enemyAmmoScale?: number;
@@ -128,6 +144,13 @@ export class MissionState {
   pendingAmbushes: PendingAmbush[] = [];
   reserves: ReserveGroup[] = [];
   patrols: PatrolGroup[] = [];
+  counterattacks: CounterattackGroup[] = [];
+  groupStartIds: Record<string, number[]> = {};
+  capturedOnceSites: string[] = [];
+  recaptureTimers: Record<string, number> = {};
+  pocketClosed = false;
+  pocketAnnounced = false;
+  cutOffEnemyCount = 0;
   airSupport: AirSupportState | null = null;
   activeHeliSupports: ActiveHeliSupport[] = [];
   enemyAmmoScale = 1;
@@ -156,13 +179,16 @@ export class MissionState {
     this.def = def;
   }
 
-  /** True when `unitId` belongs to a mission-controlled reserve or patrol group. */
+  /** True when `unitId` belongs to a mission-controlled reserve, patrol, or counter-attack group. */
   isManagedEnemyUnit(unitId: number): boolean {
     for (const r of this.reserves) {
       if (r.unitIds.includes(unitId)) return true;
     }
     for (const p of this.patrols) {
       if (p.unitIds.includes(unitId)) return true;
+    }
+    for (const c of this.counterattacks) {
+      if (c.unitIds.includes(unitId)) return true;
     }
     return false;
   }
@@ -189,6 +215,17 @@ export class MissionState {
       ...(this.pendingAmbushes.length > 0 ? { pendingAmbushes: this.pendingAmbushes.map((a) => ({ ...a, retreatTo: { ...a.retreatTo } })) } : {}),
       ...(this.reserves.length > 0 ? { reserves: this.reserves.map((r) => ({ ...r, unitIds: [...r.unitIds] })) } : {}),
       ...(this.patrols.length > 0 ? { patrols: this.patrols.map((p) => ({ ...p, unitIds: [...p.unitIds], route: p.route.map((pt) => ({ ...pt })) })) } : {}),
+      ...(this.counterattacks.length > 0
+        ? { counterattacks: this.counterattacks.map((c) => ({ ...c, unitIds: [...c.unitIds], sites: [...c.sites] })) }
+        : {}),
+      ...(Object.keys(this.groupStartIds).length > 0
+        ? { groupStartIds: Object.fromEntries(Object.entries(this.groupStartIds).map(([k, v]) => [k, [...v]])) }
+        : {}),
+      ...(this.capturedOnceSites.length > 0 ? { capturedOnceSites: [...this.capturedOnceSites] } : {}),
+      ...(Object.keys(this.recaptureTimers).length > 0 ? { recaptureTimers: { ...this.recaptureTimers } } : {}),
+      ...(this.pocketClosed ? { pocketClosed: true } : {}),
+      ...(this.pocketAnnounced ? { pocketAnnounced: true } : {}),
+      ...(this.cutOffEnemyCount > 0 ? { cutOffEnemyCount: this.cutOffEnemyCount } : {}),
       ...(this.airSupport ? { airSupport: { ...this.airSupport } } : {}),
       ...(this.activeHeliSupports.length > 0 ? { activeHeliSupports: this.activeHeliSupports.map((h) => ({ ...h })) } : {}),
       ...(this.enemyAmmoScale !== 1 ? { enemyAmmoScale: this.enemyAmmoScale } : {}),
@@ -221,6 +258,15 @@ export class MissionState {
     st.pendingAmbushes = (data.pendingAmbushes ?? []).map((a) => ({ ...a, retreatTo: { ...a.retreatTo } }));
     st.reserves = (data.reserves ?? []).map((r) => ({ ...r, unitIds: [...r.unitIds] }));
     st.patrols = (data.patrols ?? []).map((p) => ({ ...p, unitIds: [...p.unitIds], route: p.route.map((pt) => ({ ...pt })) }));
+    st.counterattacks = (data.counterattacks ?? []).map((c) => ({ ...c, unitIds: [...c.unitIds], sites: [...c.sites] }));
+    st.groupStartIds = Object.fromEntries(
+      Object.entries(data.groupStartIds ?? {}).map(([k, v]) => [k, [...v]]),
+    );
+    st.capturedOnceSites = [...(data.capturedOnceSites ?? [])];
+    st.recaptureTimers = { ...(data.recaptureTimers ?? {}) };
+    st.pocketClosed = Boolean(data.pocketClosed);
+    st.pocketAnnounced = Boolean(data.pocketAnnounced);
+    st.cutOffEnemyCount = data.cutOffEnemyCount ?? 0;
     st.airSupport = data.airSupport ? { ...data.airSupport } : null;
     st.activeHeliSupports = (data.activeHeliSupports ?? []).map((h) => ({ ...h }));
     st.enemyAmmoScale = data.enemyAmmoScale ?? 1;
@@ -386,6 +432,9 @@ function spawnCarriedUnits(sim: Sim, units: readonly CarriedUnit[], anchorPlace:
       const pad = sim.pads[side];
       sx = pad.x;
       sz = pad.z + nextIdx('heli') * 30;
+      while (sim.unitList.some((other) => other.onMap && other.isAir && Math.hypot(other.x - sx, other.z - sz) < 15)) {
+        sz += 30;
+      }
     } else {
       const idx = nextIdx(uspec.cls);
       const off = placeOffset(uspec.cls, idx);
@@ -525,6 +574,85 @@ function spawnConvoyUnits(sim: Sim, def: MissionDef, playerSide: Side, playerFac
   });
 }
 
+/** Collects unique settlement names tracked as objectives for a mission. */
+export function missionObjectiveSiteNames(def: MissionDef): string[] {
+  const seen = new Set<string>();
+  const add = (name: string) => {
+    if (!seen.has(name)) seen.add(name);
+  };
+  for (const obj of def.objectives) {
+    if (obj.kind === 'capture' || obj.kind === 'clear' || obj.kind === 'hold') {
+      add(obj.site);
+    } else if (obj.kind === 'encircle') {
+      for (const s of obj.sites) add(s);
+    }
+  }
+  if (def.fail.recaptureHold) {
+    for (const s of def.fail.recaptureHold.sites) add(s);
+  }
+  if (def.pocket) {
+    for (const s of def.pocket.cutWhenHeld) add(s);
+  }
+  for (const f of [...def.enemy.forces, ...(def.enemy.hardForces ?? [])]) {
+    if (f.counterattack) {
+      for (const s of f.counterattack.sites) add(s);
+    }
+  }
+  return [...seen];
+}
+
+/** Splits carried-over units round-robin per role across `groupKeys`, keeping embarked passengers with their carriers. */
+function splitCarriedUnitsByGroup(units: readonly CarriedUnit[], groupKeys: readonly string[]): Map<string, CarriedUnit[]> {
+  const byGroup = new Map<string, CarriedUnit[]>();
+  for (const k of groupKeys) byGroup.set(k, []);
+  if (groupKeys.length === 0) return byGroup;
+
+  const roleCounter = new Map<string, number>();
+  let nextRoleOffset = 0;
+  const origIdxToGroupSlot = new Map<number, { group: string; localIdx: number }>();
+  const deferredPassengers: number[] = [];
+
+  for (let i = 0; i < units.length; i++) {
+    const cu = units[i]!;
+    if (cu.carrierIndex !== undefined && cu.carrierIndex >= 0 && cu.carrierIndex < units.length && cu.carrierIndex !== i) {
+      deferredPassengers.push(i);
+      continue;
+    }
+    const role = unitFloorRole(cu.key) ?? SPEC[cu.key].cls;
+    let count = roleCounter.get(role);
+    if (count === undefined) {
+      count = nextRoleOffset++;
+    }
+    roleCounter.set(role, count + 1);
+    const group = groupKeys[count % groupKeys.length]!;
+    const bucket = byGroup.get(group)!;
+    const localIdx = bucket.length;
+    const clone: CarriedUnit = { ...cu, ammo: [...cu.ammo] };
+    delete clone.carrierIndex;
+    bucket.push(clone);
+    origIdxToGroupSlot.set(i, { group, localIdx });
+  }
+
+  for (const i of deferredPassengers) {
+    const cu = units[i]!;
+    const slot = cu.carrierIndex !== undefined ? origIdxToGroupSlot.get(cu.carrierIndex) : undefined;
+    if (slot) {
+      const bucket = byGroup.get(slot.group)!;
+      bucket.push({ ...cu, ammo: [...cu.ammo], carrierIndex: slot.localIdx });
+    } else {
+      const role = unitFloorRole(cu.key) ?? SPEC[cu.key].cls;
+      let count = roleCounter.get(role);
+      if (count === undefined) count = nextRoleOffset++;
+      roleCounter.set(role, count + 1);
+      const group = groupKeys[count % groupKeys.length]!;
+      const clone: CarriedUnit = { ...cu, ammo: [...cu.ammo] };
+      delete clone.carrierIndex;
+      byGroup.get(group)!.push(clone);
+    }
+  }
+  return byGroup;
+}
+
 /** Spawns mission forces, sets starting command points, mission area and MissionState on `sim`. */
 export function setupMission(
   sim: Sim,
@@ -542,15 +670,10 @@ export function setupMission(
   sim.area = { ...def.area };
 
   // Ensure objectives exist if Sim was constructed without the mission parameter.
-  if (sim.objectives.length === 0) {
-    const seen = new Set<string>();
-    for (const obj of def.objectives) {
-      if (obj.kind !== 'capture' && obj.kind !== 'clear' && obj.kind !== 'hold') continue;
-      if (seen.has(obj.site)) continue;
-      seen.add(obj.site);
-      const site = sim.map.settlements.find((s) => s.name === obj.site);
-      if (site) sim.objectives.push({ site, owner: -1, control: 0, contested: false });
-    }
+  for (const name of missionObjectiveSiteNames(def)) {
+    if (sim.objectives.some((o) => o.site.name === name)) continue;
+    const site = sim.map.settlements.find((s) => s.name === name);
+    if (site) sim.objectives.push({ site, owner: -1, control: 0, contested: false });
   }
 
   // Defended sites begin under enemy control; hold sites begin under player control.
@@ -566,24 +689,43 @@ export function setupMission(
 
   const startIds: number[] = [];
   const startVehicleIds: number[] = [];
+  const groupStartIds: Record<string, number[]> = {};
+  const recordPlayerUnit = (u: Unit, group: string | null) => {
+    if (group !== null) {
+      u.missionGroup = group;
+      (groupStartIds[group] ??= []).push(u.id);
+    }
+    startIds.push(u.id);
+    if (!u.isInfantry) startVehicleIds.push(u.id);
+  };
+
   let toppedUp = false;
   if (options?.carriedUnits !== undefined) {
     const floorResult = options.skipFloor
       ? { units: [...options.carriedUnits], toppedUp: false }
       : applyMissionFloor(def, options.carriedUnits, playerFaction);
     toppedUp = floorResult.toppedUp;
-    const spawned = spawnCarriedUnits(sim, floorResult.units, def.player.carryOverAt ?? { site: 'Lipnik', dx: 0, dz: 0 }, playerSide);
-    for (const u of spawned) {
-      startIds.push(u.id);
-      if (!u.isInfantry) startVehicleIds.push(u.id);
+    const groupEntries = def.player.groupAnchors ? Object.entries(def.player.groupAnchors) : [];
+    if (groupEntries.length > 0) {
+      const byGroup = splitCarriedUnitsByGroup(
+        floorResult.units,
+        groupEntries.map(([g]) => g),
+      );
+      for (const [groupName, anchorPlace] of groupEntries) {
+        const share = byGroup.get(groupName) ?? [];
+        if (share.length === 0) continue;
+        const spawned = spawnCarriedUnits(sim, share, anchorPlace, playerSide);
+        for (const u of spawned) recordPlayerUnit(u, groupName);
+      }
+    } else {
+      const spawned = spawnCarriedUnits(sim, floorResult.units, def.player.carryOverAt ?? { site: 'Lipnik', dx: 0, dz: 0 }, playerSide);
+      for (const u of spawned) recordPlayerUnit(u, null);
     }
   } else {
     for (const f of def.player.forces) {
       const spawned = spawnForce(sim, f, playerSide, playerFaction);
-      for (const u of spawned) {
-        startIds.push(u.id);
-        if (!u.isInfantry) startVehicleIds.push(u.id);
-      }
+      const grp = f.group ?? null;
+      for (const u of spawned) recordPlayerUnit(u, grp);
     }
   }
 
@@ -595,6 +737,7 @@ export function setupMission(
   const pendingAmbushes: PendingAmbush[] = [];
   const reserves: ReserveGroup[] = [];
   const patrols: PatrolGroup[] = [];
+  const counterattacks: CounterattackGroup[] = [];
   const spawnEnemyForce = (f: ForceDef) => {
     const spawned = spawnForce(sim, f, enemySide, playerFaction);
     if (enemyAmmoScale < 1) {
@@ -621,6 +764,20 @@ export function setupMission(
         dispatched: false,
         targetDepotId: null,
         messageSent: false,
+      });
+    }
+    if (f.counterattack && f.counterattack.sites.length > 0) {
+      const delay =
+        difficulty === 'hard' && f.counterattack.hardDelay !== undefined
+          ? f.counterattack.hardDelay
+          : (f.counterattack.delay ?? 30);
+      counterattacks.push({
+        unitIds: spawned.map((u) => u.id),
+        sites: [...f.counterattack.sites],
+        delay,
+        triggeredAt: null,
+        targetSite: null,
+        dispatched: false,
       });
     }
     if (f.patrol && f.patrol.route.length > 0) {
@@ -688,6 +845,8 @@ export function setupMission(
   state.pendingAmbushes = pendingAmbushes;
   state.reserves = reserves;
   state.patrols = patrols;
+  state.counterattacks = counterattacks;
+  state.groupStartIds = groupStartIds;
   state.enemyAmmoScale = enemyAmmoScale;
   if (def.support?.air) {
     const uses = difficulty === 'hard' && def.support.air.hardUses !== undefined
@@ -717,6 +876,10 @@ export function missionPackages(sim: Sim, side: Side): Package[] {
     if (pkg) out.push(pkg);
   }
   return out;
+}
+
+function isUnitLiving(u: Unit | undefined): boolean {
+  return Boolean(u && u.alive && u.hp > 0 && (!u.isInfantry || u.men > 0));
 }
 
 /** Called once per second from updateBattle when `sim.mission` is active. */
@@ -813,6 +976,36 @@ export function updateMission(sim: Sim): void {
           sim.message(playerSide, `Cel nieudany: ${objDef.label}`);
         }
       }
+    } else if (objDef.kind === 'encircle') {
+      if (prog.status !== 'done') {
+        const allHeld =
+          objDef.sites.length > 0 &&
+          objDef.sites.every((name) => sim.objectives.find((o) => o.site.name === name)?.owner === playerSide);
+        if (allHeld) {
+          prog.clearTimer += 1;
+          if (prog.clearTimer >= objDef.seconds) {
+            prog.status = 'done';
+            sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+          }
+        } else {
+          prog.clearTimer = 0;
+        }
+      }
+    } else if (objDef.kind === 'groupLosses') {
+      if (prog.status !== 'failed') {
+        for (const ids of Object.values(state.groupStartIds)) {
+          if (ids.length === 0) continue;
+          let dead = 0;
+          for (const id of ids) {
+            if (!isUnitLiving(sim.units.get(id))) dead++;
+          }
+          if (dead / ids.length > objDef.maxFraction) {
+            prog.status = 'failed';
+            sim.message(playerSide, `Cel nieudany: ${objDef.label}`);
+            break;
+          }
+        }
+      }
     } else if (objDef.kind === 'escort') {
       const convoy = state.convoy;
       if (convoy) {
@@ -852,6 +1045,8 @@ export function updateMission(sim: Sim): void {
     }
   }
 
+  updatePocket(sim, def, state, playerSide, enemySide);
+
   // Victory: every primary objective is done (for escort missions, wait while movable trucks are still finishing the drive unless time expires).
   const primaries = def.objectives.filter((o) => o.primary);
   const allPrimariesDone =
@@ -876,7 +1071,7 @@ export function updateMission(sim: Sim): void {
   const timeUp = def.fail.timeLimit !== undefined && sim.time > def.fail.timeLimit;
   if (allPrimariesDone && ((!convoyStillDriving && !waitingForMoreDepots) || timeUp)) {
     for (const objDef of def.objectives) {
-      if (objDef.kind !== 'preserve' && objDef.kind !== 'buildings') continue;
+      if (objDef.kind !== 'preserve' && objDef.kind !== 'buildings' && objDef.kind !== 'groupLosses') continue;
       const prog = state.objectives.find((p) => p.id === objDef.id);
       if (prog && prog.status === 'active') {
         prog.status = 'done';
@@ -889,7 +1084,7 @@ export function updateMission(sim: Sim): void {
     return;
   }
 
-  // Defeat: time limit exceeded or excessive losses among starting units.
+  // Defeat: time limit exceeded, excessive losses, recaptured site held, or wiped group.
   if (timeUp) {
     state.result = 0;
     state.failReason = 'Przekroczono limit czasu misji.';
@@ -913,8 +1108,47 @@ export function updateMission(sim: Sim): void {
     }
   }
 
+  if (def.fail.recaptureHold) {
+    const { sites, seconds } = def.fail.recaptureHold;
+    for (const siteName of sites) {
+      const ob = sim.objectives.find((o) => o.site.name === siteName);
+      if (!ob) continue;
+      if (ob.owner === playerSide) {
+        if (!state.capturedOnceSites.includes(siteName)) state.capturedOnceSites.push(siteName);
+        state.recaptureTimers[siteName] = 0;
+      } else if (ob.owner === enemySide && state.capturedOnceSites.includes(siteName)) {
+        const next = (state.recaptureTimers[siteName] ?? 0) + 1;
+        state.recaptureTimers[siteName] = next;
+        if (next >= seconds) {
+          state.result = 0;
+          state.failReason = `Wróg odbił ${siteName} i utrzymał go.`;
+          sim.winner = enemySide;
+          sim.message(playerSide, `Misja nieudana: ${state.failReason}`);
+          return;
+        }
+      } else {
+        state.recaptureTimers[siteName] = 0;
+      }
+    }
+  }
+
+  if (def.fail.groupDestroyed) {
+    for (const [grp, ids] of Object.entries(state.groupStartIds)) {
+      if (ids.length === 0) continue;
+      if (!ids.some((id) => isUnitLiving(sim.units.get(id)))) {
+        const name = def.player.groupNames?.[grp] ?? grp;
+        state.result = 0;
+        state.failReason = `Zgrupowanie ${name} zostało rozbite.`;
+        sim.winner = enemySide;
+        sim.message(playerSide, `Misja nieudana: ${state.failReason}`);
+        return;
+      }
+    }
+  }
+
   checkDepotSpottingAlarm(sim);
   updateReserves(sim, state, playerSide);
+  updateCounterattacks(sim, state, playerSide);
   updatePatrols(sim, state);
   runTriggers(sim, def, state, playerSide, enemySide);
   updateBombardments(sim, state);
@@ -1222,6 +1456,93 @@ function updateReserves(sim: Sim, state: MissionState, playerSide: Side): void {
       }
     }
   }
+}
+
+function updateCounterattacks(sim: Sim, state: MissionState, playerSide: Side): void {
+  if (state.counterattacks.length === 0) return;
+  for (const c of state.counterattacks) {
+    if (c.triggeredAt === null) {
+      const captured = c.sites.find((name) => sim.objectives.find((o) => o.site.name === name)?.owner === playerSide);
+      if (captured) {
+        c.triggeredAt = sim.time;
+        c.targetSite = captured;
+      }
+    }
+    if (c.triggeredAt === null || c.targetSite === null) continue;
+    if (sim.time + 1e-6 < c.triggeredAt + c.delay) continue;
+
+    const site = sim.map.settlements.find((s) => s.name === c.targetSite);
+    if (!site) continue;
+    const units = c.unitIds
+      .map((id) => sim.units.get(id))
+      .filter((u): u is Unit => Boolean(u && u.alive && u.onMap));
+    if (units.length === 0) continue;
+    const ground = units.filter((u) => !u.isAir);
+
+    if (!c.dispatched) {
+      c.dispatched = true;
+      if (ground.length > 0) orderMove(sim, ground, site.x, site.z, { fast: true, aggressive: true });
+      sim.message(playerSide, `Wróg kontratakuje na ${c.targetSite}!`);
+      continue;
+    }
+
+    for (const u of ground) {
+      if (
+        u.passengers.length > 0 &&
+        (Math.hypot(u.x - site.x, u.z - site.z) <= 350 ||
+          (sim.time - u.hitAt < 3 && Math.hypot(u.x - site.x, u.z - site.z) <= 550))
+      ) {
+        orderUnload(sim, [u]);
+      } else if (
+        u.orders.length === 0 &&
+        !u.path &&
+        Math.hypot(u.x - site.x, u.z - site.z) > 250 &&
+        !unitInCombat(sim, u)
+      ) {
+        orderMove(sim, [u], site.x, site.z, { fast: true, aggressive: true });
+      }
+    }
+  }
+}
+
+function updatePocket(sim: Sim, def: MissionDef, state: MissionState, playerSide: Side, enemySide: Side): void {
+  const pocket = def.pocket;
+  if (!pocket) return;
+  const allHeld =
+    pocket.cutWhenHeld.length > 0 &&
+    pocket.cutWhenHeld.every((name) => sim.objectives.find((o) => o.site.name === name)?.owner === playerSide);
+
+  if (!allHeld) {
+    state.pocketClosed = false;
+    state.cutOffEnemyCount = 0;
+    for (const u of sim.unitList) {
+      if (u.side === enemySide && u.cutOff) u.cutOff = false;
+    }
+    return;
+  }
+
+  state.pocketClosed = true;
+  if (!state.pocketAnnounced) {
+    state.pocketAnnounced = true;
+    sim.message(playerSide, 'Wróg w kotle został odcięty od zaopatrzenia!');
+  }
+
+  const centre = resolvePlace(sim, pocket.at, enemySide);
+  let cutOffCount = 0;
+  for (const u of sim.unitList) {
+    if (u.side !== enemySide) continue;
+    if (!u.alive || u.isAir) {
+      u.cutOff = false;
+      continue;
+    }
+    const carrier = u.carrierId >= 0 ? sim.units.get(u.carrierId) : undefined;
+    const ux = carrier ? carrier.x : u.x;
+    const uz = carrier ? carrier.z : u.z;
+    const inside = Math.hypot(ux - centre.x, uz - centre.z) <= pocket.radius;
+    u.cutOff = inside;
+    if (inside) cutOffCount++;
+  }
+  state.cutOffEnemyCount = cutOffCount;
 }
 
 function updatePatrols(sim: Sim, state: MissionState): void {

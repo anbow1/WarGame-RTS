@@ -137,6 +137,15 @@ export interface PatrolDef {
   divertOnAlarm?: boolean;
 }
 
+export interface CounterattackDef {
+  /** Sites whose first capture by the player triggers this counter-attack. */
+  sites: string[];
+  /** Seconds after capture before counter-attacking (default 30). */
+  delay?: number;
+  /** Optional override on 'hard' campaign difficulty. */
+  hardDelay?: number;
+}
+
 export interface ForceDef {
   pkg?: string;
   pkgFor?: Record<'pl' | 'nato', string>;
@@ -148,9 +157,12 @@ export interface ForceDef {
   at: Place;
   heading?: number;
   spacing?: number;
+  /** Optional player force group tag (e.g. 'north', 'south'). */
+  group?: string;
   ambush?: AmbushDef;
   reserve?: ReserveDef;
   patrol?: PatrolDef;
+  counterattack?: CounterattackDef;
 }
 
 export interface ConvoyDef {
@@ -189,12 +201,20 @@ export interface MissionSupportDef {
   air?: MissionAirSupportDef;
 }
 
+export interface PocketDef {
+  at: Place;
+  radius: number;
+  cutWhenHeld: string[];
+}
+
 export type ObjectiveDef =
   | { id: string; kind: 'capture'; site: string; label: string; primary: boolean }
   | { id: string; kind: 'clear'; site: string; radius?: number; holdSeconds?: number; label: string; primary: boolean }
   | { id: string; kind: 'hold'; site: string; seconds: number; label: string; primary: boolean }
+  | { id: string; kind: 'encircle'; sites: string[]; seconds: number; label: string; primary: boolean }
   | { id: string; kind: 'buildings'; site: string; dx: number; dz: number; radius: number; label: string; primary: boolean }
   | { id: string; kind: 'preserve'; maxVehicleLosses: number; label: string; primary: boolean }
+  | { id: string; kind: 'groupLosses'; maxFraction: number; label: string; primary: boolean }
   | { id: string; kind: 'escort'; site: string; dx?: number; dz?: number; radius: number; required: number; label: string; primary: boolean }
   | {
       id: string;
@@ -252,11 +272,17 @@ export interface MissionDef {
     forces: ForceDef[];
     points: number;
     income: boolean;
+    /** multiplier for periodic income when `income: true` (default 1) */
+    incomeScale?: number;
     roles: PlayerRole[];
     /** minimum starting force per role in campaign mode (topped up with fresh units if below) */
     minFloor?: Partial<Record<FloorRole, number>>;
     /** deployment anchor when starting with carried-over campaign survivors */
     carryOverAt?: Place;
+    /** per-group deployment anchors when starting with carried-over campaign survivors */
+    groupAnchors?: Record<string, Place>;
+    /** optional Polish display names for player groups (used in defeat messages) */
+    groupNames?: Record<string, string>;
   };
   enemy: {
     faction: Faction;
@@ -270,8 +296,14 @@ export interface MissionDef {
   };
   objectives: ObjectiveDef[];
   depots?: DepotDef[];
+  pocket?: PocketDef;
   support?: MissionSupportDef;
   applyEnemySupply?: boolean;
   events?: TriggerDef[];
-  fail: { timeLimit?: number; maxLossFraction?: number };
+  fail: {
+    timeLimit?: number;
+    maxLossFraction?: number;
+    recaptureHold?: { sites: string[]; seconds: number };
+    groupDestroyed?: boolean;
+  };
 }

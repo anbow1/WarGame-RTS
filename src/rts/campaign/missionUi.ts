@@ -3,7 +3,7 @@
 import { AIRSTRIKE, type Side, SPEC, type UnitKey } from '../config';
 import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
-import { type ObjectiveStatus } from './mission';
+import { type MissionState, type ObjectiveStatus } from './mission';
 import { missionById } from './missions';
 import { resolveForceSpec } from './roles';
 import type { Area, CampaignDifficulty, CarriedUnit, MissionDef } from './types';
@@ -188,6 +188,8 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
     } else if (objDef.kind === 'hold' && status === 'active') {
       const rem = Math.max(0, Math.ceil(objDef.seconds - sim.time));
       suffix = ` (${formatClock(rem)})`;
+    } else if (objDef.kind === 'encircle' && status === 'active' && prog && prog.clearTimer > 0) {
+      suffix = ` (${formatClock(prog.clearTimer)} / ${formatClock(objDef.seconds)})`;
     } else if (objDef.kind === 'escort' && state.convoy) {
       const arrived = state.convoy.arrivedIds.length;
       suffix = ` (${arrived}/${objDef.required})`;
@@ -279,6 +281,12 @@ export function formatEnemySupplyChanges(ammoChanged: boolean, fuelChanged: bool
   if (ammoChanged) lines.push('Zapasy amunicji wroga spadły o 40%');
   if (fuelChanged) lines.push('Zapasy paliwa wroga spadły o 40%');
   return lines;
+}
+
+/** Polish debrief line reporting how many enemy units were cut off in the encirclement pocket. */
+export function formatPocketCutOffLine(state: Pick<MissionState, 'pocketClosed' | 'cutOffEnemyCount'>): string | null {
+  if (!state.pocketClosed && state.cutOffEnemyCount <= 0) return null;
+  return `Odcięto ${state.cutOffEnemyCount} jednostek wroga.`;
 }
 
 /** Samples the perimeter of `area` roughly every `stepM` metres in clockwise order. */
