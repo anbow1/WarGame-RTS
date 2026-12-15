@@ -895,11 +895,11 @@ export const MISSIONS: MissionDef[] = [
     briefing: [
       'Kocioł został zlikwidowany, a zachodni brzeg jest nasz. Zostały Mostki: miasto nad rzeką z jedynym mostem, który udźwignie ciężki sprzęt. Kto go trzyma, ten rozstrzygnie dalszy przebieg walk na wschodzie.',
       'Faza pierwsza: w ciągu dwudziestu minut oczyść miasto i zdobądź Mostki. Główne siły wroga, zmotoryzowani strzelcy z BMP-2M i zespół Kornet, bronią przyczółka na zachodnim brzegu. Wschodni brzeg jest na razie pusty. Nie niszcz mostu, bo będzie potrzebny.',
-      'Faza druga: wróg rzuci odsiecz ze wschodu, przez Olszyny i Zalesie, w trzech falach (najpierw piechota na BWP, potem czołgi T-90M, na końcu najsilniejszy rzut z Pancyrem i dronami Lancet), a co pięć minut jego haubice Msta-S i wyrzutnie Tornado-S będą bić w most. Utrzymaj Mostki przez dwadzieścia pięć minut i nie pozwól zniszczyć mostu. Na początku fazy drugiej dołączy pluton czołgów K2, Poprad i Narew (u NATO czołgi M1A2 i dwa M-SHORAD), a na żądanie masz dwa przeloty F-16 i jedno uderzenie F-35A.',
+      'Faza druga: wróg rzuci odsiecz ze wschodu, przez Olszyny i Zalesie, w trzech falach (najpierw piechota na BWP, potem czołgi T-90M, na końcu najsilniejszy rzut z Pancyrem i dronami Lancet), a co pięć minut jego haubice Msta-S i wyrzutnie Tornado-S będą bić w most. Utrzymaj Mostki przez dwadzieścia pięć minut i nie pozwól zniszczyć mostu. Na początku fazy drugiej dołączy pluton czołgów K2, Poprad i Narew (u NATO czołgi M1A2 i dwa M-SHORAD), a na żądanie masz dwa przeloty F-16 i jedno uderzenie F-35A. Rzeka jest twoją fosą: broń się z domów zachodniego brzegu, a zestawy przeciwlotnicze ukryj za domami, bo wróg ma pociski Kornet.',
     ],
     briefingHard: {
       1: 'Faza pierwsza: w ciągu dwudziestu minut oczyść miasto i zdobądź Mostki. Rozpoznanie widzi wzmocnione zgrupowanie na zachodnim brzegu: strzelców zmotoryzowanych na dwóch BMP-2M, zespoły Kornet i czołg T-72B3M. Za rzeką wróg zostawił słabą osłonę w domach. Nie niszcz mostu, bo będzie potrzebny.',
-      2: 'Faza druga: odsiecz ze wschodu przez Olszyny i Zalesie przyjdzie w trzech silniejszych falach (BWP, czołgi T-90M, a na końcu Pancyr i Lancety), a co pięć minut wróg będzie bił artylerią w most. Utrzymaj Mostki przez dwadzieścia pięć minut i nie daj zniszczyć mostu. Na początku fazy drugiej dołączy pluton czołgów K2, Poprad i Narew (u NATO czołgi M1A2 i dwa M-SHORAD), a na żądanie masz dwa przeloty F-16 i jedno uderzenie F-35A.',
+      2: 'Faza druga: odsiecz ze wschodu przez Olszyny i Zalesie przyjdzie w trzech silniejszych falach (BWP, czołgi T-90M, a na końcu Pancyr i Lancety), a co pięć minut wróg będzie bił artylerią w most. Utrzymaj Mostki przez dwadzieścia pięć minut i nie daj zniszczyć mostu. Na początku fazy drugiej dołączy pluton czołgów K2, Poprad i Narew (u NATO czołgi M1A2 i dwa M-SHORAD), a na żądanie masz dwa przeloty F-16 i jedno uderzenie F-35A. Rzeka jest twoją fosą: broń się z domów zachodniego brzegu, a zestawy przeciwlotnicze ukryj za domami, bo wróg ma pociski Kornet.',
     },
     debriefWin: 'Mostki zostały utrzymane, a most przetrwał ostrzał i natarcie odsieczy. Nieprzyjaciel wycofał się na wschód, a przeprawa przez rzekę jest otwarta dla naszych wojsk.',
     debriefLose: 'Most został zniszczony, Mostki wpadły w ręce nieprzyjaciela albo czas na wykonanie zadań minął. Przeprawa przez rzekę jest stracona.',
@@ -1103,7 +1103,7 @@ export const MISSIONS: MissionDef[] = [
         phase: 2,
         actions: [
           { kind: 'message', text: 'Uwaga! Amunicja krążąca Lancet namierza nasze zestawy przeciwlotnicze!' },
-          { kind: 'fpvWave', count: 3, hardCount: 4, from: { site: 'Mostki', dx: 1700, dz: 150 }, lancet: true },
+          { kind: 'fpvWave', count: 2, hardCount: 4, from: { site: 'Mostki', dx: 1700, dz: 150 }, lancet: true },
         ],
       },
       {
@@ -1112,7 +1112,7 @@ export const MISSIONS: MissionDef[] = [
         phase: 2,
         actions: [
           { kind: 'message', text: 'Kolejne Lancety nadlatują ze wschodu!' },
-          { kind: 'fpvWave', count: 2, hardCount: 3, from: { site: 'Mostki', dx: 1700, dz: -250 }, lancet: true },
+          { kind: 'fpvWave', count: 1, hardCount: 3, from: { site: 'Mostki', dx: 1700, dz: -250 }, lancet: true },
         ],
       },
       // artillery on the bridge every five minutes of phase 2 (howitzers, then rocket launchers)

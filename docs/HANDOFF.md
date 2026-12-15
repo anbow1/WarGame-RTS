@@ -83,6 +83,7 @@ Zrobione 2026-12-15 (druga sesja, bez commita):
 - `Sim.findPath`: gdy trasa omijająca ostrzał nie istnieje, jednostka jedzie zwykłą trasą (wcześniej stała).
 - "Strzel i zmień stanowisko": rozkaz ostrzału gracza (`orderFireMission(..., { scoot: true })` z `controls.ts`) po ostatniej salwie odsyła moździerz lub działo 220 m w bok. Test w `tests/rts-counter-battery.test.ts`. SI wroga tego nie używa.
 - Ślizganie pojazdów wzdłuż ścian domów (pomysł z repo marchland) w `movement.ts`: po odepchnięciu od ściany pojazd sunie wzdłuż niej w stronę jazdy. Blisko celu (40 m) nie sunie, wtedy działa zwykły objazd. Dodatek Gemini z przeskokiem punktu trasy psuł misję 5 i został usunięty.
+- Straty w misji 7 (zmiana bez commita): Lancety na normalnym 2+1 zamiast 3+2 (trudny bez zmian). Odprawa fazy 2 radzi bronić się z domów zachodniego brzegu i chować plot. za domami. Skrypt testu broni się teraz z zachodniej połowy miasta (rzeka jako fosa), plot. stoi 650 m za mostem. Średnie straty rozsądnej gry spadły z około 70% do około 50% (3 do 11 z 13). Główne przyczyny strat: Kornety z BMP-2M fali 1 z 1,5 do 2,6 km, drony FPV piechoty, Lancety.
 - Test balansu `tests/rts-mission7-balance.test.ts`: skrypt ostrzeliwuje domy z wrogiem, wsadza piechotę do domów, czyści zachodni brzeg, potem wjeżdża do miasta (zdobycie liczy się w 260 m od środka). Wynik: rozsądna gra 8/8, nieostrożna 0/8. Straty w fazie 2 są duże (5 do 12 z 13).
 
 Nie skończone:
@@ -100,7 +101,8 @@ Nie skończone:
 
 ## Sprawy otwarte
 
-- Użytkownik jeszcze nie zdecydował, czy zostaje silniejszy Poprad (8 Piorunów, przeładowanie 2,5 s, plus WKM) i RPG-7 skuteczne na miękkie cele (zmiany z misji 3).
+- Poprad zostaje jak jest (8 Piorunów, strzał co 2,5 s, WKM), decyzja użytkownika z 2026-12-15. Odpowiednik NATO, M-SHORAD, ma mniej rakiet, ale działko 30 mm.
+- RPG-7 zostaje skuteczne na miękkie cele (zmiana z misji 3), decyzja użytkownika z 2026-12-15.
 - Misja 5: zgrupowanie Północ często traci ponad połowę sił. Poziom trudny nie był testowany osobno.
 - Misja 6 (zmiana bez commita): morale w kotle spada wolniej (`morale.cutOffScale: 0.7`, nowe pole), przebicia o 4. i 8. minucie (trudny: 3,5. i 7.). Test balansu: 8/8, misja trwa 5 do 10 minut, oba przebicia w 7 z 8 gier. W kampanii (wróg z poziomu trudnego): 7,5 do 8 minut, wygrana.
 - Lista kampanii pokazuje "Dostępna" przy każdej odblokowanej misji, nawet gdy postęp to misja 1.

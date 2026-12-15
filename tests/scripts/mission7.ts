@@ -191,7 +191,8 @@ export function runMission(
 
   // Phase 2 sensible: a screen on the east bank away from the bridge (outside the bombardment), AA and support behind on the
   // west bank, infantry in the east-bank houses, jets on the approaching waves.
-  const eastSpots = [at(260, -220), at(300, -80), at(300, 80), at(260, 220), at(200, -150), at(200, 150)];
+  // the river is the moat: hold the west half of the town and cover the bridge from among the houses
+  const eastSpots = [at(-110, -140), at(-110, 140), at(-150, -50), at(-150, 50), at(-210, -110), at(-210, 110)];
   const stepPhase2 = () => {
     const units = mine();
     let tankIdx = 0;
@@ -202,8 +203,9 @@ export function runMission(
       let spot: { x: number; z: number };
       if (cls === 'tank') spot = eastSpots[tankIdx++ % 4]!;
       else if (cls === 'ifv') spot = eastSpots[2 + (ifvIdx++ % 4)]!;
-      else if (u.isInfantry) spot = at(150 + ((u.id * 37) % 120), -160 + ((u.id * 53) % 320));
-      else if (cls === 'aa') spot = at(-260, u.id % 2 === 0 ? -220 : 220);
+      else if (u.isInfantry) spot = at(-90 - ((u.id * 37) % 100), -160 + ((u.id * 53) % 320));
+      // AA well back, among the west-bank houses: out of the relief's ATGM sight, still covering the bridge
+      else if (cls === 'aa') spot = at(-650, u.id % 2 === 0 ? -150 : 150);
       else if (cls === 'supply') spot = at(-1000, 0);
       else if (cls === 'artillery' || cls === 'mortar') {
         // guns spread wide and well back from everything else; once there they shift by themselves
@@ -215,7 +217,7 @@ export function runMission(
         continue;
       }
       if (u.isInfantry && isIdle(u)) {
-        if (u.garrison >= 0 && dist(map.buildings[u.garrison]!, bridge) >= 120 && u.x > bridge.x) continue;
+        if (u.garrison >= 0 && dist(map.buildings[u.garrison]!, bridge) >= 60 && u.x < bridge.x) continue;
         const bi = freeHouseNear(spot, 160, true);
         if (bi >= 0) {
           orderGarrison(sim, [u], bi);
@@ -296,6 +298,8 @@ export function runMission(
     }
   };
 
+  const dbgAimed = new Map<number, string>();
+  const dbgShots: { x: number; z: number; k: string; t: number; kind: string }[] = [];
   const ticks = SECONDS * 30;
   for (let i = 0; i < ticks && sim.winner < 0; i++) {
     sim.step();
@@ -320,6 +324,11 @@ export function runMission(
         `t=${Math.round(sim.time)} ph=${state.phase} obj=${JSON.stringify(state.objectives.map((o) => o.status + (o.clearTimer !== undefined ? ':' + o.clearTimer : '')))} own=${sim.objectives.map((o) => o.site.name + ':' + o.owner).join(',')} br=${Math.round(bridgeState()?.hp ?? -1)}\n  P: ${p}\n  E: ${e}\n  H: ${hs}`,
       );
     }
+    if (dbg && env.M7DEATH) {
+      for (const d of sim.drones) if (d.side === 1 && !d.done && d.targetId >= 0) dbgAimed.set(d.targetId, `${d.kind}`);
+      for (const ev of sim.events) if (ev.t === 'shot' && ev.side === 1) { const sh = sim.units.get(ev.unitId); if (sh) dbgShots.push({ x: ev.x, z: ev.z, k: sh.key, t: sim.time, kind: ev.kind }); }
+      while (dbgShots.length > 0 && sim.time - dbgShots[0]!.t > 20) dbgShots.shift();
+    }
     if (dbg && env.M7DEATH && i % 30 === 0) {
       for (const u of sim.unitList) {
         if (u.side !== 0 || u.alive || (u as { _logged?: boolean })._logged) continue;
@@ -328,7 +337,7 @@ export function runMission(
         const air = sim.airstrikes.filter((a) => a.side === 1).length;
         const nearFoe = foes().filter((e) => dist(e, u) < 3000).map((e) => `${e.key}:${Math.round(dist(e, u))}`).slice(0, 4).join(' ');
         console.log(
-          `DEAD t=${Math.round(sim.time)} ${u.key}@${Math.round(u.x - mostki.x)},${Math.round(u.z - mostki.z)} drones[${dr}] air=${air} near[${nearFoe}] bomb=${JSON.stringify(state.bombardments.map((b) => [Math.round(b.x - mostki.x), Math.round(b.z - mostki.z)]))}`,
+          `DEAD aimed=${dbgAimed.get(u.id) ?? '-'} shots=${[...new Set(dbgShots.filter((q) => Math.hypot(q.x - u.x, q.z - u.z) < 4000).map((q) => q.k + ':' + q.kind))].slice(0, 5).join(',')} t=${Math.round(sim.time)} ${u.key}@${Math.round(u.x - mostki.x)},${Math.round(u.z - mostki.z)} drones[${dr}] air=${air} near[${nearFoe}] bomb=${JSON.stringify(state.bombardments.map((b) => [Math.round(b.x - mostki.x), Math.round(b.z - mostki.z)]))}`,
         );
       }
     }
