@@ -36,9 +36,9 @@ Ta notatka przenosi wiedzę z sesji na Windows do sesji na Ubuntu. Przeczytaj j�
 | 4 | Misja 3 "Konwój" | wysłane (dbdd635) |
 | 5 | Misja 4 "Rajdy na magazyny": magazyny, alarm i odwód, patrole, Apache na żądanie | wysłane (a620501) |
 | 6 | Misja 5 "Okrążenie": dwa zgrupowania, cel `encircle`, kontratak, kocioł odcięty od zaopatrzenia | wysłane (2e32693) |
-| 7 | Misja 6 "Likwidacja kotła": morale, poddanie się, jeńcy, przebicie z kotła, paliwo, dane misji, test balansu | gotowe, czeka na wysłanie |
-| 8 | Misja 7 "Mostki": zniszczalny most, misja w dwóch fazach, AI odsieczy | gotowa, bez commita (balans 8/8, przegrana przy nieostrożnej grze) |
-| 9 | Balans całej kampanii po kolei | do zrobienia |
+| 7 | Misja 6 "Likwidacja kotła": morale, poddanie się, jeńcy, przebicie z kotła, paliwo, dane misji, test balansu | wysłane (eb838d5) |
+| 8 | Misja 7 "Mostki": zniszczalny most, misja w dwóch fazach, AI odsieczy | wysłane (63949b6) |
+| 9 | Balans całej kampanii po kolei | test całej kampanii przechodzi (PL i NATO 7/7), bez commita |
 
 Stan testów po etapie 6: 285 na 285.
 
@@ -88,6 +88,13 @@ Zrobione 2026-12-15 (druga sesja, bez commita):
 Nie skończone:
 1. Misja 4: po zmianie ruchu `sensible pl s201` przegrywa (los walki: Rosomak unieruchomiony, trzy inne zniszczone przez T-72 spod Mostek z 1200 m). Próby przeróbki skryptu (rozpoznanie, czekanie za wzgórzem) pogarszały wynik, więc skrypt został bez zmian. Użytkownik zdecydował, żeby to zostawić.
 2. Model F-35 jak wyżej (szuka użytkownik).
+
+## Test całej kampanii (etap 9, bez commita)
+
+- Skrypty gracza z testów balansu są w `tests/scripts/missionN.ts` (`runMission(..., { setup, difficulty })`). Testy balansu tylko je wywołują, wyniki są identyczne jak przed przeniesieniem.
+- `tests/rts-campaign-chain.test.ts` gra misje 1 do 7 po kolei jak prawdziwa gra: ocaleli przechodzą dalej, `recordMissionVictory`, naprawa, uzupełnienie, dozbrojenie i dokupienie pakietów za punkty. Jedno ziarno na stronę, około 3,5 minuty.
+- Wynik: Polska i NATO wygrywają wszystkie 7 misji. Siły rosną z 11 jednostek do 20 do 25 w misjach 5 i 6. Misja 6 pada w 4 do 5 minut, więc z przeniesionymi siłami kampania jest pod koniec raczej łatwa. W misji 7 gracz traci około połowy sił.
+- Zniszczone magazyny z misji 4 obniżają zapas wroga do 60% w misjach 5 i 6, jak w planie.
 
 ## Sprawy otwarte
 
