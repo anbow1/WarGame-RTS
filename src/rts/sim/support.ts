@@ -7,6 +7,7 @@
 
 import { isIndirectWeapon, type Round, type Side, SMOKE, SUPPLY, type WeaponSpec } from '../config';
 import { applyBlast } from './damage';
+import { clampFuel, REFUEL_PER_S, REFUEL_SUPPLY_PER_TANK, usesFuel } from './fuel';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
 
@@ -178,20 +179,33 @@ function resupply(sim: Sim, dt: number): void {
       const apsMissing = (u.spec.aps?.charges ?? 0) - u.apsLeft;
       const reconMissing = (u.spec.reconDrones ?? 0) - u.reconDrones;
       const fpvMissing = (u.spec.fpvDrones ?? 0) - u.fpvDrones;
-      if (missing <= 0.001 && smokeMissing <= 0 && apsMissing <= 0 && reconMissing <= 0 && fpvMissing <= 0) return;
-      const n = u.weapons.filter((w) => w.spec.ammo < 9999).length || 1;
-      // percent points of the unit's loadout this second
-      const pts = Math.min(SUPPLY.ratePerSec * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0) + (apsMissing > 0 ? 5 : 0) + (reconMissing + fpvMissing) * 8);
-      if (pts <= 0) return;
-      s.supplyLeft -= pts;
-      for (const w of u.weapons) {
-        if (w.spec.ammo >= 9999) continue;
-        w.ammo = Math.min(w.spec.ammo, w.ammo + Math.max(1, Math.round((w.spec.ammo * pts) / 100)));
+      const fuelMissing = usesFuel(u) ? Math.max(0, 1 - u.fuel) : 0;
+      const needsRearm = missing > 0.001 || smokeMissing > 0 || apsMissing > 0 || reconMissing > 0 || fpvMissing > 0;
+      if (!needsRearm && fuelMissing <= 1e-4) return;
+      if (needsRearm) {
+        const n = u.weapons.filter((w) => w.spec.ammo < 9999).length || 1;
+        // percent points of the unit's loadout this second
+        const pts = Math.min(SUPPLY.ratePerSec * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0) + (apsMissing > 0 ? 5 : 0) + (reconMissing + fpvMissing) * 8);
+        if (pts > 0) {
+          s.supplyLeft -= pts;
+          for (const w of u.weapons) {
+            if (w.spec.ammo >= 9999) continue;
+            w.ammo = Math.min(w.spec.ammo, w.ammo + Math.max(1, Math.round((w.spec.ammo * pts) / 100)));
+          }
+          if (smokeMissing > 0 && sim.rng.next() < 0.3) u.smokeLeft++;
+          if (apsMissing > 0 && sim.rng.next() < 0.3) u.apsLeft++;
+          if (reconMissing > 0 && sim.rng.next() < 0.3) u.reconDrones++;
+          if (fpvMissing > 0 && sim.rng.next() < 0.3) u.fpvDrones++;
+        }
       }
-      if (smokeMissing > 0 && sim.rng.next() < 0.3) u.smokeLeft++;
-      if (apsMissing > 0 && sim.rng.next() < 0.3) u.apsLeft++;
-      if (reconMissing > 0 && sim.rng.next() < 0.3) u.reconDrones++;
-      if (fpvMissing > 0 && sim.rng.next() < 0.3) u.fpvDrones++;
+      if (fuelMissing > 1e-4 && s.supplyLeft > 0) {
+        const wantFuel = Math.min(fuelMissing, REFUEL_PER_S * dt);
+        const fuelPts = Math.min(wantFuel * REFUEL_SUPPLY_PER_TANK, s.supplyLeft);
+        if (fuelPts > 0) {
+          s.supplyLeft -= fuelPts;
+          u.fuel = clampFuel(u.fuel + fuelPts / REFUEL_SUPPLY_PER_TANK);
+        }
+      }
     });
   }
 }

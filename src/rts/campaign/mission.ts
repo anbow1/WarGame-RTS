@@ -3,6 +3,7 @@
 import { EDGE_MARGIN_M, MAP_HALF_M, PACKAGES, packagesFor, type Package, type Side, SPEC, WATER_LEVEL_M } from '../config';
 import { isEngaging } from '../sim/combat';
 import { launchLancetDrone, launchOffmapFpvDrone } from '../sim/drones';
+import { cannotMove, CARRY_MIN_FUEL, clampFuel, ENEMY_MIN_FUEL, usesFuel } from '../sim/fuel';
 import { createGroup } from '../sim/groups';
 import { checkDepotSpottingAlarm, type DepotState, depotRadius } from '../sim/depots';
 import { orderMove, orderStop, orderUnload } from '../sim/orders';
@@ -10,8 +11,10 @@ import type { Sim } from '../sim/sim';
 import { isCounterBatteryReady, isRevealedArtillery } from '../sim/spotting';
 import { type Unit, weaponCanEngage } from '../sim/unit';
 import { applyMissionFloor, unitFloorRole } from './campaignSave';
+import { type BreakoutUnitState, updateBreakout } from './breakout';
 import { type ConvoyPlain, ConvoyState } from './convoy';
 import { missionById } from './missions';
+import { clampMorale, DEFAULT_START_MORALE, updateMorale } from './morale';
 import { findFreeSpot } from './placement';
 import { PLAYER_PKG, resolveForceSpec } from './roles';
 import type { CampaignDifficulty, CarriedUnit, EnemySupply, ForceDef, MissionDef, Place } from './types';
@@ -121,9 +124,16 @@ export interface MissionSaveData {
   airSupport?: AirSupportState | null;
   activeHeliSupports?: ActiveHeliSupport[];
   enemyAmmoScale?: number;
+  enemyFuelScale?: number;
   convoy?: ConvoyPlain | null;
   alarmAt?: number | null;
   alarmDepotId?: string | null;
+  prisoners?: number;
+  retreatingUnitIds?: number[];
+  moraleProcessedDeaths?: number[];
+  escaped?: number;
+  breakoutFired?: number[];
+  breakoutUnits?: BreakoutUnitState[];
 }
 
 export class MissionState {
@@ -154,10 +164,17 @@ export class MissionState {
   airSupport: AirSupportState | null = null;
   activeHeliSupports: ActiveHeliSupport[] = [];
   enemyAmmoScale = 1;
+  enemyFuelScale = 1;
   convoy: ConvoyState | null = null;
   /** Sim time when an enemy depot first took damage or spotted an intruder, and which depot triggered it (for AI reserve reaction). */
   alarmAt: number | null = null;
   alarmDepotId: string | null = null;
+  prisoners = 0;
+  retreatingUnitIds = new Set<number>();
+  moraleProcessedDeaths = new Set<number>();
+  escaped = 0;
+  breakoutFired: number[] = [];
+  breakoutUnits: BreakoutUnitState[] = [];
   /** In-memory definition reference so custom/test missions work even if not in global MISSIONS. */
   readonly def?: MissionDef;
 
@@ -179,8 +196,12 @@ export class MissionState {
     this.def = def;
   }
 
-  /** True when `unitId` belongs to a mission-controlled reserve, patrol, or counter-attack group. */
+  /** True when `unitId` belongs to a mission-controlled reserve, patrol, counter-attack, breakout, or retreating group. */
   isManagedEnemyUnit(unitId: number): boolean {
+    if (this.retreatingUnitIds.has(unitId)) return true;
+    for (const b of this.breakoutUnits) {
+      if (b.unitId === unitId) return true;
+    }
     for (const r of this.reserves) {
       if (r.unitIds.includes(unitId)) return true;
     }
@@ -229,9 +250,16 @@ export class MissionState {
       ...(this.airSupport ? { airSupport: { ...this.airSupport } } : {}),
       ...(this.activeHeliSupports.length > 0 ? { activeHeliSupports: this.activeHeliSupports.map((h) => ({ ...h })) } : {}),
       ...(this.enemyAmmoScale !== 1 ? { enemyAmmoScale: this.enemyAmmoScale } : {}),
+      ...(this.enemyFuelScale !== 1 ? { enemyFuelScale: this.enemyFuelScale } : {}),
       ...(this.convoy ? { convoy: this.convoy.toPlain() } : {}),
       ...(this.alarmAt !== null ? { alarmAt: this.alarmAt } : {}),
       ...(this.alarmDepotId !== null ? { alarmDepotId: this.alarmDepotId } : {}),
+      ...(this.prisoners > 0 ? { prisoners: this.prisoners } : {}),
+      ...(this.retreatingUnitIds.size > 0 ? { retreatingUnitIds: [...this.retreatingUnitIds] } : {}),
+      ...(this.moraleProcessedDeaths.size > 0 ? { moraleProcessedDeaths: [...this.moraleProcessedDeaths] } : {}),
+      ...(this.escaped > 0 ? { escaped: this.escaped } : {}),
+      ...(this.breakoutFired.length > 0 ? { breakoutFired: [...this.breakoutFired] } : {}),
+      ...(this.breakoutUnits.length > 0 ? { breakoutUnits: this.breakoutUnits.map((b) => ({ ...b })) } : {}),
     };
   }
 
@@ -270,14 +298,21 @@ export class MissionState {
     st.airSupport = data.airSupport ? { ...data.airSupport } : null;
     st.activeHeliSupports = (data.activeHeliSupports ?? []).map((h) => ({ ...h }));
     st.enemyAmmoScale = data.enemyAmmoScale ?? 1;
+    st.enemyFuelScale = data.enemyFuelScale ?? 1;
     st.convoy = data.convoy ? ConvoyState.fromPlain(data.convoy) : null;
     st.alarmAt = data.alarmAt ?? null;
     st.alarmDepotId = data.alarmDepotId ?? null;
+    st.prisoners = data.prisoners ?? 0;
+    st.retreatingUnitIds = new Set(data.retreatingUnitIds ?? []);
+    st.moraleProcessedDeaths = new Set(data.moraleProcessedDeaths ?? []);
+    st.escaped = data.escaped ?? 0;
+    st.breakoutFired = [...(data.breakoutFired ?? [])];
+    st.breakoutUnits = (data.breakoutUnits ?? []).map((b) => ({ ...b }));
     return st;
   }
 }
 
-function resolvePlace(sim: Sim, place: Place, side: Side = 0): { x: number; z: number } {
+export function resolvePlace(sim: Sim, place: Place, side: Side = 0): { x: number; z: number } {
   if ('entry' in place) {
     const entries = sim.map.entries.filter((e) => e.side === side);
     const entry = entries[place.entry % entries.length]!;
@@ -313,7 +348,12 @@ function spawnForce(sim: Sim, force: ForceDef, side: Side, playerFaction: 'pl' |
       };
       sim.spawnPackage(synthetic, side, place.entry, place.offset ?? 0);
     }
-    return sim.unitList.slice(before);
+    const spawned = sim.unitList.slice(before);
+    if (force.fuel !== undefined) {
+      const startFuel = clampFuel(force.fuel);
+      for (const u of spawned) if (usesFuel(u)) u.fuel = startFuel;
+    }
+    return spawned;
   }
 
   const { x: bx, z: bz } = resolvePlace(sim, place, side);
@@ -353,7 +393,12 @@ function spawnForce(sim: Sim, force: ForceDef, side: Side, playerFaction: 'pl' |
   }
 
   if (pkg?.grouped) createGroup(sim, vehicles, `${++sim.sides[side].platoons}. pluton czołgów`);
-  return sim.unitList.slice(before);
+  const spawned = sim.unitList.slice(before);
+  if (force.fuel !== undefined) {
+    const startFuel = clampFuel(force.fuel);
+    for (const u of spawned) if (usesFuel(u)) u.fuel = startFuel;
+  }
+  return spawned;
 }
 
 export interface SetupMissionOptions {
@@ -369,6 +414,11 @@ function scaleUnitAmmo(u: Unit, ammoScale: number): void {
     if (w.ammo <= 0 || w.spec.ammo >= 9999) continue;
     w.ammo = Math.max(1, Math.floor(w.ammo * ammoScale));
   }
+}
+
+function scaleUnitFuel(u: Unit, fuelScale: number): void {
+  if (fuelScale >= 1 || !usesFuel(u)) return;
+  u.fuel = Math.max(ENEMY_MIN_FUEL, Math.min(1, u.fuel * fuelScale));
 }
 
 function applyCarriedState(u: Unit, cu: CarriedUnit): void {
@@ -387,6 +437,9 @@ function applyCarriedState(u: Unit, cu: CarriedUnit): void {
     if (v !== undefined) {
       u.weapons[i]!.ammo = Math.max(0, Math.min(u.weapons[i]!.spec.ammo, v));
     }
+  }
+  if (usesFuel(u) && typeof cu.fuel === 'number' && Number.isFinite(cu.fuel)) {
+    u.fuel = Math.max(CARRY_MIN_FUEL, clampFuel(cu.fuel));
   }
   if (cu.smokeLeft !== undefined) u.smokeLeft = Math.max(0, Math.min(u.spec.smoke ?? 0, cu.smokeLeft));
   if (cu.apsLeft !== undefined) u.apsLeft = Math.max(0, Math.min(u.spec.aps?.charges ?? 0, cu.apsLeft));
@@ -548,6 +601,7 @@ function spawnConvoyUnits(sim: Sim, def: MissionDef, playerSide: Side, playerFac
         const dist = Math.max(180, leadDist - i * spacing);
         const pos = branch ? alongRoadPolyline(branch, entry, dist) : sim.map.alongEntryRoad(entry, dist);
         const u = sim.spawn(key, playerSide, pos.x, pos.z, pos.heading);
+        if (f.fuel !== undefined && usesFuel(u)) u.fuel = clampFuel(f.fuel);
         u.cargo = convDef.cargo?.[cargoIdx] ?? (cargoIdx % 2 === 0 ? 'fuel' : 'ammo');
         cargoIdx++;
         truckIds.push(u.id);
@@ -733,6 +787,7 @@ export function setupMission(
 
   const isCampaign = Boolean(options?.campaign);
   const enemyAmmoScale = def.applyEnemySupply && isCampaign ? Math.max(0, options?.enemySupply?.ammo ?? 1) : 1;
+  const enemyFuelScale = def.applyEnemySupply && isCampaign ? Math.max(0, options?.enemySupply?.fuel ?? 1) : 1;
 
   const pendingAmbushes: PendingAmbush[] = [];
   const reserves: ReserveGroup[] = [];
@@ -740,8 +795,20 @@ export function setupMission(
   const counterattacks: CounterattackGroup[] = [];
   const spawnEnemyForce = (f: ForceDef) => {
     const spawned = spawnForce(sim, f, enemySide, playerFaction);
+    if (f.group !== undefined) {
+      for (const u of spawned) u.missionGroup = f.group;
+    }
+    if (def.morale) {
+      const startMorale = clampMorale(f.morale ?? def.morale.start ?? DEFAULT_START_MORALE);
+      for (const u of spawned) {
+        if (!u.isAir) u.morale = startMorale;
+      }
+    }
     if (enemyAmmoScale < 1) {
       for (const u of spawned) scaleUnitAmmo(u, enemyAmmoScale);
+    }
+    if (enemyFuelScale < 1) {
+      for (const u of spawned) scaleUnitFuel(u, enemyFuelScale);
     }
     if (f.ambush) {
       const retreatTo = resolvePlace(sim, f.ambush.retreatTo, enemySide);
@@ -848,6 +915,7 @@ export function setupMission(
   state.counterattacks = counterattacks;
   state.groupStartIds = groupStartIds;
   state.enemyAmmoScale = enemyAmmoScale;
+  state.enemyFuelScale = enemyFuelScale;
   if (def.support?.air) {
     const uses = difficulty === 'hard' && def.support.air.hardUses !== undefined
       ? def.support.air.hardUses
@@ -878,8 +946,28 @@ export function missionPackages(sim: Sim, side: Side): Package[] {
   return out;
 }
 
-function isUnitLiving(u: Unit | undefined): boolean {
+export function isUnitLiving(u: Unit | undefined): boolean {
   return Boolean(u && u.alive && u.hp > 0 && (!u.isInfantry || u.men > 0));
+}
+
+function checkMoraleObjectives(sim: Sim, def: MissionDef, state: MissionState, playerSide: Side, enemySide: Side): void {
+  for (const objDef of def.objectives) {
+    if (objDef.kind !== 'eliminate' && objDef.kind !== 'prisoners') continue;
+    const prog = state.objectives.find((o) => o.id === objDef.id);
+    if (!prog || prog.status === 'done') continue;
+    if (objDef.kind === 'eliminate') {
+      const remaining = sim.unitList.filter(
+        (u) => u.side === enemySide && isUnitLiving(u) && u.missionGroup === objDef.group,
+      ).length;
+      if (remaining === 0) {
+        prog.status = 'done';
+        sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+      }
+    } else if (state.prisoners >= objDef.required) {
+      prog.status = 'done';
+      sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+    }
+  }
 }
 
 /** Called once per second from updateBattle when `sim.mission` is active. */
@@ -1014,7 +1102,7 @@ export function updateMission(sim: Sim): void {
         const aliveMovable = convoy.truckIds.filter((id) => {
           if (arrivedSet.has(id)) return false;
           const u = sim.units.get(id);
-          return Boolean(u && u.alive && !u.immobilized);
+          return Boolean(u && u.alive && !cannotMove(u));
         }).length;
         const possible = arrived + aliveMovable;
         if (possible < objDef.required) {
@@ -1044,8 +1132,25 @@ export function updateMission(sim: Sim): void {
       }
     }
   }
+  checkMoraleObjectives(sim, def, state, playerSide, enemySide);
 
   updatePocket(sim, def, state, playerSide, enemySide);
+  if (def.morale) {
+    updateMorale(sim, def, state, playerSide, enemySide);
+    checkMoraleObjectives(sim, def, state, playerSide, enemySide);
+  }
+  if (def.breakout) {
+    updateBreakout(sim, def, state, playerSide, enemySide);
+    checkMoraleObjectives(sim, def, state, playerSide, enemySide);
+  }
+
+  if (def.fail.maxEscaped !== undefined && state.escaped > def.fail.maxEscaped) {
+    state.result = 0;
+    state.failReason = 'Z kotła wyrwało się zbyt wielu wrogów';
+    sim.winner = enemySide;
+    sim.message(playerSide, `Misja nieudana: ${state.failReason}`);
+    return;
+  }
 
   // Victory: every primary objective is done (for escort missions, wait while movable trucks are still finishing the drive unless time expires).
   const primaries = def.objectives.filter((o) => o.primary);
@@ -1057,7 +1162,7 @@ export function updateMission(sim: Sim): void {
       state.convoy.truckIds.some((id) => {
         if (state.convoy!.arrivedIds.includes(id)) return false;
         const u = sim.units.get(id);
-        return Boolean(u && u.alive && !u.immobilized);
+        return Boolean(u && u.alive && !cannotMove(u));
       }),
   );
   const waitingForMoreDepots =
@@ -1213,8 +1318,12 @@ function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide:
           : wave.forces;
         for (const f of allForces) {
           const spawned = spawnForce(sim, f, enemySide, state.playerFaction);
+          const startMorale = def.morale ? clampMorale(f.morale ?? def.morale.start ?? DEFAULT_START_MORALE) : null;
           for (const u of spawned) {
+            if (f.group !== undefined) u.missionGroup = f.group;
+            if (startMorale !== null && !u.isAir) u.morale = startMorale;
             if (state.enemyAmmoScale < 1) scaleUnitAmmo(u, state.enemyAmmoScale);
+            if (state.enemyFuelScale < 1) scaleUnitFuel(u, state.enemyFuelScale);
             unitIds.push(u.id);
           }
         }
@@ -1418,7 +1527,7 @@ function updateReserves(sim: Sim, state: MissionState, playerSide: Side): void {
     if (sim.time < state.alarmAt + r.delay) continue;
     const units = r.unitIds
       .map((id) => sim.units.get(id))
-      .filter((u): u is Unit => Boolean(u && u.alive && u.onMap));
+      .filter((u): u is Unit => Boolean(u && u.alive && u.onMap && !state.retreatingUnitIds.has(u.id)));
     if (units.length === 0) continue;
     const ground = units.filter((u) => !u.isAir);
 
@@ -1475,7 +1584,7 @@ function updateCounterattacks(sim: Sim, state: MissionState, playerSide: Side): 
     if (!site) continue;
     const units = c.unitIds
       .map((id) => sim.units.get(id))
-      .filter((u): u is Unit => Boolean(u && u.alive && u.onMap));
+      .filter((u): u is Unit => Boolean(u && u.alive && u.onMap && !state.retreatingUnitIds.has(u.id)));
     if (units.length === 0) continue;
     const ground = units.filter((u) => !u.isAir);
 
@@ -1550,7 +1659,7 @@ function updatePatrols(sim: Sim, state: MissionState): void {
   for (const p of state.patrols) {
     const units = p.unitIds
       .map((id) => sim.units.get(id))
-      .filter((u): u is Unit => Boolean(u && u.alive && u.onMap && !u.isAir));
+      .filter((u): u is Unit => Boolean(u && u.alive && u.onMap && !u.isAir && !state.retreatingUnitIds.has(u.id)));
     if (units.length === 0) continue;
 
     if (p.divertOnAlarm && state.alarmAt !== null) {

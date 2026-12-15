@@ -29,6 +29,7 @@ import type { CarriedUnit, MissionDef } from '../src/rts/campaign/types';
 import { SPEC } from '../src/rts/config';
 import { COVER, GameMap } from '../src/rts/map/gameMap';
 import { AiCommander } from '../src/rts/sim/ai';
+import { specUsesFuel } from '../src/rts/sim/fuel';
 import { orderFireMission, orderMove } from '../src/rts/sim/orders';
 import { SAVE_KEY } from '../src/rts/sim/save';
 import { Sim } from '../src/rts/sim/sim';
@@ -214,7 +215,13 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
       for (const cu of survivors) {
         expect('fuel' in cu).toBe(true);
         expect('xp' in cu).toBe(true);
-        expect(cu.fuel).toBeNull();
+        if (specUsesFuel(SPEC[cu.key])) {
+          expect(typeof cu.fuel).toBe('number');
+          expect(cu.fuel).toBeGreaterThan(0);
+          expect(cu.fuel).toBeLessThanOrEqual(1);
+        } else {
+          expect(cu.fuel).toBeNull();
+        }
         expect(cu.xp).toBeNull();
       }
 

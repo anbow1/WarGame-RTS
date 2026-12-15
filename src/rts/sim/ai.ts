@@ -211,7 +211,7 @@ export class AiCommander {
         }
       }
 
-      const units = task.unitIds.map((id) => sim.units.get(id)!).filter((u) => u.onMap);
+      const units = task.unitIds.map((id) => sim.units.get(id)!).filter((u) => u.onMap && !sim.mission?.retreatingUnitIds.has(u.id));
       const gx = g ? g.ax : units.length > 0 ? units.reduce((a, u) => a + u.x, 0) / units.length : task.target.x;
       const gz = g ? g.az : units.length > 0 ? units.reduce((a, u) => a + u.z, 0) / units.length : task.target.z;
 
@@ -315,7 +315,7 @@ export class AiCommander {
         this.ambushTasks.delete(id);
         continue;
       }
-      if (!u.onMap) continue;
+      if (!u.onMap || sim.mission?.retreatingUnitIds.has(u.id)) continue;
 
       if (task.phase === 'waiting') {
         u.holdFire = true;

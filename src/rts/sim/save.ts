@@ -12,6 +12,7 @@ import { type Faction, packagesFor, type Round, type Side, SPEC, type UnitKey } 
 import { GameMap } from '../map/gameMap';
 import { AiCommander } from './ai';
 import type { DepotState } from './depots';
+import { clampFuel } from './fuel';
 import { BattleGroup } from './groups';
 import { Projectile } from './projectiles';
 import { Sim } from './sim';
@@ -77,6 +78,10 @@ function loadUnit(p: Plain): Unit {
   const ws = p.weapons as Plain[];
   u.weapons = u.spec.weapons.map((spec, i) => ({ spec, targetDepotId: '', ...(ws[i] as object) }) as Unit["weapons"][number]);
   u.los = new Set(p.los as number[]);
+  u.fuel = typeof p.fuel === 'number' && Number.isFinite(p.fuel) ? clampFuel(p.fuel) : 1;
+  u.morale = typeof p.morale === 'number' && Number.isFinite(p.morale) ? Math.max(0, Math.min(1, p.morale)) : 1;
+  u.surrendered = Boolean(p.surrendered);
+  u.escaped = Boolean(p.escaped);
   return u;
 }
 

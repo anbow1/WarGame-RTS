@@ -3,7 +3,7 @@
 import { AIRSTRIKE, type Side, SPEC, type UnitKey } from '../config';
 import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
-import { type MissionState, type ObjectiveStatus } from './mission';
+import { isUnitLiving, type MissionState, type ObjectiveStatus } from './mission';
 import { missionById } from './missions';
 import { resolveForceSpec } from './roles';
 import type { Area, CampaignDifficulty, CarriedUnit, MissionDef } from './types';
@@ -66,6 +66,7 @@ export interface MissionPanelModel {
   objectives: MissionPanelLine[];
   timeLeft: string | null;
   losses: string | null;
+  escaped: string | null;
   key: string;
 }
 
@@ -178,6 +179,7 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
   const def = state.def ?? missionById(state.defId);
   if (!def) return null;
 
+  const enemySide = (1 - def.playerSide) as Side;
   const objectives: MissionPanelLine[] = def.objectives.map((objDef) => {
     const prog = state.objectives.find((o) => o.id === objDef.id);
     const status: ObjectiveStatus = prog?.status ?? 'active';
@@ -198,6 +200,13 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
       const total = objDef.winAtTimeout ? objDef.depots.length : (objDef.required ?? objDef.depots.length);
       const destroyedCount = sim.depots.filter((d) => targetIds.has(d.id) && d.destroyed).length;
       suffix = ` (${Math.min(destroyedCount, total)}/${total})`;
+    } else if (objDef.kind === 'eliminate') {
+      const remaining = sim.unitList.filter(
+        (u) => u.side === enemySide && isUnitLiving(u) && u.missionGroup === objDef.group,
+      ).length;
+      if (status === 'active') suffix = ` (pozostało ${remaining})`;
+    } else if (objDef.kind === 'prisoners') {
+      suffix = ` (${state.prisoners}/${objDef.required})`;
     }
     return {
       text: `${mark} ${objDef.label}${suffix}`,
@@ -223,14 +232,20 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
     losses = `Straty: ${deadStart} / ${maxLosses}`;
   }
 
+  let escaped: string | null = null;
+  if (def.fail.maxEscaped !== undefined) {
+    escaped = `Wyrwało się: ${state.escaped} / ${def.fail.maxEscaped}`;
+  }
+
   const key = [
     def.title,
     ...objectives.map((o) => `${o.secondary ? 's' : 'p'}:${o.text}`),
     timeLeft ?? '',
     losses ?? '',
+    escaped ?? '',
   ].join('|');
 
-  return { title: def.title, objectives, timeLeft, losses, key };
+  return { title: def.title, objectives, timeLeft, losses, escaped, key };
 }
 
 export type AirSupportPanelState =

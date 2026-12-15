@@ -157,7 +157,9 @@ export class Unit {
   apsLeft: number;
   /** supply vehicles: ammunition left (loadout-percent points) */
   supplyLeft: number;
-  /** convoy cargo tag (used by convoy missions; fuel mechanic comes in a later stage) */
+  /** ground vehicles: remaining fuel fraction in 0..1 */
+  fuel = 1;
+  /** convoy cargo tag (used by convoy missions) */
   cargo?: 'fuel' | 'ammo';
   /** infantry squads: squad-level recon and FPV strike drone charges */
   reconDrones: number;
@@ -170,6 +172,12 @@ export class Unit {
   missionGroup: string | null = null;
   /** true while inside an active encirclement pocket (blocks supply-vehicle resupply) */
   cutOff = false;
+  /** morale fraction in 0..1 */
+  morale = 1;
+  /** true when this unit has surrendered (removed from combat without burning/wrecking) */
+  surrendered = false;
+  /** true when this unit has escaped the battlefield (removed without death/wreck/kill credit) */
+  escaped = false;
 
   constructor(
     readonly id: number,

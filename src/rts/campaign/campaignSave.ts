@@ -1,6 +1,7 @@
 // Campaign persistence, survivor extraction, scoring, refit economy, and minimum-force floors.
 
 import { PACKAGES, type Package, type Side, SPEC, type UnitKey } from '../config';
+import { clampFuel, specUsesFuel, usesFuel } from '../sim/fuel';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import { CAMPAIGN_POINTS, CAMPAIGN_ROLE_COST, MISSIONS } from './missions';
@@ -139,7 +140,7 @@ function migrateCarriedUnit(raw: unknown, fallbackId: string): CarriedUnit | nul
     hp,
     men,
     ammo,
-    fuel: typeof r.fuel === 'number' && Number.isFinite(r.fuel) ? r.fuel : null,
+    fuel: specUsesFuel(spec) && typeof r.fuel === 'number' && Number.isFinite(r.fuel) ? clampFuel(r.fuel) : null,
     xp: typeof r.xp === 'number' && Number.isFinite(r.xp) ? r.xp : null,
   };
   if (!isInf) {
@@ -344,7 +345,7 @@ export function extractSurvivors(
       hp: isInf ? u.spec.hp : Math.max(0.05, Math.min(u.spec.hp, Number(u.hp.toFixed(4)))),
       men: isInf ? Math.max(1, u.men) : 1,
       ammo: u.weapons.map((w) => w.ammo),
-      fuel: null,
+      fuel: usesFuel(u) ? clampFuel(Number(u.fuel.toFixed(4))) : null,
       xp: null,
     };
     if (!isInf) {

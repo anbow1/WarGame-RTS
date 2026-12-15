@@ -8,6 +8,7 @@ import type { Sim } from './sim';
 import { pathRole } from './threat';
 import { coverSpeedFactor, COVER, type NavClass } from '../map/gameMap';
 import { isEngaging } from './combat';
+import { cannotMove } from './fuel';
 import { MARCH_PACE, wrapPi } from './movement';
 
 export type Formation = 'column' | 'line' | 'wedge';
@@ -170,7 +171,7 @@ export function updateGroup(sim: Sim, g: BattleGroup, dt: number): void {
   const slope = sim.map.slopeAt(g.ax, g.az);
   let v = Infinity;
   for (const u of units) {
-    if (u.immobilized) continue;
+    if (cannotMove(u)) continue;
     const f = road ? 1 : coverSpeedFactor(u.spec.mobility, u.spec.amphibious, cover, slope);
     v = Math.min(v, road ? u.spec.roadSpeed : u.spec.offSpeed * Math.max(0.2, f));
   }
@@ -179,7 +180,7 @@ export function updateGroup(sim: Sim, g: BattleGroup, dt: number): void {
   let lag = 0;
   for (let i = 0; i < units.length; i++) {
     const s = slot(g, i, units);
-    if (units[i]!.immobilized) continue;
+    if (cannotMove(units[i]!)) continue;
     lag = Math.max(lag, Math.hypot(s[0] - units[i]!.x, s[1] - units[i]!.z));
   }
   // an attack-moving group stops while any member is fighting

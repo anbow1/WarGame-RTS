@@ -3,6 +3,7 @@
 
 import { isIndirectWeapon, type Side } from '../config';
 import type { DepotState } from './depots';
+import { isOutOfFuel } from './fuel';
 import { canGarrison, distToBuildingFootprint, enterBuilding, exitBuilding, nearestDoorPoint } from './garrison';
 import { type BattleGroup, createGroup, disband, groupMove, joinGroup, leaveGroup } from './groups';
 import type { Sim } from './sim';
@@ -177,6 +178,7 @@ function moveBlock(sim: Sim, loose: Unit[], x: number, z: number, opts: MoveOpti
 }
 
 function giveMove(sim: Sim, u: Unit, order: Order, queue?: boolean): void {
+  if (order.kind === 'move' && isOutOfFuel(u)) return;
   u.wantHeading = null;
   if (queue && u.orders.length > 0) {
     u.orders.push(order);

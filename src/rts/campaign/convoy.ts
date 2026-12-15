@@ -1,6 +1,7 @@
 // Autonomous convoy controller: column spacing, speed control, stop/resume, detour switching,
 // path-loss/blocked recovery, and destination arrival tracking.
 
+import { cannotMove } from '../sim/fuel';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import { findFreeSpot } from './placement';
@@ -143,7 +144,7 @@ export function sendConvoyDetour(sim: Sim, detour = true): boolean {
   for (const id of c.truckIds) {
     if (arrived.has(id)) continue;
     const u = sim.units.get(id);
-    if (!u || !u.alive || !u.onMap || u.immobilized) continue;
+    if (!u || !u.alive || !u.onMap || cannotMove(u)) continue;
 
     // Pick the nearest forward waypoint on the chosen route so trucks never backtrack.
     const dToDest = Math.hypot(dest.x - u.x, dest.z - u.z);
@@ -207,7 +208,7 @@ export function updateConvoy(sim: Sim, dt: number): void {
   for (const id of c.truckIds) {
     if (arrived.has(id)) continue;
     const u = sim.units.get(id);
-    if (!u || !u.alive || !u.onMap || u.immobilized) continue;
+    if (!u || !u.alive || !u.onMap || cannotMove(u)) continue;
     active.push(u);
   }
 

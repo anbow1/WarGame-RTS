@@ -136,6 +136,10 @@ export class UnitView {
     for (const u of sim.unitList) {
       const seen = u.side === this.playerSide || u.visibleTo[this.playerSide] || !u.alive;
       if (u.isInfantry) {
+        if (u.surrendered || u.escaped) {
+          this.infantry.clearSquad(u.id);
+          continue;
+        }
         const o = u.orders[0];
         if (o && o.kind === 'embark' && o.targetId !== undefined) this.boarding.add(o.targetId);
         if (u.carrierId < 0 && u.garrison < 0 && seen && (u.onMap || this.infantry.hasCorpses(u, time))) {
@@ -153,12 +157,12 @@ export class UnitView {
         this.views.set(u.id, view);
       }
       // wrecks stay visible: a burning hulk is seen from far away
-      view.root.visible = u.carrierId < 0 && seen;
+      view.root.visible = u.carrierId < 0 && seen && !u.escaped;
       if (!view.root.visible) {
         view.wasHidden = true;
         continue;
       }
-      if (!u.alive && !view.wreck) this.makeWreck(view, u);
+      if (!u.alive && !u.surrendered && !u.escaped && !view.wreck) this.makeWreck(view, u);
       this.place(sim, u, view, alpha, time, dt, simDt, simStalled);
     }
     this.infantry.end(sim);

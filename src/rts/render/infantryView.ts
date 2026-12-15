@@ -164,7 +164,7 @@ export class InfantryView {
 
   /** Whether the squad has men on the ground that still need drawing (a squad just wiped out). */
   hasCorpses(u: Unit, time: number): boolean {
-    if (u.garrison >= 0) return false;
+    if (u.surrendered || u.escaped || u.garrison >= 0) return false;
     const st = this.states.get(u.id);
     return !!st && st.some((s) => s.diedAt >= 0 && time - s.diedAt < CORPSE_TIME);
   }

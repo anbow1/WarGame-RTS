@@ -5,6 +5,7 @@ import { EDGE_MARGIN_M, MAP_HALF_M, WATER_LEVEL_M } from '../config';
 import { COVER, coverSpeedFactor } from '../map/gameMap';
 import { isEngaging } from './combat';
 import { PINNED } from './cover';
+import { clampFuel, FUEL_PER_M, isOutOfFuel, usesFuel } from './fuel';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
 
@@ -64,9 +65,19 @@ function steerGoal(sim: Sim, u: Unit): { x: number; z: number; final: boolean; c
 
 function updateGround(sim: Sim, u: Unit, dt: number): void {
   const map = sim.map;
+  const startX = u.x;
+  const startZ = u.z;
   const order = u.orders[0];
+  const noFuel = isOutOfFuel(u);
+  if (noFuel) {
+    u.speed = 0;
+    if (order?.kind === 'move') {
+      u.orders.shift();
+      u.path = null;
+    }
+  }
   // an attack-move halts to fight whatever it has in its sights
-  const halt = u.immobilized || (order?.kind === 'move' && order.aggressive === true && isEngaging(sim, u));
+  const halt = u.immobilized || noFuel || (order?.kind === 'move' && order.aggressive === true && isEngaging(sim, u));
   let goal = halt ? null : steerGoal(sim, u);
   if (!goal && u.detourBackT > 0) {
     u.detourBackT = 0;
@@ -144,7 +155,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     // pinned down: crawl; a squad dashing for cover on its own only slows (hard pinned it crawls too)
     if (u.isInfantry && u.suppression > 0.7) targetSpeed *= u.seekingCover && u.orders.length === 0 && u.suppression < PINNED ? 0.7 : 0.35;
     u.wantHeading = null;
-  } else if (u.wantHeading !== null && !u.immobilized) {
+  } else if (u.wantHeading !== null && !u.immobilized && !noFuel) {
     // halted at the end of a front order: pivot (tracks, feet) or creep round (wheels) to face it
     const err = wrapPi(u.wantHeading - u.heading);
     if (Math.abs(err) < 0.04) u.wantHeading = null;
@@ -155,6 +166,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   }
   const dv = targetSpeed - u.speed;
   u.speed += Math.max(-DECEL * dt, Math.min(u.spec.accel * dt, dv));
+  if (noFuel) u.speed = 0;
   if (u.speed < 0.02 && targetSpeed === 0) u.speed = 0;
 
   let nx = u.x + Math.sin(u.heading) * u.speed * dt;
@@ -224,6 +236,10 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   const lim = MAP_HALF_M - EDGE_MARGIN_M;
   u.x = Math.max(-lim, Math.min(lim, nx));
   u.z = Math.max(-lim, Math.min(lim, nz));
+  if (usesFuel(u)) {
+    const moved = Math.hypot(u.x - startX, u.z - startZ);
+    if (moved > 0) u.fuel = clampFuel(u.fuel - moved * FUEL_PER_M);
+  }
   if (backingUp && u.detourBackT === 0) {
     u.speed = Math.max(0, u.speed);
     u.detourStuck = 0;

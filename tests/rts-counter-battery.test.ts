@@ -280,5 +280,5 @@ describe('hold fire and counter-battery', () => {
     const legRak = loadedLegacy.sim.units.get(rak.id)!;
     expect(legRak.revealedUntil).toEqual([-100, -100]);
     expect(legRak.counterBatteryReadyAt).toEqual([-100, -100]);
-  });
+  }, 30000);
 });

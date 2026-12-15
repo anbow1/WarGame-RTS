@@ -39,6 +39,7 @@ export type SimEvent =
   | { t: 'aps'; x: number; y: number; z: number; unitId: number }
   | { t: 'incoming'; x: number; z: number; size: number }
   | { t: 'death'; unitId: number; catastrophic: boolean; x: number; z: number }
+  | { t: 'surrender'; unitId: number; x: number; z: number }
   | { t: 'depotDestroyed'; depotId: string; kind: DepotKind; x: number; y: number; z: number }
   | { t: 'message'; side: number; text: string };
 
@@ -378,6 +379,82 @@ export class Sim {
     u.passengers = [];
     this.emit({ t: 'death', unitId: u.id, catastrophic, x: u.x, z: u.z });
     if (u.side === 0 || u.side === 1) this.message(u.side, `Stracono: ${u.spec.short}`);
+  }
+
+  /** Removes a unit that surrendered: intact, non-burning, passengers surrender with it, emits 'surrender'. */
+  surrender(u: Unit, captorSide: number): void {
+    if (!u.alive) return;
+    u.alive = false;
+    u.surrendered = true;
+    u.garrison = -1;
+    u.diedAt = this.time;
+    u.speed = 0;
+    u.burning = 0;
+    u.path = null;
+    u.orders = [];
+    u.formationTarget = null;
+    this.sides[u.side as Side].losses++;
+    if (captorSide !== u.side && (captorSide === 0 || captorSide === 1)) this.sides[captorSide].kills++;
+    if (u.groupId >= 0) leaveGroup(this, u);
+    for (const w of u.weapons) w.guiding = -1;
+    for (const pid of u.passengers) {
+      const sq = this.units.get(pid);
+      if (!sq || !sq.alive) continue;
+      sq.alive = false;
+      sq.surrendered = true;
+      sq.carrierId = -1;
+      sq.garrison = -1;
+      sq.diedAt = this.time;
+      sq.speed = 0;
+      sq.path = null;
+      sq.orders = [];
+      sq.formationTarget = null;
+      if (sq.groupId >= 0) leaveGroup(this, sq);
+      for (const w of sq.weapons) w.guiding = -1;
+    }
+    u.passengers = [];
+    this.emit({ t: 'surrender', unitId: u.id, x: u.x, z: u.z });
+  }
+
+  /** Removes a unit that escaped the battlefield: no death/wreck/burn/kill credit; passengers escape with it. */
+  escape(u: Unit): number {
+    if (!u.alive) return 0;
+    let count = 1;
+    if (u.carrierId >= 0) {
+      const carrier = this.units.get(u.carrierId);
+      if (carrier) carrier.passengers = carrier.passengers.filter((id) => id !== u.id);
+      u.carrierId = -1;
+    }
+    u.alive = false;
+    u.escaped = true;
+    u.garrison = -1;
+    u.diedAt = this.time;
+    u.speed = 0;
+    u.burning = 0;
+    u.path = null;
+    u.orders = [];
+    u.formationTarget = null;
+    if (u.groupId >= 0) leaveGroup(this, u);
+    for (const w of u.weapons) w.guiding = -1;
+    for (const pid of u.passengers) {
+      const sq = this.units.get(pid);
+      if (!sq || !sq.alive) continue;
+      count++;
+      sq.alive = false;
+      sq.escaped = true;
+      sq.carrierId = -1;
+      sq.garrison = -1;
+      sq.diedAt = this.time;
+      sq.speed = 0;
+      sq.burning = 0;
+      sq.path = null;
+      sq.orders = [];
+      sq.formationTarget = null;
+      if (sq.groupId >= 0) leaveGroup(this, sq);
+      for (const w of sq.weapons) w.guiding = -1;
+    }
+    u.passengers = [];
+    return count;
   }
 
   /** Drops squads killed long ago from the update lists (wrecks of vehicles stay). */

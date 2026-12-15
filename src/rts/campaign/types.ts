@@ -157,7 +157,11 @@ export interface ForceDef {
   at: Place;
   heading?: number;
   spacing?: number;
-  /** Optional player force group tag (e.g. 'north', 'south'). */
+  /** Starting fuel fraction (0..1, default 1) for fuel-using units in this force. */
+  fuel?: number;
+  /** Starting morale (0..1) override for enemy ground units in this force when mission morale is enabled. */
+  morale?: number;
+  /** Optional force group tag (e.g. 'north', 'south', or an enemy group for 'eliminate' objectives). */
   group?: string;
   ambush?: AmbushDef;
   reserve?: ReserveDef;
@@ -207,6 +211,16 @@ export interface PocketDef {
   cutWhenHeld: string[];
 }
 
+export interface BreakoutDef {
+  group: string;
+  times: number[];
+  hardTimes?: number[];
+  exit: Place;
+  ringRadius: number;
+  escapeRadius: number;
+  sectors?: number;
+}
+
 export type ObjectiveDef =
   | { id: string; kind: 'capture'; site: string; label: string; primary: boolean }
   | { id: string; kind: 'clear'; site: string; radius?: number; holdSeconds?: number; label: string; primary: boolean }
@@ -225,7 +239,9 @@ export type ObjectiveDef =
       winAtTimeout?: boolean;
       label: string;
       primary: boolean;
-    };
+    }
+  | { id: string; kind: 'eliminate'; group: string; label: string; primary: boolean }
+  | { id: string; kind: 'prisoners'; required: number; label: string; primary: boolean };
 
 export type TriggerWhen =
   | { kind: 'time'; seconds: number }
@@ -297,6 +313,8 @@ export interface MissionDef {
   objectives: ObjectiveDef[];
   depots?: DepotDef[];
   pocket?: PocketDef;
+  breakout?: BreakoutDef;
+  morale?: { start?: number };
   support?: MissionSupportDef;
   applyEnemySupply?: boolean;
   events?: TriggerDef[];
@@ -305,5 +323,6 @@ export interface MissionDef {
     maxLossFraction?: number;
     recaptureHold?: { sites: string[]; seconds: number };
     groupDestroyed?: boolean;
+    maxEscaped?: number;
   };
 }
