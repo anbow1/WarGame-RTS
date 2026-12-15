@@ -26,6 +26,7 @@
         <div class="vp enemy"><span id="vp-enemy-txt"></span><div class="bar enemy"><i id="vp-enemy"></i></div></div>
       </div>
       <div id="points"></div>
+      <button id="btn-pause" title="Pauza [Spacja]">⏸</button>
       <button id="btn-menu" title="Menu gry [Esc]">☰</button>
       <div id="topleft">
         <div id="mission-panel" class="panel" style="display: none"></div>
@@ -45,13 +46,15 @@
       </div>
 
       <div id="shop" class="panel">
-        <h3>Posiłki</h3>
+        <h3 id="shop-toggle" class="shop-toggle" title="Zwiń lub rozwiń">Posiłki</h3>
+        <div id="shop-body">
         <div id="shop-list"></div>
         <div id="queue"></div>
         <h3>Wsparcie</h3>
         <button id="btn-air"></button>
         <button id="btn-recon-drone"></button>
         <button id="cmd-rally" title="Punkt zbiórki posiłków [T]">Punkt zbiórki [T]</button>
+        </div>
       </div>
 
       <div id="bottom">
@@ -246,6 +249,13 @@
           <button id="ig-save">Zapisz grę</button>
           <button id="ig-load">Wczytaj grę</button>
           <button id="ig-restart">Od nowa</button>
+        </div>
+        <div class="row ig-speed">
+          <span>Prędkość gry</span>
+          <button type="button" data-speed="0">×0.5</button>
+          <button type="button" data-speed="1">×1</button>
+          <button type="button" data-speed="2">×2</button>
+          <button type="button" data-speed="3">×3</button>
         </div>
         <div class="row">
           <label>Głośność

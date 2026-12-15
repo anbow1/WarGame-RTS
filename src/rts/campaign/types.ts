@@ -163,6 +163,8 @@ export interface ForceDef {
   morale?: number;
   /** Optional force group tag (e.g. 'north', 'south', or an enemy group for 'eliminate' objectives). */
   group?: string;
+  /** Player forces only: also spawned when the mission starts with carried-over campaign survivors. */
+  fixed?: boolean;
   ambush?: AmbushDef;
   reserve?: ReserveDef;
   patrol?: PatrolDef;
@@ -209,6 +211,8 @@ export interface PocketDef {
   at: Place;
   radius: number;
   cutWhenHeld: string[];
+  /** When true, the `cutWhenHeld` sites that the enemy does not defend start under player control (pocket closed from the start). */
+  startHeld?: boolean;
 }
 
 export interface BreakoutDef {

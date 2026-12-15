@@ -36,7 +36,7 @@ Ta notatka przenosi wiedzę z sesji na Windows do sesji na Ubuntu. Przeczytaj j�
 | 4 | Misja 3 "Konwój" | wysłane (dbdd635) |
 | 5 | Misja 4 "Rajdy na magazyny": magazyny, alarm i odwód, patrole, Apache na żądanie | wysłane (a620501) |
 | 6 | Misja 5 "Okrążenie": dwa zgrupowania, cel `encircle`, kontratak, kocioł odcięty od zaopatrzenia | wysłane (2e32693) |
-| 7 | Misja 6 "Likwidacja kotła": morale, poddanie się, jeńcy, przebicie z kotła, paliwo | do zrobienia |
+| 7 | Misja 6 "Likwidacja kotła": morale, poddanie się, jeńcy, przebicie z kotła, paliwo, dane misji, test balansu | gotowe, czeka na wysłanie |
 | 8 | Misja 7 "Mostki": zniszczalny most, misja w dwóch fazach, AI odsieczy | do zrobienia |
 | 9 | Balans całej kampanii po kolei | do zrobienia |
 
@@ -50,10 +50,25 @@ Stan testów po etapie 6: 285 na 285.
 - `findBridges` pomija drugi most w tym samym miejscu (wcześniej mapy miały podwójne mosty).
 - Następny krok: misja 6 albo mechanika zniszczalnego mostu do misji 7.
 
+## Misja 6 (stan)
+
+- Mechanika w 420630d. Dane misji w `missions.ts` (`m6-kociol`): grupy Północ i Południe, stała grupa Wschód (2 Abramsy i Borsuk) przy Mostkach, 2 Kraby i Homar z wstrzymanym ogniem.
+- Kocioł zamknięty od startu (`pocket.startHeld`). Jednostki z `fixed: true` dochodzą też w kampanii, obok ocalałych.
+- Test balansu `tests/rts-mission6-balance.test.ts`: rozsądna gra 8 na 8, nieostrożna przegrywa 8 na 8.
+- Wróg nie przenosi ocalałych z misji 5. Ma stały skład, zapasy zmniejsza wynik misji 4 (`applyEnemySupply`).
+
+## Interfejs (2026-12-15)
+
+- Przycisk pauzy obok menu, prędkość gry w menu gry.
+- Panel "Posiłki" i panel celów misji zwijają się po kliknięciu nagłówka (wybór zapisany w localStorage).
+- Mapa taktyczna mniejsza o 1/3 boku.
+- `src/rts/ui/hud.ts` ma bajt NUL w linii 54. Narzędzie Edit go nie otworzy, edytuj skryptem Python.
+
 ## Sprawy otwarte
 
 - Użytkownik jeszcze nie zdecydował, czy zostaje silniejszy Poprad (8 Piorunów, przeładowanie 2,5 s, plus WKM) i RPG-7 skuteczne na miękkie cele (zmiany z misji 3).
 - Misja 5: zgrupowanie Północ często traci ponad połowę sił. Poziom trudny nie był testowany osobno.
+- Misja 6: rozsądna gra traci 9 do 16 z 21 jednostek, a kocioł pada w 6 do 12 minucie, często przed drugim przebiciem. Poziom trudny nie był testowany.
 - Lista kampanii pokazuje "Dostępna" przy każdej odblokowanej misji, nawet gdy postęp to misja 1.
 - Beczki w składzie paliwa (misja 4) są bardzo ciemne.
 - Później: animacja pojazdów (koła, gąsienice, zawieszenie, wieża, wirniki, rampy), tanio dla wydajności.

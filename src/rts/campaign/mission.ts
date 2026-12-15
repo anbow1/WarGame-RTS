@@ -735,7 +735,10 @@ export function setupMission(
     if (def.enemy.defendSites.includes(o.site.name)) {
       o.owner = enemySide;
       o.control = enemySide === 0 ? 1 : -1;
-    } else if (def.objectives.some((obj) => obj.kind === 'hold' && obj.site === o.site.name)) {
+    } else if (
+      def.objectives.some((obj) => obj.kind === 'hold' && obj.site === o.site.name) ||
+      (def.pocket?.startHeld && def.pocket.cutWhenHeld.includes(o.site.name))
+    ) {
       o.owner = playerSide;
       o.control = playerSide === 0 ? 1 : -1;
     }
@@ -774,6 +777,12 @@ export function setupMission(
     } else {
       const spawned = spawnCarriedUnits(sim, floorResult.units, def.player.carryOverAt ?? { site: 'Lipnik', dx: 0, dz: 0 }, playerSide);
       for (const u of spawned) recordPlayerUnit(u, null);
+    }
+    for (const f of def.player.forces) {
+      if (!f.fixed) continue;
+      const spawned = spawnForce(sim, f, playerSide, playerFaction);
+      const grp = f.group ?? null;
+      for (const u of spawned) recordPlayerUnit(u, grp);
     }
   } else {
     for (const f of def.player.forces) {

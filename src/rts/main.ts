@@ -800,8 +800,23 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   let paused = false;
   let menuOpen = false;
   let speedIdx = DEFAULT_SPEED_IDX;
-  $('clock').addEventListener('click', () => (speedIdx = cycleSpeedIdx(speedIdx)));
-  controls.onPause = () => (paused = !paused);
+  const pauseBtn = $('btn-pause');
+  const speedBtns = [...document.querySelectorAll<HTMLButtonElement>('#ingame .ig-speed button[data-speed]')];
+  const setSpeed = (i: number) => {
+    speedIdx = i;
+    for (const b of speedBtns) b.classList.toggle('active', Number(b.dataset.speed) === speedIdx);
+  };
+  for (const b of speedBtns) b.onclick = () => setSpeed(Number(b.dataset.speed));
+  setSpeed(speedIdx);
+  const setPaused = (p: boolean) => {
+    paused = p;
+    pauseBtn.textContent = paused ? '▶' : '⏸';
+    pauseBtn.title = paused ? 'Wznów [Spacja]' : 'Pauza [Spacja]';
+    pauseBtn.classList.toggle('active', paused);
+  };
+  $('clock').addEventListener('click', () => setSpeed(cycleSpeedIdx(speedIdx)));
+  controls.onPause = () => setPaused(!paused);
+  pauseBtn.onclick = () => setPaused(!paused);
   const igStatus = $('ig-status');
   const setMenu = (open: boolean) => {
     menuOpen = open;
@@ -844,7 +859,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   };
   $('ig-restart').onclick = () => location.reload();
   $<HTMLSelectElement>('ig-volume').onchange = (e) => sound.setVolume(Number((e.target as HTMLSelectElement).value));
-  controls.onSpeed = (d) => (speedIdx = stepSpeedIdx(speedIdx, d));
+  controls.onSpeed = (d) => setSpeed(stepSpeedIdx(speedIdx, d));
   const onResize = () => {
     view.resize();
     overlay.resize();

@@ -614,7 +614,8 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
       total: 100,
     });
     expect(camp.missionIndex).toBe(6);
-    expect(camp.phase).toBe('complete');
+    expect(camp.phase).toBe('refit');
     expect(camp.completedMissions).toEqual(['m1-lipnik', 'm2-lipnik', 'm3-konwoj', 'm4-magazyny', 'm5-okrazenie']);
+    expect(CAMPAIGN_CATALOG.find((c) => c.id === 'm6-kociol')?.available).toBe(true);
   });
 });

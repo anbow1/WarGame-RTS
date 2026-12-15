@@ -33,7 +33,7 @@ export const CAMPAIGN_CATALOG: CampaignCatalogEntry[] = [
   { index: 3, id: 'm3-konwoj', title: 'Misja 3: Konwój', available: true },
   { index: 4, id: 'm4-magazyny', title: 'Misja 4: Rajdy na magazyny', available: true },
   { index: 5, id: 'm5-okrazenie', title: 'Misja 5: Okrążenie', available: true },
-  { index: 6, id: 'm6-kociol', title: 'Misja 6: Likwidacja kotła', available: false },
+  { index: 6, id: 'm6-kociol', title: 'Misja 6: Likwidacja kotła', available: true },
   { index: 7, id: 'm7-mostki', title: 'Misja 7: Mostki', available: false },
 ];
 
@@ -755,6 +755,133 @@ export const MISSIONS: MissionDef[] = [
       recaptureHold: { sites: ['Kamionka', 'Grabowo'], seconds: 180 },
       groupDestroyed: true,
     },
+  },
+  {
+    id: 'm6-kociol',
+    index: 6,
+    title: 'Misja 6: Likwidacja kotła',
+    briefing: [
+      'Kocioł między Lipnikiem a Mostkami jest zamknięty. Wróg w środku ma mało paliwa i amunicji, a jego morale spada z każdą minutą odcięcia od zaplecza.',
+      'Nieprzyjaciel spróbuje przebić się na wschód, w stronę Mostek: pierwszy raz około 6. minuty, drugi raz około 14. minuty, zawsze na najsłabszy odcinek naszego pierścienia.',
+      'Utrzymaj pierścień wokół kotła, ustaw grupę wschodnią na drodze przebicia i prowadź ogień artylerii na rozpoznane cele. Nie pozwól wyrwać się więcej niż czterem jednostkom. Dodatkowo spróbuj wziąć 10 jeńców.',
+    ],
+    briefingHard: {
+      1: 'Nieprzyjaciel w kotle ma więcej sprzętu i zacznie przebijać się wcześniej: około 5. i 12. minuty. Utrzymaj pierścień i nie pozwól wyrwać się więcej niż czterem jednostkom.',
+    },
+    debriefWin: 'Kocioł został zlikwidowany. Wrogie oddziały zostały zniszczone albo złożyły broń, a próby przebicia na wschód zostały powstrzymane.',
+    debriefLose: 'Z kotła wyrwało się zbyt wielu nieprzyjaciół albo czas na jego likwidację minął.',
+    playerSide: 0,
+    area: { x0: -3800, x1: 1300, z0: -1800, z1: 1800 },
+    player: {
+      forces: [
+        // North battle group at Kamionka
+        { pkgFor: { pl: 'p-tank', nato: 'n-tank' }, at: { site: 'Kamionka', dx: 60, dz: -80 }, heading: -0.9, group: 'north' },
+        { pkgFor: { pl: 'p-ifv', nato: 'n-ifv' }, at: { site: 'Kamionka', dx: 0, dz: -50 }, heading: -0.9, group: 'north' },
+        { pkgFor: { pl: 'p-ifv', nato: 'n-ifv' }, at: { site: 'Kamionka', dx: -50, dz: -30 }, heading: -0.9, group: 'north' },
+        // South battle group at Grabowo
+        { pkgFor: { pl: 'p-tank2', nato: 'n-tank' }, at: { site: 'Grabowo', dx: 60, dz: 80 }, heading: -0.7, group: 'south' },
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { site: 'Grabowo', dx: 0, dz: 50 }, heading: -0.7, group: 'south' },
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { site: 'Grabowo', dx: -50, dz: 30 }, heading: -0.7, group: 'south' },
+        // East blocking group between the pocket and Mostki (fixed reinforcement, also in campaign)
+        {
+          unitsFor: { pl: ['m1a2pl', 'm1a2pl'], nato: ['m1a2', 'm1a2'] },
+          at: { site: 'Mostki', dx: 330, dz: 0 },
+          heading: Math.PI / 2,
+          spacing: 45,
+          group: 'east',
+          fixed: true,
+        },
+        {
+          unitsFor: { pl: ['borsuk'], nato: ['m2a4'] },
+          passengersFor: { pl: ['plInf'], nato: ['usInf'] },
+          at: { site: 'Mostki', dx: 300, dz: 90 },
+          heading: Math.PI / 2,
+          group: 'east',
+          fixed: true,
+        },
+        // Artillery behind the western line (fire held from the start)
+        {
+          unitsFor: { pl: ['krab'], nato: ['paladin'] },
+          at: { site: 'Lipnik', dx: -300, dz: -100 },
+          heading: Math.PI / 2,
+          fixed: true,
+        },
+        {
+          unitsFor: { pl: ['krab'], nato: ['paladin'] },
+          at: { site: 'Lipnik', dx: -300, dz: 0 },
+          heading: Math.PI / 2,
+          fixed: true,
+        },
+        {
+          unitsFor: { pl: ['homar'], nato: ['himars'] },
+          at: { site: 'Lipnik', dx: -450, dz: -50 },
+          heading: Math.PI / 2,
+          fixed: true,
+        },
+      ],
+      points: 0,
+      income: false,
+      roles: ['tank', 'ifv', 'aa', 'aaTeam', 'mortar', 'supply', 'truck'],
+      minFloor: { tank: 4, ifv: 4, infantry: 4, aa: 1 },
+      carryOverAt: { site: 'Kamionka', dx: -100, dz: 0 },
+      groupAnchors: {
+        north: { site: 'Kamionka', dx: -140, dz: -20 },
+        south: { site: 'Grabowo', dx: -140, dz: 20 },
+      },
+      groupNames: {
+        north: 'Północ',
+        south: 'Południe',
+        east: 'Wschód',
+      },
+    },
+    enemy: {
+      faction: 'ru',
+      posture: 'defend',
+      buy: false,
+      points: 0,
+      defendSites: [],
+      forces: [
+        { units: ['t72b3m', 't72b3m'], at: { site: 'Mostki', dx: -420, dz: 30 }, heading: Math.PI / 2, spacing: 60, group: 'pocket', fuel: 0.25 },
+        { units: ['t72b3m'], at: { site: 'Mostki', dx: -250, dz: -150 }, heading: Math.PI / 2, group: 'pocket', fuel: 0.25 },
+        { units: ['bmp2m'], passengers: ['ruInf'], at: { site: 'Mostki', dx: -560, dz: -120 }, heading: Math.PI / 2, group: 'pocket', fuel: 0.25 },
+        { units: ['bmp2m'], passengers: ['ruInf'], at: { site: 'Mostki', dx: -480, dz: 160 }, heading: Math.PI / 2, group: 'pocket', fuel: 0.25 },
+        { units: ['bmp2m'], passengers: ['ruInf'], at: { site: 'Mostki', dx: -300, dz: -40 }, heading: Math.PI / 2, group: 'pocket', fuel: 0.25 },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -200, dz: 90 }, group: 'pocket' },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -240, dz: -90 }, group: 'pocket' },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -640, dz: 0 }, group: 'pocket' },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -380, dz: 240 }, group: 'pocket' },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -120, dz: 0 }, group: 'pocket' },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -420, dz: -260 }, group: 'pocket' },
+        { units: ['ruAtgm'], at: { site: 'Mostki', dx: -330, dz: 110 }, group: 'pocket' },
+        { units: ['ruAtgm'], at: { site: 'Mostki', dx: -330, dz: -120 }, group: 'pocket' },
+      ],
+      hardForces: [
+        { units: ['t72b3m'], at: { site: 'Mostki', dx: -380, dz: -200 }, heading: Math.PI / 2, group: 'pocket', fuel: 0.25 },
+        { units: ['bmp2m'], passengers: ['ruInf'], at: { site: 'Mostki', dx: -520, dz: 30 }, heading: Math.PI / 2, group: 'pocket', fuel: 0.25 },
+        { units: ['ruAtgm'], at: { site: 'Mostki', dx: -250, dz: 0 }, group: 'pocket' },
+      ],
+    },
+    pocket: {
+      at: { site: 'Mostki', dx: -450, dz: 0 },
+      radius: 900,
+      cutWhenHeld: ['Kamionka', 'Grabowo'],
+      startHeld: true,
+    },
+    morale: { start: 0.85 },
+    breakout: {
+      group: 'pocket',
+      times: [360, 840],
+      hardTimes: [300, 720],
+      exit: { site: 'Mostki', dx: 1200, dz: 0 },
+      ringRadius: 1000,
+      escapeRadius: 1300,
+    },
+    applyEnemySupply: true,
+    objectives: [
+      { id: 'eliminate-pocket', kind: 'eliminate', group: 'pocket', label: 'Zlikwiduj kocioł', primary: true },
+      { id: 'prisoners', kind: 'prisoners', required: 10, label: 'Weź 10 jeńców', primary: false },
+    ],
+    fail: { maxEscaped: 4, timeLimit: 2400 },
   },
 ];
 
