@@ -236,7 +236,6 @@ export const MISSIONS: MissionDef[] = [
               ],
               hardForces: [
                 { units: ['t90m'], at: { site: 'Kamionka', dx: -310, dz: -450 }, heading: -Math.PI / 2 },
-                { pkg: 'r-ifv3', at: { site: 'Kamionka', dx: -450, dz: -450 }, heading: -Math.PI / 2 },
               ],
               route: [{ site: 'Lipnik', dx: 700, dz: -80 }],
               target: 'Lipnik',
