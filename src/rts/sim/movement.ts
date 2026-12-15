@@ -82,9 +82,13 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   const cover = map.coverAt(u.x, u.z);
   const onRoad = cover === COVER.ROAD || cover === COVER.BRIDGE;
   const factor = onRoad ? 1 : coverSpeedFactor(u.spec.mobility, u.spec.amphibious, cover, map.slopeAt(u.x, u.z));
-  // march pace: an own move order without `fast`, or a formation slot (the group sets the pace)
-  u.marching = u.formationTarget ? u.marching : order?.kind === 'move' && order.fast === false;
-  const maxV = (onRoad ? u.spec.roadSpeed : u.spec.offSpeed * Math.max(factor, 0.15)) * (u.marching && !u.formationTarget ? MARCH_PACE : 1);
+  // march pace: an own move order without `fast`, or an explicit speedScale below 0.85, or a formation slot
+  const explicitScale = order?.kind === 'move' ? order.speedScale : undefined;
+  u.marching = u.formationTarget
+    ? u.marching
+    : order?.kind === 'move' && (order.fast === false || (explicitScale !== undefined && explicitScale < 0.85));
+  const paceScale = explicitScale !== undefined && !u.formationTarget ? explicitScale : u.marching && !u.formationTarget ? MARCH_PACE : 1;
+  const maxV = (onRoad ? u.spec.roadSpeed : u.spec.offSpeed * Math.max(factor, 0.15)) * paceScale;
 
   if (goal) {
     const dx = goal.x - u.x;

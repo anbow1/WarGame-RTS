@@ -182,6 +182,9 @@ export function migrateCampaignSave(raw: unknown): CampaignSave | null {
     missionIndex > MISSIONS.length ? 'complete' : missionIndex === 1 ? 'briefing' : 'refit';
   const snap = migrateSnapshot(r, fallbackPhase);
   if (!snap) return null;
+  if (snap.phase === 'complete' && MISSIONS.some((m) => m.index === snap.missionIndex)) {
+    snap.phase = 'refit';
+  }
   const preSnap = migrateSnapshot(r.preMissionSnapshot, 'briefing') ?? cloneSnapshot(snap);
   const nextUnitSeq =
     typeof r.nextUnitSeq === 'number' && Number.isInteger(r.nextUnitSeq) && r.nextUnitSeq >= 1
@@ -207,6 +210,9 @@ export function migrateCampaignSave(raw: unknown): CampaignSave | null {
           secondary: Number(pe.secondary ?? 0),
           secondaryDone: Number(pe.secondaryDone ?? 0),
           noVehicleLosses: Number(pe.noVehicleLosses ?? 0),
+          ...(Number(pe.escortBonus ?? 0) > 0
+            ? { escortBonus: Number(pe.escortBonus), escortExtraCount: Number(pe.escortExtraCount ?? 0) }
+            : {}),
           total: Number(pe.total ?? 0),
         },
         carriedCount: Number(ls.carriedCount ?? snap.survivors.length),
@@ -284,8 +290,13 @@ export function restorePreMissionSnapshot(save: CampaignSave): CampaignSave {
 }
 
 /** Extracts surviving player units from `sim`, preserving hp, ammo, men, carrier links, and reserved fields. */
-export function extractSurvivors(sim: Sim, side: Side, startSeq = 1): { survivors: CarriedUnit[]; nextSeq: number } {
-  const alive = sim.unitList.filter((u) => u.alive && u.side === side);
+export function extractSurvivors(
+  sim: Sim,
+  side: Side,
+  startSeq = 1,
+  excludeIds?: ReadonlySet<number>,
+): { survivors: CarriedUnit[]; nextSeq: number } {
+  const alive = sim.unitList.filter((u) => u.alive && u.side === side && (!excludeIds || !excludeIds.has(u.id)));
   const indexByUnitId = new Map<number, number>();
   alive.forEach((u, idx) => indexByUnitId.set(u.id, idx));
 
@@ -339,6 +350,8 @@ export function computeMissionPoints(
   objectives: readonly { id: string; status: string }[],
   result: -1 | 0 | 1,
   vehicleLosses: number,
+  escortExtraCount = 0,
+  bonusPerExtra = 0,
 ): CampaignPointsBreakdown {
   if (result !== 1) {
     return { win: 0, secondary: 0, secondaryDone: 0, noVehicleLosses: 0, total: 0 };
@@ -355,12 +368,14 @@ export function computeMissionPoints(
     (o) => o.kind === 'preserve' && objectives.find((p) => p.id === o.id)?.status === 'done',
   );
   const noVehicleLosses = hasPreserveDone && vehicleLosses === 0 ? CAMPAIGN_POINTS.noVehicleLossesBonus : 0;
+  const escortBonus = escortExtraCount > 0 && bonusPerExtra > 0 ? escortExtraCount * bonusPerExtra : 0;
   return {
     win,
     secondary,
     secondaryDone,
     noVehicleLosses,
-    total: win + secondary + noVehicleLosses,
+    ...(escortBonus > 0 ? { escortBonus, escortExtraCount } : {}),
+    total: win + secondary + noVehicleLosses + escortBonus,
   };
 }
 
@@ -372,8 +387,15 @@ export function recordMissionVictory(
   startVehicleIds: readonly number[],
 ): { save: CampaignSave; pointsEarned: CampaignPointsBreakdown; survivors: CarriedUnit[] } {
   const vehicleLosses = countPlayerVehicleLosses(sim, def.playerSide, startVehicleIds);
-  const pointsEarned = computeMissionPoints(def, objectives, 1, vehicleLosses);
-  const { survivors, nextSeq } = extractSurvivors(sim, def.playerSide, save.nextUnitSeq);
+  const primaryEscort = def.objectives.find((o) => o.primary && o.kind === 'escort');
+  const extraEscortCount =
+    sim.mission?.convoy && primaryEscort && primaryEscort.kind === 'escort'
+      ? Math.max(0, sim.mission.convoy.arrivedIds.length - primaryEscort.required)
+      : 0;
+  const bonusPerExtra = def.convoy?.bonusPerExtra ?? 0;
+  const pointsEarned = computeMissionPoints(def, objectives, 1, vehicleLosses, extraEscortCount, bonusPerExtra);
+  const convoyExclude = sim.mission?.convoy ? new Set(sim.mission.convoy.truckIds) : undefined;
+  const { survivors, nextSeq } = extractSurvivors(sim, def.playerSide, save.nextUnitSeq, convoyExclude);
   save.nextUnitSeq = nextSeq;
   save.points += pointsEarned.total;
   save.survivors = survivors;

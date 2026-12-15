@@ -15,6 +15,11 @@ export interface MapLayout {
   settlements: SiteDef[];
   /** Entry x = ±(MAP_HALF_M - 40), side 0 west (-x), side 1 east. */
   entries: { side: Side; z: number }[];
+  /**
+   * Extra country roads added after everything else is generated (so the towns, houses and other
+   * missions are untouched): from an entry (index into `entries`) to the edge of a settlement.
+   */
+  extraRoads?: { fromEntry: number; toSite: string }[];
 }
 
 export type CampaignDifficulty = 'normal' | 'hard';
@@ -71,6 +76,8 @@ export interface CampaignPointsBreakdown {
   secondary: number;
   secondaryDone: number;
   noVehicleLosses: number;
+  escortBonus?: number;
+  escortExtraCount?: number;
   total: number;
 }
 
@@ -98,6 +105,17 @@ export interface CampaignSave extends CampaignSnapshot {
   preMissionSnapshot: CampaignSnapshot;
 }
 
+export interface AmbushDef {
+  /** Hold fire until a hostile ground unit is within this range (m), or unit is spotted/fired on. */
+  triggerRange: number;
+  /** Seconds after opening fire before withdrawing. */
+  holdSeconds: number;
+  /** Withdraw early if unit strength falls to or below this fraction (0..1, default 0.65). */
+  retreatStrength?: number;
+  /** Destination to withdraw toward. */
+  retreatTo: Place;
+}
+
 export interface ForceDef {
   pkg?: string;
   pkgFor?: Record<'pl' | 'nato', string>;
@@ -108,6 +126,19 @@ export interface ForceDef {
   at: Place;
   heading?: number;
   spacing?: number;
+  ambush?: AmbushDef;
+}
+
+export interface ConvoyDef {
+  forces: ForceDef[];
+  cargo?: ('fuel' | 'ammo')[];
+  route: Place[];
+  detourRoute: Place[];
+  destination: { site: string; dx?: number; dz?: number; radius: number };
+  spacing?: number;
+  slowScale?: number;
+  normalScale?: number;
+  bonusPerExtra?: number;
 }
 
 export type ObjectiveDef =
@@ -115,11 +146,13 @@ export type ObjectiveDef =
   | { id: string; kind: 'clear'; site: string; radius?: number; holdSeconds?: number; label: string; primary: boolean }
   | { id: string; kind: 'hold'; site: string; seconds: number; label: string; primary: boolean }
   | { id: string; kind: 'buildings'; site: string; dx: number; dz: number; radius: number; label: string; primary: boolean }
-  | { id: string; kind: 'preserve'; maxVehicleLosses: number; label: string; primary: boolean };
+  | { id: string; kind: 'preserve'; maxVehicleLosses: number; label: string; primary: boolean }
+  | { id: string; kind: 'escort'; site: string; dx?: number; dz?: number; radius: number; required: number; label: string; primary: boolean };
 
 export type TriggerWhen =
   | { kind: 'time'; seconds: number }
-  | { kind: 'objective'; id: string };
+  | { kind: 'objective'; id: string }
+  | { kind: 'distance'; to: Place; maxDist: number; who?: 'convoy' | 'player' };
 
 export interface WaveDef {
   forces: ForceDef[];
@@ -133,12 +166,15 @@ export type TriggerAction =
   | { kind: 'message'; text: string }
   | { kind: 'reinforce'; forces: ForceDef[]; rally?: Place }
   | { kind: 'wave'; wave: WaveDef }
-  | { kind: 'bombardment'; weapon: 'mortar' | 'mlrs'; at: Place; radius: number; duration: number };
+  | { kind: 'fpvWave'; count: number; hardCount?: number; from: Place; target?: Place; preferConvoy?: boolean; lancet?: boolean }
+  | { kind: 'bombardment'; weapon: 'mortar' | 'howitzer' | 'mlrs'; at: Place; radius: number; duration: number };
 
 export interface TriggerDef {
   id: string;
   when: TriggerWhen;
   actions: TriggerAction[];
+  /** When true, fires only on 'hard' difficulty. */
+  hardOnly?: boolean;
 }
 
 export interface MissionDef {
@@ -152,6 +188,7 @@ export interface MissionDef {
   debriefLose: string;
   playerSide: Side;
   area: Area;
+  convoy?: ConvoyDef;
   /** roles = buyable package roles for the player */
   player: {
     forces: ForceDef[];
@@ -168,7 +205,7 @@ export interface MissionDef {
     forces: ForceDef[];
     /** extra enemy forces spawned only on the 'hard' campaign difficulty */
     hardForces?: ForceDef[];
-    posture: 'defend' | 'attack' | 'waves';
+    posture: 'defend' | 'attack' | 'waves' | 'ambush';
     buy: boolean;
     points: number;
     defendSites: string[];

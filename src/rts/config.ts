@@ -223,10 +223,11 @@ const W = {
   tow2b: { name: 'TOW-2B', kind: 'atgm', range: 3750, airRange: 0, reload: 13, burst: 1, burstGap: 0, ammo: 7, round: TOW2B, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
   spikeVeh: { name: 'Spike-LR', kind: 'atgm', range: 4000, airRange: 0, reload: 14, burst: 1, burstGap: 0, ammo: 4, round: SPIKE_LR, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
   kornet: { name: '9K135 Kornet (3)', kind: 'atgm', range: 5500, airRange: 0, reload: 12, burst: 1, burstGap: 0, ammo: 3, round: KORNET, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  kornetInf: { name: '9K135 Kornet (4)', kind: 'atgm', range: 5500, airRange: 0, reload: 12, burst: 1, burstGap: 0, ammo: 4, round: KORNET, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: true },
   javelin: { name: 'FGM-148 Javelin', kind: 'atgm', range: 2500, airRange: 0, reload: 20, burst: 1, burstGap: 0, ammo: 3, round: JAVELIN, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
   spikeInf: { name: 'Spike-LR', kind: 'atgm', range: 4000, airRange: 0, reload: 20, burst: 1, burstGap: 0, ammo: 2, round: SPIKE_LR, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
   carlGustaf: { name: 'Carl-Gustaf 84 mm', kind: 'rocket', range: 700, airRange: 0, reload: 9, burst: 1, burstGap: 0, ammo: 5, round: CG84, dispersionMil: 3.0, movingFactor: 0, vsArmour: true, vsSoft: false },
-  rpg7v2: { name: 'RPG-7V2', kind: 'rocket', range: 500, airRange: 0, reload: 8, burst: 1, burstGap: 0, ammo: 6, round: PG7VR, dispersionMil: 3.5, movingFactor: 0, vsArmour: true, vsSoft: false },
+  rpg7v2: { name: 'RPG-7V2', kind: 'rocket', range: 500, airRange: 0, reload: 8, burst: 1, burstGap: 0, ammo: 6, round: PG7VR, dispersionMil: 3.5, movingFactor: 0, vsArmour: true, vsSoft: true },
   metis: { name: '9K115-2 Metis-M1', kind: 'atgm', range: 2000, airRange: 0, reload: 18, burst: 1, burstGap: 0, ammo: 2, round: METIS, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
   jagm: { name: 'AGM-179 JAGM (8)', kind: 'atgm', range: 8000, airRange: 0, reload: 6, burst: 1, burstGap: 0, ammo: 8, round: JAGM, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
   vikhr: { name: '9M127 Wichr-1 (12)', kind: 'atgm', range: 10000, airRange: 0, reload: 6, burst: 1, burstGap: 0, ammo: 12, round: VIKHR, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
@@ -235,6 +236,7 @@ const W = {
   stinger: { name: 'FIM-92 Stinger', kind: 'sam', range: 0, airRange: 4800, reload: 6, burst: 1, burstGap: 0, ammo: 4, round: STINGER, dispersionMil: 0, movingFactor: 1, vsArmour: false, vsSoft: false },
   wierba: { name: '9K333 Wierba (4)', kind: 'sam', range: 0, airRange: 6000, reload: 5.5, burst: 1, burstGap: 0, ammo: 4, round: PIORUN, dispersionMil: 0, movingFactor: 1, vsArmour: false, vsSoft: false },
   piorun: { name: 'Piorun (4)', kind: 'sam', range: 0, airRange: 6500, reload: 5.5, burst: 1, burstGap: 0, ammo: 4, round: PIORUN, dispersionMil: 0, movingFactor: 1, vsArmour: false, vsSoft: false },
+  piorunPoprad: { name: 'Piorun (8)', kind: 'sam', range: 0, airRange: 6500, reload: 2.5, burst: 1, burstGap: 0, ammo: 8, round: PIORUN, dispersionMil: 0, movingFactor: 1, vsArmour: false, vsSoft: false },
   a38m: { name: '2 × 30 mm 2A38M', kind: 'aagun', range: 2000, airRange: 4000, reload: 1.4, burst: 10, burstGap: 0.05, ammo: 1400, round: UBR8, roundSoft: UOF8, dispersionMil: 1.5, movingFactor: 1.5, vsArmour: true, vsSoft: true },
   sam57e6: { name: '57E6 (Pancyr-S1)', kind: 'sam', range: 0, airRange: 20000, reload: 6, burst: 1, burstGap: 0, ammo: 12, round: R57E6, dispersionMil: 0, movingFactor: 0, vsArmour: false, vsSoft: false },
   camm: { name: 'CAMM (Narew)', kind: 'sam', range: 0, airRange: 25000, reload: 6, burst: 1, burstGap: 0, ammo: 8, round: RCAMM, dispersionMil: 0, movingFactor: 0, vsArmour: false, vsSoft: false },
@@ -390,7 +392,7 @@ export const UNITS = {
     key: 'poprad', name: 'Plot. Poprad', short: 'Poprad', side: 0, cls: 'aa', mobility: 'wheeled', hp: 1,
     roadSpeed: 23, offSpeed: 12, turnRate: 38 * DEG, accel: 2.2, amphibious: false,
     armour: LIGHT(18, 12), size: { l: 5.5, w: 2.45, hullH: 1.9, h: 2.9 }, optics: 4800, thermal: true, signature: 0.85,
-    weapons: [W.piorun], capacity: 0, smoke: 2,
+    weapons: [W.piorunPoprad, W.wkm], capacity: 0, smoke: 2,
   },
   plAaInf: {
     key: 'plAaInf', name: 'Zespół Piorun + WKM', short: 'Piorun+WKM', side: 0, cls: 'infantry', mobility: 'foot', hp: 5,
@@ -447,6 +449,12 @@ export const UNITS = {
     roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
     armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, signature: 0.3,
     weapons: [W.rpg7v2, W.metis, W.pkm, W.ak12], capacity: 0, reconDrones: 1, fpvDrones: 1,
+  },
+  ruAtgm: {
+    key: 'ruAtgm', name: 'Zespół ppk Kornet', short: 'Kornet', side: 1, cls: 'infantry', mobility: 'foot', hp: 4,
+    roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
+    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 2400, thermal: true, signature: 0.25,
+    weapons: [W.kornetInf, W.ak12], capacity: 0,
   },
   pancyr: {
     key: 'pancyr', name: 'Plot. Pancyr-S1', short: 'Pancyr-S1', side: 1, cls: 'aa', mobility: 'wheeled', hp: 1,
@@ -580,12 +588,13 @@ export interface DroneFactionNames {
   recon: string;
   fpv: string;
   mission: string;
+  lancet?: string;
 }
 
 export const DRONE_NAMES: Record<Faction, DroneFactionNames> = {
   nato: { recon: 'Dron rozpoznawczy (Raven)', fpv: 'Dron FPV', mission: 'RQ-7 Shadow' },
   pl: { recon: 'Dron rozpoznawczy', fpv: 'Dron FPV', mission: 'Dron FlyEye' },
-  ru: { recon: 'Dron rozpoznawczy', fpv: 'Dron FPV', mission: 'Orłan-10' },
+  ru: { recon: 'Dron rozpoznawczy', fpv: 'Dron FPV', mission: 'Orłan-10', lancet: 'Lancet' },
 };
 
 export const DRONE = {
@@ -604,6 +613,12 @@ export const DRONE = {
   fpvDiveSpeed: 55,
   fpvDiveDist: 90,
   fpvPen: 150,
+  /** high-band loitering munition (Lancet) */
+  lancetAlt: 120,
+  lancetSpeed: 42,
+  lancetDiveSpeed: 68,
+  lancetDiveDist: 140,
+  lancetPen: 180,
   /** support-panel fixed-wing recon missions */
   missionCount: 4,
   missionAlt: 300,
@@ -623,6 +638,11 @@ export const DRONE = {
 export const FPV_ROUND: Round = round({
   label: 'FPV HEAT', v0: 35, k: 0, pen0: DRONE.fpvPen, damage: 0.75,
   blastRadius: 3.5, lethalRadius: 6, effect: 'heat', topAttack: true,
+});
+
+export const LANCET_ROUND: Round = round({
+  label: 'Lancet HEAT', v0: 42, k: 0, pen0: DRONE.lancetPen, damage: 0.9,
+  blastRadius: 4.5, lethalRadius: 8, effect: 'heat', topAttack: true,
 });
 
 export const SMOKE = {

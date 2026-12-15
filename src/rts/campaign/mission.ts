@@ -1,13 +1,14 @@
 // Campaign mission runtime: force spawning, objective tracking, win/loss rules and save state.
 
 import { PACKAGES, packagesFor, type Package, type Side, SPEC } from '../config';
-import { launchOffmapFpvDrone } from '../sim/drones';
+import { launchLancetDrone, launchOffmapFpvDrone } from '../sim/drones';
 import { createGroup } from '../sim/groups';
 import { orderMove } from '../sim/orders';
 import type { Sim } from '../sim/sim';
 import { isCounterBatteryReady, isRevealedArtillery } from '../sim/spotting';
 import type { Unit } from '../sim/unit';
 import { applyMissionFloor } from './campaignSave';
+import { type ConvoyPlain, ConvoyState } from './convoy';
 import { missionById } from './missions';
 import { findFreeSpot } from './placement';
 import { PLAYER_PKG, resolveForceSpec } from './roles';
@@ -22,7 +23,7 @@ export interface ObjectiveProgress {
 }
 
 export interface ActiveBombardment {
-  weapon: 'mortar' | 'mlrs';
+  weapon: 'mortar' | 'howitzer' | 'mlrs';
   side: Side;
   x: number;
   z: number;
@@ -35,6 +36,14 @@ export interface PendingWave {
   unitIds: number[];
   route: { x: number; z: number }[];
   target: { x: number; z: number };
+}
+
+export interface PendingAmbush {
+  unitId: number;
+  triggerRange: number;
+  holdSeconds: number;
+  retreatStrength: number;
+  retreatTo: { x: number; z: number };
 }
 
 export interface MissionSaveData {
@@ -51,6 +60,8 @@ export interface MissionSaveData {
   firedTriggers?: string[];
   bombardments?: ActiveBombardment[];
   pendingWaves?: PendingWave[];
+  pendingAmbushes?: PendingAmbush[];
+  convoy?: ConvoyPlain | null;
 }
 
 export class MissionState {
@@ -68,6 +79,8 @@ export class MissionState {
   firedTriggers: string[] = [];
   bombardments: ActiveBombardment[] = [];
   pendingWaves: PendingWave[] = [];
+  pendingAmbushes: PendingAmbush[] = [];
+  convoy: ConvoyState | null = null;
   /** In-memory definition reference so custom/test missions work even if not in global MISSIONS. */
   readonly def?: MissionDef;
 
@@ -108,6 +121,8 @@ export class MissionState {
         route: w.route.map((p) => ({ ...p })),
         target: { ...w.target },
       })),
+      ...(this.pendingAmbushes.length > 0 ? { pendingAmbushes: this.pendingAmbushes.map((a) => ({ ...a, retreatTo: { ...a.retreatTo } })) } : {}),
+      ...(this.convoy ? { convoy: this.convoy.toPlain() } : {}),
     };
   }
 
@@ -131,6 +146,8 @@ export class MissionState {
       route: w.route.map((p) => ({ ...p })),
       target: { ...w.target },
     }));
+    st.pendingAmbushes = (data.pendingAmbushes ?? []).map((a) => ({ ...a, retreatTo: { ...a.retreatTo } }));
+    st.convoy = data.convoy ? ConvoyState.fromPlain(data.convoy) : null;
     return st;
   }
 }
@@ -327,6 +344,99 @@ function spawnCarriedUnits(sim: Sim, units: readonly CarriedUnit[], anchorPlace:
   return [...spawnedByIdx.values()];
 }
 
+/** Walks `distM` metres along a road polyline starting at `entry` (oriented away from `entry`). */
+function alongRoadPolyline(road: readonly [number, number][], entry: { x: number; z: number }, distM: number): { x: number; z: number; heading: number } {
+  const [ax0, az0] = road[0]!;
+  const ordered = Math.hypot(ax0 - entry.x, az0 - entry.z) < 5 ? road : [...road].reverse();
+  let left = Math.max(40, distM);
+  for (let k = 1; k < ordered.length; k++) {
+    const [ax, az] = ordered[k - 1]!;
+    const [bx, bz] = ordered[k]!;
+    const len = Math.hypot(bx - ax, bz - az);
+    if (left <= len && len > 1e-3) {
+      const t = left / len;
+      return { x: ax + (bx - ax) * t, z: az + (bz - az) * t, heading: Math.atan2(bx - ax, bz - az) };
+    }
+    left -= len;
+  }
+  const [x, z] = ordered[ordered.length - 1]!;
+  return { x, z, heading: entry.x < 0 ? Math.PI / 2 : -Math.PI / 2 };
+}
+
+/** Picks the entry road heading closest to `towards` so convoy columns spawn on the intended branch. */
+function pickEntryRoadToward(sim: Sim, entry: { x: number; z: number }, towards: { x: number; z: number }): readonly [number, number][] | null {
+  let bestRoad: readonly [number, number][] | null = null;
+  let bestScore = Infinity;
+  for (const r of sim.map.roads) {
+    if (r.length < 2) continue;
+    const [ax, az] = r[0]!;
+    const [bx, bz] = r[r.length - 1]!;
+    if (Math.hypot(ax - entry.x, az - entry.z) >= 5 && Math.hypot(bx - entry.x, bz - entry.z) >= 5) continue;
+    const sample = alongRoadPolyline(r, entry, 900);
+    const d = Math.hypot(sample.x - towards.x, sample.z - towards.z);
+    if (d < bestScore) {
+      bestScore = d;
+      bestRoad = r;
+    }
+  }
+  return bestRoad;
+}
+
+function spawnConvoyUnits(sim: Sim, def: MissionDef, playerSide: Side, playerFaction: 'pl' | 'nato'): ConvoyState | null {
+  const convDef = def.convoy;
+  if (!convDef) return null;
+  const route = convDef.route.map((p) => resolvePlace(sim, p, playerSide));
+  const detourRoute = convDef.detourRoute.map((p) => resolvePlace(sim, p, playerSide));
+  const destSite = sim.map.settlements.find((s) => s.name === convDef.destination.site);
+  if (!destSite) throw new Error(`mission ${def.id}: unknown convoy destination ${convDef.destination.site}`);
+  const destination = {
+    x: destSite.x + (convDef.destination.dx ?? 0),
+    z: destSite.z + (convDef.destination.dz ?? 0),
+    radius: convDef.destination.radius,
+  };
+
+  const spacing = convDef.spacing ?? 30;
+  const truckIds: number[] = [];
+  let cargoIdx = 0;
+
+  for (const f of convDef.forces) {
+    const spec = resolveForceSpec(f, playerFaction);
+    if ('entry' in f.at) {
+      const entries = sim.map.entries.filter((e) => e.side === playerSide);
+      const entry = entries[f.at.entry % entries.length]!;
+      const branch = route[0] ? pickEntryRoadToward(sim, entry, route[0]) : null;
+      const leadDist = 420 - (f.at.offset ?? 0);
+      for (let i = 0; i < spec.units.length; i++) {
+        const key = spec.units[i]!;
+        const dist = Math.max(180, leadDist - i * spacing);
+        const pos = branch ? alongRoadPolyline(branch, entry, dist) : sim.map.alongEntryRoad(entry, dist);
+        const u = sim.spawn(key, playerSide, pos.x, pos.z, pos.heading);
+        u.cargo = convDef.cargo?.[cargoIdx] ?? (cargoIdx % 2 === 0 ? 'fuel' : 'ammo');
+        cargoIdx++;
+        truckIds.push(u.id);
+      }
+    } else {
+      const spawned = spawnForce(sim, f, playerSide, playerFaction);
+      for (const u of spawned) {
+        if (u.isInfantry) continue;
+        u.cargo = convDef.cargo?.[cargoIdx] ?? (cargoIdx % 2 === 0 ? 'fuel' : 'ammo');
+        cargoIdx++;
+        truckIds.push(u.id);
+      }
+    }
+  }
+
+  return new ConvoyState({
+    truckIds,
+    route,
+    detourRoute,
+    destination,
+    slowScale: convDef.slowScale,
+    normalScale: convDef.normalScale,
+    bonusPerExtra: convDef.bonusPerExtra,
+  });
+}
+
 /** Spawns mission forces, sets starting command points, mission area and MissionState on `sim`. */
 export function setupMission(
   sim: Sim,
@@ -389,11 +499,28 @@ export function setupMission(
     }
   }
 
-  for (const f of def.enemy.forces) {
-    spawnForce(sim, f, enemySide, playerFaction);
-  }
+  const convoy = spawnConvoyUnits(sim, def, playerSide, playerFaction);
+
+  const pendingAmbushes: PendingAmbush[] = [];
+  const spawnEnemyForce = (f: ForceDef) => {
+    const spawned = spawnForce(sim, f, enemySide, playerFaction);
+    if (f.ambush) {
+      const retreatTo = resolvePlace(sim, f.ambush.retreatTo, enemySide);
+      for (const u of spawned) {
+        u.holdFire = true;
+        pendingAmbushes.push({
+          unitId: u.id,
+          triggerRange: f.ambush.triggerRange,
+          holdSeconds: f.ambush.holdSeconds,
+          retreatStrength: f.ambush.retreatStrength ?? 0.65,
+          retreatTo,
+        });
+      }
+    }
+  };
+  for (const f of def.enemy.forces) spawnEnemyForce(f);
   if (difficulty === 'hard') {
-    for (const f of def.enemy.hardForces ?? []) spawnForce(sim, f, enemySide, playerFaction);
+    for (const f of def.enemy.hardForces ?? []) spawnEnemyForce(f);
   }
 
   const objectives: ObjectiveProgress[] = def.objectives.map((o) => ({
@@ -405,6 +532,8 @@ export function setupMission(
   const state = new MissionState(def.id, playerFaction, objectives, startIds, startVehicleIds, difficulty, def);
   state.campaign = Boolean(options?.campaign);
   state.toppedUp = toppedUp;
+  state.convoy = convoy;
+  state.pendingAmbushes = pendingAmbushes;
   sim.mission = state;
   return state;
 }
@@ -518,15 +647,52 @@ export function updateMission(sim: Sim): void {
           sim.message(playerSide, `Cel nieudany: ${objDef.label}`);
         }
       }
+    } else if (objDef.kind === 'escort') {
+      const convoy = state.convoy;
+      if (convoy) {
+        const arrivedSet = new Set(convoy.arrivedIds);
+        const arrived = convoy.arrivedIds.length;
+        const aliveMovable = convoy.truckIds.filter((id) => {
+          if (arrivedSet.has(id)) return false;
+          const u = sim.units.get(id);
+          return Boolean(u && u.alive && !u.immobilized);
+        }).length;
+        const possible = arrived + aliveMovable;
+        if (possible < objDef.required) {
+          if (prog.status !== 'failed') {
+            prog.status = 'failed';
+            sim.message(playerSide, `Cel nieudany: ${objDef.label}`);
+          }
+          if (objDef.primary) {
+            state.result = 0;
+            state.failReason = `Zbyt mało ciężarówek może jeszcze dotrzeć (${possible}/${objDef.required}).`;
+            sim.winner = enemySide;
+            sim.message(playerSide, `Misja nieudana: ${state.failReason}`);
+            return;
+          }
+        } else if (arrived >= objDef.required && prog.status !== 'done') {
+          prog.status = 'done';
+          sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+        }
+      }
     }
   }
 
-  // Victory: every primary objective is done simultaneously.
+  // Victory: every primary objective is done (for escort missions, wait while movable trucks are still finishing the drive unless time expires).
   const primaries = def.objectives.filter((o) => o.primary);
   const allPrimariesDone =
     primaries.length > 0 &&
     primaries.every((o) => state.objectives.find((p) => p.id === o.id)?.status === 'done');
-  if (allPrimariesDone) {
+  const convoyStillDriving = Boolean(
+    state.convoy &&
+      state.convoy.truckIds.some((id) => {
+        if (state.convoy!.arrivedIds.includes(id)) return false;
+        const u = sim.units.get(id);
+        return Boolean(u && u.alive && !u.immobilized);
+      }),
+  );
+  const timeUp = def.fail.timeLimit !== undefined && sim.time > def.fail.timeLimit;
+  if (allPrimariesDone && (!convoyStillDriving || timeUp)) {
     for (const objDef of def.objectives) {
       if (objDef.kind !== 'preserve' && objDef.kind !== 'buildings') continue;
       const prog = state.objectives.find((p) => p.id === objDef.id);
@@ -542,7 +708,7 @@ export function updateMission(sim: Sim): void {
   }
 
   // Defeat: time limit exceeded or excessive losses among starting units.
-  if (def.fail.timeLimit !== undefined && sim.time > def.fail.timeLimit) {
+  if (timeUp) {
     state.result = 0;
     state.failReason = 'Przekroczono limit czasu misji.';
     sim.winner = enemySide;
@@ -574,11 +740,24 @@ function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide:
   const fired = new Set(state.firedTriggers);
   for (const trig of def.events) {
     if (fired.has(trig.id)) continue;
+    if (trig.hardOnly && state.difficulty !== 'hard') continue;
     const when = trig.when;
-    const ready =
-      when.kind === 'time'
-        ? sim.time >= when.seconds
-        : state.objectives.find((o) => o.id === when.id)?.status === 'done';
+    let ready = false;
+    if (when.kind === 'time') {
+      ready = sim.time >= when.seconds;
+    } else if (when.kind === 'objective') {
+      ready = state.objectives.find((o) => o.id === when.id)?.status === 'done';
+    } else if (when.kind === 'distance') {
+      const pt = resolvePlace(sim, when.to, playerSide);
+      const who = when.who ?? (state.convoy ? 'convoy' : 'player');
+      const candidates =
+        who === 'convoy' && state.convoy
+          ? state.convoy.truckIds
+              .map((id) => sim.units.get(id))
+              .filter((u): u is Unit => Boolean(u && u.alive && u.onMap))
+          : sim.unitList.filter((u) => u.alive && u.onMap && u.side === playerSide && !u.isAir);
+      ready = candidates.some((u) => Math.hypot(u.x - pt.x, u.z - pt.z) <= when.maxDist);
+    }
     if (!ready) continue;
 
     state.firedTriggers.push(trig.id);
@@ -653,6 +832,56 @@ function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide:
             launchOffmapFpvDrone(sim, enemySide, fromX, fromZ + (i - (wave.fpvDrones - 1) / 2) * 30, tx, tz, pick?.id ?? -1);
           }
         }
+      } else if (action.kind === 'fpvWave') {
+        const count = state.difficulty === 'hard' && action.hardCount !== undefined ? action.hardCount : action.count;
+        const from = resolvePlace(sim, action.from, enemySide);
+        const fallbackPt = action.target
+          ? resolvePlace(sim, action.target, playerSide)
+          : state.convoy?.destination ?? { x: 0, z: 0 };
+
+        if (action.lancet) {
+          const aaTargets = sim.unitList.filter(
+            (u) => u.onMap && u.side === playerSide && u.spec.cls === 'aa',
+          );
+          const fallbackVehs =
+            aaTargets.length > 0
+              ? aaTargets
+              : sim.unitList.filter((u) => u.onMap && u.side === playerSide && !u.isAir && !u.isInfantry);
+          for (let i = 0; i < count; i++) {
+            const pick = fallbackVehs.length > 0 ? fallbackVehs[i % fallbackVehs.length]! : null;
+            const tx = pick ? pick.x : fallbackPt.x;
+            const tz = pick ? pick.z : fallbackPt.z;
+            launchLancetDrone(sim, enemySide, from.x, from.z + (i - (count - 1) / 2) * 40, tx, tz, pick?.id ?? -1);
+          }
+        } else {
+          const arrivedSet = new Set(state.convoy?.arrivedIds ?? []);
+          const convoyTargets =
+            action.preferConvoy && state.convoy
+              ? state.convoy.truckIds
+                  .filter((id) => !arrivedSet.has(id))
+                  .map((id) => sim.units.get(id))
+                  .filter((u): u is Unit => Boolean(u && u.alive && u.onMap))
+              : [];
+          const otherTargets = sim.unitList.filter(
+            (u) => u.onMap && u.side === playerSide && !u.isAir && !u.isInfantry,
+          );
+          const pool = convoyTargets.length > 0 ? convoyTargets : otherTargets;
+          for (let i = 0; i < count; i++) {
+            const pick = pool.length > 0 ? pool[i % pool.length]! : null;
+            const tx = pick ? pick.x : fallbackPt.x + (sim.rng.next() - 0.5) * 160;
+            const tz = pick ? pick.z : fallbackPt.z + (sim.rng.next() - 0.5) * 160;
+            launchOffmapFpvDrone(
+              sim,
+              enemySide,
+              from.x + i * 140,
+              from.z + (i - (count - 1) / 2) * 35,
+              tx,
+              tz,
+              pick?.id ?? -1,
+              { preferConvoy: action.preferConvoy, seekerRange: 1400, lockWithoutSpot: true },
+            );
+          }
+        }
       } else if (action.kind === 'bombardment') {
         const pt = resolvePlace(sim, action.at, enemySide);
         state.bombardments.push({
@@ -672,6 +901,7 @@ function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide:
 function updateBombardments(sim: Sim, state: MissionState): void {
   if (state.bombardments.length === 0) return;
   const mortarRound = SPEC.chosta.weapons[0]!.round!;
+  const howitzerRound = SPEC.msta.weapons[0]!.round!;
   const mlrsRound = SPEC.tornado.weapons[0]!.round!;
   for (const b of state.bombardments) {
     while (sim.time <= b.until && sim.time >= b.nextShotAt) {
@@ -691,6 +921,22 @@ function updateBombardments(sim: Sim, state: MissionState): void {
           });
         }
         b.nextShotAt += 6;
+      } else if (b.weapon === 'howitzer') {
+        for (let i = 0; i < 3; i++) {
+          const ang = sim.rng.next() * Math.PI * 2;
+          const r = Math.sqrt(sim.rng.next()) * b.radius;
+          sim.shells.push({
+            x: b.x + Math.cos(ang) * r,
+            z: b.z + Math.sin(ang) * r,
+            t: sim.time + 4.5 + i * 1.1 + sim.rng.next() * 0.8,
+            side: b.side,
+            round: howitzerRound,
+            topPen: 60,
+            size: 1.5,
+            warned: false,
+          });
+        }
+        b.nextShotAt += 8;
       } else {
         const ang = sim.rng.next() * Math.PI * 2;
         const r = Math.sqrt(sim.rng.next()) * b.radius;

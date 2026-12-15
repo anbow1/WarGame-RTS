@@ -131,6 +131,7 @@ export class Overlay {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.viewW, this.viewH);
     if (sim.area) this.drawArea(sim, sim.area, camera);
+    this.drawConvoyZone(sim, camera);
     this.drawObjectives(sim, camera);
     this.drawGarrisons(sim, camera);
     this.drawGhosts(sim, camera);
@@ -327,6 +328,70 @@ export class Overlay {
     }
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  private drawConvoyZone(sim: Sim, camera: THREE.Camera): void {
+    const c = sim.mission?.convoy;
+    if (!c) return;
+    const ctx = this.ctx;
+    const dest = c.destination;
+
+    // Subtle route guide along the active convoy route.
+    const route = c.activeRoute();
+    if (route.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = c.detour ? 'rgba(255, 200, 90, 0.45)' : 'rgba(120, 210, 255, 0.4)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      let started = false;
+      for (const wp of route) {
+        const p = this.project(camera, wp.x, Math.max(0, sim.map.heightAt(wp.x, wp.z)) + 2, wp.z);
+        if (!p) {
+          started = false;
+          continue;
+        }
+        if (!started) {
+          ctx.moveTo(p[0], p[1]);
+          started = true;
+        } else {
+          ctx.lineTo(p[0], p[1]);
+        }
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    // Destination assembly ring around Grabowo.
+    ctx.save();
+    ctx.strokeStyle = '#80e0a8';
+    ctx.globalAlpha = 0.65;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    for (let k = 0; k <= 48; k++) {
+      const a = (k / 48) * Math.PI * 2;
+      const x = dest.x + Math.cos(a) * dest.radius;
+      const z = dest.z + Math.sin(a) * dest.radius;
+      const p = this.project(camera, x, Math.max(0, sim.map.heightAt(x, z)) + 2, z);
+      if (!p) continue;
+      if (k === 0) ctx.moveTo(p[0], p[1]);
+      else ctx.lineTo(p[0], p[1]);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    const labelPt = this.project(camera, dest.x, Math.max(0, sim.map.heightAt(dest.x, dest.z)) + 28, dest.z);
+    if (labelPt) {
+      ctx.fillStyle = 'rgba(10, 14, 12, 0.72)';
+      ctx.fillRect(labelPt[0] - 66, labelPt[1] - 24, 132, 20);
+      ctx.fillStyle = '#9ae89a';
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(`Strefa konwoju (${c.arrivedIds.length}/${c.truckIds.length})`, labelPt[0], labelPt[1] - 10);
+    }
     ctx.restore();
   }
 
@@ -722,7 +787,7 @@ export class Overlay {
       ctx.fill();
       ctx.stroke();
       ctx.beginPath();
-      if (d.kind === 'mission') {
+      if (d.kind === 'mission' || d.kind === 'lancet') {
         ctx.moveTo(ix - r * 0.65, iy + r * 0.15);
         ctx.lineTo(ix, iy - r * 0.45);
         ctx.lineTo(ix + r * 0.65, iy + r * 0.15);
@@ -737,7 +802,7 @@ export class Overlay {
         ctx.fillStyle = '#d8f6ff';
         ctx.font = `600 ${Math.round(9 * scale)}px system-ui`;
         ctx.textAlign = 'center';
-        const tag = d.kind === 'fpv' ? 'FPV' : d.kind === 'mission' ? 'UAV' : 'DRON';
+        const tag = d.kind === 'fpv' ? 'FPV' : d.kind === 'lancet' ? 'LANCET' : d.kind === 'mission' ? 'UAV' : 'DRON';
         ctx.fillText(tag, ix, iy - r - 3);
       }
     }

@@ -23,20 +23,7 @@ import {
   vehicleRepairCost,
 } from './campaign/campaignSave';
 import { setupMission } from './campaign/mission';
-import {
-  campaignAiDifficulty,
-  campaignDifficultyLabel,
-  decodeRetryFlag,
-  describeCarriedForces,
-  describeMissionForces,
-  encodeRetryFlag,
-  formatCarriedUnitSummary,
-  formatClock,
-  missionBriefing,
-  objectiveStatusMark,
-  parseCampaignDifficulty,
-  unitAmmoFraction,
-} from './campaign/missionUi';
+import { describeCarriedForces, describeConvoyForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, formatCarriedUnitSummary, formatClock, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel } from './campaign/missionUi';
 import { CAMPAIGN_CATALOG, CAMPAIGN_TOTAL_MISSIONS, missionById, MISSIONS } from './campaign/missions';
 import type { CampaignDifficulty, CampaignSave, MissionDef } from './campaign/types';
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
@@ -490,6 +477,11 @@ function openBriefing(
     for (const line of describeCarriedForces(floorRes.units)) {
       const li = document.createElement('li');
       li.textContent = line;
+      forcesList.append(li);
+    }
+    for (const line of describeConvoyForces(def, faction)) {
+      const li = document.createElement('li');
+      li.textContent = `${line} (konwój)`;
       forcesList.append(li);
     }
   } else {
@@ -1032,6 +1024,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
               }
               if (pointsEarned.noVehicleLosses > 0) {
                 addLine(`Premia bez strat pojazdów: +${pointsEarned.noVehicleLosses} pkt`);
+              }
+              if (pointsEarned.escortBonus && pointsEarned.escortBonus > 0) {
+                addLine(`Dodatkowe ciężarówki (${pointsEarned.escortExtraCount ?? 0}): +${pointsEarned.escortBonus} pkt`);
               }
               addLine(`Razem zdobyto: +${pointsEarned.total} pkt (saldo: ${camp.points} pkt)`);
               ptsBox.append(h, list);

@@ -35,6 +35,7 @@ import { Sim } from '../src/rts/sim/sim';
 
 const m1 = MISSIONS[0]!;
 const m2 = MISSIONS[1]!;
+const m3 = MISSIONS[2]!;
 const map = new GameMap(CAMPAIGN_LAYOUT.seed, CAMPAIGN_LAYOUT);
 
 function makeMemoryStorage(): StorageLike & { data: Map<string, string> } {
@@ -465,7 +466,7 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
     }
   });
 
-  it('winning mission 2 marks campaign complete and keeps the save for mission 3', () => {
+  it('winning mission 2 advances to refit for mission 3, carries escort + fresh convoy into m3, and winning m3 completes campaign', () => {
     const camp = createNewCampaign('pl', 'normal');
     camp.missionIndex = 2;
     camp.phase = 'briefing';
@@ -487,7 +488,7 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
     expect(pointsEarned.total).toBe(100);
     expect(camp.points).toBe(125);
     expect(camp.missionIndex).toBe(3);
-    expect(camp.phase).toBe('complete');
+    expect(camp.phase).toBe('refit');
     expect(camp.completedMissions).toEqual(['m1-lipnik', 'm2-lipnik']);
     expect(camp.survivors.length).toBeGreaterThanOrEqual(6);
 
@@ -495,8 +496,59 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
     storeCampaignSave(camp, storage);
     const reloaded = readCampaignSave(storage);
     expect(reloaded).not.toBeNull();
-    expect(reloaded!.phase).toBe('complete');
+    expect(reloaded!.phase).toBe('refit');
     expect(reloaded!.missionIndex).toBe(3);
     expect(reloaded!.points).toBe(125);
+
+    // Stage 3 save compatibility: missionIndex=3, phase='complete' unlocks to 'refit' now that M3 exists.
+    const stage3Save = JSON.parse(JSON.stringify(reloaded));
+    stage3Save.phase = 'complete';
+    expect(migrateCampaignSave(stage3Save)!.phase).toBe('refit');
+
+    // Mission 3 carries escort survivors (with minFloor) AND always spawns 8 fresh convoy trucks.
+    for (const faction of ['pl', 'nato'] as const) {
+      const sim3 = new Sim(map, 702, [faction, m3.enemy.faction], m3);
+      const escortCarry = [makeFreshCarriedUnit('e1', faction === 'pl' ? 'rosomak' : 'm2a4')];
+      const state3 = setupMission(sim3, m3, faction, 'normal', { carriedUnits: escortCarry, campaign: true });
+      expect(state3.toppedUp).toBe(true);
+      expect(state3.convoy).not.toBeNull();
+      expect(state3.convoy!.truckIds).toHaveLength(8);
+      const expectedTruck = faction === 'pl' ? 'jelcz' : 'fmtv';
+      const trucks = state3.convoy!.truckIds.map((id) => sim3.units.get(id)!);
+      expect(trucks.every((t) => t.key === expectedTruck)).toBe(true);
+      expect(trucks.filter((t) => t.cargo === 'fuel')).toHaveLength(4);
+      expect(trucks.filter((t) => t.cargo === 'ammo')).toHaveLength(4);
+      // Floor ensures at least 2 IFVs, 2 infantry, 1 AA for the escort.
+      const nonConvoy = sim3.unitList.filter((u) => u.side === 0 && !state3.convoy!.truckIds.includes(u.id));
+      expect(nonConvoy.filter((u) => u.spec.cls === 'ifv').length).toBeGreaterThanOrEqual(2);
+      expect(nonConvoy.filter((u) => u.spec.cls === 'infantry').length).toBeGreaterThanOrEqual(2);
+      expect(nonConvoy.filter((u) => u.spec.cls === 'aa').length).toBeGreaterThanOrEqual(1);
+    }
+
+    // Winning Mission 3 with 7/8 trucks awards win (60) + 2 extra trucks (2*15 = 30) = 90 and marks campaign complete.
+    const sim3Win = new Sim(map, 703, ['pl', m3.enemy.faction], m3);
+    const state3Win = setupMission(sim3Win, m3, 'pl', 'normal', { carriedUnits: camp.survivors, campaign: true });
+    state3Win.convoy!.arrivedIds = state3Win.convoy!.truckIds.slice(0, 7);
+    state3Win.objectives[0]!.status = 'done';
+    state3Win.objectives[1]!.status = 'active';
+    state3Win.result = 1;
+    sim3Win.winner = 0;
+    const m3Rec = recordMissionVictory(camp, m3, sim3Win, state3Win.objectives, state3Win.startVehicleIds);
+    expect(m3Rec.pointsEarned).toEqual({
+      win: 60,
+      secondary: 0,
+      secondaryDone: 0,
+      noVehicleLosses: 0,
+      escortBonus: 30,
+      escortExtraCount: 2,
+      total: 90,
+    });
+    expect(camp.missionIndex).toBe(4);
+    expect(camp.phase).toBe('complete');
+    expect(camp.completedMissions).toEqual(['m1-lipnik', 'm2-lipnik', 'm3-konwoj']);
+    // Convoy trucks are not carried over into survivors.
+    const truckSet = new Set(state3Win.convoy!.truckIds);
+    expect(m3Rec.survivors.some((s) => s.key === 'jelcz')).toBe(false);
+    expect(truckSet.size).toBe(8);
   });
 });

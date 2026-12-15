@@ -21,6 +21,12 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #topleft { position: fixed; top: 10px; left: 10px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; z-index: 5; }
 #hud.mission #topleft { top: 48px; left: 8px; }
 #mission-panel { width: 256px; padding: 7px 10px; font-size: 12px; }
+#convoy-panel { width: 256px; padding: 7px 10px; font-size: 12px; pointer-events: auto; }
+#convoy-panel * { touch-action: none; }
+.cp-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-weight: 700; color: #ffe38a; margin-bottom: 6px; font-size: 13px; }
+.cp-head small { font-weight: 400; font-size: 11px; color: #c8d0b8; }
+.cp-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.cp-btns button { min-height: 44px; min-width: 44px; padding: 6px 8px; font-size: 13px; font-weight: 600; }
 .mp-title { font-weight: 700; color: #ffe38a; margin-bottom: 5px; font-size: 13px; }
 .mp-obj { margin: 2px 0; }
 .mp-obj.done { color: #9ae89a; }
@@ -177,7 +183,7 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
   #minimap { width: 150px; height: 150px; }
   #bottom-right { max-width: calc(100% - 356px); }
   #log { max-width: 240px; font-size: 11px; }
-  #mission-panel { width: 210px; font-size: 11px; }
+  #mission-panel, #convoy-panel { width: 210px; font-size: 11px; }
 }
 @media (max-height: 520px) {
   #topleft { top: 50px; }

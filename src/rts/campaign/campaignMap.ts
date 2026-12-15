@@ -24,4 +24,6 @@ export const CAMPAIGN_LAYOUT: MapLayout = {
     { side: 1, z: -1200 },
     { side: 1, z: 1200 },
   ],
+  // mission 3: the convoy road from the west entry Z1 (z = -1200) south-east to Stara Wieś
+  extraRoads: [{ fromEntry: 0, toSite: 'Stara Wieś' }],
 };

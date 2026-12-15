@@ -4,6 +4,7 @@
 
 import { Rng } from '../../core/rng';
 import type { MissionState } from '../campaign/mission';
+import { updateConvoy } from '../campaign/convoy';
 import type { Area, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
 import { type GameMap, type NavClass } from '../map/gameMap';
@@ -187,6 +188,7 @@ export class Sim {
     updateSpotting(this, this.tick);
     for (const g of [...this.groups.values()]) updateGroup(this, g, dt);
     updateOrders(this, dt);
+    if (this.mission?.convoy && this.tick % 10 === 0) updateConvoy(this, dt * 10);
     updateInfantryCover(this);
     for (const id of this.repath) {
       const u = this.units.get(id);

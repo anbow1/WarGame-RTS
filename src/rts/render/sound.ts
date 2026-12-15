@@ -68,7 +68,7 @@ export class BattleSound {
       this.buzzOsc = osc;
       this.buzzGain = gain;
     }
-    const f = closestKind === 'mission' ? 125 : closestKind === 'fpv' ? 280 : 210;
+    const f = closestKind === 'mission' ? 125 : closestKind === 'lancet' ? 170 : closestKind === 'fpv' ? 280 : 210;
     const g = 0.03 * (1 - minD / 240) ** 2;
     this.buzzOsc.frequency.setTargetAtTime(f, this.ctx.currentTime, 0.08);
     this.buzzGain.gain.setTargetAtTime(g, this.ctx.currentTime, 0.08);

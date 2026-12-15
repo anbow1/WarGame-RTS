@@ -193,7 +193,7 @@ function targetValue(w: WeaponState, t: Unit): number {
   const cls = t.spec.cls;
   if (k === 'smallarms') return cls === 'infantry' ? 10 : cls === 'truck' || cls === 'supply' || cls === 'mortar' || cls === 'artillery' ? 4 : cls === 'heli' ? 1 : 0;
   if (k === 'sam') return cls === 'heli' ? 14 : 0;
-  if (k === 'atgm' || k === 'rocket') return cls === 'tank' ? 10 : cls === 'ifv' ? 6 : cls === 'aa' ? 6 : cls === 'mortar' || cls === 'artillery' ? 4 : cls === 'heli' ? 3 : 0;
+  if (k === 'atgm' || k === 'rocket') return cls === 'tank' ? 10 : cls === 'ifv' ? 6 : cls === 'aa' ? 6 : cls === 'mortar' || cls === 'artillery' ? 4 : cls === 'heli' ? 3 : cls === 'truck' || cls === 'supply' ? 2 : 0;
   if (k === 'gun') return cls === 'tank' ? 10 : cls === 'ifv' ? 8 : cls === 'aa' ? 7 : cls === 'mortar' || cls === 'artillery' ? 6 : cls === 'truck' || cls === 'supply' ? 4 : cls === 'infantry' ? 3 : 0;
   // autocannons and AA guns
   if (cls === 'heli') return 12;

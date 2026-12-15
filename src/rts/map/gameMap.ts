@@ -120,6 +120,8 @@ export class GameMap {
         roadCost[c] = Math.min(roadCost[c]!, 0.45);
       }
     });
+    // layout-only extra roads are routed now (same cost surface) but added to the network last
+    const extraRoads = this.routeLayoutRoads(layout, roadCost);
     this.bridges = findBridges(this.roads, this.river);
     placeFords(rng, this.river, this.bridges);
     this.buildHeights();
@@ -131,6 +133,11 @@ export class GameMap {
     const keptStreets = pruneEmptyStreets(streets, this.buildings, this.roads.slice(0, this.streetStart));
     this.roads.length = this.streetStart;
     this.roads.push(...keptStreets);
+    if (extraRoads.length > 0) {
+      // first in the list: the entry roads other missions look up (the last one starting at an entry) stay the same
+      this.roads.unshift(...extraRoads);
+      this.streetStart += extraRoads.length;
+    }
     this.rasteriseCover();
     this.navCost = {
       tracked: this.buildNavCost('tracked'),
@@ -138,6 +145,27 @@ export class GameMap {
       wheeled: this.buildNavCost('wheeled'),
       foot: this.buildNavCost('foot'),
     };
+  }
+
+  /** Routes the layout's extra roads: an entry to the edge of a settlement (stopping short of its houses). */
+  private routeLayoutRoads(layout: MapLayout | undefined, roadCost: Float32Array): Polyline[] {
+    const out: Polyline[] = [];
+    for (const er of layout?.extraRoads ?? []) {
+      const from = this.entries[er.fromEntry];
+      const site = this.settlements.find((s) => s.name === er.toSite);
+      if (!from || !site) throw new Error(`layout: bad extra road ${er.fromEntry} -> ${er.toSite}`);
+      const d = Math.hypot(from.x - site.x, from.z - site.z) || 1;
+      const stop = site.r * 1.05;
+      const to = { x: site.x + ((from.x - site.x) / d) * stop, z: site.z + ((from.z - site.z) / d) * stop };
+      const roads = routeRoads(this.nav, roadCost, [from, to], [[0, 1]], (road) => {
+        for (const [x, z] of road) {
+          const c = this.nav.cellOf(x, z);
+          roadCost[c] = Math.min(roadCost[c]!, 0.45);
+        }
+      });
+      out.push(...roads);
+    }
+    return out;
   }
 
   // --- queries --------------------------------------------------------------------------------

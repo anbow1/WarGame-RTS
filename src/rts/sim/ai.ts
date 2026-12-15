@@ -36,10 +36,29 @@ export interface WaveTask {
   dismounted: boolean;
 }
 
+export interface AmbushTask {
+  unitId: number;
+  triggerRange: number;
+  holdSeconds: number;
+  retreatStrength: number;
+  retreatTo: { x: number; z: number };
+  phase: 'waiting' | 'firing' | 'retreating';
+  openedAt: number;
+  firstShotAt: number;
+}
+
+export interface AiAmbushOptions {
+  triggerRange?: number;
+  holdSeconds?: number;
+  retreatStrength?: number;
+  retreatTo?: { x: number; z: number };
+}
+
 export interface AiOptions {
-  posture?: 'attack' | 'defend' | 'waves';
+  posture?: 'attack' | 'defend' | 'waves' | 'ambush';
   buy?: boolean;
   defendSites?: string[];
+  ambush?: AiAmbushOptions;
 }
 
 export class AiCommander {
@@ -48,9 +67,11 @@ export class AiCommander {
   private readonly groupTasks = new Map<number, GroupTask>();
   private readonly truckTasks = new Map<number, TruckTask>();
   private waveTasks: WaveTask[] = [];
-  private posture: 'attack' | 'defend' | 'waves';
+  private ambushTasks = new Map<number, AmbushTask>();
+  private posture: 'attack' | 'defend' | 'waves' | 'ambush';
   private allowBuy: boolean;
   private defendSites: string[];
+  private ambushOpts?: AiAmbushOptions;
 
   constructor(
     readonly side: Side,
@@ -61,6 +82,8 @@ export class AiCommander {
     this.posture = opts?.posture ?? 'attack';
     this.allowBuy = opts?.buy ?? true;
     this.defendSites = opts?.defendSites ? [...opts.defendSites] : [];
+    this.ambushOpts = opts?.ambush ? structuredClone(opts.ambush) : undefined;
+    if (this.posture === 'ambush') this.nextThink = 0;
   }
 
   /** Plain state for a saved game. */
@@ -70,7 +93,9 @@ export class AiCommander {
     groupTasks: [number, GroupTask][];
     truckTasks: [number, TruckTask][];
     waveTasks?: WaveTask[];
-    posture?: 'attack' | 'defend' | 'waves';
+    ambushTasks?: [number, AmbushTask][];
+    ambushOpts?: AiAmbushOptions;
+    posture?: 'attack' | 'defend' | 'waves' | 'ambush';
     buy?: boolean;
     defendSites?: string[];
   } {
@@ -80,6 +105,8 @@ export class AiCommander {
       groupTasks: [...this.groupTasks],
       truckTasks: [...this.truckTasks],
       waveTasks: structuredClone(this.waveTasks),
+      ambushTasks: structuredClone([...this.ambushTasks]),
+      ...(this.ambushOpts ? { ambushOpts: structuredClone(this.ambushOpts) } : {}),
       posture: this.posture,
       buy: this.allowBuy,
       defendSites: [...this.defendSites],
@@ -93,16 +120,19 @@ export class AiCommander {
     this.posture = s.posture ?? 'attack';
     this.allowBuy = s.buy ?? true;
     this.defendSites = s.defendSites ? [...s.defendSites] : [];
+    this.ambushOpts = s.ambushOpts;
     this.groupTasks.clear();
     for (const [k, v] of s.groupTasks) this.groupTasks.set(k, v);
     this.truckTasks.clear();
     for (const [k, v] of s.truckTasks) this.truckTasks.set(k, v);
     this.waveTasks = s.waveTasks ?? [];
+    this.ambushTasks.clear();
+    for (const [k, v] of s.ambushTasks ?? []) this.ambushTasks.set(k, v);
   }
 
   update(sim: Sim): void {
     if (sim.time < this.nextThink || sim.winner >= 0) return;
-    this.nextThink = sim.time + 2.5;
+    this.nextThink = sim.time + (this.posture === 'ambush' ? 0.5 : 2.5);
     if (this.allowBuy) {
       sim.sides[this.side].points += (this.difficulty - 1) * 3;
       this.buy(sim);
@@ -111,6 +141,8 @@ export class AiCommander {
       this.runDefence(sim);
     } else if (this.posture === 'waves') {
       this.runWaves(sim);
+    } else if (this.posture === 'ambush') {
+      this.runAmbush(sim);
     } else {
       this.formGroups(sim);
       this.runGroups(sim);
@@ -118,7 +150,7 @@ export class AiCommander {
     }
     this.runHelicopters(sim);
     this.runSupport(sim);
-    this.runDrones(sim);
+    if (this.posture !== 'ambush') this.runDrones(sim);
     this.callAir(sim);
   }
 
@@ -232,6 +264,105 @@ export class AiCommander {
       }
     }
     this.waveTasks = kept;
+  }
+
+  /** Ambush posture: hold fire concealed until trigger range / spotted / hit, fire, then withdraw. */
+  private runAmbush(sim: Sim): void {
+    if (sim.mission && sim.mission.pendingAmbushes.length > 0) {
+      while (sim.mission.pendingAmbushes.length > 0) {
+        const a = sim.mission.pendingAmbushes.shift()!;
+        const u = sim.units.get(a.unitId);
+        if (u && u.alive) u.holdFire = true;
+        this.ambushTasks.set(a.unitId, {
+          unitId: a.unitId,
+          triggerRange: a.triggerRange,
+          holdSeconds: a.holdSeconds,
+          retreatStrength: a.retreatStrength,
+          retreatTo: { x: a.retreatTo.x, z: a.retreatTo.z },
+          phase: 'waiting',
+          openedAt: -1,
+          firstShotAt: -1,
+        });
+      }
+    }
+
+    const own = this.own(sim);
+    const enemySide = (1 - this.side) as Side;
+    for (const u of own) {
+      if (this.ambushTasks.has(u.id)) continue;
+      const hasAtgm = u.weapons.some((w) => w.spec.kind === 'atgm');
+      const fallbackRetreat = sim.map.entries.find((e) => e.side === this.side);
+      u.holdFire = true;
+      this.ambushTasks.set(u.id, {
+        unitId: u.id,
+        triggerRange: this.ambushOpts?.triggerRange ?? (hasAtgm ? 900 : 350),
+        holdSeconds: this.ambushOpts?.holdSeconds ?? 25,
+        retreatStrength: this.ambushOpts?.retreatStrength ?? 0.65,
+        retreatTo: this.ambushOpts?.retreatTo
+          ? { ...this.ambushOpts.retreatTo }
+          : { x: fallbackRetreat ? fallbackRetreat.x : this.side === 1 ? 3500 : -3500, z: u.z },
+        phase: 'waiting',
+        openedAt: -1,
+        firstShotAt: -1,
+      });
+    }
+
+    const hostiles = sim.unitList.filter((e) => e.alive && e.onMap && !e.isAir && e.side !== this.side);
+
+    for (const [id, task] of [...this.ambushTasks]) {
+      const u = sim.units.get(id);
+      if (!u || !u.alive) {
+        this.ambushTasks.delete(id);
+        continue;
+      }
+      if (!u.onMap) continue;
+
+      if (task.phase === 'waiting') {
+        u.holdFire = true;
+        const spotted = u.visibleTo[enemySide];
+        const firedOn = sim.time - u.hitAt < 3 || u.suppression > 0.15 || u.strength() < 0.99;
+        let inRange = false;
+        if (!spotted && !firedOn) {
+          for (const e of hostiles) {
+            const d = Math.hypot(e.x - u.x, e.z - u.z);
+            if (d > task.triggerRange) continue;
+            const ey = e.y + (e.isInfantry ? 1.2 : e.spec.size.h * 0.8);
+            if (u.los.has(e.id) || sim.clearLine(u.x, u.y + u.eyeHeight, u.z, e.x, ey, e.z, u.garrison, e.garrison)) {
+              inRange = true;
+              break;
+            }
+          }
+        }
+        if (inRange || spotted || firedOn) {
+          task.phase = 'firing';
+          task.openedAt = sim.time;
+          u.holdFire = false;
+        }
+      } else if (task.phase === 'firing') {
+        u.holdFire = false;
+        if (task.firstShotAt < 0 && u.firedAt >= task.openedAt) {
+          task.firstShotAt = u.firedAt;
+        }
+        const timedOut =
+          task.firstShotAt >= 0
+            ? sim.time - task.firstShotAt >= task.holdSeconds
+            : sim.time - task.openedAt >= task.holdSeconds * 2.5;
+        const tookLosses = u.strength() <= task.retreatStrength;
+        if (timedOut || tookLosses) {
+          task.phase = 'retreating';
+          u.holdFire = true;
+          orderMove(sim, [u], task.retreatTo.x, task.retreatTo.z, { fast: true, aggressive: false });
+        }
+      } else {
+        const dRetreat = Math.hypot(task.retreatTo.x - u.x, task.retreatTo.z - u.z);
+        if (dRetreat <= 90) {
+          u.holdFire = false;
+        } else if (u.orders.length === 0 && !u.path) {
+          u.holdFire = true;
+          orderMove(sim, [u], task.retreatTo.x, task.retreatTo.z, { fast: true, aggressive: false });
+        }
+      }
+    }
   }
 
   /** Defend posture: hold sites, garrison nearby buildings, counter-attack into threatened sites with mobile reserves. */

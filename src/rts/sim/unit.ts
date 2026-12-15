@@ -18,6 +18,8 @@ export interface Order {
   smoke?: boolean;
   /** move: full speed ("bieg"); false is the march pace: slower, quieter, steadier */
   fast?: boolean;
+  /** optional explicit speed multiplier (e.g. convoy slow vs normal speed) */
+  speedScale?: number;
 }
 
 export interface WeaponState {
@@ -145,6 +147,8 @@ export class Unit {
   apsLeft: number;
   /** supply vehicles: ammunition left (loadout-percent points) */
   supplyLeft: number;
+  /** convoy cargo tag (used by convoy missions; fuel mechanic comes in a later stage) */
+  cargo?: 'fuel' | 'ammo';
   /** infantry squads: squad-level recon and FPV strike drone charges */
   reconDrones: number;
   fpvDrones: number;

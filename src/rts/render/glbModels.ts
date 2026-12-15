@@ -453,7 +453,7 @@ export function missionUnitKeys(
     for (const u of spec.units) keys.add(u);
     for (const p of spec.passengers) keys.add(p);
   };
-  for (const f of [...def.player.forces, ...def.enemy.forces, ...(def.enemy.hardForces ?? [])]) {
+  for (const f of [...def.player.forces, ...(def.convoy?.forces ?? []), ...def.enemy.forces, ...(def.enemy.hardForces ?? [])]) {
     addForce(f);
   }
   for (const ev of def.events ?? []) {
@@ -478,7 +478,10 @@ export function missionUnitKeys(
     keys.add(factionSide(def.enemy.faction) === 0 ? 'jet_west' : 'jet_east');
   }
   keys.add('drone_fpv');
-  if (def.enemy.faction === 'ru') keys.add('drone_orlan');
+  if (def.enemy.faction === 'ru') {
+    keys.add('drone_orlan');
+    keys.add('drone_lancet');
+  }
   return [...keys];
 }
 

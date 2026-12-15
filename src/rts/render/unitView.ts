@@ -518,7 +518,14 @@ export class UnitView {
       if (d.shotDown) {
         dv.root.rotation.set(time * 5.5, heading, time * 7.2, 'YXZ');
       } else {
-        const pitch = d.kind === 'fpv' && d.phase === 'dive' ? 0.65 : d.kind === 'mission' ? 0 : 0.16;
+        const pitch =
+          (d.kind === 'fpv' || d.kind === 'lancet') && d.phase === 'dive'
+            ? 0.65
+            : d.kind === 'mission'
+              ? 0
+              : d.kind === 'lancet'
+                ? 0.05
+                : 0.16;
         const roll = d.kind === 'mission' && d.phase === 'loiter' ? -0.25 : 0;
         dv.root.rotation.set(pitch, heading, roll, 'YXZ');
         for (let i = 0; i < dv.rotors.length; i++) dv.rotors[i]!.rotation.y = (i % 2 === 0 ? 1 : -1) * time * 58;
@@ -537,16 +544,17 @@ export class UnitView {
     const root = new THREE.Group();
     const rotors: THREE.Mesh[] = [];
     let prop: THREE.Mesh | null = null;
-    // Loitering munitions (e.g. Russian ZALA Lancet via glbDrone('drone_lancet')) would be wired here once added.
     const glb =
       d.kind === 'fpv'
         ? glbDrone('drone_fpv')
-        : d.kind === 'mission' && faction === 'ru'
-          ? glbDrone('drone_orlan')
-          : null;
+        : d.kind === 'lancet'
+          ? glbDrone('drone_lancet')
+          : d.kind === 'mission' && faction === 'ru'
+            ? glbDrone('drone_orlan')
+            : null;
     if (glb) {
       root.add(glb);
-    } else if (d.kind === 'mission') {
+    } else if (d.kind === 'mission' || d.kind === 'lancet') {
       const m = missionDroneModel(d.side);
       const body = new THREE.Mesh(m.body, this.material);
       root.add(body);

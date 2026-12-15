@@ -30,7 +30,7 @@ export const CAMPAIGN_ROLE_COST: Record<PlayerRole, number> = {
 export const CAMPAIGN_CATALOG: CampaignCatalogEntry[] = [
   { index: 1, id: 'm1-lipnik', title: 'Misja 1: Odbij Lipnik', available: true },
   { index: 2, id: 'm2-lipnik', title: 'Misja 2: Utrzymaj Lipnik', available: true },
-  { index: 3, id: 'm3-konwoj', title: 'Misja 3: Konwój', available: false },
+  { index: 3, id: 'm3-konwoj', title: 'Misja 3: Konwój', available: true },
   { index: 4, id: 'm4-magazyny', title: 'Misja 4: Rajdy na magazyny', available: false },
   { index: 5, id: 'm5-okrazenie', title: 'Misja 5: Okrążenie', available: false },
   { index: 6, id: 'm6-kociol', title: 'Misja 6: Likwidacja kotła', available: false },
@@ -247,6 +247,229 @@ export const MISSIONS: MissionDef[] = [
       },
     ],
     fail: { maxLossFraction: 0.7 },
+  },
+  {
+    id: 'm3-konwoj',
+    index: 3,
+    title: 'Misja 3: Konwój',
+    briefing: [
+      'Kolumna zaopatrzeniowa z paliwem i amunicją musi przebić się z zachodniego wjazdu Z1 do naszego zgrupowania pod Grabowem. Trasa liczy około 6 kilometrów drogą przez Starą Wieś i okolice Borowej.',
+      'Rozpoznanie sygnalizuje rosyjskie zasadzki przeciwpancerne w lasach za Starą Wsią oraz przy Borowej, a także aktywność wrogich dronów FPV. W rejonie przejazdu drogowego przed Grabowem nieprzyjaciel przygotował ogień artylerii.',
+      'Prowadź eskortę i drony rozpoznawcze przed kolumną, wstrzymuj konwój przed zagrożeniem i osłaniaj ciężarówki zestawem przeciwlotniczym. Do Grabowa musi dotrzeć co najmniej pięć z ośmiu ciężarówek.',
+    ],
+    briefingHard: {
+      1: 'Rozpoznanie sygnalizuje silne rosyjskie zasadzki z wyrzutniami Kornet i BWP w lasach za Starą Wsią oraz przy Borowej, częste ataki dronów FPV, a także zagrożenie amunicją krążącą Lancet wymierzoną w naszą obronę przeciwlotniczą.',
+    },
+    debriefWin: 'Konwój z paliwem i amunicją bezpiecznie dotarł pod Grabowo. Oddziały na wschodnim podejściu odzyskały pełną gotowość bojową.',
+    debriefLose: 'Zbyt wiele ciężarówek zostało zniszczonych po drodze lub kolumna nie zdążyła na czas. Zgrupowanie pod Grabowem zostało bez zaopatrzenia.',
+    playerSide: 0,
+    area: { x0: -4096, x1: -100, z0: -3550, z1: -600 },
+    convoy: {
+      forces: [
+        {
+          unitsFor: {
+            pl: ['jelcz', 'jelcz', 'jelcz', 'jelcz', 'jelcz', 'jelcz', 'jelcz', 'jelcz'],
+            nato: ['fmtv', 'fmtv', 'fmtv', 'fmtv', 'fmtv', 'fmtv', 'fmtv', 'fmtv'],
+          },
+          at: { entry: 0 },
+        },
+      ],
+      cargo: ['fuel', 'ammo', 'fuel', 'ammo', 'fuel', 'ammo', 'fuel', 'ammo'],
+      spacing: 30,
+      slowScale: 0.45,
+      normalScale: 0.85,
+      bonusPerExtra: 15,
+      route: [
+        { site: 'Stara Wieś', dx: -1516, dz: 2254 },
+        { site: 'Stara Wieś', dx: -1419, dz: 2187 },
+        { site: 'Stara Wieś', dx: -1212, dz: 2160 },
+        { site: 'Stara Wieś', dx: -1021, dz: 1970 },
+        { site: 'Stara Wieś', dx: -828, dz: 1756 },
+        { site: 'Stara Wieś', dx: -648, dz: 1522 },
+        { site: 'Stara Wieś', dx: -343, dz: 1239 },
+        { site: 'Stara Wieś', dx: -82, dz: 922 },
+        { site: 'Stara Wieś', dx: -92, dz: 487 },
+        { site: 'Stara Wieś', dx: -100, dz: 110 },
+        { site: 'Stara Wieś', dx: 208, dz: 60 },
+        { site: 'Stara Wieś', dx: 503, dz: 291 },
+        { site: 'Stara Wieś', dx: 810, dz: 371 },
+        { site: 'Borowa', dx: -149, dz: -51 },
+        { site: 'Borowa', dx: 159, dz: 228 },
+        { site: 'Borowa', dx: 177, dz: 439 },
+        { site: 'Borowa', dx: 115, dz: 717 },
+        { site: 'Grabowo', dx: 320, dz: -399 },
+        { site: 'Grabowo', dx: 227, dz: -144 },
+        { site: 'Grabowo', dx: 0, dz: 0 },
+      ],
+      detourRoute: [
+        { site: 'Stara Wieś', dx: -1200, dz: 2150 },
+        { site: 'Stara Wieś', dx: -450, dz: 1750 },
+        { site: 'Grabowo', dx: -950, dz: -450 },
+        { site: 'Grabowo', dx: -450, dz: -350 },
+        { site: 'Grabowo', dx: -50, dz: 0 },
+      ],
+      destination: { site: 'Grabowo', dx: 0, dz: 0, radius: 260 },
+    },
+    player: {
+      forces: [
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { site: 'Stara Wieś', dx: -1280, dz: 2195 }, heading: Math.PI * 0.7 },
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { site: 'Stara Wieś', dx: -1355, dz: 2225 }, heading: Math.PI * 0.7 },
+        { role: 'aa', at: { site: 'Stara Wieś', dx: -1480, dz: 2295 }, heading: Math.PI * 0.7 },
+      ],
+      points: 0,
+      income: false,
+      roles: ['ifv', 'aa', 'aaTeam', 'supply'],
+      minFloor: { ifv: 2, infantry: 2, aa: 1 },
+      carryOverAt: { site: 'Stara Wieś', dx: -1360, dz: 2210 },
+    },
+    enemy: {
+      faction: 'ru',
+      posture: 'ambush',
+      buy: false,
+      points: 0,
+      defendSites: [],
+      forces: [
+        // Ambush 1: forest east of Stara Wieś (Kornet ATGM team + RPG infantry squad)
+        {
+          units: ['ruAtgm'],
+          at: { site: 'Stara Wieś', dx: 684, dz: 380 },
+          heading: -Math.PI * 0.65,
+          ambush: {
+            triggerRange: 900,
+            holdSeconds: 28,
+            retreatStrength: 0.55,
+            retreatTo: { site: 'Borowa', dx: 350, dz: -300 },
+          },
+        },
+        {
+          units: ['ruInf'],
+          at: { site: 'Stara Wieś', dx: 544, dz: 380 },
+          heading: -Math.PI * 0.75,
+          ambush: {
+            triggerRange: 350,
+            holdSeconds: 25,
+            retreatStrength: 0.6,
+            retreatTo: { site: 'Borowa', dx: 350, dz: -300 },
+          },
+        },
+        // Ambush 2: near Borowa (hidden BMP-2M + infantry squad)
+        {
+          units: ['bmp2m'],
+          at: { site: 'Borowa', dx: -110, dz: 760 },
+          heading: Math.PI * 0.85,
+          ambush: {
+            triggerRange: 900,
+            holdSeconds: 30,
+            retreatStrength: 0.65,
+            retreatTo: { site: 'Borowa', dx: 420, dz: 120 },
+          },
+        },
+        {
+          units: ['ruInf'],
+          at: { site: 'Borowa', dx: -40, dz: 30 },
+          heading: -Math.PI * 0.5,
+          ambush: {
+            triggerRange: 350,
+            holdSeconds: 25,
+            retreatStrength: 0.6,
+            retreatTo: { site: 'Borowa', dx: 420, dz: 120 },
+          },
+        },
+      ],
+    },
+    objectives: [
+      {
+        id: 'escort-primary',
+        kind: 'escort',
+        site: 'Grabowo',
+        dx: 0,
+        dz: 0,
+        radius: 260,
+        required: 5,
+        label: 'Doprowadź co najmniej 5 ciężarówek do Grabowa',
+        primary: true,
+      },
+      {
+        id: 'escort-all',
+        kind: 'escort',
+        site: 'Grabowo',
+        dx: 0,
+        dz: 0,
+        radius: 260,
+        required: 8,
+        label: 'Doprowadź wszystkie 8 ciężarówek (premia za każdą ponad 5)',
+        primary: false,
+      },
+    ],
+    events: [
+      {
+        id: 'm3-fpv-4m',
+        when: { kind: 'time', seconds: 240 },
+        actions: [
+          { kind: 'message', text: 'Uwaga! Fala wrogich dronów FPV nadlatuje ze wschodu na konwój!' },
+          { kind: 'fpvWave', count: 3, hardCount: 4, from: { site: 'Grabowo', dx: 850, dz: -500 }, preferConvoy: true },
+        ],
+      },
+      {
+        id: 'm3-lancet-5m30',
+        when: { kind: 'time', seconds: 330 },
+        hardOnly: true,
+        actions: [
+          { kind: 'message', text: 'Ostrzeżenie! Amunicja krążąca Lancet namierza nasz zestaw przeciwlotniczy!' },
+          { kind: 'fpvWave', count: 1, from: { site: 'Grabowo', dx: 950, dz: -300 }, lancet: true },
+        ],
+      },
+      {
+        id: 'm3-fpv-8m',
+        when: { kind: 'time', seconds: 480 },
+        actions: [
+          { kind: 'message', text: 'Kolejna fala dronów FPV atakuje trasę konwoju!' },
+          { kind: 'fpvWave', count: 3, hardCount: 4, from: { site: 'Grabowo', dx: 850, dz: -500 }, preferConvoy: true },
+        ],
+      },
+      {
+        id: 'm3-lancet-10m30',
+        when: { kind: 'time', seconds: 630 },
+        hardOnly: true,
+        actions: [
+          { kind: 'message', text: 'Kolejny Lancet nadlatuje z kierunku wschodniego!' },
+          { kind: 'fpvWave', count: 1, from: { site: 'Grabowo', dx: 950, dz: -300 }, lancet: true },
+        ],
+      },
+      {
+        id: 'm3-fpv-12m',
+        when: { kind: 'time', seconds: 720 },
+        actions: [
+          { kind: 'message', text: 'Fala dronów FPV w rejonie konwoju!' },
+          { kind: 'fpvWave', count: 4, hardCount: 4, from: { site: 'Grabowo', dx: 850, dz: -500 }, preferConvoy: true },
+        ],
+      },
+      {
+        id: 'm3-fpv-16m',
+        when: { kind: 'time', seconds: 960 },
+        actions: [
+          { kind: 'message', text: 'Fala dronów FPV nadciąga ze wschodu!' },
+          { kind: 'fpvWave', count: 3, hardCount: 4, from: { site: 'Grabowo', dx: 850, dz: -500 }, preferConvoy: true },
+        ],
+      },
+      {
+        id: 'm3-fpv-20m',
+        when: { kind: 'time', seconds: 1200 },
+        actions: [
+          { kind: 'message', text: 'Ostatnia fala dronów FPV na podejściu do Grabowa!' },
+          { kind: 'fpvWave', count: 4, hardCount: 4, from: { site: 'Grabowo', dx: 850, dz: -500 }, preferConvoy: true },
+        ],
+      },
+      {
+        id: 'm3-bridge-artillery',
+        when: { kind: 'distance', to: { site: 'Grabowo', dx: 270, dz: -250 }, maxDist: 420, who: 'convoy' },
+        actions: [
+          { kind: 'message', text: 'Uwaga! Ostrzał artyleryjski na przejazd drogowy przed Grabowem!' },
+          { kind: 'bombardment', weapon: 'howitzer', at: { site: 'Grabowo', dx: 270, dz: -250 }, radius: 150, duration: 40 },
+        ],
+      },
+    ],
+    fail: { timeLimit: 1500 },
   },
 ];
 

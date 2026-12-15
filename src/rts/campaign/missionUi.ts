@@ -94,12 +94,30 @@ export function describeMissionForces(def: MissionDef, faction: 'pl' | 'nato'): 
   const counts = new Map<UnitKey, number>();
   const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
 
-  for (const force of def.player.forces) {
+  for (const force of [...def.player.forces, ...(def.convoy?.forces ?? [])]) {
     const { units, passengers } = resolveForceSpec(force, faction);
     for (const k of units) add(k);
     for (const k of passengers) add(k);
   }
 
+  const out: string[] = [];
+  for (const [key, count] of counts) {
+    const name = SPEC[key].name;
+    out.push(count > 1 ? `${count}× ${name}` : name);
+  }
+  return out;
+}
+
+/** Lists fresh convoy units from `def.convoy` (used alongside carried-over escort forces on the briefing screen). */
+export function describeConvoyForces(def: MissionDef, faction: 'pl' | 'nato'): string[] {
+  if (!def.convoy) return [];
+  const counts = new Map<UnitKey, number>();
+  const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
+  for (const force of def.convoy.forces) {
+    const { units, passengers } = resolveForceSpec(force, faction);
+    for (const k of units) add(k);
+    for (const k of passengers) add(k);
+  }
   const out: string[] = [];
   for (const [key, count] of counts) {
     const name = SPEC[key].name;
@@ -156,7 +174,7 @@ export function formatCarriedUnitSummary(u: CarriedUnit): string {
 export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
   const state = sim.mission;
   if (!state) return null;
-  const def = missionById(state.defId);
+  const def = state.def ?? missionById(state.defId);
   if (!def) return null;
 
   const objectives: MissionPanelLine[] = def.objectives.map((objDef) => {
@@ -169,6 +187,9 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
     } else if (objDef.kind === 'hold' && status === 'active') {
       const rem = Math.max(0, Math.ceil(objDef.seconds - sim.time));
       suffix = ` (${formatClock(rem)})`;
+    } else if (objDef.kind === 'escort' && state.convoy) {
+      const arrived = state.convoy.arrivedIds.length;
+      suffix = ` (${arrived}/${objDef.required})`;
     }
     return {
       text: `${mark} ${objDef.label}${suffix}`,

@@ -4,7 +4,7 @@
 // IFVs engage low drones normally and high non-mission drones at reduced autocannon effectiveness;
 // infantry small arms/HMG engage low squad drones only.
 
-import { DRONE, DRONE_NAMES, FPV_ROUND, MAP_HALF_M, type Round, type Side, WATER_LEVEL_M } from '../config';
+import { DRONE, DRONE_NAMES, FPV_ROUND, LANCET_ROUND, MAP_HALF_M, type Round, type Side, WATER_LEVEL_M } from '../config';
 import { tryApsInterceptDrone } from './aps';
 import { PINNED } from './cover';
 import { applyBlast, applyPenetration } from './damage';
@@ -12,9 +12,10 @@ import { garrisonWindow } from './garrison';
 import { wrapPi } from './movement';
 import type { Sim } from './sim';
 import { isCounterBatteryReady, isRevealedArtillery } from './spotting';
+import { smokeBlocks } from './support';
 import type { Unit } from './unit';
 
-export type DroneKind = 'recon' | 'fpv' | 'mission';
+export type DroneKind = 'recon' | 'fpv' | 'mission' | 'lancet';
 export type DronePhase = 'fly' | 'loiter' | 'return' | 'dive';
 
 export interface Drone {
@@ -54,9 +55,13 @@ export interface Drone {
   shotDown: boolean;
   done: boolean;
   visibleTo: [boolean, boolean];
+  /** scripted strike drones: optical seeker range and target-class preference */
+  seekerRange?: number;
+  preferConvoy?: boolean;
 }
 
 const FPV_LETHAL_ROUND: Round = { ...FPV_ROUND, damage: 1.45 };
+const LANCET_LETHAL_ROUND: Round = { ...LANCET_ROUND, damage: 1.6 };
 
 /** Launches a squad's recon quadcopter toward (x, z) within 3 km. */
 export function launchReconDrone(sim: Sim, squad: Unit, x: number, z: number): Drone | null {
@@ -185,7 +190,7 @@ export function launchFpvDrone(sim: Sim, squad: Unit, x: number, z: number, targ
   return d;
 }
 
-/** Launches an off-map FPV strike drone from `(fromX, fromZ)` toward `(tx, tz)` or a spotted `targetId`. */
+/** Launches an off-map FPV strike drone from `(fromX, fromZ)` toward `(tx, tz)` or a target unit. */
 export function launchOffmapFpvDrone(
   sim: Sim,
   side: Side,
@@ -194,6 +199,7 @@ export function launchOffmapFpvDrone(
   tx: number,
   tz: number,
   targetId = -1,
+  opts?: { preferConvoy?: boolean; seekerRange?: number; lockWithoutSpot?: boolean },
 ): Drone | null {
   if (sim.winner >= 0) return null;
   const lim = MAP_HALF_M - 80;
@@ -202,7 +208,7 @@ export function launchOffmapFpvDrone(
   let lockId = -1;
   if (targetId >= 0) {
     const t = sim.units.get(targetId);
-    if (t && t.onMap && t.side !== side && t.visibleTo[side]) {
+    if (t && t.onMap && t.side !== side && (opts?.lockWithoutSpot || t.visibleTo[side])) {
       lockId = t.id;
       goalX = t.x;
       goalZ = t.z;
@@ -243,6 +249,72 @@ export function launchOffmapFpvDrone(
     shotDown: false,
     done: false,
     visibleTo: [side === 0, side === 1],
+    ...(opts?.seekerRange !== undefined ? { seekerRange: opts.seekerRange } : {}),
+    ...(opts?.preferConvoy ? { preferConvoy: true } : {}),
+  };
+  sim.drones.push(d);
+  return d;
+}
+
+/** Launches a high-altitude off-map Lancet loitering munition toward `(tx, tz)` or a target unit (preferring AA). */
+export function launchLancetDrone(
+  sim: Sim,
+  side: Side,
+  fromX: number,
+  fromZ: number,
+  tx: number,
+  tz: number,
+  targetId = -1,
+): Drone | null {
+  if (sim.winner >= 0) return null;
+  const lim = MAP_HALF_M - 80;
+  let goalX = Math.max(-lim, Math.min(lim, tx));
+  let goalZ = Math.max(-lim, Math.min(lim, tz));
+  let lockId = -1;
+  if (targetId >= 0) {
+    const t = sim.units.get(targetId);
+    if (t && t.onMap && t.side !== side) {
+      lockId = t.id;
+      goalX = t.x;
+      goalZ = t.z;
+    }
+  }
+  const heading = Math.atan2(goalX - fromX, goalZ - fromZ);
+  const sy = Math.max(sim.map.heightAt(fromX, fromZ), WATER_LEVEL_M) + DRONE.lancetAlt;
+  const d: Drone = {
+    id: sim.nextId++,
+    kind: 'lancet',
+    side,
+    name: DRONE_NAMES[sim.factions[side]].lancet ?? DRONE_NAMES[sim.factions[side]].fpv,
+    ownerId: -1,
+    homeX: fromX,
+    homeZ: fromZ,
+    x: fromX,
+    y: sy,
+    z: fromZ,
+    prevX: fromX,
+    prevY: sy,
+    prevZ: fromZ,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    heading,
+    prevHeading: heading,
+    tx: goalX,
+    tz: goalZ,
+    targetId: lockId,
+    alt: DRONE.lancetAlt,
+    speed: DRONE.lancetSpeed,
+    visionRadius: 0,
+    thermal: false,
+    phase: 'fly',
+    loiterLeft: 0,
+    orbitAngle: 0,
+    hp: 1,
+    shotDown: false,
+    done: false,
+    visibleTo: [side === 0, side === 1],
+    seekerRange: 1800,
   };
   sim.drones.push(d);
   return d;
@@ -332,7 +404,7 @@ function updateDrone(sim: Sim, d: Drone, dt: number): void {
     return;
   }
 
-  if (d.kind === 'fpv') {
+  if (d.kind === 'fpv' || d.kind === 'lancet') {
     updateFpv(sim, d, dt);
     return;
   }
@@ -424,30 +496,42 @@ function updateDrone(sim: Sim, d: Drone, dt: number): void {
 }
 
 function updateFpv(sim: Sim, d: Drone, dt: number): void {
+  const hasSeeker = d.seekerRange !== undefined;
   if (d.targetId < 0 && d.ownerId < 0 && d.phase === 'fly') {
-    let bestScore = 500;
+    const seekR = d.seekerRange ?? 500;
+    let bestScore = seekR;
     for (const u of sim.unitList) {
-      if (!u.onMap || u.side === d.side || u.isAir || u.isInfantry || !u.visibleTo[d.side]) continue;
-      if (!isCounterBatteryReady(sim, u, d.side)) continue;
+      if (!u.onMap || u.side === d.side || u.isAir || u.isInfantry) continue;
+      if (!hasSeeker && !u.visibleTo[d.side]) continue;
+      if (!hasSeeker && !isCounterBatteryReady(sim, u, d.side)) continue;
       const dist = Math.hypot(u.x - d.x, u.z - d.z);
-      const score = isRevealedArtillery(sim, u, d.side) ? dist - 250 : dist;
-      if (dist < 500 && score < bestScore) {
+      if (dist >= seekR) continue;
+      if (sim.smokes.length > 0 && smokeBlocks(sim, d.x, d.y, d.z, u.x, u.y + u.spec.size.hullH, u.z)) continue;
+      let score = dist;
+      if (d.kind === 'lancet' && u.spec.cls === 'aa') score -= 1200;
+      else if (d.preferConvoy && u.spec.cls === 'truck') score -= 900;
+      else if (isRevealedArtillery(sim, u, d.side)) score -= 250;
+      if (score < bestScore) {
         bestScore = score;
         d.targetId = u.id;
       }
     }
   }
   const locked = d.targetId >= 0 ? sim.units.get(d.targetId) : undefined;
-  if (locked && locked.onMap && locked.visibleTo[d.side]) {
-    d.tx = locked.x;
-    d.tz = locked.z;
+  if (locked && locked.onMap && (locked.visibleTo[d.side] || hasSeeker)) {
+    const smoked = sim.smokes.length > 0 && smokeBlocks(sim, d.x, d.y, d.z, locked.x, locked.y + locked.spec.size.hullH, locked.z);
+    if (!smoked) {
+      d.tx = locked.x;
+      d.tz = locked.z;
+    }
   }
   const dx = d.tx - d.x;
   const dz = d.tz - d.z;
   const horiz = Math.hypot(dx, dz);
+  const diveDist = d.kind === 'lancet' ? DRONE.lancetDiveDist : DRONE.fpvDiveDist;
 
   if (d.phase === 'fly') {
-    if (horiz <= DRONE.fpvDiveDist) {
+    if (horiz <= diveDist) {
       d.phase = 'dive';
     } else {
       const step = Math.min(horiz, d.speed * dt);
@@ -469,7 +553,7 @@ function updateFpv(sim: Sim, d: Drone, dt: number): void {
   const targetY = onTarget ? locked.y + (locked.isInfantry ? 0.8 : locked.spec.size.hullH * 0.85) : groundAtT;
   const dy = targetY - d.y;
   const dist3 = Math.hypot(dx, dy, dz);
-  const diveV = DRONE.fpvDiveSpeed;
+  const diveV = d.kind === 'lancet' ? DRONE.lancetDiveSpeed : DRONE.fpvDiveSpeed;
   if (dist3 <= Math.max(4, diveV * dt * 1.25) || d.y <= Math.max(sim.map.heightAt(d.x, d.z), WATER_LEVEL_M) + 0.5) {
     const vLen = Math.hypot(d.vx, d.vy, d.vz);
     const dirX = vLen > 0.1 ? d.vx / vLen : dist3 > 1e-3 ? dx / dist3 : 0;
@@ -510,15 +594,18 @@ function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number, dirX: 
     d.shotDown = true;
     return;
   }
+  const basePen = d.kind === 'lancet' ? DRONE.lancetPen : DRONE.fpvPen;
+  const round = d.kind === 'lancet' ? LANCET_ROUND : FPV_ROUND;
+  const lethalRound = d.kind === 'lancet' ? LANCET_LETHAL_ROUND : FPV_LETHAL_ROUND;
   const ground = sim.map.heightAt(x, z);
-  sim.emit({ t: 'impact', x, y: Math.max(y, ground), z, size: 1.15, water: ground < WATER_LEVEL_M });
+  sim.emit({ t: 'impact', x, y: Math.max(y, ground), z, size: d.kind === 'lancet' ? 1.35 : 1.15, water: ground < WATER_LEVEL_M });
   if (hitUnit) {
     const u = hitUnit;
-    const pen = DRONE.fpvPen * (0.9 + sim.rng.next() * 0.2);
+    const pen = basePen * (0.9 + sim.rng.next() * 0.2);
     if (pen >= u.spec.armour.top) {
       sim.emit({ t: 'hit', x: u.x, y: u.y + u.spec.size.hullH, z: u.z, pen: true });
       if (u.spec.cls === 'tank') {
-        applyPenetration(sim, u, FPV_ROUND, d.side);
+        applyPenetration(sim, u, round, d.side);
         if (u.alive) {
           const r = sim.rng.next();
           if (r < 0.35) u.immobilized = true;
@@ -527,7 +614,7 @@ function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number, dirX: 
         }
       } else {
         // top-attack HEAT into thin vehicle roof kills IFVs, trucks, artillery, AA and supply
-        applyPenetration(sim, u, FPV_LETHAL_ROUND, d.side);
+        applyPenetration(sim, u, lethalRound, d.side);
       }
     } else {
       sim.emit({ t: 'hit', x: u.x, y: u.y + u.spec.size.hullH, z: u.z, pen: false });
@@ -535,14 +622,18 @@ function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number, dirX: 
     }
   }
   // small blast against infantry and nearby soft skins (topPen = 0 so the direct victim is not double-penned)
-  applyBlast(sim, x, y, z, FPV_ROUND, d.side, 0);
+  applyBlast(sim, x, y, z, round, d.side, 0);
 }
 
 function droneDetectRange(u: Unit, d: Drone): number {
   if (u.spec.cls === 'aa') {
-    return d.kind === 'mission' ? Math.min(u.spec.optics, 6000) : Math.min(u.spec.optics * 0.7, 3200);
+    return d.kind === 'mission'
+      ? Math.min(u.spec.optics, 6000)
+      : d.kind === 'lancet'
+        ? Math.min(u.spec.optics, 4000)
+        : Math.min(u.spec.optics * 0.7, 3200);
   }
-  return d.kind === 'mission' ? 1800 : d.kind === 'recon' ? 750 : 500;
+  return d.kind === 'mission' ? 1800 : d.kind === 'lancet' ? 900 : d.kind === 'recon' ? 750 : 500;
 }
 
 function updateDroneVisibility(sim: Sim, d: Drone): void {
@@ -573,6 +664,7 @@ function updateDroneVisibility(sim: Sim, d: Drone): void {
 function droneGroundFire(sim: Sim, d: Drone): void {
   const ground = Math.max(sim.map.heightAt(d.x, d.z), WATER_LEVEL_M);
   const isLow = d.y - ground < DRONE.lowBandAlt;
+  const highBandOnly = d.kind === 'mission' || d.kind === 'lancet';
 
   for (const u of sim.unitList) {
     if (!u.onMap || u.side === d.side || u.holdFire || u.rearmLeft > 0) continue;
@@ -600,33 +692,33 @@ function droneGroundFire(sim: Sim, d: Drone): void {
       let ammoUse = 1;
 
       if (k === 'sam') {
-        effRange = Math.min(w.spec.airRange, d.kind === 'mission' ? w.spec.airRange : 2800);
+        effRange = Math.min(w.spec.airRange, highBandOnly ? w.spec.airRange : 2800);
         if (dist3 > effRange) continue;
         if (w.spec.movingFactor === 0 && u.moving) continue;
         hitP = 0.78 * (1 - 0.35 * (dist3 / effRange));
         tracerCount = 1;
         ammoUse = 1;
       } else if (k === 'aagun' || (isAa && w.spec.airRange > 0)) {
-        effRange = Math.min(w.spec.airRange, d.kind === 'mission' ? w.spec.airRange : 2200);
+        effRange = Math.min(w.spec.airRange, highBandOnly ? w.spec.airRange : 2200);
         if (dist3 > effRange) continue;
         hitP = (k === 'aagun' ? 0.48 : 0.38) * (1 - 0.45 * (dist3 / effRange));
         tracerCount = 3;
         ammoUse = Math.min(w.ammo, w.spec.burst);
-      } else if (isIfv && k === 'autocannon' && w.spec.airRange > 0 && d.kind !== 'mission') {
+      } else if (isIfv && k === 'autocannon' && w.spec.airRange > 0 && !highBandOnly) {
         effRange = Math.min(w.spec.airRange, 1000);
         if (dist3 > effRange) continue;
         const baseHit = isLow ? 0.22 : 0.09;
         hitP = baseHit * (1 - 0.55 * (dist3 / effRange));
         tracerCount = 2;
         ammoUse = Math.min(w.ammo, w.spec.burst);
-      } else if (isLow && k === 'smallarms' && w.spec.hmg && d.kind !== 'mission') {
+      } else if (isLow && k === 'smallarms' && w.spec.hmg && !highBandOnly) {
         effRange = DRONE.hmgRange;
         if (horiz > effRange) continue;
         const scale = u.isInfantry ? u.men / u.spec.hp : 1;
         hitP = 0.12 * scale * (1 - 0.5 * (horiz / effRange)) * (u.moving ? 0.4 : 1) * (1 - u.suppression * 0.6);
         tracerCount = 3;
         ammoUse = 0;
-      } else if (isLow && k === 'smallarms' && d.kind !== 'mission') {
+      } else if (isLow && k === 'smallarms' && !highBandOnly) {
         if (horiz > DRONE.smallArmsRange) continue;
         const scale = u.isInfantry ? u.men / u.spec.hp : 1;
         hitP = (u.isInfantry ? 0.055 * scale : 0.06) * (1 - 0.6 * (horiz / DRONE.smallArmsRange)) * (u.moving ? 0.4 : 1) * (1 - u.suppression * 0.6);
