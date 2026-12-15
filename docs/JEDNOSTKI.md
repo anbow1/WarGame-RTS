@@ -28,7 +28,7 @@ elementy (rozpoznanie, zespoły OPL, APS) czekają na wdrożenie.
 | `ah64` | AH-64E Apache | śmigłowiec | heli_warden |
 | `paladin` | M109A7 Paladin *(wdrożony)* | haubica samobieżna 155 mm (na mapie, daleki zasięg) | mbt_west (tymczasowo) |
 | `himars` | M142 HIMARS *(wdrożony)* | wyrzutnia rakietowa (na mapie, daleki zasięg) | cargo_truck (tymczasowo) |
-| — | F-35A | nalot | jet_west (obecnie F-16) |
+| — | F-35A | nalot | jet_f35 |
 | — | dron rozpoznawczy (Raven) / uderzeniowy FPV / RQ-7 Shadow *(wdrożone)* | drony drużyny piechoty + misje rozpoznawcze | wbudowane |
 
 ### Polska *(wdrożona)*

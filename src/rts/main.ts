@@ -251,11 +251,14 @@ function renderCampaignMenu(): void {
     const row = document.createElement('div');
     const done = Boolean(camp?.completedMissions.includes(entry.id));
     const current = Boolean(camp && camp.phase !== 'complete' && camp.missionIndex === entry.index);
-    row.className = `camp-track-item${done ? ' done' : current ? ' current' : !entry.available ? ' locked' : ''}`;
+    // a mission past the campaign's progress is not open yet, even when it is built
+    const reachedIndex = camp ? camp.missionIndex : 1;
+    const locked = !entry.available || (!done && !current && entry.index > reachedIndex);
+    row.className = `camp-track-item${done ? ' done' : current ? ' current' : locked ? ' locked' : ''}`;
     const label = document.createElement('span');
     label.textContent = entry.title;
     const badge = document.createElement('small');
-    badge.textContent = done ? '✓' : !entry.available ? '🔒 Zablokowana' : current ? '▶ Teraz' : 'Dostępna';
+    badge.textContent = done ? '✓' : current ? '▶ Teraz' : locked ? '🔒 Zablokowana' : 'Dostępna';
     row.append(label, badge);
     trackEl.append(row);
   }

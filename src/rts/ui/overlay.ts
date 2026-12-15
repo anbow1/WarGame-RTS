@@ -452,6 +452,20 @@ export class Overlay {
 
   private drawObjectives(sim: Sim, camera: THREE.Camera): void {
     const ctx = this.ctx;
+    // every town and village keeps a small name tag; objective sites get the full flag below
+    const flagged = new Set(sim.objectives.map((o) => o.site));
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    for (const site of sim.map.settlements) {
+      if (flagged.has(site)) continue;
+      const s = this.project(camera, site.x, site.h + 30, site.z);
+      if (!s) continue;
+      const w = ctx.measureText(site.name).width + 12;
+      ctx.fillStyle = 'rgba(10, 14, 12, 0.5)';
+      ctx.fillRect(s[0] - w / 2, s[1] - 15, w, 16);
+      ctx.fillStyle = 'rgba(232, 228, 208, 0.85)';
+      ctx.fillText(site.name, s[0], s[1] - 3);
+    }
     for (const o of sim.objectives) {
       const s = this.project(camera, o.site.x, o.site.h + 30, o.site.z);
       if (!s) continue;

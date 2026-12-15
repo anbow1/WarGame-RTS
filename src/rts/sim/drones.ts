@@ -692,7 +692,8 @@ function droneGroundFire(sim: Sim, d: Drone): void {
       let ammoUse = 1;
 
       if (k === 'sam') {
-        effRange = Math.min(w.spec.airRange, highBandOnly ? w.spec.airRange : 2800);
+        // a small drone is hard to find from afar: radar systems pick up high ones at 5 km, MANPADS-class at 3 km
+        effRange = Math.min(w.spec.airRange, highBandOnly ? (w.spec.airRange > 8000 ? DRONE.radarSamRange : DRONE.manpadsSamRange) : 2800);
         if (dist3 > effRange) continue;
         if (w.spec.movingFactor === 0 && u.moving) continue;
         hitP = 0.78 * (1 - 0.35 * (dist3 / effRange));

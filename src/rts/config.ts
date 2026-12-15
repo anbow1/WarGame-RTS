@@ -656,6 +656,9 @@ export const DRONE = {
   smallArmsRange: 300,
   /** 12.7 mm heavy machine guns engage low drones out to this range (m) */
   hmgRange: 800,
+  /** reach of SAMs against high drones (recon missions, Lancets): radar systems and MANPADS-class launchers */
+  radarSamRange: 5000,
+  manpadsSamRange: 3000,
 };
 
 export const FPV_ROUND: Round = round({

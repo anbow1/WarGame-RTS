@@ -88,7 +88,7 @@ Zrobione 2026-12-15 (druga sesja, bez commita):
 
 Nie skończone:
 1. Misja 4: po zmianie ruchu `sensible pl s201` przegrywa (los walki: Rosomak unieruchomiony, trzy inne zniszczone przez T-72 spod Mostek z 1200 m). Próby przeróbki skryptu (rozpoznanie, czekanie za wzgórzem) pogarszały wynik, więc skrypt został bez zmian. Użytkownik zdecydował, żeby to zostawić.
-2. Model F-35 jak wyżej (szuka użytkownik).
+2. Model F-35: gotowy, `jet_f35.glb` (F-35B od AF267, 12 tys. trójkątów, podwozie chowane przez hideGear).
 
 ## Test całej kampanii (etap 9, bez commita)
 

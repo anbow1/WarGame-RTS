@@ -160,6 +160,11 @@
   "rotY": -90,
   "length": 15.1
  },
+ "jet_f35": {
+  "file": "jet_f35.glb",
+  "rotY": -90,
+  "length": 15.7
+ },
  "jet_east": {
   "file": "jet_frogfoot.glb",
   "rotY": 90,
