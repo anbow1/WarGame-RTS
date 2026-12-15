@@ -42,15 +42,13 @@ Ta notatka przenosi wiedzę z sesji na Windows do sesji na Ubuntu. Przeczytaj j�
 
 Stan testów po etapie 6: 285 na 285.
 
-## Następny krok: model mostu (do misji 7)
+## Model mostu (gotowy)
 
-- Wybrany model: **"Bridge Decay Stages, #PBR#"** autora yronthal, CC BY,
-  https://sketchfab.com/3d-models/bridge-decay-stages-pbr-55a40875b0c14b1ab8021850a236b9c9
-  Ma 3 wersje w jednym pliku: cały, uszkodzony, zawalony z gruzem. Każda około 3300 trójkątów. Model zrobiony przez AI (Meshy).
-- Zapasowy: "Concrete Bridge (low poly)" autora derfmode, CC BY, 7800 trójkątów, bez wersji zniszczonej (trzeba by wyciąć środkowy łuk z pobranego modelu).
-- Użytkownik pobiera plik GLB do `tools/blender/external/downloads/` (ten folder nie jest w repo).
-- Przygotowanie: skrypt Blendera w stylu `tools/blender/prep_depots.py`: rozdzielić 3 wersje, ustawić skalę i oś, zapisać do `public/models/rts/` z plikiem `.json` i wpisem w `models.json`, dopisać autora do `CREDITS.md`.
-- Most w Mostkach ma w grze około 50 m długości, pokład na wysokości 2,6 m (`map.bridges`). Teraz most jest tylko namalowany na ziemi (`render/groundRoads.ts`, `render/groundColor.ts`), więc to będzie pierwszy model mostu w 3D.
+- `public/models/rts/bridge.glb` z modelu "Bridge Decay Stages, #PBR#" (yronthal, CC BY). Trzy węzły: `intact`, `damaged`, `destroyed` (środkowe przęsło wycięte i opuszczone do rzeki).
+- Skrypt: `blender -b --python tools/blender/prep_bridge.py -- --preview-dir tools/blender/out`. Blender 5.3 z snap (`/snap/bin/blender`).
+- W grze: `render/bridgeView.ts`, a `WorldView.setBridgeState(index, stan)` przełącza wersję. Szare klocki zostają tylko do czasu wczytania modelu.
+- `findBridges` pomija drugi most w tym samym miejscu (wcześniej mapy miały podwójne mosty).
+- Następny krok: misja 6 albo mechanika zniszczalnego mostu do misji 7.
 
 ## Sprawy otwarte
 

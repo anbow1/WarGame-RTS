@@ -8,6 +8,7 @@ import { MAP_HALF_M, MAP_SIZE_M, type Side, WATER_LEVEL_M } from '../config';
 import type { GameMap } from '../map/gameMap';
 import { WRECKED_HEIGHT_SCALE } from '../sim/garrison';
 import type { Sim } from '../sim/sim';
+import { type BridgeState, BridgeView, loadBridgeTemplate } from './bridgeView';
 import { buildGlbBuildings, type BuildingInstanceRef, gableRoof, paintGeometry } from './buildingModels';
 import { BushView } from './bushView';
 import { ForestView, type ForestQuality } from './forestView';
@@ -21,6 +22,9 @@ export class WorldView {
   readonly bushes: BushView;
   readonly ready: Promise<void>;
   private houses: THREE.Object3D;
+  private bridgePlaceholder: THREE.Group | null;
+  private bridgeView: BridgeView | null = null;
+  private readonly bridgeStates = new Map<number, BridgeState>();
   private shadows: boolean;
   private glbRefs: BuildingInstanceRef[][] | null = null;
   private readonly wreckedApplied = new Set<number>();
@@ -31,15 +35,27 @@ export class WorldView {
     this.forest = new ForestView(map, forestQuality(quality));
     this.bushes = new BushView(map, { ...quality.bushes, shadows: quality.shadows });
     this.houses = buildHouses(map, this.shadows);
-    this.group.add(this.forest.group, this.bushes.group, this.houses, buildBridges(map), buildWater(), buildApron(map));
+    this.bridgePlaceholder = buildBridges(map);
+    this.group.add(this.forest.group, this.bushes.group, this.houses, this.bridgePlaceholder, buildWater(), buildApron(map));
     const effectiveBudget = budget ?? computeTextureBudget(quality.ground === 'full' ? 'high' : quality.ground === 'lite' ? 'low' : 'minimal');
-    this.ready = this.loadBuildingModels(map, effectiveBudget);
+    this.ready = Promise.all([
+      this.loadBuildingModels(map, effectiveBudget),
+      this.loadBridgeModels(map, effectiveBudget),
+    ]).then(() => undefined);
   }
 
   setQuality(q: RtsQuality): void {
     this.shadows = q.shadows;
     this.forest.setQuality(forestQuality(q));
     setBuildingShadows(this.houses, q.shadows);
+    if (this.bridgePlaceholder) setBuildingShadows(this.bridgePlaceholder, q.shadows);
+    this.bridgeView?.setShadows(q.shadows);
+  }
+
+  /** Sets the rendered state (`intact`, `damaged`, `destroyed`) of bridge `index`. */
+  setBridgeState(index: number, state: BridgeState): void {
+    this.bridgeStates.set(index, state);
+    this.bridgeView?.setState(index, state);
   }
 
   /** Streams the woods' levels of detail around the camera; `distance` is the camera's view distance. */
@@ -98,6 +114,23 @@ export class WorldView {
     }
   }
 
+  private async loadBridgeModels(map: GameMap, budget: TextureBudget): Promise<void> {
+    const template = await loadBridgeTemplate(budget);
+    if (!template) return;
+    const view = new BridgeView(map, template);
+    view.setShadows(this.shadows);
+    for (const [index, state] of this.bridgeStates) {
+      view.setState(index, state);
+    }
+    this.bridgeView = view;
+    this.group.add(view.group);
+    if (this.bridgePlaceholder) {
+      this.group.remove(this.bridgePlaceholder);
+      disposeGroup(this.bridgePlaceholder);
+      this.bridgePlaceholder = null;
+    }
+  }
+
   private async loadBuildingModels(map: GameMap, budget: TextureBudget): Promise<void> {
     try {
       const refs: BuildingInstanceRef[][] = Array.from({ length: map.buildings.length }, () => []);
@@ -116,6 +149,20 @@ export class WorldView {
       console.warn('Building glTF models unavailable, keeping procedural buildings:', err);
     }
   }
+}
+
+function disposeGroup(obj: THREE.Object3D): void {
+  const mats = new Set<THREE.Material>();
+  obj.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.geometry.dispose();
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of list) {
+      if (m) mats.add(m);
+    }
+  });
+  for (const m of mats) m.dispose();
 }
 
 function setBuildingShadows(obj: THREE.Object3D, shadows: boolean): void {

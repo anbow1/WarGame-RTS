@@ -252,7 +252,11 @@ export function findBridges(roads: Polyline[], river: River): Bridge[] {
           const len = Math.hypot(x - sx, z - sz);
           const ex = (x - sx) / len;
           const ez = (z - sz) / len;
-          bridges.push({ ax: sx - ex * 6, az: sz - ez * 6, bx: x + ex * 6, bz: z + ez * 6, deckY: 2.6 });
+          // two roads (or one road listed twice) crossing at the same place share one bridge
+          const mx = (sx + x) / 2;
+          const mz = (sz + z) / 2;
+          const twin = bridges.some((b) => Math.hypot((b.ax + b.bx) / 2 - mx, (b.az + b.bz) / 2 - mz) < 12);
+          if (!twin) bridges.push({ ax: sx - ex * 6, az: sz - ez * 6, bx: x + ex * 6, bz: z + ez * 6, deckY: 2.6 });
         }
       }
     }

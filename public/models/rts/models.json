@@ -256,5 +256,9 @@
  "depot_fuel": {
   "file": "depot_fuel.glb",
   "scale": 1
+ },
+ "bridge": {
+  "file": "bridge.glb",
+  "scale": 1
  }
 }
