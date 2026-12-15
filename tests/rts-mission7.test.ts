@@ -95,7 +95,7 @@ describe('mission 7: Mostki', () => {
     for (const e of waves) {
       for (const a of e.actions) {
         if (a.kind !== 'wave') continue;
-        expect(a.wave.target).toEqual({ site: 'Mostki', dx: -14, dz: -7 });
+        expect(a.wave.target).toEqual({ site: 'Mostki', dx: -14, dz: -13 });
         expect(a.wave.route!.length).toBeGreaterThan(0);
       }
     }
@@ -185,7 +185,7 @@ describe('mission 7: Mostki', () => {
       expect(Math.hypot(br!.x - mostki.x, br!.z - mostki.z)).toBeLessThan(40);
     }
     // the wave target is the same bridge position
-    const target = resolvePlace(sim, { site: 'Mostki', dx: -14, dz: -7 }, 1);
+    const target = resolvePlace(sim, { site: 'Mostki', dx: -14, dz: -13 }, 1);
     expect(Math.hypot(target.x - nearest.x, target.z - nearest.z)).toBeLessThan(5);
   });
 
@@ -253,7 +253,7 @@ describe('mission 7: Mostki', () => {
     stepSeconds(sim, 26);
     expect(state.phase).toBe(2);
 
-    const br = resolveBridgeForObjective(sim, { site: 'Mostki', dx: -14, dz: -7 }, 0)!;
+    const br = resolveBridgeForObjective(sim, { site: 'Mostki', dx: -14, dz: -13 }, 0)!;
     const heavy: Round = {
       id: 'HE', label: 'test', v0: 0, k: 0, pen0: 0, penLossPerKm: 0, damage: 400, ricochetDeg: 90,
       blastRadius: 12, tracer: [1, 1, 1], effect: 'he', guided: false, lethalRadius: 12,

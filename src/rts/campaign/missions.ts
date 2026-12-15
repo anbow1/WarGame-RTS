@@ -38,7 +38,7 @@ export const CAMPAIGN_CATALOG: CampaignCatalogEntry[] = [
 ];
 
 /** Mission 7: the road bridge (map bridge 0) nearest the centre of Mostki; also the target of the relief waves. */
-const M7_BRIDGE = { site: 'Mostki', dx: -14, dz: -7 } as const;
+const M7_BRIDGE = { site: 'Mostki', dx: -14, dz: -13 } as const;
 
 export const MISSIONS: MissionDef[] = [
   {

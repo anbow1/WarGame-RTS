@@ -109,6 +109,7 @@ Nie skończone:
 - Limit plot na wysokie drony: radarowe 5 km, przenośne 4 km (`DRONE.radarSamRange`, `manpadsSamRange`). Działka BWP na drony: `droneFcs` (Bradley 1,25, ZSSW-30 1,5, BMP 1,0).
 - Misja 4: skrypt gracza (Gemini) zbiera cały oddział przed Borową. Wygrana wymaga 1 magazynu, oba to cel dodatkowy (opis celu poprawiony).
 - Wydajność (2026-12-15): domy są instancjonowane osobno dla każdej komórki mapy 700 m (`BUILDING_CELL_M` w `buildingModels.ts`), a nie jednym obiektem na całą mapę. Trójkąty na klatkę spadły z około 3,9 mln do 0,4 do 0,6 mln, wywołania rysowania z około 430 do 135 do 270.
+- Mosty (2026-12-15, `findBridges` w `mapgen.ts`): dwie połówki mostu przy mieście na rzece leżą na jednej prostej (`straightenHalves`), a dwa mosty w V z jednego punktu brzegu łączą się w jeden prosty most z prostymi dojazdami 25 m (`mergeFan`, `BRIDGE_APPROACH_M`). Punkt mostu w misji 7: `Mostki dx -14, dz -13`.
 - Animacja pojazdów jest gotowa od 7d2cb9a (koła, gąsienice, zawieszenie, wieża, odrzut, rampy, wirniki, przechył śmigłowca). Rampy mają tylko modele z rampą w pliku (Stryker, Borsuk, Bradley).
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)

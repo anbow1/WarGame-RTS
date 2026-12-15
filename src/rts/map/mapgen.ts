@@ -229,9 +229,17 @@ function chaikin(line: Polyline): Polyline {
 }
 
 /** A bridge spans every stretch of road that crosses the river channel. */
+/** Straight road run (m) in line with a merged deck at each end. */
+const BRIDGE_APPROACH_M = 25;
+
 export function findBridges(roads: Polyline[], river: River): Bridge[] {
   const bridges: Bridge[] = [];
+  // every road crossing and the bridge it uses: [road, entry vertex, exit vertex, bridge]
+  const crossings: Array<[Polyline, number, number, Bridge]> = [];
+  const merged = new Set<Bridge>();
+  const wetAt = (x: number, z: number) => river.distance(x, z) < river.halfWidth(z) + 9;
   for (const road of roads) {
+    let kIn = 0;
     let inside = false;
     let sx = 0;
     let sz = 0;
@@ -247,6 +255,7 @@ export function findBridges(roads: Polyline[], river: River): Bridge[] {
           inside = true;
           sx = x;
           sz = z;
+          kIn = k;
         } else if (!wet && inside) {
           inside = false;
           const len = Math.hypot(x - sx, z - sz);
@@ -255,13 +264,163 @@ export function findBridges(roads: Polyline[], river: River): Bridge[] {
           // two roads (or one road listed twice) crossing at the same place share one bridge
           const mx = (sx + x) / 2;
           const mz = (sz + z) / 2;
-          const twin = bridges.some((b) => Math.hypot((b.ax + b.bx) / 2 - mx, (b.az + b.bz) / 2 - mz) < 12);
-          if (!twin) bridges.push({ ax: sx - ex * 6, az: sz - ez * 6, bx: x + ex * 6, bz: z + ez * 6, deckY: 2.6 });
+          const twin = bridges.find((b) => Math.hypot((b.ax + b.bx) / 2 - mx, (b.az + b.bz) / 2 - mz) < 12);
+          if (twin) {
+            crossings.push([road, kIn, k, twin]);
+            continue;
+          }
+          const nb: Bridge = { ax: sx - ex * 6, az: sz - ez * 6, bx: x + ex * 6, bz: z + ez * 6, deckY: 2.6 };
+          const fan = bridges.find((b) => fansFrom(b, nb));
+          if (fan) {
+            // two decks spreading from one bank point (a V): one straight deck between them instead
+            mergeFan(fan, nb, wetAt);
+            merged.add(fan);
+            crossings.push([road, kIn, k, fan]);
+          } else {
+            bridges.push(nb);
+            crossings.push([road, kIn, k, nb]);
+          }
         }
       }
     }
   }
-  return bridges;
+  // roads over a merged deck are bent onto it (last crossing of a road first, so indices stay valid)
+  for (let i = crossings.length - 1; i >= 0; i--) {
+    const [road, k0, k1, b] = crossings[i]!;
+    if (!merged.has(b)) continue;
+    const [px, pz] = road[k0 - 1] ?? road[k0]!;
+    const aFirst = Math.hypot(b.ax - px, b.az - pz) <= Math.hypot(b.bx - px, b.bz - pz);
+    const [n0, n1]: [number, number][] = aFirst ? [[b.ax, b.az], [b.bx, b.bz]] : [[b.bx, b.bz], [b.ax, b.az]];
+    // straight approaches in line with the deck, so the road does not turn sharply at the bridge ends
+    const len = Math.hypot(n1[0] - n0[0], n1[1] - n0[1]);
+    const ux = (n1[0] - n0[0]) / len;
+    const uz = (n1[1] - n0[1]) / len;
+    const before: [number, number] = [n0[0] - ux * BRIDGE_APPROACH_M, n0[1] - uz * BRIDGE_APPROACH_M];
+    const after: [number, number] = [n1[0] + ux * BRIDGE_APPROACH_M, n1[1] + uz * BRIDGE_APPROACH_M];
+    // drop road vertices that would fold back next to the approaches
+    let lo = k0;
+    // (and any left out in the river, where the road used to cross before the decks were merged)
+    const drop = (q: [number, number], n: [number, number]) =>
+      Math.hypot(q[0] - n[0], q[1] - n[1]) < BRIDGE_APPROACH_M * 1.6 || river.distance(q[0], q[1]) < river.halfWidth(q[1]) + 4;
+    while (lo > 0 && drop(road[lo - 1]!, n0)) lo--;
+    let hi = k1;
+    while (hi < road.length && drop(road[hi]!, n1)) hi++;
+    // a road that started or ended out in the river (a town centre on the water) now starts at the deck
+    const run: [number, number][] = [...(lo > 0 ? [before] : []), n0, n1, ...(hi < road.length ? [after] : [])];
+    road.splice(lo, hi - lo, ...run);
+  }
+  return straightenHalves(bridges);
+}
+
+/**
+ * Turns `fan` into one straight deck from the shared bank point toward the middle of both far ends,
+ * running on until it is 6 m past the far bank (as a found crossing does).
+ */
+function mergeFan(fan: Bridge, other: Bridge, wetAt: (x: number, z: number) => boolean): void {
+  const fe: [number, number][] = [[fan.ax, fan.az], [fan.bx, fan.bz]];
+  const oe: [number, number][] = [[other.ax, other.az], [other.bx, other.bz]];
+  let best: [number, number, number] = [0, 0, Infinity];
+  for (let a = 0; a < 2; a++) {
+    for (let c = 0; c < 2; c++) {
+      const d = Math.hypot(fe[a]![0] - oe[c]![0], fe[a]![1] - oe[c]![1]);
+      if (d < best[2]) best = [a, c, d];
+    }
+  }
+  const [a, c] = best;
+  const jx = (fe[a]![0] + oe[c]![0]) / 2;
+  const jz = (fe[a]![1] + oe[c]![1]) / 2;
+  const mx = (fe[1 - a]![0] + oe[1 - c]![0]) / 2;
+  const mz = (fe[1 - a]![1] + oe[1 - c]![1]) / 2;
+  const len = Math.hypot(mx - jx, mz - jz);
+  const ux = (mx - jx) / len;
+  const uz = (mz - jz) / len;
+  let t = 0;
+  let seenWet = false;
+  while (t < len + 200) {
+    const wet = wetAt(jx + ux * t, jz + uz * t);
+    if (wet) seenWet = true;
+    else if (seenWet) break;
+    t += 3;
+  }
+  const far: [number, number] = [jx + ux * (t + 6), jz + uz * (t + 6)];
+  const near: [number, number] = [jx, jz];
+  const ends: [number, number][] = [];
+  ends[a] = near;
+  ends[1 - a] = far;
+  fan.ax = ends[0]![0];
+  fan.az = ends[0]![1];
+  fan.bx = ends[1]![0];
+  fan.bz = ends[1]![1];
+}
+
+/** Two crossings that start from the same point on one bank and spread to the other (a V of decks). */
+function fansFrom(p: Bridge, q: Bridge): boolean {
+  const pe: [number, number][] = [[p.ax, p.az], [p.bx, p.bz]];
+  const qe: [number, number][] = [[q.ax, q.az], [q.bx, q.bz]];
+  for (let a = 0; a < 2; a++) {
+    for (let c = 0; c < 2; c++) {
+      if (Math.hypot(pe[a]![0] - qe[c]![0], pe[a]![1] - qe[c]![1]) >= 16) continue;
+      const [jx, jz] = pe[a]!;
+      const po = pe[1 - a]!;
+      const qo = qe[1 - c]!;
+      // both other ends on the same side of the shared point: a V, not two halves in a row
+      if ((po[0] - jx) * (qo[0] - jx) + (po[1] - jz) * (qo[1] - jz) > 0) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * A town whose centre sits on the river sends roads out both ways, so its crossing is found as two
+ * half bridges that meet mid-river. They used to meet at an angle and overlap there, an X of decks.
+ * Each such pair is laid on one straight line through the meeting point (still two halves, in the
+ * same order, so pathing, damage and mission bridge indices work as before) and overlaps by 6 m.
+ */
+function straightenHalves(bridges: Bridge[]): Bridge[] {
+  const out = [...bridges];
+  const done = new Set<number>();
+  for (let i = 0; i < out.length; i++) {
+    for (let j = i + 1; j < out.length; j++) {
+      if (done.has(i) || done.has(j)) continue;
+      const p = out[i]!;
+      const q = out[j]!;
+      const pe: [number, number][] = [[p.ax, p.az], [p.bx, p.bz]];
+      const qe: [number, number][] = [[q.ax, q.az], [q.bx, q.bz]];
+      let best: [number, number, number] | null = null; // [inner end of p, inner end of q, distance]
+      for (let a = 0; a < 2; a++) {
+        for (let c = 0; c < 2; c++) {
+          const d = Math.hypot(pe[a]![0] - qe[c]![0], pe[a]![1] - qe[c]![1]);
+          if (d < 16 && (!best || d < best[2])) best = [a, c, d];
+        }
+      }
+      if (!best) continue;
+      const [pi, qi] = best;
+      const jx = (pe[pi]![0] + qe[qi]![0]) / 2;
+      const jz = (pe[pi]![1] + qe[qi]![1]) / 2;
+      const pout = pe[1 - pi]!;
+      const qout = qe[1 - qi]!;
+      // both halves must point away from the meeting point, to opposite banks
+      if ((pout[0] - jx) * (qout[0] - jx) + (pout[1] - jz) * (qout[1] - jz) >= 0) continue;
+      // the straight line joins the two bank ends (where the roads land); the halves meet at the
+      // point of that line nearest the old meeting point
+      const len = Math.hypot(qout[0] - pout[0], qout[1] - pout[1]);
+      const ux = (qout[0] - pout[0]) / len;
+      const uz = (qout[1] - pout[1]) / len;
+      const tj = (jx - pout[0]) * ux + (jz - pout[1]) * uz;
+      const at = (t: number): [number, number] => [pout[0] + ux * t, pout[1] + uz * t];
+      const pNew: [number, number][] = [];
+      pNew[1 - pi] = [pout[0], pout[1]];
+      pNew[pi] = at(tj + 3);
+      const qNew: [number, number][] = [];
+      qNew[1 - qi] = [qout[0], qout[1]];
+      qNew[qi] = at(tj - 3);
+      out[i] = { ax: pNew[0]![0], az: pNew[0]![1], bx: pNew[1]![0], bz: pNew[1]![1], deckY: p.deckY };
+      out[j] = { ax: qNew[0]![0], az: qNew[0]![1], bx: qNew[1]![0], bz: qNew[1]![1], deckY: q.deckY };
+      done.add(i);
+      done.add(j);
+    }
+  }
+  return out;
 }
 
 /** Fords where no bridge is close, so armour has more than the bridges to choose from. */
