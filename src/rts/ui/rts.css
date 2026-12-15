@@ -45,7 +45,7 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #shop-list button { display: flex; justify-content: space-between; width: 100%; margin-bottom: 4px; text-align: left; }
 #shop-list b { color: #ffe38a; }
 #queue { font-size: 11px; color: #c8d0b8; margin: 4px 0; }
-#btn-air, #btn-recon-drone, #cmd-rally { width: 100%; margin-bottom: 4px; }
+#btn-air, #btn-air2, #btn-recon-drone, #cmd-rally { width: 100%; margin-bottom: 4px; }
 
 #bottom { position: fixed; left: calc(8px + env(safe-area-inset-left)); right: calc(8px + env(safe-area-inset-right)); bottom: calc(8px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: flex-end; pointer-events: none; }
 #minimap, #ctrl-groups, #selpanel, #unit-bar { pointer-events: auto; }

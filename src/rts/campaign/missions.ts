@@ -34,8 +34,11 @@ export const CAMPAIGN_CATALOG: CampaignCatalogEntry[] = [
   { index: 4, id: 'm4-magazyny', title: 'Misja 4: Rajdy na magazyny', available: true },
   { index: 5, id: 'm5-okrazenie', title: 'Misja 5: Okrążenie', available: true },
   { index: 6, id: 'm6-kociol', title: 'Misja 6: Likwidacja kotła', available: true },
-  { index: 7, id: 'm7-mostki', title: 'Misja 7: Mostki', available: false },
+  { index: 7, id: 'm7-mostki', title: 'Misja 7: Mostki', available: true },
 ];
+
+/** Mission 7: the road bridge (map bridge 0) nearest the centre of Mostki; also the target of the relief waves. */
+const M7_BRIDGE = { site: 'Mostki', dx: -14, dz: -7 } as const;
 
 export const MISSIONS: MissionDef[] = [
   {
@@ -882,6 +885,285 @@ export const MISSIONS: MissionDef[] = [
       { id: 'prisoners', kind: 'prisoners', required: 10, label: 'Weź 10 jeńców', primary: false },
     ],
     fail: { maxEscaped: 4, timeLimit: 2400 },
+  },
+  {
+    id: 'm7-mostki',
+    index: 7,
+    title: 'Misja 7: Mostki',
+    briefing: [
+      'Kocioł został zlikwidowany, a zachodni brzeg jest nasz. Zostały Mostki: miasto nad rzeką z jedynym mostem, który udźwignie ciężki sprzęt. Kto go trzyma, ten rozstrzygnie dalszy przebieg walk na wschodzie.',
+      'Faza pierwsza: w ciągu dwudziestu minut oczyść miasto i zdobądź Mostki. Główne siły wroga, zmotoryzowani strzelcy z BMP-2M i zespół Kornet, bronią przyczółka na zachodnim brzegu. Wschodni brzeg jest na razie pusty. Nie niszcz mostu, bo będzie potrzebny.',
+      'Faza druga: wróg rzuci odsiecz ze wschodu, przez Olszyny i Zalesie, w trzech falach (najpierw piechota na BWP, potem czołgi T-90M, na końcu najsilniejszy rzut z Pancyrem i dronami Lancet), a co pięć minut jego haubice Msta-S i wyrzutnie Tornado-S będą bić w most. Utrzymaj Mostki przez dwadzieścia pięć minut i nie pozwól zniszczyć mostu. Na początku fazy drugiej dołączy pluton czołgów K2, Poprad i Narew (u NATO czołgi M1A2 i dwa M-SHORAD), a na żądanie masz dwa przeloty F-16 i jedno uderzenie F-35A.',
+    ],
+    briefingHard: {
+      1: 'Faza pierwsza: w ciągu dwudziestu minut oczyść miasto i zdobądź Mostki. Rozpoznanie widzi wzmocnione zgrupowanie na zachodnim brzegu: strzelców zmotoryzowanych na dwóch BMP-2M, zespoły Kornet i czołg T-72B3M. Za rzeką wróg zostawił słabą osłonę w domach. Nie niszcz mostu, bo będzie potrzebny.',
+      2: 'Faza druga: odsiecz ze wschodu przez Olszyny i Zalesie przyjdzie w trzech silniejszych falach (BWP, czołgi T-90M, a na końcu Pancyr i Lancety), a co pięć minut wróg będzie bił artylerią w most. Utrzymaj Mostki przez dwadzieścia pięć minut i nie daj zniszczyć mostu. Na początku fazy drugiej dołączy pluton czołgów K2, Poprad i Narew (u NATO czołgi M1A2 i dwa M-SHORAD), a na żądanie masz dwa przeloty F-16 i jedno uderzenie F-35A.',
+    },
+    debriefWin: 'Mostki zostały utrzymane, a most przetrwał ostrzał i natarcie odsieczy. Nieprzyjaciel wycofał się na wschód, a przeprawa przez rzekę jest otwarta dla naszych wojsk.',
+    debriefLose: 'Most został zniszczony, Mostki wpadły w ręce nieprzyjaciela albo czas na wykonanie zadań minął. Przeprawa przez rzekę jest stracona.',
+    playerSide: 0,
+    area: { x0: -4096, x1: 4096, z0: -2000, z1: 2000 },
+    player: {
+      forces: [
+        { pkgFor: { pl: 'p-tank2', nato: 'n-tank' }, at: { site: 'Mostki', dx: -1450, dz: -40 }, heading: Math.PI / 2, spacing: 35 },
+        { pkgFor: { pl: 'p-ifv', nato: 'n-ifv' }, at: { site: 'Mostki', dx: -1510, dz: -110 }, heading: Math.PI / 2 },
+        { pkgFor: { pl: 'p-ifv', nato: 'n-ifv' }, at: { site: 'Mostki', dx: -1510, dz: 30 }, heading: Math.PI / 2 },
+        { pkgFor: { pl: 'p-apc', nato: 'n-ifv' }, at: { site: 'Mostki', dx: -1560, dz: -40 }, heading: Math.PI / 2 },
+        { pkgFor: { pl: 'p-mortar', nato: 'n-mortar' }, at: { site: 'Mostki', dx: -1650, dz: 40 }, heading: Math.PI / 2 },
+        { role: 'supply', at: { site: 'Mostki', dx: -1650, dz: -60 }, heading: Math.PI / 2 },
+        // fire support from behind the line (fire held from the start, also in the campaign)
+        { unitsFor: { pl: ['krab'], nato: ['paladin'] }, at: { site: 'Mostki', dx: -2600, dz: 0 }, heading: Math.PI / 2, fixed: true },
+      ],
+      points: 0,
+      income: false,
+      roles: ['tank', 'ifv', 'aa', 'aaTeam', 'mortar', 'supply', 'truck'],
+      minFloor: { tank: 3, ifv: 3, infantry: 3, mortar: 1, supply: 1 },
+      carryOverAt: { site: 'Mostki', dx: -1450, dz: 0 },
+    },
+    enemy: {
+      faction: 'ru',
+      posture: 'defend',
+      buy: false,
+      points: 0,
+      defendSites: ['Mostki'],
+      forces: [
+        // west bank
+        { units: ['bmp2m'], passengers: ['ruInf'], at: { site: 'Mostki', dx: -300, dz: -120 }, heading: Math.PI / 2, group: 'garrison' },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -150, dz: 80 }, group: 'garrison' },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -350, dz: 140 }, group: 'garrison' },
+        { units: ['ruAtgm'], at: { site: 'Mostki', dx: -200, dz: -60 }, group: 'garrison' },
+      ],
+      hardForces: [
+        { units: ['bmp2m'], passengers: ['ruInf'], at: { site: 'Mostki', dx: -250, dz: 90 }, heading: -Math.PI / 2, group: 'garrison' },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: -50, dz: -180 }, group: 'garrison' },
+        { units: ['t72b3m'], at: { site: 'Mostki', dx: -380, dz: -40 }, heading: -Math.PI / 2, group: 'garrison' },
+        // east bank: a rear guard only on the hard difficulty
+        { units: ['ruInf'], at: { site: 'Mostki', dx: 130, dz: -100 }, group: 'garrison' },
+        { units: ['ruInf'], at: { site: 'Mostki', dx: 180, dz: 190 }, group: 'garrison' },
+      ],
+    },
+    phases: [
+      { phase: 1, title: 'Faza 1: Oczyść Mostki', timeLimit: 1200 },
+      {
+        phase: 2,
+        title: 'Faza 2: Utrzymaj most',
+        message: 'Odsiecz nieprzyjaciela rusza ze wschodu! Utrzymaj Mostki i most przez 25 minut. Posiłki są w drodze.',
+        timeLimit: 1500,
+      },
+    ],
+    bridges: { destructible: true },
+    support: {
+      air: {
+        kind: 'jets',
+        cooldown: 150,
+        aircraft: [
+          { id: 'f16', uses: 2 },
+          { id: 'f35', uses: 1 },
+        ],
+      },
+    },
+    objectives: [
+      { id: 'clear-mostki', kind: 'clear', site: 'Mostki', label: 'Oczyść Mostki z nieprzyjaciela', primary: true, phase: 1 },
+      { id: 'capture-mostki', kind: 'capture', site: 'Mostki', label: 'Zdobądź Mostki', primary: true, phase: 1 },
+      { id: 'protect-bridge-1', kind: 'protect', bridge: M7_BRIDGE, label: 'Nie niszcz mostu', primary: true, phase: 1 },
+      { id: 'hold-mostki', kind: 'hold', site: 'Mostki', seconds: 1500, label: 'Utrzymaj Mostki przez 25 minut', primary: true, phase: 2 },
+      { id: 'protect-bridge', kind: 'protect', bridge: M7_BRIDGE, label: 'Most nie może zostać zniszczony', primary: true, phase: 2 },
+      {
+        id: 'air-kills',
+        kind: 'airKills',
+        unitKeys: ['narew', 'mshorad'],
+        required: 3,
+        label: 'Narew lub M-SHORAD zestrzeli co najmniej 3 drony albo samoloty',
+        primary: false,
+        phase: 2,
+      },
+    ],
+    events: [
+      {
+        id: 'm7-reinforcements',
+        when: { kind: 'phase', phase: 2, delay: 5 },
+        phase: 2,
+        actions: [
+          { kind: 'message', text: 'Posiłki wjeżdżają od zachodu: czołgi, Poprad i Narew (NATO: czołgi i M-SHORAD).' },
+          {
+            kind: 'reinforce',
+            forces: [{ pkgFor: { pl: 'p-tank', nato: 'n-tank' }, at: { entry: 0, offset: 0 } }],
+            rally: { site: 'Mostki', dx: -420, dz: -70 },
+          },
+          {
+            kind: 'reinforce',
+            forces: [
+              { pkgFor: { pl: 'p-aa', nato: 'n-aa' }, at: { entry: 1, offset: 0 } },
+              { pkgFor: { pl: 'p-aa2', nato: 'n-aa' }, at: { entry: 1, offset: 50 } },
+            ],
+            rally: { site: 'Mostki', dx: -460, dz: 90 },
+          },
+        ],
+      },
+      // relief wave 1: three BMP-2M with infantry (north via Olszyny, south via Zalesie)
+      {
+        id: 'm7-wave1',
+        when: { kind: 'phase', phase: 2, delay: 120 },
+        phase: 2,
+        actions: [
+          { kind: 'message', text: 'Pierwsza fala odsieczy: BWP z piechotą wjeżdżają od wschodu, przez Olszyny i Zalesie!' },
+          {
+            kind: 'wave',
+            wave: {
+              forces: [
+                { pkg: 'r-ifv', at: { entry: 0, offset: 0 } },
+                { pkg: 'r-ifv', at: { entry: 0, offset: 50 } },
+              ],
+              route: [{ site: 'Olszyny', dx: -500, dz: 500 }],
+              target: M7_BRIDGE,
+            },
+          },
+          {
+            kind: 'wave',
+            wave: {
+              forces: [{ pkg: 'r-ifv', at: { entry: 1, offset: 0 } }],
+              hardForces: [{ pkg: 'r-ifv', at: { entry: 1, offset: 50 } }],
+              route: [{ site: 'Zalesie', dx: -350, dz: -450 }],
+              target: M7_BRIDGE,
+            },
+          },
+        ],
+      },
+      // relief wave 2: T-90M platoon with BMP-3
+      {
+        id: 'm7-wave2',
+        when: { kind: 'phase', phase: 2, delay: 540 },
+        phase: 2,
+        actions: [
+          { kind: 'message', text: 'Druga fala odsieczy: czołgi T-90M z BMP-3 zmierzają do mostu!' },
+          {
+            kind: 'wave',
+            wave: {
+              forces: [
+                { units: ['t90m', 't90m'], at: { entry: 0, offset: 0 }, spacing: 35 },
+                { pkg: 'r-ifv3', at: { entry: 0, offset: 120 } },
+              ],
+              hardForces: [{ units: ['t90m'], at: { entry: 0, offset: 220 } }],
+              route: [{ site: 'Olszyny', dx: -500, dz: 500 }],
+              target: M7_BRIDGE,
+            },
+          },
+          {
+            kind: 'wave',
+            wave: {
+              forces: [
+                { pkg: 'r-ifv', at: { entry: 1, offset: 0 } },
+              ],
+              hardForces: [{ pkg: 'r-ifv3', at: { entry: 1, offset: 120 } }],
+              route: [{ site: 'Zalesie', dx: -350, dz: -450 }],
+              target: M7_BRIDGE,
+            },
+          },
+        ],
+      },
+      // relief wave 3: the strongest, with Pancyr air defence, followed by Lancet drones
+      {
+        id: 'm7-wave3',
+        when: { kind: 'phase', phase: 2, delay: 960 },
+        phase: 2,
+        actions: [
+          { kind: 'message', text: 'Trzecia fala odsieczy: czołgi, BWP i Pancyr! Wróg rzuca wszystko na most.' },
+          {
+            kind: 'wave',
+            wave: {
+              forces: [
+                { units: ['t90m', 't90m'], at: { entry: 0, offset: 0 }, spacing: 35 },
+                { pkg: 'r-aa', at: { entry: 0, offset: 130 } },
+                { pkg: 'r-ifv3', at: { entry: 0, offset: 190 } },
+              ],
+              hardForces: [{ units: ['t90m'], at: { entry: 0, offset: 260 } }],
+              route: [{ site: 'Olszyny', dx: -500, dz: 500 }],
+              target: M7_BRIDGE,
+            },
+          },
+          {
+            kind: 'wave',
+            wave: {
+              forces: [
+                { units: ['t72b3m'], at: { entry: 1, offset: 0 } },
+                { pkg: 'r-ifv3', at: { entry: 1, offset: 100 } },
+              ],
+              hardForces: [{ pkg: 'r-ifv3', at: { entry: 1, offset: 160 } }],
+              route: [{ site: 'Zalesie', dx: -350, dz: -450 }],
+              target: M7_BRIDGE,
+            },
+          },
+        ],
+      },
+      {
+        id: 'm7-lancet-warning',
+        when: { kind: 'phase', phase: 2, delay: 1240 },
+        phase: 2,
+        actions: [
+          { kind: 'message', text: 'Uwaga! Amunicja krążąca Lancet namierza nasze zestawy przeciwlotnicze!' },
+          { kind: 'fpvWave', count: 3, hardCount: 4, from: { site: 'Mostki', dx: 1700, dz: 150 }, lancet: true },
+        ],
+      },
+      {
+        id: 'm7-lancet-2',
+        when: { kind: 'phase', phase: 2, delay: 1360 },
+        phase: 2,
+        actions: [
+          { kind: 'message', text: 'Kolejne Lancety nadlatują ze wschodu!' },
+          { kind: 'fpvWave', count: 2, hardCount: 3, from: { site: 'Mostki', dx: 1700, dz: -250 }, lancet: true },
+        ],
+      },
+      // artillery on the bridge every five minutes of phase 2 (howitzers, then rocket launchers)
+      {
+        id: 'm7-arty-warn-1',
+        when: { kind: 'phase', phase: 2, delay: 280 },
+        phase: 2,
+        actions: [{ kind: 'message', text: 'Rozpoznanie: haubice Msta-S biorą most na cel. Ostrzał za 20 sekund, zejdźcie z mostu!' }],
+      },
+      {
+        id: 'm7-arty-1',
+        when: { kind: 'phase', phase: 2, delay: 300 },
+        phase: 2,
+        actions: [{ kind: 'bombardment', weapon: 'howitzer', at: M7_BRIDGE, radius: 80, duration: 100 }],
+      },
+      {
+        id: 'm7-arty-warn-2',
+        when: { kind: 'phase', phase: 2, delay: 580 },
+        phase: 2,
+        actions: [{ kind: 'message', text: 'Ostrzeżenie: wyrzutnie Tornado-S szykują salwę na most. Ostrzał za 20 sekund!' }],
+      },
+      {
+        id: 'm7-arty-2',
+        when: { kind: 'phase', phase: 2, delay: 600 },
+        phase: 2,
+        actions: [{ kind: 'bombardment', weapon: 'mlrs', at: M7_BRIDGE, radius: 120, duration: 30 }],
+      },
+      {
+        id: 'm7-arty-warn-3',
+        when: { kind: 'phase', phase: 2, delay: 880 },
+        phase: 2,
+        actions: [{ kind: 'message', text: 'Rozpoznanie: haubice Msta-S znów biorą most na cel. Ostrzał za 20 sekund!' }],
+      },
+      {
+        id: 'm7-arty-3',
+        when: { kind: 'phase', phase: 2, delay: 900 },
+        phase: 2,
+        actions: [{ kind: 'bombardment', weapon: 'howitzer', at: M7_BRIDGE, radius: 80, duration: 100 }],
+      },
+      {
+        id: 'm7-arty-warn-4',
+        when: { kind: 'phase', phase: 2, delay: 1180 },
+        phase: 2,
+        actions: [{ kind: 'message', text: 'Ostrzeżenie: Tornado-S szykują kolejną salwę na most. Ostrzał za 20 sekund!' }],
+      },
+      {
+        id: 'm7-arty-4',
+        when: { kind: 'phase', phase: 2, delay: 1200 },
+        phase: 2,
+        actions: [{ kind: 'bombardment', weapon: 'mlrs', at: M7_BRIDGE, radius: 120, duration: 30 }],
+      },
+    ],
+    fail: { timeLimit: 2820 },
   },
 ];
 

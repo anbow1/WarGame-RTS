@@ -14,6 +14,8 @@ const DECEL = 4;
 export const MARCH_PACE = 0.7;
 /** seconds a ground unit must stay stationary (not garrisoned) to become dug in */
 export const DIG_IN_SECONDS = 60;
+/** anchor for detecting vehicles oscillating in place while wall-sliding */
+const slideAnchor = new WeakMap<Unit, { x: number; z: number; t: number }>();
 
 export function updateDigIn(u: Unit, dt: number): void {
   if (!u.alive || !u.onMap || u.isAir || u.garrison >= 0 || Math.abs(u.speed) > 0.05) {
@@ -171,7 +173,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
 
   let nx = u.x + Math.sin(u.heading) * u.speed * dt;
   let nz = u.z + Math.cos(u.heading) * u.speed * dt;
-  const nCover = map.coverAt(nx, nz);
+  const nCover = sim.effectiveCoverAt(nx, nz);
   const nRoad = nCover === COVER.ROAD || nCover === COVER.BRIDGE;
   if (!nRoad && coverSpeedFactor(u.spec.mobility, u.spec.amphibious, nCover, map.slopeAt(nx, nz)) === 0) {
     // blocked (river bank, cliff): stop here and let the path finder take another way
@@ -202,20 +204,71 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   }
   if (!u.isInfantry) {
     // vehicles never overlap a house: slide along the wall and look for another way round
-    const out = map.pushOutOfBuildings(nx, nz, hullRadius(u) * 0.8);
+    const r = hullRadius(u) * 0.8;
+    const nxBefore = nx;
+    const nzBefore = nz;
+    const out = map.pushOutOfBuildings(nx, nz, r);
     if (out) {
       nx = out.x;
       nz = out.z;
-      u.speed = Math.min(u.speed, 4);
+      u.speed = Math.min(u.speed, 6);
       if (u.path || u.formationTarget) sim.requestRepath(u);
       if (backingUp) {
+        slideAnchor.delete(u);
         if (u.speed < -0.5) {
           u.detourBackT = 0;
           u.speed = 0;
         }
       } else {
-        // pressed against a wall for a while: plan a way out on the exact footprints
-        u.detourStuck += dt;
+        // slide sideways along the wall in the direction of travel (or toward goal if head-on)
+        const ox = out.x - nxBefore;
+        const oz = out.z - nzBefore;
+        const nLen = Math.hypot(ox, oz);
+        // no slide close to the goal: there the detour planner finds the way in
+        const nearGoal = goal ? Math.hypot(goal.x - startX, goal.z - startZ) < 40 : false;
+        if (nLen >= 1e-6 && !nearGoal) {
+          const tx = -oz / nLen;
+          const tz = ox / nLen;
+          const along = (nxBefore - startX) * tx + (nzBefore - startZ) * tz;
+          let sign = 0;
+          if (Math.abs(along) >= 1e-4) {
+            sign = along > 0 ? 1 : -1;
+          } else if (goal) {
+            const gAlong = (goal.x - startX) * tx + (goal.z - startZ) * tz;
+            if (Math.abs(gAlong) >= 1e-4) sign = gAlong > 0 ? 1 : -1;
+          }
+          if (sign === 0) sign = u.id % 2 === 0 ? 1 : -1;
+          const slide = Math.max(Math.abs(u.speed), 2) * dt * sign;
+          nx += tx * slide;
+          nz += tz * slide;
+          const out2 = map.pushOutOfBuildings(nx, nz, r);
+          if (out2) {
+            nx = out2.x;
+            nz = out2.z;
+          }
+        }
+        // count stuck time unless the slide made both single-tick and net progress
+        let makingProgress = Math.hypot(nx - startX, nz - startZ) > 0.3 * Math.abs(u.speed) * dt;
+        if (makingProgress) {
+          const anchor = slideAnchor.get(u);
+          if (!anchor) {
+            slideAnchor.set(u, { x: nx, z: nz, t: sim.time });
+          } else {
+            const elapsed = sim.time - anchor.t;
+            if (elapsed >= 0.4) {
+              if (Math.hypot(nx - anchor.x, nz - anchor.z) < 0.3 * Math.max(Math.abs(u.speed), 2) * elapsed) {
+                makingProgress = false;
+              } else {
+                anchor.x = nx;
+                anchor.z = nz;
+                anchor.t = sim.time;
+              }
+            }
+          }
+        }
+        if (!makingProgress) {
+          u.detourStuck += dt;
+        }
         if (u.detourStuck > 1 && u.detourPts.length === 0 && goal) {
           if (!planDetour(map, u, nx, nz, goal.x, goal.z, sim.time)) {
             u.detourFails++;
@@ -226,9 +279,11 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
             }
           }
           u.detourStuck = 0;
+          slideAnchor.delete(u);
         }
       }
     } else {
+      slideAnchor.delete(u);
       u.detourStuck = Math.max(0, u.detourStuck - dt);
       if (u.detourStuck === 0 && u.detourPts.length === 0 && !backingUp) u.detourFails = 0;
     }

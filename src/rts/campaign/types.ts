@@ -1,6 +1,6 @@
 // Data definitions for scripted campaign missions and fixed map layouts.
 
-import type { Faction, Side, UnitKey } from '../config';
+import type { Faction, MissionJetId, Side, UnitKey } from '../config';
 
 export interface SiteDef {
   name: string;
@@ -196,12 +196,24 @@ export interface DepotDef {
   campaignSupply?: boolean;
 }
 
-export interface MissionAirSupportDef {
-  kind: 'apache';
+export interface MissionJetSlotDef {
+  id: MissionJetId;
   uses: number;
   hardUses?: number;
-  cooldown: number;
 }
+
+export type MissionAirSupportDef =
+  | {
+      kind: 'apache';
+      uses: number;
+      hardUses?: number;
+      cooldown: number;
+    }
+  | {
+      kind: 'jets';
+      cooldown: number;
+      aircraft: MissionJetSlotDef[];
+    };
 
 export interface MissionSupportDef {
   air?: MissionAirSupportDef;
@@ -225,15 +237,22 @@ export interface BreakoutDef {
   sectors?: number;
 }
 
+export interface MissionPhaseDef {
+  phase: number;
+  title: string;
+  message?: string;
+  timeLimit?: number;
+}
+
 export type ObjectiveDef =
-  | { id: string; kind: 'capture'; site: string; label: string; primary: boolean }
-  | { id: string; kind: 'clear'; site: string; radius?: number; holdSeconds?: number; label: string; primary: boolean }
-  | { id: string; kind: 'hold'; site: string; seconds: number; label: string; primary: boolean }
-  | { id: string; kind: 'encircle'; sites: string[]; seconds: number; label: string; primary: boolean }
-  | { id: string; kind: 'buildings'; site: string; dx: number; dz: number; radius: number; label: string; primary: boolean }
-  | { id: string; kind: 'preserve'; maxVehicleLosses: number; label: string; primary: boolean }
-  | { id: string; kind: 'groupLosses'; maxFraction: number; label: string; primary: boolean }
-  | { id: string; kind: 'escort'; site: string; dx?: number; dz?: number; radius: number; required: number; label: string; primary: boolean }
+  | { id: string; kind: 'capture'; site: string; label: string; primary: boolean; phase?: number }
+  | { id: string; kind: 'clear'; site: string; radius?: number; holdSeconds?: number; label: string; primary: boolean; phase?: number }
+  | { id: string; kind: 'hold'; site: string; seconds: number; label: string; primary: boolean; phase?: number }
+  | { id: string; kind: 'encircle'; sites: string[]; seconds: number; label: string; primary: boolean; phase?: number }
+  | { id: string; kind: 'buildings'; site: string; dx: number; dz: number; radius: number; label: string; primary: boolean; phase?: number }
+  | { id: string; kind: 'preserve'; maxVehicleLosses: number; label: string; primary: boolean; phase?: number }
+  | { id: string; kind: 'groupLosses'; maxFraction: number; label: string; primary: boolean; phase?: number }
+  | { id: string; kind: 'escort'; site: string; dx?: number; dz?: number; radius: number; required: number; label: string; primary: boolean; phase?: number }
   | {
       id: string;
       kind: 'destroy';
@@ -243,12 +262,32 @@ export type ObjectiveDef =
       winAtTimeout?: boolean;
       label: string;
       primary: boolean;
+      phase?: number;
     }
-  | { id: string; kind: 'eliminate'; group: string; label: string; primary: boolean }
-  | { id: string; kind: 'prisoners'; required: number; label: string; primary: boolean };
+  | { id: string; kind: 'eliminate'; group: string; label: string; primary: boolean; phase?: number }
+  | { id: string; kind: 'prisoners'; required: number; label: string; primary: boolean; phase?: number }
+  | {
+      id: string;
+      kind: 'airKills';
+      /** Counts enemy aircraft and drones brought down by player units with one of these keys. */
+      unitKeys: UnitKey[];
+      required: number;
+      label: string;
+      primary: boolean;
+      phase?: number;
+    }
+  | {
+      id: string;
+      kind: 'protect';
+      bridge: { site: string; dx?: number; dz?: number } | number;
+      label: string;
+      primary: boolean;
+      phase?: number;
+    };
 
 export type TriggerWhen =
   | { kind: 'time'; seconds: number }
+  | { kind: 'phase'; phase: number; delay?: number }
   | { kind: 'objective'; id: string }
   | { kind: 'distance'; to: Place; maxDist: number; who?: 'convoy' | 'player' };
 
@@ -271,6 +310,8 @@ export interface TriggerDef {
   id: string;
   when: TriggerWhen;
   actions: TriggerAction[];
+  /** Optional mission phase (default 1) required before this trigger can fire. */
+  phase?: number;
   /** When true, fires only on 'hard' difficulty. */
   hardOnly?: boolean;
 }
@@ -315,7 +356,9 @@ export interface MissionDef {
     defendSites: string[];
   };
   objectives: ObjectiveDef[];
+  phases?: MissionPhaseDef[];
   depots?: DepotDef[];
+  bridges?: { destructible: boolean; hp?: number };
   pocket?: PocketDef;
   breakout?: BreakoutDef;
   morale?: { start?: number };

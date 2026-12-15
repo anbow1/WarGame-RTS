@@ -147,6 +147,8 @@ function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: num
   let z: number;
   let smoke = false;
   if (o?.kind === 'fire') {
+    // a `scoot` mission with every round away is only waiting to drive off
+    if (o.rounds !== undefined && o.rounds <= 0) return;
     if (o.smoke && spec.kind === 'mlrs') {
       u.orders.shift();
       return;
@@ -157,7 +159,7 @@ function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: num
     z = o.z;
     smoke = o.smoke === true;
     o.rounds = (o.rounds ?? spec.burst) - spec.burst;
-    if (o.rounds <= 0) u.orders.shift();
+    if (o.rounds <= 0 && !o.scoot) u.orders.shift();
   } else {
     if (u.holdFire && forced < 0) return;
     w.retargetIn -= dt;
@@ -549,7 +551,10 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
     t.hitAt = sim.time;
     noteThreat(sim, t, u.x, u.z);
     t.hp -= hits * (t.isAir ? 0.004 : 0.012) * (t.dugIn ? 0.8 : 1);
-    if (t.hp <= 0) sim.destroy(t, sim.rng.next() < 0.3, u.side);
+    if (t.hp <= 0) {
+      sim.destroy(t, sim.rng.next() < 0.3, u.side);
+      if (t.isAir) sim.mission?.creditAirKill(u);
+    }
   }
   const tracers = Math.min(6, 1 + Math.floor(rounds / 6));
   const origin = u.garrison >= 0

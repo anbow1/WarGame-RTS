@@ -11,6 +11,7 @@ import type { Area } from '../campaign/types';
 import { type Faction, packagesFor, type Round, type Side, SPEC, type UnitKey } from '../config';
 import { GameMap } from '../map/gameMap';
 import { AiCommander } from './ai';
+import type { BridgeSimState } from './bridges';
 import type { DepotState } from './depots';
 import { clampFuel } from './fuel';
 import { BattleGroup } from './groups';
@@ -113,6 +114,9 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
       ...(d.secondaryTimes ? { secondaryTimes: [...d.secondaryTimes] } : {}),
     }));
   }
+  if (sim.bridges.length > 0) {
+    s.bridges = sim.bridges.map((b) => ({ ...b }));
+  }
   return { version: VERSION, meta, sim: JSON.parse(JSON.stringify(s)) as Plain, ai: ai.saveState() };
 }
 
@@ -187,6 +191,12 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
       knownTo: [Boolean(d.knownTo?.[0]), Boolean(d.knownTo?.[1])],
       ...(d.secondaryTimes ? { secondaryTimes: [...d.secondaryTimes] } : {}),
     }));
+  }
+  if (Array.isArray(s.bridges)) {
+    sim.bridges = (s.bridges as BridgeSimState[]).map((b) => ({ ...b }));
+    sim.invalidateNavCache();
+  } else {
+    sim.bridges = [];
   }
   const aiDifficulty = data.meta.mission?.difficulty
     ? campaignAiDifficulty(data.meta.mission.difficulty)

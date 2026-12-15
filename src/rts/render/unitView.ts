@@ -12,7 +12,7 @@ import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import { isIndirectWeapon } from '../config';
 import type { Effects } from './effects';
-import { burnGlb, type GlbInstance, glbDrone, glbInstance, glbJet, poseTurret, turnNode } from './glbModels';
+import { burnGlb, type GlbInstance, glbDrone, glbInstance, glbJet, hasGlbF35, poseTurret, turnNode } from './glbModels';
 import {
   ANIM_RANGE_M, bankTarget, directElevation, ELEV_RATE, heliPitchTarget, indirectElevation, KIND_RAMP, MISSION_HOLD_S,
   recoilFor, recoilOffset, type RampState, rotorSpunUp, stepRamp, stepRotor, stepToward, trackShiftUv, wheelUniformTravel,
@@ -104,6 +104,17 @@ export class UnitView {
         jet.userData.side = side;
         this.jets.push(jet);
         this.group.add(jet);
+      }
+      if (hasGlbF35()) {
+        for (let k = 0; k < 3; k++) {
+          const f35 = glbJet(side, 'f35');
+          if (!f35) continue;
+          f35.visible = false;
+          f35.userData.side = side;
+          f35.userData.aircraft = 'f35';
+          this.jets.push(f35);
+          this.group.add(f35);
+        }
       }
     }
   }
@@ -493,7 +504,10 @@ export class UnitView {
     for (const j of this.jets) j.visible = false;
     for (const s of sim.airstrikes) {
       if (s.y < -100) continue;
-      const jet = this.jets.find((j) => !j.visible && j.userData.side === s.side);
+      const wantF35 = s.aircraft === 'f35';
+      const jet =
+        (wantF35 ? this.jets.find((j) => !j.visible && j.userData.side === s.side && j.userData.aircraft === 'f35') : undefined) ??
+        this.jets.find((j) => !j.visible && j.userData.side === s.side && !j.userData.aircraft);
       if (!jet) continue;
       jet.visible = true;
       jet.position.set(s.x, s.y, s.z);

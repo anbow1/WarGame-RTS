@@ -1,7 +1,7 @@
 // Occasional close air support: a ground-attack jet runs in from its own side of the map, lays a
 // stick of bombs across the target point and leaves. Enemy AA guns in range shoot at it.
 
-import { AIRSTRIKE, type Faction, type Round, type Side } from '../config';
+import { AIRSTRIKE, type AirstrikeSpec, type Faction, MISSION_JETS, type MissionJetId, type MissionJetSpec, type Round, type Side } from '../config';
 import { PINNED } from './cover';
 import { applyBlast } from './damage';
 import { garrisonWindow } from './garrison';
@@ -26,18 +26,22 @@ export interface Airstrike {
   hp: number;
   shotDown: boolean;
   done: boolean;
+  /** optional mission jet identifier ('f16' | 'f35') for custom specs & rendering */
+  aircraft?: MissionJetId;
 }
 
 const RUN_IN_M = 6000;
 const ALT_M = 160;
 
-/** Requests a strike on (x, z) if the side can pay for it and the aircraft are ready. */
-export function callAirstrike(sim: Sim, side: Side, x: number, z: number): boolean {
-  const spec = AIRSTRIKE[sim.factions[side]];
-  const st = sim.sides[side];
-  if (st.points < spec.cost || sim.time < st.airReadyAt || sim.winner >= 0) return false;
-  st.points -= spec.cost;
-  st.airReadyAt = sim.time + spec.cooldown;
+/** Spawns an airstrike run onto `(x, z)` using the given spec (shared by skirmish and mission jets). */
+export function spawnAirstrike(
+  sim: Sim,
+  side: Side,
+  x: number,
+  z: number,
+  spec: AirstrikeSpec,
+  aircraft?: MissionJetId,
+): void {
   // run in from the friendly side, slightly angled so a line of vehicles on a road is crossed
   const base = side === 0 ? 0 : Math.PI;
   const a = base + (sim.rng.next() - 0.5) * 0.9;
@@ -47,9 +51,20 @@ export function callAirstrike(sim: Sim, side: Side, x: number, z: number): boole
     id: sim.nextId++, side, tx: x, tz: z, dx, dz,
     x: x - dx * RUN_IN_M, y: 0, z: z - dz * RUN_IN_M, flown: 0,
     bombsLeft: spec.bombs, falling: [], hp: 1, shotDown: false, done: false,
+    ...(aircraft ? { aircraft } : {}),
   });
   sim.message(side, `${spec.aircraft}: w drodze`);
   sim.message(1 - side, 'Uwaga: lotnictwo nieprzyjaciela');
+}
+
+/** Requests a strike on (x, z) if the side can pay for it and the aircraft are ready. */
+export function callAirstrike(sim: Sim, side: Side, x: number, z: number): boolean {
+  const spec = AIRSTRIKE[sim.factions[side]];
+  const st = sim.sides[side];
+  if (st.points < spec.cost || sim.time < st.airReadyAt || sim.winner >= 0) return false;
+  st.points -= spec.cost;
+  st.airReadyAt = sim.time + spec.cooldown;
+  spawnAirstrike(sim, side, x, z, spec);
   return true;
 }
 
@@ -62,9 +77,12 @@ export function updateAirstrikes(sim: Sim, dt: number): void {
   sim.airstrikes = sim.airstrikes.filter((s) => !s.done);
 }
 
+function strikeSpec(sim: Sim, s: Airstrike): MissionJetSpec {
+  return s.aircraft ? MISSION_JETS[s.aircraft] : AIRSTRIKE[sim.factions[s.side]];
+}
+
 function updateStrike(sim: Sim, s: Airstrike, dt: number): void {
-  const faction = sim.factions[s.side];
-  const spec = AIRSTRIKE[faction];
+  const spec = strikeSpec(sim, s);
   const v = spec.speed;
   if (!s.shotDown) {
     s.x += s.dx * v * dt;
@@ -108,18 +126,18 @@ function updateStrike(sim: Sim, s: Airstrike, dt: number): void {
     if (b.y <= g) {
       b.y = -1e9;
       sim.emit({ t: 'bomb', x: b.x, y: g, z: b.z });
-      applyBlast(sim, b.x, g, b.z, bombRound(faction), s.side, spec.pen);
+      applyBlast(sim, b.x, g, b.z, strikeBombRound(sim, s), s.side, spec.pen);
     }
   }
   s.falling = s.falling.filter((b) => b.y > -1e8);
 
-  if (!s.shotDown) groundFire(sim, s, dt);
+  if (!s.shotDown && !(spec.stealth && s.bombsLeft > 0)) groundFire(sim, s, dt, spec);
   if (s.flown > RUN_IN_M * 2 && s.falling.length === 0) s.done = true;
   if (s.shotDown && s.y < -500 && s.falling.length === 0) s.done = true;
 }
 
 /** Enemy AA guns and SAMs that can see the jet engage it; enough hits bring it down. */
-function groundFire(sim: Sim, s: Airstrike, dt: number): void {
+function groundFire(sim: Sim, s: Airstrike, dt: number, spec: MissionJetSpec): void {
   for (const u of sim.unitList) {
     if (!u.onMap || u.side === s.side) continue;
     if (u.garrison >= 0 && u.suppression >= PINNED) continue;
@@ -150,26 +168,32 @@ function groundFire(sim: Sim, s: Airstrike, dt: number): void {
       }
       if (s.hp <= 0) {
         s.shotDown = true;
-        sim.message(u.side, `Zestrzelono ${AIRSTRIKE[sim.factions[s.side]].aircraft}!`);
-        sim.message(s.side, `${AIRSTRIKE[sim.factions[s.side]].aircraft} zestrzelony`);
+        sim.mission?.creditAirKill(u);
+        sim.message(u.side, `Zestrzelono ${spec.aircraft}!`);
+        sim.message(s.side, `${spec.aircraft} zestrzelony`);
         return;
       }
     }
   }
 }
 
-const makeBomb = (faction: Faction): Round => ({
-  id: 'HE', label: faction === 'ru' ? 'OFAB-250' : 'Mk 82', v0: 0, k: 0, pen0: 120, penLossPerKm: 0,
-  damage: 0.9, ricochetDeg: 90, blastRadius: AIRSTRIKE[faction].blastRadius, tracer: [1, 0.5, 0.2],
-  effect: 'he', guided: false, lethalRadius: AIRSTRIKE[faction].lethalRadius,
+const makeBomb = (spec: AirstrikeSpec, label: string): Round => ({
+  id: 'HE', label, v0: 0, k: 0, pen0: 120, penLossPerKm: 0,
+  damage: 0.9, ricochetDeg: 90, blastRadius: spec.blastRadius, tracer: [1, 0.5, 0.2],
+  effect: 'he', guided: false, lethalRadius: spec.lethalRadius,
 });
 
-const BOMBS: Record<Faction, Round> = {
-  nato: makeBomb('nato'),
-  pl: makeBomb('pl'),
-  ru: makeBomb('ru'),
+const FACTION_BOMBS: Record<Faction, Round> = {
+  nato: makeBomb(AIRSTRIKE.nato, 'Mk 82'),
+  pl: makeBomb(AIRSTRIKE.pl, 'Mk 82'),
+  ru: makeBomb(AIRSTRIKE.ru, 'OFAB-250'),
 };
 
-function bombRound(faction: Faction): Round {
-  return BOMBS[faction];
+const JET_BOMBS: Record<MissionJetId, Round> = {
+  f16: makeBomb(MISSION_JETS.f16, 'Mk 82'),
+  f35: makeBomb(MISSION_JETS.f35, 'GBU-32'),
+};
+
+function strikeBombRound(sim: Sim, s: Airstrike): Round {
+  return s.aircraft ? JET_BOMBS[s.aircraft] : FACTION_BOMBS[sim.factions[s.side]];
 }

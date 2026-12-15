@@ -31,7 +31,7 @@ import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { PLAYER_PKG, resolveForceSpec } from '../campaign/roles';
 import type { DepotKind, ForceDef, MissionDef } from '../campaign/types';
-import { AIRSTRIKE, type Faction, factionSide, PACKAGES, packagesFor, type Side, START_FORCE } from '../config';
+import { AIRSTRIKE, type Faction, factionSide, type MissionJetId, PACKAGES, packagesFor, type Side, START_FORCE } from '../config';
 import {
   applyTextureBudget,
   collectMaterialTextures,
@@ -86,9 +86,9 @@ interface Template {
   side: Sidecar;
 }
 
-/** Strike jets have no unit key: models.json lists them as jet_west / jet_east. */
+/** Strike jets have no unit key: models.json lists them as jet_west / jet_east (and optional jet_f35). */
 const JET_KEYS: Record<string, Side> = { jet_west: 0, jet_east: 1 };
-const JET_LENGTH: Record<string, number> = { jet_west: 16, jet_east: 20 };
+const JET_LENGTH: Record<string, number> = { jet_west: 16, jet_east: 20, jet_f35: 16 };
 
 /** Drone models have no unit key: models.json lists them as drone_fpv / drone_orlan / drone_lancet. */
 export type DroneModelKey = 'drone_fpv' | 'drone_orlan' | 'drone_lancet';
@@ -104,6 +104,7 @@ const DEPOT_KEYS: Record<string, DepotKind> = { depot_ammo: 'ammo', depot_fuel: 
 const BASE = `${import.meta.env.BASE_URL}models/rts/`;
 const templates = new Map<string, Template>();
 const jetTemplates = new Map<Side, THREE.Group>();
+let f35JetTemplate: THREE.Group | null = null;
 const droneTemplates = new Map<DroneModelKey, THREE.Group>();
 const depotTemplates = new Map<DepotKind, THREE.Group>();
 
@@ -491,6 +492,8 @@ export function missionUnitKeys(
   }
   if (def.support?.air?.kind === 'apache') {
     keys.add('ah64');
+  } else if (def.support?.air?.kind === 'jets') {
+    if (def.support.air.aircraft.some((a) => a.id === 'f35')) keys.add('jet_f35');
   }
   return [...keys];
 }
@@ -500,6 +503,7 @@ export function loadedUnitTemplateRoots(): THREE.Object3D[] {
   const roots: THREE.Object3D[] = [];
   for (const t of templates.values()) roots.push(t.root);
   for (const j of jetTemplates.values()) roots.push(j);
+  if (f35JetTemplate) roots.push(f35JetTemplate);
   for (const d of droneTemplates.values()) roots.push(d);
   for (const dp of depotTemplates.values()) roots.push(dp);
   return roots;
@@ -518,6 +522,7 @@ export async function loadUnitModels(
 ): Promise<number> {
   templates.clear();
   jetTemplates.clear();
+  f35JetTemplate = null;
   droneTemplates.clear();
   depotTemplates.clear();
   let manifest: Record<string, GlbEntry>;
@@ -568,6 +573,7 @@ export async function loadUnitModels(
   await Promise.all(
     Object.entries(manifest).map(async ([key, entry]) => {
       const jet = JET_KEYS[key];
+      const isF35Jet = key === 'jet_f35';
       const droneKey = key in DRONE_LENGTH ? (key as DroneModelKey) : undefined;
       const depotKind = DEPOT_KEYS[key];
       if (!entry?.file || !known.has(key)) {
@@ -585,6 +591,9 @@ export async function loadUnitModels(
         if (jet !== undefined) {
           hideGear(copy);
           jetTemplates.set(jet, centreFlying(fitModel(copy, entry, entry.length ?? JET_LENGTH[key]!)));
+        } else if (isF35Jet) {
+          hideGear(copy);
+          f35JetTemplate = centreFlying(fitModel(copy, entry, entry.length ?? JET_LENGTH.jet_f35!));
         } else if (droneKey !== undefined) {
           droneTemplates.set(droneKey, centreFlying(fitModel(copy, entry, entry.length ?? DRONE_LENGTH[droneKey])));
         } else if (depotKind !== undefined) {
@@ -600,15 +609,20 @@ export async function loadUnitModels(
   );
   ktx2.dispose();
   if (skipped.length > 0 && import.meta.env.DEV) console.debug(`models.json: skipped keys the game does not know: ${skipped.join(', ')}`);
-  return templates.size + jetTemplates.size + droneTemplates.size + depotTemplates.size;
+  return templates.size + jetTemplates.size + (f35JetTemplate ? 1 : 0) + droneTemplates.size + depotTemplates.size;
 }
 
 export function hasGlb(key: string): boolean {
   return templates.has(key);
 }
 
-/** A copy of the glTF jet for a side, or null while it has none. */
-export function glbJet(side: Side): THREE.Group | null {
+export function hasGlbF35(): boolean {
+  return f35JetTemplate !== null;
+}
+
+/** A copy of the glTF jet for a side (or F-35A when requested and loaded), or null while it has none. */
+export function glbJet(side: Side, aircraft?: MissionJetId): THREE.Group | null {
+  if (aircraft === 'f35' && f35JetTemplate) return f35JetTemplate.clone(true);
   return jetTemplates.get(side)?.clone(true) ?? null;
 }
 

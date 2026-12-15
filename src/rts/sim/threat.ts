@@ -84,10 +84,15 @@ export class ThreatMap {
     return this.penalty[side] !== null;
   }
 
+  /** Clears cached combined cost grids (e.g. when a bridge is destroyed). */
+  invalidateCache(): void {
+    this.cache.clear();
+  }
+
   /** Nav cost for `cls` plus the threat penalty of `side`; road-free base when `tactical`. */
   costFor(sim: Sim, side: number, cls: NavClass, tactical: boolean): Float32Array {
     this.refresh(sim, side);
-    const base = tactical ? sim.map.tacticalNavCost(cls) : sim.map.navCost[cls];
+    const base = tactical ? sim.tacticalNavCostFor(cls) : sim.navCostFor(cls);
     const pen = this.penalty[side];
     if (!pen) return base;
     const key = `${side}:${cls}:${tactical ? 1 : 0}`;

@@ -7,10 +7,11 @@ import { missionObjectiveSiteNames, type MissionState, updateMissionAirSupport }
 import { updateConvoy } from '../campaign/convoy';
 import type { Area, DepotKind, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
-import { type GameMap, type NavClass } from '../map/gameMap';
+import { type GameMap, type NavClass, COVER } from '../map/gameMap';
 import type { Settlement } from '../map/mapgen';
 import { type Airstrike, updateAirstrikes } from './air';
 import { updateBattle } from './battle';
+import { blockDestroyedBridgeNav, type BridgeSimState, distToSegment, isOnDestroyedBridgeSpan } from './bridges';
 import { updateCombat } from './combat';
 import { coverProtection } from './damage';
 import { type DepotState, updateDepots } from './depots';
@@ -41,6 +42,8 @@ export type SimEvent =
   | { t: 'death'; unitId: number; catastrophic: boolean; x: number; z: number }
   | { t: 'surrender'; unitId: number; x: number; z: number }
   | { t: 'depotDestroyed'; depotId: string; kind: DepotKind; x: number; y: number; z: number }
+  | { t: 'bridgeDamaged'; index: number; x: number; z: number }
+  | { t: 'bridgeDestroyed'; index: number; x: number; z: number }
   | { t: 'message'; side: number; text: string };
 
 /** known enemy guns this close to a route make a combat vehicle plan tactically */
@@ -98,6 +101,8 @@ export class Sim {
   readonly buildings: BuildingState[];
   /** destructible supply depots for the current mission */
   depots: DepotState[] = [];
+  /** destructible bridges for the current mission (empty unless opted in) */
+  bridges: BridgeSimState[] = [];
   /** helipads where helicopters rearm */
   readonly pads: [{ x: number; z: number }, { x: number; z: number }];
   events: SimEvent[] = [];
@@ -108,6 +113,8 @@ export class Sim {
   secondAcc = 0;
   incomeAcc = 0;
   private repath = new Set<number>();
+  private navCostCache: Partial<Record<NavClass, Float32Array>> = {};
+  private tacticalCostCache: Partial<Record<NavClass, Float32Array>> = {};
 
   constructor(
     readonly map: GameMap,
@@ -311,20 +318,134 @@ export class Sim {
     return path !== null;
   }
 
+  private hasDestroyedBridge(): boolean {
+    for (const b of this.bridges) if (b.state === 'destroyed') return true;
+    return false;
+  }
+
+  /** Clears per-sim nav-cost and threat caches (called when bridge passability changes). */
+  invalidateNavCache(): void {
+    this.navCostCache = {};
+    this.tacticalCostCache = {};
+    this.threat.invalidateCache();
+  }
+
+  /** Navigation cost for `cls`, blocking destroyed bridge spans for this sim without mutating `map`. */
+  navCostFor(cls: NavClass): Float32Array {
+    if (!this.hasDestroyedBridge()) return this.map.navCost[cls];
+    let out = this.navCostCache[cls];
+    if (!out) {
+      out = new Float32Array(this.map.navCost[cls]);
+      blockDestroyedBridgeNav(this.map, this.bridges, out);
+      this.navCostCache[cls] = out;
+    }
+    return out;
+  }
+
+  /** Road-free tactical navigation cost for `cls`, blocking destroyed bridge spans for this sim. */
+  tacticalNavCostFor(cls: NavClass): Float32Array {
+    if (!this.hasDestroyedBridge()) return this.map.tacticalNavCost(cls);
+    let out = this.tacticalCostCache[cls];
+    if (!out) {
+      out = new Float32Array(this.map.tacticalNavCost(cls));
+      blockDestroyedBridgeNav(this.map, this.bridges, out);
+      this.tacticalCostCache[cls] = out;
+    }
+    return out;
+  }
+
+  /** Cover code at `(x, z)`, treating destroyed bridge spans as deep water. */
+  effectiveCoverAt(x: number, z: number): number {
+    const c = this.map.coverAt(x, z);
+    return c === COVER.BRIDGE && isOnDestroyedBridgeSpan(this, x, z) ? COVER.WATER : c;
+  }
+
   /**
    * Path for a navigation class. Combat vehicles that have known anti-armour guns within 1500 m of
    * the route plan without the road discount and keep out of the guns' reach; supply vehicles keep
    * the roads but also keep out of reach. A fast (run) move uses the plain costs.
    */
   findPath(cls: NavClass, side: number, role: PathRole, ax: number, az: number, bx: number, bz: number, fast: boolean): [number, number][] | null {
-    let cost = this.map.navCost[cls];
+    let cost = this.navCostFor(cls);
     if (role !== 'other' && this.threat.hasThreat(this, side)) {
       if (role === 'logistic') cost = this.threat.costFor(this, side, cls, false);
       else if (!fast && this.threat.nearRoute(this, side, ax, az, bx, bz, TACTICAL_RANGE_M)) cost = this.threat.costFor(this, side, cls, true);
     }
     // vehicles do not cut corners through houses: a shortcut is only taken when the line clears every footprint
     const clear = cls === 'foot' ? undefined : (px: number, pz: number, qx: number, qz: number) => this.map.segmentClearOfBuildings(px, pz, qx, qz, 4);
-    return this.map.nav.find(cost, ax, az, bx, bz, clear);
+    let path = this.map.nav.find(cost, ax, az, bx, bz, clear);
+    // the guns' reach can shut every way to a goal inside it: then go the plain way rather than not at all
+    if (!path && cost !== this.navCostFor(cls)) path = this.map.nav.find(this.navCostFor(cls), ax, az, bx, bz, clear);
+    return path && cls !== 'amphib' ? this.routeOverBridges(ax, az, path) : path;
+  }
+
+  /**
+   * The nav grid is coarse: a cell that holds a bridge counts as road even where most of it is river,
+   * so a pulled line can leave the deck at a bend (two bridge halves meeting mid-river) and the unit
+   * stops dead at the water's edge. Where a leg crosses deep water, route it over the nearest bridge's
+   * two ends instead.
+   */
+  private routeOverBridges(ax: number, az: number, path: [number, number][]): [number, number][] {
+    const out = path.slice();
+    let px = ax;
+    let pz = az;
+    let guard = 0;
+    for (let k = 0; k < out.length; k++) {
+      const [qx, qz] = out[k]!;
+      // a cell-centre waypoint out in the river (not the goal): skip it, the bridge ends replace it
+      if (k < out.length - 1 && this.effectiveCoverAt(qx, qz) === COVER.WATER) {
+        out.splice(k, 1);
+        k--;
+        continue;
+      }
+      const wet = guard < 8 ? this.firstDeepWater(px, pz, qx, qz) : null;
+      if (wet) {
+        let best = -1;
+        let bd = 80;
+        for (let i = 0; i < this.map.bridges.length; i++) {
+          const b = this.map.bridges[i]!;
+          const st = this.bridges.find((s) => s.index === i);
+          if (st?.state === 'destroyed') continue;
+          // the bridge this leg starts from was just crossed: look for the next one
+          if (Math.hypot(b.ax - px, b.az - pz) < 2 || Math.hypot(b.bx - px, b.bz - pz) < 2) continue;
+          const d = distToSegment(wet.x, wet.z, b.ax, b.az, b.bx, b.bz);
+          if (d < bd) {
+            bd = d;
+            best = i;
+          }
+        }
+        if (best >= 0) {
+          const b = this.map.bridges[best]!;
+          const aFirst = Math.hypot(b.ax - px, b.az - pz) <= Math.hypot(b.bx - px, b.bz - pz);
+          const e1: [number, number] = aFirst ? [b.ax, b.az] : [b.bx, b.bz];
+          const e2: [number, number] = aFirst ? [b.bx, b.bz] : [b.ax, b.az];
+          if (Math.hypot(e2[0] - qx, e2[1] - qz) >= 2) {
+            guard++;
+            // overlapping halves (two decks meeting mid-river): drive straight on to the far end, no U-turn
+            if (!this.firstDeepWater(px, pz, e2[0], e2[1])) out.splice(k, 0, e2);
+            else out.splice(k, 0, e1, e2);
+            k--;
+            continue;
+          }
+        }
+      }
+      px = qx;
+      pz = qz;
+    }
+    return out;
+  }
+
+  /** First point (3 m steps) on the line a to b over deep water, or null when the line stays dry. */
+  private firstDeepWater(ax: number, az: number, bx: number, bz: number): { x: number; z: number } | null {
+    const d = Math.hypot(bx - ax, bz - az);
+    const n = Math.ceil(d / 3);
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      const x = ax + (bx - ax) * t;
+      const z = az + (bz - az) * t;
+      if (this.effectiveCoverAt(x, z) === COVER.WATER) return { x, z };
+    }
+    return null;
   }
 
   pathArrived(u: Unit): void {

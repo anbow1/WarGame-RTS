@@ -48,7 +48,7 @@ export function updateInfantryCover(sim: Sim): void {
 /** Best cover cell within `radius` m of the squad that beats where it stands, or null. */
 export function findCover(sim: Sim, u: Unit, radius: number, here: number): { x: number; z: number } | null {
   const map = sim.map;
-  const cost = map.navCost.foot;
+  const cost = sim.navCostFor('foot');
   const enemy = nearestKnownEnemy(sim, u);
   const r2 = radius * radius;
   const i0 = Math.floor((u.x - radius + MAP_HALF_M) / CELL_M);

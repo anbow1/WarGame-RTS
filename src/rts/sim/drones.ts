@@ -763,6 +763,7 @@ function droneGroundFire(sim: Sim, d: Drone): void {
         d.vy = -4;
         sim.emit({ t: 'hit', x: d.x, y: d.y, z: d.z, pen: true });
         sim.emit({ t: 'impact', x: d.x, y: d.y, z: d.z, size: 0.7, water: false });
+        sim.mission?.creditAirKill(u);
         sim.message(u.side, 'Zestrzelono dron nieprzyjaciela');
         sim.message(d.side, `${d.name} zestrzelony`);
         return;

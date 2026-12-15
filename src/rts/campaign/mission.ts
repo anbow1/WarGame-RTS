@@ -1,6 +1,8 @@
 // Campaign mission runtime: force spawning, objective tracking, win/loss rules and save state.
 
-import { EDGE_MARGIN_M, MAP_HALF_M, PACKAGES, packagesFor, type Package, type Side, SPEC, WATER_LEVEL_M } from '../config';
+import { BRIDGE, EDGE_MARGIN_M, MAP_HALF_M, MISSION_JETS, type MissionJetId, PACKAGES, packagesFor, type Package, type Side, SPEC, type UnitKey, WATER_LEVEL_M } from '../config';
+import { spawnAirstrike } from '../sim/air';
+import { type BridgeSimState, initDestructibleBridges } from '../sim/bridges';
 import { isEngaging } from '../sim/combat';
 import { launchLancetDrone, launchOffmapFpvDrone } from '../sim/drones';
 import { cannotMove, CARRY_MIN_FUEL, clampFuel, ENEMY_MIN_FUEL, usesFuel } from '../sim/fuel';
@@ -17,7 +19,7 @@ import { missionById } from './missions';
 import { clampMorale, DEFAULT_START_MORALE, updateMorale } from './morale';
 import { findFreeSpot } from './placement';
 import { PLAYER_PKG, resolveForceSpec } from './roles';
-import type { CampaignDifficulty, CarriedUnit, EnemySupply, ForceDef, MissionDef, Place } from './types';
+import type { CampaignDifficulty, CarriedUnit, EnemySupply, ForceDef, MissionDef, ObjectiveDef, Place } from './types';
 
 export type ObjectiveStatus = 'active' | 'done' | 'failed';
 
@@ -79,11 +81,24 @@ export interface CounterattackGroup {
   dispatched: boolean;
 }
 
-export interface AirSupportState {
-  kind: 'apache';
+export interface JetSupportSlotState {
+  id: MissionJetId;
   usesLeft: number;
+}
+
+export interface AirSupportState {
+  kind: 'apache' | 'jets';
+  usesLeft?: number;
+  aircraft?: JetSupportSlotState[];
   cooldown: number;
   readyAt: number;
+}
+
+function cloneAirSupport(air: AirSupportState): AirSupportState {
+  return {
+    ...air,
+    ...(air.aircraft ? { aircraft: air.aircraft.map((a) => ({ ...a })) } : {}),
+  };
 }
 
 export interface ActiveHeliSupport {
@@ -108,6 +123,8 @@ export interface MissionSaveData {
   startVehicleIds: number[];
   result: -1 | 0 | 1;
   failReason: string;
+  phase?: number;
+  phaseStartedAt?: number;
   firedTriggers?: string[];
   bombardments?: ActiveBombardment[];
   pendingWaves?: PendingWave[];
@@ -134,6 +151,7 @@ export interface MissionSaveData {
   escaped?: number;
   breakoutFired?: number[];
   breakoutUnits?: BreakoutUnitState[];
+  airKillsByKey?: Record<string, number>;
 }
 
 export class MissionState {
@@ -148,6 +166,8 @@ export class MissionState {
   /** -1 = running, 1 = won, 0 = lost */
   result: -1 | 0 | 1 = -1;
   failReason = '';
+  phase = 1;
+  phaseStartedAt = 0;
   firedTriggers: string[] = [];
   bombardments: ActiveBombardment[] = [];
   pendingWaves: PendingWave[] = [];
@@ -175,6 +195,8 @@ export class MissionState {
   escaped = 0;
   breakoutFired: number[] = [];
   breakoutUnits: BreakoutUnitState[] = [];
+  /** Enemy aircraft and drones brought down by player units, counted per shooter unit key (`airKills` objectives). */
+  airKillsByKey: Record<string, number> = {};
   /** In-memory definition reference so custom/test missions work even if not in global MISSIONS. */
   readonly def?: MissionDef;
 
@@ -214,6 +236,21 @@ export class MissionState {
     return false;
   }
 
+  /** Credits the player's unit `shooter` with bringing down an enemy drone or aircraft. */
+  creditAirKill(shooter: Unit | undefined): void {
+    if (!shooter) return;
+    const def = this.def ?? missionById(this.defId);
+    if (!def || shooter.side !== def.playerSide) return;
+    this.airKillsByKey[shooter.key] = (this.airKillsByKey[shooter.key] ?? 0) + 1;
+  }
+
+  /** Total air kills credited to units whose key is in `unitKeys`. */
+  airKillCount(unitKeys: readonly UnitKey[]): number {
+    let n = 0;
+    for (const k of unitKeys) n += this.airKillsByKey[k] ?? 0;
+    return n;
+  }
+
   toPlain(): MissionSaveData {
     return {
       defId: this.defId,
@@ -226,6 +263,8 @@ export class MissionState {
       startVehicleIds: [...this.startVehicleIds],
       result: this.result,
       failReason: this.failReason,
+      ...(this.phase !== 1 ? { phase: this.phase } : {}),
+      ...(this.phaseStartedAt !== 0 ? { phaseStartedAt: this.phaseStartedAt } : {}),
       firedTriggers: [...this.firedTriggers],
       bombardments: this.bombardments.map((b) => ({ ...b })),
       pendingWaves: this.pendingWaves.map((w) => ({
@@ -247,7 +286,7 @@ export class MissionState {
       ...(this.pocketClosed ? { pocketClosed: true } : {}),
       ...(this.pocketAnnounced ? { pocketAnnounced: true } : {}),
       ...(this.cutOffEnemyCount > 0 ? { cutOffEnemyCount: this.cutOffEnemyCount } : {}),
-      ...(this.airSupport ? { airSupport: { ...this.airSupport } } : {}),
+      ...(this.airSupport ? { airSupport: cloneAirSupport(this.airSupport) } : {}),
       ...(this.activeHeliSupports.length > 0 ? { activeHeliSupports: this.activeHeliSupports.map((h) => ({ ...h })) } : {}),
       ...(this.enemyAmmoScale !== 1 ? { enemyAmmoScale: this.enemyAmmoScale } : {}),
       ...(this.enemyFuelScale !== 1 ? { enemyFuelScale: this.enemyFuelScale } : {}),
@@ -260,6 +299,7 @@ export class MissionState {
       ...(this.escaped > 0 ? { escaped: this.escaped } : {}),
       ...(this.breakoutFired.length > 0 ? { breakoutFired: [...this.breakoutFired] } : {}),
       ...(this.breakoutUnits.length > 0 ? { breakoutUnits: this.breakoutUnits.map((b) => ({ ...b })) } : {}),
+      ...(Object.keys(this.airKillsByKey).length > 0 ? { airKillsByKey: { ...this.airKillsByKey } } : {}),
     };
   }
 
@@ -276,6 +316,8 @@ export class MissionState {
     st.toppedUp = Boolean(data.toppedUp);
     st.result = data.result;
     st.failReason = data.failReason ?? '';
+    st.phase = data.phase ?? 1;
+    st.phaseStartedAt = data.phaseStartedAt ?? 0;
     st.firedTriggers = [...(data.firedTriggers ?? [])];
     st.bombardments = (data.bombardments ?? []).map((b) => ({ ...b }));
     st.pendingWaves = (data.pendingWaves ?? []).map((w) => ({
@@ -295,7 +337,7 @@ export class MissionState {
     st.pocketClosed = Boolean(data.pocketClosed);
     st.pocketAnnounced = Boolean(data.pocketAnnounced);
     st.cutOffEnemyCount = data.cutOffEnemyCount ?? 0;
-    st.airSupport = data.airSupport ? { ...data.airSupport } : null;
+    st.airSupport = data.airSupport ? cloneAirSupport(data.airSupport) : null;
     st.activeHeliSupports = (data.activeHeliSupports ?? []).map((h) => ({ ...h }));
     st.enemyAmmoScale = data.enemyAmmoScale ?? 1;
     st.enemyFuelScale = data.enemyFuelScale ?? 1;
@@ -308,6 +350,7 @@ export class MissionState {
     st.escaped = data.escaped ?? 0;
     st.breakoutFired = [...(data.breakoutFired ?? [])];
     st.breakoutUnits = (data.breakoutUnits ?? []).map((b) => ({ ...b }));
+    st.airKillsByKey = { ...(data.airKillsByKey ?? {}) };
     return st;
   }
 }
@@ -736,7 +779,7 @@ export function setupMission(
       o.owner = enemySide;
       o.control = enemySide === 0 ? 1 : -1;
     } else if (
-      def.objectives.some((obj) => obj.kind === 'hold' && obj.site === o.site.name) ||
+      def.objectives.some((obj) => obj.kind === 'hold' && obj.site === o.site.name && (obj.phase ?? 1) === 1) ||
       (def.pocket?.startHeld && def.pocket.cutWhenHeld.includes(o.site.name))
     ) {
       o.owner = playerSide;
@@ -908,6 +951,10 @@ export function setupMission(
     };
   });
 
+  if (def.bridges?.destructible) {
+    initDestructibleBridges(sim, def.bridges.hp ?? BRIDGE.hp);
+  }
+
   const objectives: ObjectiveProgress[] = def.objectives.map((o) => ({
     id: o.id,
     status: 'active',
@@ -926,15 +973,27 @@ export function setupMission(
   state.enemyAmmoScale = enemyAmmoScale;
   state.enemyFuelScale = enemyFuelScale;
   if (def.support?.air) {
-    const uses = difficulty === 'hard' && def.support.air.hardUses !== undefined
-      ? def.support.air.hardUses
-      : def.support.air.uses;
-    state.airSupport = {
-      kind: def.support.air.kind,
-      usesLeft: uses,
-      cooldown: def.support.air.cooldown,
-      readyAt: 0,
-    };
+    if (def.support.air.kind === 'apache') {
+      const uses = difficulty === 'hard' && def.support.air.hardUses !== undefined
+        ? def.support.air.hardUses
+        : def.support.air.uses;
+      state.airSupport = {
+        kind: 'apache',
+        usesLeft: uses,
+        cooldown: def.support.air.cooldown,
+        readyAt: 0,
+      };
+    } else {
+      state.airSupport = {
+        kind: 'jets',
+        cooldown: def.support.air.cooldown,
+        readyAt: 0,
+        aircraft: def.support.air.aircraft.map((a) => ({
+          id: a.id,
+          usesLeft: difficulty === 'hard' && a.hardUses !== undefined ? a.hardUses : a.uses,
+        })),
+      };
+    }
   }
   sim.mission = state;
   return state;
@@ -959,8 +1018,34 @@ export function isUnitLiving(u: Unit | undefined): boolean {
   return Boolean(u && u.alive && u.hp > 0 && (!u.isInfantry || u.men > 0));
 }
 
+/** Resolves a `protect` objective's bridge to a `sim.bridges` entry by index or nearest midpoint. */
+export function resolveBridgeForObjective(
+  sim: Sim,
+  bridge: { site: string; dx?: number; dz?: number } | number,
+  side: Side = 0,
+): BridgeSimState | null {
+  if (sim.bridges.length === 0) return null;
+  if (typeof bridge === 'number') {
+    return sim.bridges.find((b) => b.index === bridge) ?? sim.bridges[bridge] ?? null;
+  }
+  const pt = resolvePlace(sim, { site: bridge.site, dx: bridge.dx ?? 0, dz: bridge.dz ?? 0 }, side);
+  let best: BridgeSimState | null = null;
+  let bestD = Infinity;
+  for (const b of sim.bridges) {
+    const d = Math.hypot(b.x - pt.x, b.z - pt.z);
+    if (d < bestD) {
+      bestD = d;
+      best = b;
+    }
+  }
+  return best;
+}
+
+const objPhase = (o: { phase?: number }): number => o.phase ?? 1;
+
 function checkMoraleObjectives(sim: Sim, def: MissionDef, state: MissionState, playerSide: Side, enemySide: Side): void {
   for (const objDef of def.objectives) {
+    if (objPhase(objDef) > state.phase) continue;
     if (objDef.kind !== 'eliminate' && objDef.kind !== 'prisoners') continue;
     const prog = state.objectives.find((o) => o.id === objDef.id);
     if (!prog || prog.status === 'done') continue;
@@ -992,8 +1077,11 @@ export function updateMission(sim: Sim): void {
   const startVehSet = new Set(state.startVehicleIds);
 
   for (const objDef of def.objectives) {
+    const pNum = objPhase(objDef);
+    if (pNum > state.phase) continue;
     const prog = state.objectives.find((o) => o.id === objDef.id);
     if (!prog) continue;
+    if (pNum < state.phase && prog.status === 'done') continue;
     const prev = prog.status;
 
     if (objDef.kind === 'capture') {
@@ -1033,7 +1121,8 @@ export function updateMission(sim: Sim): void {
         sim.message(playerSide, `Misja nieudana: ${state.failReason}`);
         return;
       }
-      if (prog.status === 'active' && sim.time >= objDef.seconds && ob && ob.owner === playerSide) {
+      const baseTime = pNum > 1 ? state.phaseStartedAt : 0;
+      if (prog.status === 'active' && sim.time + 1e-6 >= baseTime + objDef.seconds && ob && ob.owner === playerSide) {
         prog.status = 'done';
         sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
       }
@@ -1139,6 +1228,24 @@ export function updateMission(sim: Sim): void {
         prog.status = 'done';
         sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
       }
+    } else if (objDef.kind === 'airKills') {
+      if (prog.status !== 'done' && state.airKillCount(objDef.unitKeys) >= objDef.required) {
+        prog.status = 'done';
+        sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+      }
+    } else if (objDef.kind === 'protect') {
+      if (prog.status === 'active') {
+        const br = resolveBridgeForObjective(sim, objDef.bridge, playerSide);
+        if (br && br.state === 'destroyed') {
+          prog.status = 'failed';
+          state.result = 0;
+          state.failReason = 'Most został zniszczony.';
+          sim.winner = enemySide;
+          sim.message(playerSide, `Cel nieudany: ${objDef.label}`);
+          sim.message(playerSide, `Misja nieudana: ${state.failReason}`);
+          return;
+        }
+      }
     }
   }
   checkMoraleObjectives(sim, def, state, playerSide, enemySide);
@@ -1161,11 +1268,29 @@ export function updateMission(sim: Sim): void {
     return;
   }
 
-  // Victory: every primary objective is done (for escort missions, wait while movable trucks are still finishing the drive unless time expires).
-  const primaries = def.objectives.filter((o) => o.primary);
-  const allPrimariesDone =
-    primaries.length > 0 &&
-    primaries.every((o) => state.objectives.find((p) => p.id === o.id)?.status === 'done');
+  // Phase advancement and victory: check current phase primaries first.
+  const phaseSet = new Set<number>([1]);
+  for (const p of def.phases ?? []) phaseSet.add(p.phase);
+  for (const o of def.objectives) phaseSet.add(objPhase(o));
+  const phases = [...phaseSet].sort((a, b) => a - b);
+  const nextPhase = phases.find((p) => p > state.phase);
+  const currentPhaseDef = def.phases?.find((p) => p.phase === state.phase);
+
+  const isSatisfied = (o: ObjectiveDef) => {
+    const prog = state.objectives.find((p) => p.id === o.id);
+    if (!prog) return false;
+    return o.kind === 'protect' ? prog.status !== 'failed' : prog.status === 'done';
+  };
+  const currentPrimaries = def.objectives.filter((o) => o.primary && objPhase(o) === state.phase);
+  const hasNonProtectCurrent = currentPrimaries.some((o) => o.kind !== 'protect');
+  const currentPrimariesDone =
+    currentPrimaries.length > 0 &&
+    (hasNonProtectCurrent || currentPrimaries.every((o) => state.objectives.find((p) => p.id === o.id)?.status === 'done')) &&
+    currentPrimaries.every(isSatisfied);
+  const earlierPrimariesDone = def.objectives
+    .filter((o) => o.primary && objPhase(o) < state.phase)
+    .every(isSatisfied);
+
   const convoyStillDriving = Boolean(
     state.convoy &&
       state.convoy.truckIds.some((id) => {
@@ -1183,9 +1308,36 @@ export function updateMission(sim: Sim): void {
         o.depots.some((id) => !sim.depots.find((d) => d.id === id)?.destroyed),
     );
   const timeUp = def.fail.timeLimit !== undefined && sim.time > def.fail.timeLimit;
-  if (allPrimariesDone && ((!convoyStillDriving && !waitingForMoreDepots) || timeUp)) {
+
+  let advancedPhase = false;
+  if (nextPhase !== undefined) {
+    if (currentPrimariesDone) {
+      for (const objDef of def.objectives) {
+        if (objPhase(objDef) !== state.phase || objDef.kind !== 'protect') continue;
+        const prog = state.objectives.find((p) => p.id === objDef.id);
+        if (prog && prog.status === 'active') {
+          prog.status = 'done';
+          sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+        }
+      }
+      state.phase = nextPhase;
+      state.phaseStartedAt = sim.time;
+      const nextPhaseDef = def.phases?.find((p) => p.phase === nextPhase);
+      if (nextPhaseDef?.message) {
+        sim.message(playerSide, nextPhaseDef.message);
+      }
+      advancedPhase = true;
+    }
+  } else if (
+    currentPrimariesDone &&
+    earlierPrimariesDone &&
+    ((!convoyStillDriving && !waitingForMoreDepots) || timeUp)
+  ) {
     for (const objDef of def.objectives) {
-      if (objDef.kind !== 'preserve' && objDef.kind !== 'buildings' && objDef.kind !== 'groupLosses') continue;
+      if (objDef.kind !== 'preserve' && objDef.kind !== 'buildings' && objDef.kind !== 'groupLosses' && objDef.kind !== 'protect') {
+        continue;
+      }
+      if (objPhase(objDef) > state.phase) continue;
       const prog = state.objectives.find((p) => p.id === objDef.id);
       if (prog && prog.status === 'active') {
         prog.status = 'done';
@@ -1198,7 +1350,19 @@ export function updateMission(sim: Sim): void {
     return;
   }
 
-  // Defeat: time limit exceeded, excessive losses, recaptured site held, or wiped group.
+  // Defeat: phase time limit exceeded, mission time limit exceeded, excessive losses, recaptured site held, or wiped group.
+  if (
+    !advancedPhase &&
+    currentPhaseDef?.timeLimit !== undefined &&
+    sim.time - state.phaseStartedAt > currentPhaseDef.timeLimit + 1e-6
+  ) {
+    state.result = 0;
+    state.failReason = 'Nie zdążono wykonać zadań fazy.';
+    sim.winner = enemySide;
+    sim.message(playerSide, `Misja nieudana: ${state.failReason}`);
+    return;
+  }
+
   if (timeUp) {
     state.result = 0;
     state.failReason = 'Przekroczono limit czasu misji.';
@@ -1273,11 +1437,14 @@ function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide:
   const fired = new Set(state.firedTriggers);
   for (const trig of def.events) {
     if (fired.has(trig.id)) continue;
+    if (trig.phase !== undefined && trig.phase > state.phase) continue;
     if (trig.hardOnly && state.difficulty !== 'hard') continue;
     const when = trig.when;
     let ready = false;
     if (when.kind === 'time') {
       ready = sim.time >= when.seconds;
+    } else if (when.kind === 'phase') {
+      ready = state.phase === when.phase && sim.time + 1e-6 >= state.phaseStartedAt + (when.delay ?? 0);
     } else if (when.kind === 'objective') {
       ready = state.objectives.find((o) => o.id === when.id)?.status === 'done';
     } else if (when.kind === 'distance') {
@@ -1750,9 +1917,9 @@ export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number
   const playerSide = def?.playerSide ?? sim.playerSide ?? 0;
   if (side !== playerSide) return false;
   const air = state.airSupport;
-  if (!air || air.usesLeft <= 0 || sim.time < air.readyAt) return false;
+  if (!air || air.kind !== 'apache' || (air.usesLeft ?? 0) <= 0 || sim.time < air.readyAt) return false;
 
-  air.usesLeft -= 1;
+  air.usesLeft = (air.usesLeft ?? 0) - 1;
   air.readyAt = sim.time + air.cooldown;
 
   const lim = MAP_HALF_M - EDGE_MARGIN_M;
@@ -1783,6 +1950,28 @@ export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number
     stationUntil: -1,
   });
   sim.message(side, 'Śmigłowiec AH-64E w drodze');
+  return true;
+}
+
+/** Calls mission-defined on-demand fixed-wing jet air support (`'f16' | 'f35'`) onto `(x, z)`. */
+export function callMissionJet(sim: Sim, side: Side, id: MissionJetId, x: number, z: number): boolean {
+  const state = sim.mission;
+  if (!state || sim.winner >= 0 || state.result !== -1) return false;
+  const def = state.def ?? missionById(state.defId);
+  const playerSide = def?.playerSide ?? sim.playerSide ?? 0;
+  if (side !== playerSide) return false;
+  const air = state.airSupport;
+  if (!air || air.kind !== 'jets' || sim.time < air.readyAt) return false;
+  const slot = air.aircraft?.find((a) => a.id === id);
+  if (!slot || slot.usesLeft <= 0) return false;
+
+  slot.usesLeft -= 1;
+  air.readyAt = sim.time + air.cooldown;
+
+  const lim = MAP_HALF_M - EDGE_MARGIN_M;
+  const tx = Math.max(-lim, Math.min(lim, x));
+  const tz = Math.max(-lim, Math.min(lim, z));
+  spawnAirstrike(sim, side, tx, tz, MISSION_JETS[id], id);
   return true;
 }
 

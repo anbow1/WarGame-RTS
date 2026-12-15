@@ -5,7 +5,7 @@
 // control groups, saved camera views. The HUD's buttons call the same command methods.
 
 import * as THREE from 'three';
-import { callMissionAirSupport } from '../campaign/mission';
+import { callMissionAirSupport, callMissionJet } from '../campaign/mission';
 import { getAirSupportPanelState } from '../campaign/missionUi';
 import { DRONE, isIndirectWeapon, type Side } from '../config';
 import { callAirstrike } from '../sim/air';
@@ -109,7 +109,7 @@ export function listCommandGroups(
     .map(([n, ids]) => ({ n, ids, count: ids.length }));
 }
 
-export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'reconMission' | 'droneRecon' | 'droneFpv' | 'rally' | 'fireMission' | 'fireSmoke';
+export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'airstrike2' | 'reconMission' | 'droneRecon' | 'droneFpv' | 'rally' | 'fireMission' | 'fireSmoke';
 
 export interface Marker {
   x: number;
@@ -316,7 +316,27 @@ export class Controls {
       );
       return;
     }
+    if (state.kind === 'jets' && state.f16.disabled) {
+      this.sim.message(
+        this.side,
+        state.f16.usesLeft <= 0 ? 'Brak dostępnych nalotów F-16C' : `Lotnictwo gotowe za ${Math.ceil(state.cooldownLeft)} s`,
+      );
+      return;
+    }
     this.setMode('airstrike');
+  }
+
+  airSupportMode2(): void {
+    const state = getAirSupportPanelState(this.sim, this.side);
+    if (!state.offered || state.kind !== 'jets') return;
+    if (state.f35.disabled) {
+      this.sim.message(
+        this.side,
+        state.f35.usesLeft <= 0 ? 'Brak dostępnych uderzeń F-35A' : `Lotnictwo gotowe za ${Math.ceil(state.cooldownLeft)} s`,
+      );
+      return;
+    }
+    this.setMode('airstrike2');
   }
 
   reconMissionMode(): void {
@@ -709,7 +729,7 @@ export class Controls {
         if (d < (w.spec.minRange ?? 0) || d > w.spec.range) return false;
         return d > u.spec.optics || !this.sim.clearLine(u.x, u.y + u.eyeHeight, u.z, g[0], gy, g[1]);
       });
-      if (indirectShot && orderFireMission(this.sim, sel, g[0], g[1], false) > 0) {
+      if (indirectShot && orderFireMission(this.sim, sel, g[0], g[1], false, undefined, { scoot: true }) > 0) {
         this.marker(g[0], g[1], 'attack');
         return true;
       }
@@ -734,12 +754,21 @@ export class Controls {
         break;
       case 'airstrike':
         if (this.sim.mission) {
-          if (callMissionAirSupport(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
-          else this.sim.message(this.side, 'Wsparcie śmigłowców niedostępne');
+          if (this.sim.mission.airSupport?.kind === 'jets') {
+            if (callMissionJet(this.sim, this.side, 'f16', g[0], g[1])) this.marker(g[0], g[1], 'strike');
+            else this.sim.message(this.side, 'Nalot F-16C niedostępny');
+          } else {
+            if (callMissionAirSupport(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
+            else this.sim.message(this.side, 'Wsparcie śmigłowców niedostępne');
+          }
         } else {
           if (callAirstrike(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
           else this.sim.message(this.side, 'Lotnictwo niedostępne');
         }
+        break;
+      case 'airstrike2':
+        if (callMissionJet(this.sim, this.side, 'f35', g[0], g[1])) this.marker(g[0], g[1], 'strike');
+        else this.sim.message(this.side, 'Uderzenie F-35A niedostępne');
         break;
       case 'reconMission':
         if (callReconMission(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'drone');
@@ -777,7 +806,7 @@ export class Controls {
       case 'fireMission':
       case 'fireSmoke': {
         const smoke = this.mode === 'fireSmoke';
-        if (orderFireMission(this.sim, sel, g[0], g[1], smoke) > 0) this.marker(g[0], g[1], smoke ? 'smoke' : 'attack');
+        if (orderFireMission(this.sim, sel, g[0], g[1], smoke, undefined, { scoot: true }) > 0) this.marker(g[0], g[1], smoke ? 'smoke' : 'attack');
         break;
       }
       case 'rally':
@@ -829,6 +858,7 @@ export class Controls {
       case 'KeyO': if (this.can('hold')) this.toggleHoldFire(); break;
       case 'KeyB': this.togglePace(); break;
       case 'KeyN': this.airSupportMode(); break;
+      case 'KeyP': this.airSupportMode2(); break;
       case 'KeyK': this.reconMissionMode(); break;
       case 'KeyI': if (this.can('drone-recon')) this.droneReconMode(); break;
       case 'KeyL': if (this.can('drone-fpv')) this.droneFpvMode(); break;

@@ -9,6 +9,7 @@ import { COVER } from '../map/gameMap';
 import {
   damageBuilding, distToBuildingFootprint, GARRISON_ATGM_PROT, GARRISON_BLAST_PROT, GARRISON_SMALLARMS_PROT,
 } from './garrison';
+import { applyBlastToBridges } from './bridges';
 import { applyBlastToDepots } from './depots';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
@@ -166,4 +167,5 @@ export function applyBlast(
     if (u.hp <= 0) sim.destroy(u, rng.next() < 0.4, shooterSide);
   }
   applyBlastToDepots(sim, x, z, round, shooterSide);
+  applyBlastToBridges(sim, x, z, round, shooterSide);
 }

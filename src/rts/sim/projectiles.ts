@@ -305,7 +305,9 @@ function collide(sim: Sim, p: Projectile, seg: number): void {
     const res = resolveHit(p.round, u.spec.armour, bestPart, _bestN, _bestDir, p.flown, sim.rng.next());
     if (res.outcome === 'pen') {
       sim.emit({ t: 'hit', x: hx, y: hy, z: hz, pen: true });
+      const wasAlive = u.alive;
       applyPenetration(sim, u, p.round, p.side);
+      if (wasAlive && !u.alive && u.isAir) sim.mission?.creditAirKill(sim.units.get(p.shooterId));
     } else {
       sim.emit({ t: 'hit', x: hx, y: hy, z: hz, pen: false });
       u.hitAt = sim.time;

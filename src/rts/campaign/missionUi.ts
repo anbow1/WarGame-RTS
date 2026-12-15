@@ -1,9 +1,9 @@
 // Pure UI helpers for campaign briefing, mission HUD panel, and area overlay geometry.
 
-import { AIRSTRIKE, type Side, SPEC, type UnitKey } from '../config';
+import { AIRSTRIKE, MISSION_JETS, type MissionJetId, type Side, SPEC, type UnitKey } from '../config';
 import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
-import { isUnitLiving, type MissionState, type ObjectiveStatus } from './mission';
+import { isUnitLiving, type MissionState, type ObjectiveStatus, resolveBridgeForObjective } from './mission';
 import { missionById } from './missions';
 import { resolveForceSpec } from './roles';
 import type { Area, CampaignDifficulty, CarriedUnit, MissionDef } from './types';
@@ -180,7 +180,10 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
   if (!def) return null;
 
   const enemySide = (1 - def.playerSide) as Side;
-  const objectives: MissionPanelLine[] = def.objectives.map((objDef) => {
+  const phaseDef = def.phases?.find((p) => p.phase === state.phase);
+  const title = phaseDef ? phaseDef.title : def.title;
+  const visibleObjectives = def.objectives.filter((objDef) => (objDef.phase ?? 1) <= state.phase);
+  const objectives: MissionPanelLine[] = visibleObjectives.map((objDef) => {
     const prog = state.objectives.find((o) => o.id === objDef.id);
     const status: ObjectiveStatus = prog?.status ?? 'active';
     const mark = objectiveStatusMark(status);
@@ -188,7 +191,8 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
     if (objDef.kind === 'clear' && status === 'active' && prog && prog.clearTimer > 0) {
       suffix = ` (${prog.clearTimer}/${objDef.holdSeconds ?? 20} s)`;
     } else if (objDef.kind === 'hold' && status === 'active') {
-      const rem = Math.max(0, Math.ceil(objDef.seconds - sim.time));
+      const base = (objDef.phase ?? 1) > 1 ? state.phaseStartedAt : 0;
+      const rem = Math.max(0, Math.ceil(base + objDef.seconds - sim.time));
       suffix = ` (${formatClock(rem)})`;
     } else if (objDef.kind === 'encircle' && status === 'active' && prog && prog.clearTimer > 0) {
       suffix = ` (${formatClock(prog.clearTimer)} / ${formatClock(objDef.seconds)})`;
@@ -207,6 +211,14 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
       if (status === 'active') suffix = ` (pozostało ${remaining})`;
     } else if (objDef.kind === 'prisoners') {
       suffix = ` (${state.prisoners}/${objDef.required})`;
+    } else if (objDef.kind === 'airKills') {
+      suffix = ` (${Math.min(state.airKillCount(objDef.unitKeys), objDef.required)}/${objDef.required})`;
+    } else if (objDef.kind === 'protect') {
+      const br = resolveBridgeForObjective(sim, objDef.bridge, def.playerSide);
+      if (br && br.maxHp > 0) {
+        const pct = Math.max(0, Math.round((br.hp / br.maxHp) * 100));
+        suffix = ` (most ${pct}%)`;
+      }
     }
     return {
       text: `${mark} ${objDef.label}${suffix}`,
@@ -216,9 +228,14 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
   });
 
   let timeLeft: string | null = null;
-  if (def.fail.timeLimit !== undefined) {
-    const rem = Math.max(0, Math.ceil(def.fail.timeLimit - sim.time));
-    timeLeft = `Pozostały czas: ${formatClock(rem)}`;
+  const missionRem = def.fail.timeLimit !== undefined ? def.fail.timeLimit - sim.time : null;
+  const phaseRem = phaseDef?.timeLimit !== undefined ? state.phaseStartedAt + phaseDef.timeLimit - sim.time : null;
+  const remSec =
+    missionRem !== null && phaseRem !== null
+      ? Math.min(missionRem, phaseRem)
+      : (phaseRem ?? missionRem);
+  if (remSec !== null) {
+    timeLeft = `Pozostały czas: ${formatClock(Math.max(0, Math.ceil(remSec)))}`;
   }
 
   let losses: string | null = null;
@@ -238,25 +255,40 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
   }
 
   const key = [
-    def.title,
+    title,
     ...objectives.map((o) => `${o.secondary ? 's' : 'p'}:${o.text}`),
     timeLeft ?? '',
     losses ?? '',
     escaped ?? '',
   ].join('|');
 
-  return { title: def.title, objectives, timeLeft, losses, escaped, key };
+  return { title, objectives, timeLeft, losses, escaped, key };
+}
+
+export interface JetSupportButtonState {
+  id: MissionJetId;
+  text: string;
+  usesLeft: number;
+  cooldownLeft: number;
+  disabled: boolean;
 }
 
 export type AirSupportPanelState =
   | { offered: false; kind: 'none' }
   | { offered: true; kind: 'skirmish'; text: string; cooldownLeft: number; disabled: boolean }
-  | { offered: true; kind: 'apache'; text: string; usesLeft: number; cooldownLeft: number; disabled: boolean };
+  | { offered: true; kind: 'apache'; text: string; usesLeft: number; cooldownLeft: number; disabled: boolean }
+  | {
+      offered: true;
+      kind: 'jets';
+      cooldownLeft: number;
+      f16: JetSupportButtonState;
+      f35: JetSupportButtonState;
+    };
 
 /**
- * Decides what the support panel's air-support button shows:
+ * Decides what the support panel's air-support button(s) show:
  * - skirmish: existing point-bought airstrike ("Nalot F-16C" / "Nalot Su-25SM3")
- * - campaign mission with `support.air`: mission-defined AH-64E support with uses and cooldown
+ * - campaign mission with `support.air`: AH-64E or fixed-wing F-16C / F-35A support with uses and cooldown
  * - campaign mission without `support.air`: not offered
  */
 export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelState {
@@ -264,17 +296,42 @@ export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelSt
     const air = sim.mission.airSupport;
     if (!air) return { offered: false, kind: 'none' };
     const cooldownLeft = Math.max(0, air.readyAt - sim.time);
+    if (air.kind === 'jets') {
+      const makeJet = (id: MissionJetId, keyHint: string): JetSupportButtonState => {
+        const usesLeft = air.aircraft?.find((a) => a.id === id)?.usesLeft ?? 0;
+        const label = MISSION_JETS[id].label;
+        const text =
+          usesLeft > 0 && cooldownLeft > 0
+            ? `${label} (${usesLeft}) — ${Math.ceil(cooldownLeft)} s`
+            : `${label} (${usesLeft}) [${keyHint}]`;
+        return {
+          id,
+          text,
+          usesLeft,
+          cooldownLeft,
+          disabled: sim.winner >= 0 || usesLeft <= 0 || cooldownLeft > 0,
+        };
+      };
+      return {
+        offered: true,
+        kind: 'jets',
+        cooldownLeft,
+        f16: makeJet('f16', 'N'),
+        f35: makeJet('f35', 'P'),
+      };
+    }
+    const usesLeft = air.usesLeft ?? 0;
     const text =
-      air.usesLeft > 0 && cooldownLeft > 0
-        ? `Śmigłowce AH-64E (${air.usesLeft}) — ${Math.ceil(cooldownLeft)} s`
-        : `Śmigłowce AH-64E (${air.usesLeft}) [N]`;
+      usesLeft > 0 && cooldownLeft > 0
+        ? `Śmigłowce AH-64E (${usesLeft}) — ${Math.ceil(cooldownLeft)} s`
+        : `Śmigłowce AH-64E (${usesLeft}) [N]`;
     return {
       offered: true,
       kind: 'apache',
       text,
-      usesLeft: air.usesLeft,
+      usesLeft,
       cooldownLeft,
-      disabled: sim.winner >= 0 || air.usesLeft <= 0 || cooldownLeft > 0,
+      disabled: sim.winner >= 0 || usesLeft <= 0 || cooldownLeft > 0,
     };
   }
   const me = sim.sides[side];

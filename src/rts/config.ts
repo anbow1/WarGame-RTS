@@ -584,6 +584,29 @@ export const AIRSTRIKE: Record<Faction, AirstrikeSpec> = {
   ru: { label: 'Nalot Su-25SM3', aircraft: 'Su-25SM3', cost: 160, cooldown: 150, bombs: 6, spacing: 24, blastRadius: 14, lethalRadius: 28, pen: 180, speed: 215 },
 };
 
+export type MissionJetId = 'f16' | 'f35';
+
+export interface MissionJetSpec extends AirstrikeSpec {
+  stealth?: boolean;
+}
+
+export const MISSION_JETS: Record<MissionJetId, MissionJetSpec> = {
+  f16: { ...AIRSTRIKE.pl },
+  f35: {
+    label: 'Uderzenie F-35A',
+    aircraft: 'F-35A',
+    cost: 0,
+    cooldown: 150,
+    bombs: 2,
+    spacing: 6,
+    blastRadius: 12,
+    lethalRadius: 22,
+    pen: 300,
+    speed: 230,
+    stealth: true,
+  },
+};
+
 export interface DroneFactionNames {
   recon: string;
   fpv: string;
@@ -688,6 +711,15 @@ export const DEPOT = {
   ammoSecondaryLethalRadius: 40,
   ammoSecondaryDamage: 0.55,
   ammoSecondaryArmourDmg: 0.1,
+} as const;
+
+export const BRIDGE = {
+  /** default HP for destructible bridges */
+  hp: 1200,
+  /** base multiplier converting HE round power into bridge HP loss */
+  damageScale: 15,
+  /** HP fraction at or below which a bridge enters the damaged state */
+  damagedAt: 0.5,
 } as const;
 
 export const DEPOT_SECONDARY_ROUND: Round = round({

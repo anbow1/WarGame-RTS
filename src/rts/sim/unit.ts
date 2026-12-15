@@ -18,6 +18,8 @@ export interface Order {
   /** fire mission (mortars and artillery): rounds still to fire, and smoke instead of high explosive */
   rounds?: number;
   smoke?: boolean;
+  /** fire mission: once the last round is away, drive off to a new firing position ("strzel i zmień stanowisko") */
+  scoot?: boolean;
   /** move: full speed ("bieg"); false is the march pace: slower, quieter, steadier */
   fast?: boolean;
   /** optional explicit speed multiplier (e.g. convoy slow vs normal speed) */

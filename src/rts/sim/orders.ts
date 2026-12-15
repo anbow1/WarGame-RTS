@@ -283,14 +283,25 @@ export function orderAttackDepot(sim: Sim, units: Unit[], depot: DepotState): vo
 }
 
 /** Mortars and artillery fire `salvos` salvos on a point (smoke or high explosive), driving into range first. */
-export function orderFireMission(sim: Sim, units: Unit[], x: number, z: number, smoke: boolean, salvos?: number): number {
+/** Distance (m) a gun or mortar drives off sideways after a fire mission with `scoot`. */
+export const SCOOT_DISTANCE_M = 220;
+
+export function orderFireMission(
+  sim: Sim,
+  units: Unit[],
+  x: number,
+  z: number,
+  smoke: boolean,
+  salvos?: number,
+  opts: { scoot?: boolean } = {},
+): number {
   let n = 0;
   for (const u of units) {
     const w = u.weapons.find((ws) => (smoke ? ws.spec.kind === 'mortar' || ws.spec.kind === 'howitzer' : isIndirectWeapon(ws.spec.kind)));
     if (!w || !u.onMap) continue;
     if (u.groupId >= 0) leaveGroup(sim, u);
     const count = salvos ?? (w.spec.kind === 'mlrs' ? 1 : 3);
-    u.orders = [{ kind: 'fire', x, z, smoke, rounds: count * w.spec.burst }];
+    u.orders = [{ kind: 'fire', x, z, smoke, rounds: count * w.spec.burst, ...(opts.scoot ? { scoot: true } : {}) }];
     u.path = null;
     n++;
   }
@@ -463,6 +474,18 @@ function updateGarrison(sim: Sim, u: Unit): void {
 /** An indirect-fire unit out of range of its fire mission drives towards the ring of valid ranges. */
 function updateFireMission(sim: Sim, u: Unit): void {
   const o = u.orders[0]!;
+  // all rounds away (a `scoot` mission is kept until then): drive off sideways to a new position
+  if (o.rounds !== undefined && o.rounds <= 0) {
+    if (u.weapons.some((ws) => ws.burstLeft > 0)) return;
+    u.orders.shift();
+    u.path = null;
+    if (u.orders.length > 0) {
+      sim.startOrder(u);
+      return;
+    }
+    scoot(sim, u, o.x, o.z);
+    return;
+  }
   const w = u.weapons.find((ws) => (o.smoke ? ws.spec.kind === 'mortar' || ws.spec.kind === 'howitzer' : isIndirectWeapon(ws.spec.kind)));
   const minAmmo = w?.spec.kind === 'mlrs' ? w.spec.burst : 1;
   if (!w || w.ammo < minAmmo) {
@@ -482,6 +505,23 @@ function updateFireMission(sim: Sim, u: Unit): void {
     const uz = d > 1 ? (u.z - o.z) / d : 0;
     sim.setPath(u, o.x + ux * want, o.z + uz * want);
   }
+}
+
+/** Moves a gun that has just fired off to the side of its line of fire, so return fire lands on an empty spot. */
+function scoot(sim: Sim, u: Unit, tx: number, tz: number): void {
+  const d = Math.hypot(tx - u.x, tz - u.z) || 1;
+  // across the line of fire keeps the range to the target about the same
+  const px = -(tz - u.z) / d;
+  const pz = (tx - u.x) / d;
+  const first = sim.rng.next() < 0.5 ? 1 : -1;
+  for (const side of [first, -first]) {
+    const x = u.x + px * SCOOT_DISTANCE_M * side;
+    const z = u.z + pz * SCOOT_DISTANCE_M * side;
+    giveMove(sim, u, { kind: 'move', x, z, fast: true }, false);
+    if (u.path) return;
+  }
+  u.orders = [];
+  u.path = null;
 }
 
 function updateAttack(sim: Sim, u: Unit): void {

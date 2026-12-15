@@ -878,12 +878,12 @@ export class Overlay {
   private drawModeCursor(controls: Controls): void {
     const ctx = this.ctx;
     const LABEL: Record<string, string> = {
-      attackMove: 'ATAK W RUCHU', unloadAt: 'WYSADŹ TUTAJ', airstrike: 'CEL NALOTU',
+      attackMove: 'ATAK W RUCHU', unloadAt: 'WYSADŹ TUTAJ', airstrike: 'CEL NALOTU', airstrike2: 'CEL UDERZENIA F-35A',
       reconMission: 'ROZPOZNANIE DRONEM', droneRecon: 'DRON ROZPOZNAWCZY (3 km)', droneFpv: 'DRON FPV (5 km)',
       rally: 'PUNKT ZBIÓRKI', fireMission: 'OSTRZAŁ POŚREDNI', fireSmoke: 'ZASŁONA DYMNA',
     };
     const label = LABEL[controls.mode] ?? '';
-    const support = controls.mode === 'airstrike';
+    const support = controls.mode === 'airstrike' || controls.mode === 'airstrike2';
     const drone = controls.mode === 'reconMission' || controls.mode === 'droneRecon';
     const smoke = controls.mode === 'fireSmoke';
     ctx.strokeStyle = smoke ? '#e0e0e0' : drone ? '#70e8ff' : support ? '#ffb030' : '#ff7a5a';

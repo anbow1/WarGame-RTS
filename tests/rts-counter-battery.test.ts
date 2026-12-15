@@ -281,4 +281,29 @@ describe('hold fire and counter-battery', () => {
     expect(legRak.revealedUntil).toEqual([-100, -100]);
     expect(legRak.counterBatteryReadyAt).toEqual([-100, -100]);
   }, 30000);
+
+  it('shoot and scoot: a fire mission with scoot drives the mortar about 220 m off once every round is away; without scoot it stays', () => {
+    const [x, z] = openSpot();
+    const sim = new Sim(map, 5, ['pl', 'ru']);
+    sim.playerSide = 0;
+    const scooter = sim.spawn('rak', 0, x - 2000, z, Math.PI / 2);
+    const stayer = sim.spawn('rak', 0, x - 2000, z + 400, Math.PI / 2);
+    const start = { x: scooter.x, z: scooter.z };
+    const startStay = { x: stayer.x, z: stayer.z };
+    const ammo = scooter.weapons[0]!.ammo;
+
+    expect(orderFireMission(sim, [scooter], x, z, false, 1, { scoot: true })).toBe(1);
+    expect(orderFireMission(sim, [stayer], x, z + 400, false, 1)).toBe(1);
+    stepSeconds(sim, 10);
+    // every round of the salvo was fired before moving off
+    expect(scooter.weapons[0]!.ammo).toBe(ammo - scooter.weapons[0]!.spec.burst);
+    expect(scooter.orders[0]?.kind).toBe('move');
+    stepSeconds(sim, 60);
+    const moved = Math.hypot(scooter.x - start.x, scooter.z - start.z);
+    expect(moved).toBeGreaterThan(150);
+    // sideways: the range to the target hardly changes
+    expect(Math.abs(Math.hypot(x - scooter.x, z - scooter.z) - Math.hypot(x - start.x, z - start.z))).toBeLessThan(60);
+    expect(scooter.orders.length).toBe(0);
+    expect(Math.hypot(stayer.x - startStay.x, stayer.z - startStay.z)).toBeLessThan(5);
+  });
 });

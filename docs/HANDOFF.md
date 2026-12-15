@@ -37,7 +37,7 @@ Ta notatka przenosi wiedzę z sesji na Windows do sesji na Ubuntu. Przeczytaj j�
 | 5 | Misja 4 "Rajdy na magazyny": magazyny, alarm i odwód, patrole, Apache na żądanie | wysłane (a620501) |
 | 6 | Misja 5 "Okrążenie": dwa zgrupowania, cel `encircle`, kontratak, kocioł odcięty od zaopatrzenia | wysłane (2e32693) |
 | 7 | Misja 6 "Likwidacja kotła": morale, poddanie się, jeńcy, przebicie z kotła, paliwo, dane misji, test balansu | gotowe, czeka na wysłanie |
-| 8 | Misja 7 "Mostki": zniszczalny most, misja w dwóch fazach, AI odsieczy | do zrobienia |
+| 8 | Misja 7 "Mostki": zniszczalny most, misja w dwóch fazach, AI odsieczy | gotowa, bez commita (balans 8/8, przegrana przy nieostrożnej grze) |
 | 9 | Balans całej kampanii po kolei | do zrobienia |
 
 Stan testów po etapie 6: 285 na 285.
@@ -63,6 +63,31 @@ Stan testów po etapie 6: 285 na 285.
 - Panel "Posiłki" i panel celów misji zwijają się po kliknięciu nagłówka (wybór zapisany w localStorage).
 - Mapa taktyczna mniejsza o 1/3 boku.
 - `src/rts/ui/hud.ts` ma bajt NUL w linii 54. Narzędzie Edit go nie otworzy, edytuj skryptem Python.
+
+## Misja 7 (stan na 2026-12-15, niewysłane)
+
+Gotowe i przetestowane (nie ma jeszcze commita):
+- Zniszczalny most: `src/rts/sim/bridges.ts`, włączany w misji przez `bridges: { destructible: true }`. Zniszczony most blokuje przejazd tylko w tej symulacji (`sim.navCostFor`), zabija jednostki na przęśle, zapis i wczytanie, grafika przez `setBridgeState`. Test: `tests/rts-bridges.test.ts`.
+- Fazy misji: `phase` w celach i wyzwalaczach, `MissionDef.phases`, wyzwalacz `{ kind: 'phase', phase, delay }`, `hold` liczony od startu fazy, limit czasu fazy.
+- Cel `protect` (most): zniszczenie mostu to porażka.
+- Naloty na żądanie `support.air = { kind: 'jets', cooldown, aircraft: [{ id: 'f16', uses }, { id: 'f35', uses }] }`. F-16: 6 bomb, klawisz N. F-35A: 2 precyzyjne bomby, plot nie strzela przed zrzutem, klawisz P (M zajęty przez dymy), przycisk `#btn-air2`.
+- Test: `tests/rts-mission-phases.test.ts`.
+
+Zrobione 2026-12-15 (druga sesja, bez commita):
+- Dane misji `m7-mostki` w `missions.ts`, `available: true`. Faza 1 (20 min): `clear` + `capture` Mostki, `protect` most. Faza 2 (25 min): `hold` + `protect`, posiłki K2 + Poprad + Narew (NATO: M1A2 + 2× M-SHORAD), 3 fale odsieczy (punkty trasy obok Olszyn i Zalesia, nie przez środek), ostrzał mostu co 5 min, Lancety. Gracz ma też stałą armatohaubicę (Krab/Paladin).
+- Wróg w fazie 1 (poziom normalny): tylko zachodni brzeg (BMP-2M z drużyną, 2 drużyny, Kornet). Wschodni brzeg pusty. Poziom trudny dodaje drugi BMP-2M, drużynę, T-72B3M i 2 drużyny w domach za rzeką.
+- Fale odsieczy: fala 2 to 2× T-90M + BMP-3 (północ) i BMP-2M (południe), fala 3 to 2× T-90M + Pancyr + BMP-3 (północ) i T-72B3M + BMP-3 (południe). Poziom trudny dokłada po jednym wozie.
+- Nowy cel `airKills` (Narew lub M-SHORAD zestrzeli 3 drony albo samoloty), licznik w `MissionState.airKillsByKey`, zapis i wczytanie.
+- SI: fale skryptowe działają też przy postawie `defend` (`ai.ts`).
+- Most: most w Mostkach to dwie połówki spotykające się na środku rzeki. `Sim.routeOverBridges` w `sim.ts` prowadzi trasę przez końce mostu, żeby pojazd nie stawał w wodzie. Test w `tests/rts-bridges.test.ts`.
+- `Sim.findPath`: gdy trasa omijająca ostrzał nie istnieje, jednostka jedzie zwykłą trasą (wcześniej stała).
+- "Strzel i zmień stanowisko": rozkaz ostrzału gracza (`orderFireMission(..., { scoot: true })` z `controls.ts`) po ostatniej salwie odsyła moździerz lub działo 220 m w bok. Test w `tests/rts-counter-battery.test.ts`. SI wroga tego nie używa.
+- Ślizganie pojazdów wzdłuż ścian domów (pomysł z repo marchland) w `movement.ts`: po odepchnięciu od ściany pojazd sunie wzdłuż niej w stronę jazdy. Blisko celu (40 m) nie sunie, wtedy działa zwykły objazd. Dodatek Gemini z przeskokiem punktu trasy psuł misję 5 i został usunięty.
+- Test balansu `tests/rts-mission7-balance.test.ts`: skrypt ostrzeliwuje domy z wrogiem, wsadza piechotę do domów, czyści zachodni brzeg, potem wjeżdża do miasta (zdobycie liczy się w 260 m od środka). Wynik: rozsądna gra 8/8, nieostrożna 0/8. Straty w fazie 2 są duże (5 do 12 z 13).
+
+Nie skończone:
+1. Misja 4: po zmianie ruchu `sensible pl s201` przegrywa (los walki: Rosomak unieruchomiony, trzy inne zniszczone przez T-72 spod Mostek z 1200 m). Próby przeróbki skryptu (rozpoznanie, czekanie za wzgórzem) pogarszały wynik, więc skrypt został bez zmian. Użytkownik zdecydował, żeby to zostawić.
+2. Model F-35 jak wyżej (szuka użytkownik).
 
 ## Sprawy otwarte
 

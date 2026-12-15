@@ -759,6 +759,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     for (const s of [0, 1] as Side[]) START_FORCE[factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
     ai = new AiCommander(enemy, difficulty);
   }
+  for (const b of sim.bridges) world.setBridgeState(b.index, b.state);
   terrain.setMissionArea(sim.area);
   const cam = new RtsCamera(map, sim.area);
   if (saved) {
@@ -944,7 +945,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       acc = rest;
     }
     const alpha = paused || menuOpen ? 1 : Math.min(1, acc / SIM_DT);
-    for (const e of sim.events) if (e.t === 'message' && e.side === side) hud.log(e.text);
+    for (const e of sim.events) {
+      if (e.t === 'message' && e.side === side) hud.log(e.text);
+      else if (e.t === 'bridgeDamaged') world.setBridgeState(e.index, 'damaged');
+      else if (e.t === 'bridgeDestroyed') world.setBridgeState(e.index, 'destroyed');
+    }
     effects.handle(sim, sim.events);
     sound.handle(sim.events, cam.tx, cam.tz, view.camera.position.y - cam.ty);
     sound.updateDroneBuzz(sim.drones, view.camera.position.x, view.camera.position.y, view.camera.position.z);

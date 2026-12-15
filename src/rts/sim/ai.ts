@@ -139,6 +139,8 @@ export class AiCommander {
     }
     if (this.posture === 'defend') {
       this.runDefence(sim);
+      // scripted waves (e.g. a phase-2 relief attack) march even while the garrison holds its site
+      if (sim.mission && (sim.mission.pendingWaves.length > 0 || this.waveTasks.length > 0)) this.runWaves(sim);
     } else if (this.posture === 'waves') {
       this.runWaves(sim);
     } else if (this.posture === 'ambush') {
@@ -368,11 +370,13 @@ export class AiCommander {
   /** Defend posture: hold sites, garrison nearby buildings, counter-attack into threatened sites with mobile reserves. */
   private runDefence(sim: Sim): void {
     if (this.defendSites.length === 0) return;
+    const waveUnitIds = new Set<number>();
+    for (const t of this.waveTasks) for (const id of t.unitIds) waveUnitIds.add(id);
     for (const name of this.defendSites) {
       const site = sim.map.settlements.find((s) => s.name === name);
       if (!site) continue;
       for (const sq of this.own(sim)) {
-        if (sim.mission?.isManagedEnemyUnit(sq.id)) continue;
+        if (sim.mission?.isManagedEnemyUnit(sq.id) || waveUnitIds.has(sq.id)) continue;
         if (!sq.onMap || sq.garrison >= 0 || !canGarrison(sq) || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
         if (Math.hypot(sq.x - site.x, sq.z - site.z) > site.r + 120) continue;
         const bi = this.pickGarrisonBuilding(sim, sq, site.x, site.z, Math.max(120, site.r));
@@ -388,7 +392,7 @@ export class AiCommander {
 
       const candidates = this.own(sim)
         .filter((u) => {
-          if (sim.mission?.isManagedEnemyUnit(u.id)) return false;
+          if (sim.mission?.isManagedEnemyUnit(u.id) || waveUnitIds.has(u.id)) return false;
           if (!u.onMap || u.isAir || u.isInfantry) return false;
           if (u.spec.cls === 'artillery' || u.spec.cls === 'mortar') return false;
           if (u.orders.length > 0 || u.path || u.moving) return false;
