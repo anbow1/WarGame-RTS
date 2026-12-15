@@ -350,6 +350,11 @@ export interface MissionDef {
     forces: ForceDef[];
     /** extra enemy forces spawned only on the 'hard' campaign difficulty */
     hardForces?: ForceDef[];
+    /**
+     * In campaign mode with carried-over units, if the player's starting strength is at least this
+     * many times the mission's default player force, the enemy uses its hard-difficulty content.
+     */
+    matchStrength?: number;
     posture: 'defend' | 'attack' | 'waves' | 'ambush';
     buy: boolean;
     points: number;
@@ -361,7 +366,8 @@ export interface MissionDef {
   bridges?: { destructible: boolean; hp?: number };
   pocket?: PocketDef;
   breakout?: BreakoutDef;
-  morale?: { start?: number };
+  /** enemy morale: `start` value, and `cutOffScale` to slow (below 1) or speed up the loss while cut off */
+  morale?: { start?: number; cutOffScale?: number };
   support?: MissionSupportDef;
   applyEnemySupply?: boolean;
   events?: TriggerDef[];

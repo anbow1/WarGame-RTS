@@ -215,7 +215,7 @@ export function updateBreakout(
   }
 
   // 2. Trigger breakout attempts at configured sim times.
-  const times = state.difficulty === 'hard' && breakout.hardTimes ? breakout.hardTimes : breakout.times;
+  const times = state.enemyHard && breakout.hardTimes ? breakout.hardTimes : breakout.times;
   const firedSet = new Set(state.breakoutFired);
   for (let i = 0; i < times.length; i++) {
     if (firedSet.has(i) || sim.time < times[i]!) continue;

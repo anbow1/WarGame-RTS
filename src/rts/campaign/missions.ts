@@ -677,6 +677,7 @@ export const MISSIONS: MissionDef[] = [
       buy: false,
       points: 0,
       defendSites: ['Kamionka', 'Grabowo'],
+      matchStrength: 1.5,
       forces: [
         // Kamionka node defenders
         { units: ['ruInf'], at: { site: 'Kamionka', dx: 0, dz: 0 }, heading: -Math.PI / 2 },
@@ -765,11 +766,11 @@ export const MISSIONS: MissionDef[] = [
     title: 'Misja 6: Likwidacja kotła',
     briefing: [
       'Kocioł między Lipnikiem a Mostkami jest zamknięty. Wróg w środku ma mało paliwa i amunicji, a jego morale spada z każdą minutą odcięcia od zaplecza.',
-      'Nieprzyjaciel spróbuje przebić się na wschód, w stronę Mostek: pierwszy raz około 6. minuty, drugi raz około 14. minuty, zawsze na najsłabszy odcinek naszego pierścienia.',
+      'Nieprzyjaciel spróbuje przebić się na wschód, w stronę Mostek: pierwszy raz około 4. minuty, drugi raz około 8. minuty, zawsze na najsłabszy odcinek naszego pierścienia.',
       'Utrzymaj pierścień wokół kotła, ustaw grupę wschodnią na drodze przebicia i prowadź ogień artylerii na rozpoznane cele. Nie pozwól wyrwać się więcej niż czterem jednostkom. Dodatkowo spróbuj wziąć 10 jeńców.',
     ],
     briefingHard: {
-      1: 'Nieprzyjaciel w kotle ma więcej sprzętu i zacznie przebijać się wcześniej: około 5. i 12. minuty. Utrzymaj pierścień i nie pozwól wyrwać się więcej niż czterem jednostkom.',
+      1: 'Nieprzyjaciel w kotle ma więcej sprzętu i zacznie przebijać się wcześniej: około 3,5. i 7. minuty. Utrzymaj pierścień i nie pozwól wyrwać się więcej niż czterem jednostkom.',
     },
     debriefWin: 'Kocioł został zlikwidowany. Wrogie oddziały zostały zniszczone albo złożyły broń, a próby przebicia na wschód zostały powstrzymane.',
     debriefLose: 'Z kotła wyrwało się zbyt wielu nieprzyjaciół albo czas na jego likwidację minął.',
@@ -843,6 +844,7 @@ export const MISSIONS: MissionDef[] = [
       buy: false,
       points: 0,
       defendSites: [],
+      matchStrength: 1.0,
       forces: [
         { units: ['t72b3m', 't72b3m'], at: { site: 'Mostki', dx: -420, dz: 30 }, heading: Math.PI / 2, spacing: 60, group: 'pocket', fuel: 0.25 },
         { units: ['t72b3m'], at: { site: 'Mostki', dx: -250, dz: -150 }, heading: Math.PI / 2, group: 'pocket', fuel: 0.25 },
@@ -870,11 +872,11 @@ export const MISSIONS: MissionDef[] = [
       cutWhenHeld: ['Kamionka', 'Grabowo'],
       startHeld: true,
     },
-    morale: { start: 0.85 },
+    morale: { start: 0.85, cutOffScale: 0.7 },
     breakout: {
       group: 'pocket',
-      times: [360, 840],
-      hardTimes: [300, 720],
+      times: [240, 480],
+      hardTimes: [210, 420],
       exit: { site: 'Mostki', dx: 1200, dz: 0 },
       ringRadius: 1000,
       escapeRadius: 1300,

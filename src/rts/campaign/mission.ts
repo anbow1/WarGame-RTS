@@ -116,6 +116,7 @@ export interface MissionSaveData {
   defId: string;
   playerFaction: 'pl' | 'nato';
   difficulty?: CampaignDifficulty;
+  enemyHard?: boolean;
   campaign?: boolean;
   toppedUp?: boolean;
   objectives: ObjectiveProgress[];
@@ -158,6 +159,7 @@ export class MissionState {
   defId: string;
   playerFaction: 'pl' | 'nato';
   difficulty: CampaignDifficulty;
+  enemyHard: boolean;
   campaign = false;
   toppedUp = false;
   objectives: ObjectiveProgress[];
@@ -208,10 +210,12 @@ export class MissionState {
     startVehicleIds: number[],
     difficulty: CampaignDifficulty = 'normal',
     def?: MissionDef,
+    enemyHard: boolean = difficulty === 'hard',
   ) {
     this.defId = defId;
     this.playerFaction = playerFaction;
     this.difficulty = difficulty;
+    this.enemyHard = enemyHard;
     this.objectives = objectives;
     this.startIds = startIds;
     this.startVehicleIds = startVehicleIds;
@@ -256,6 +260,7 @@ export class MissionState {
       defId: this.defId,
       playerFaction: this.playerFaction,
       difficulty: this.difficulty,
+      enemyHard: this.enemyHard,
       ...(this.campaign ? { campaign: true } : {}),
       ...(this.toppedUp ? { toppedUp: true } : {}),
       objectives: this.objectives.map((o) => ({ ...o })),
@@ -311,6 +316,8 @@ export class MissionState {
       [...data.startIds],
       [...data.startVehicleIds],
       data.difficulty ?? 'normal',
+      undefined,
+      data.enemyHard ?? data.difficulty === 'hard',
     );
     st.campaign = Boolean(data.campaign);
     st.toppedUp = Boolean(data.toppedUp);
@@ -750,6 +757,25 @@ function splitCarriedUnitsByGroup(units: readonly CarriedUnit[], groupKeys: read
   return byGroup;
 }
 
+const CLASS_STRENGTH: Record<string, number> = {
+  tank: 3,
+  ifv: 2,
+  apc: 1.5,
+  infantry: 1,
+  aa: 1,
+  mortar: 1,
+  artillery: 1,
+};
+
+/** Computes total combat strength of `keys` weighted by unit class. */
+export function forceStrength(keys: readonly UnitKey[]): number {
+  let total = 0;
+  for (const key of keys) {
+    total += CLASS_STRENGTH[SPEC[key].cls] ?? 0;
+  }
+  return total;
+}
+
 /** Spawns mission forces, sets starting command points, mission area and MissionState on `sim`. */
 export function setupMission(
   sim: Sim,
@@ -800,6 +826,7 @@ export function setupMission(
   };
 
   let toppedUp = false;
+  const carriedSpawnedKeys: UnitKey[] = [];
   if (options?.carriedUnits !== undefined) {
     const floorResult = options.skipFloor
       ? { units: [...options.carriedUnits], toppedUp: false }
@@ -815,11 +842,17 @@ export function setupMission(
         const share = byGroup.get(groupName) ?? [];
         if (share.length === 0) continue;
         const spawned = spawnCarriedUnits(sim, share, anchorPlace, playerSide);
-        for (const u of spawned) recordPlayerUnit(u, groupName);
+        for (const u of spawned) {
+          recordPlayerUnit(u, groupName);
+          carriedSpawnedKeys.push(u.key);
+        }
       }
     } else {
       const spawned = spawnCarriedUnits(sim, floorResult.units, def.player.carryOverAt ?? { site: 'Lipnik', dx: 0, dz: 0 }, playerSide);
-      for (const u of spawned) recordPlayerUnit(u, null);
+      for (const u of spawned) {
+        recordPlayerUnit(u, null);
+        carriedSpawnedKeys.push(u.key);
+      }
     }
     for (const f of def.player.forces) {
       if (!f.fixed) continue;
@@ -838,6 +871,21 @@ export function setupMission(
   const convoy = spawnConvoyUnits(sim, def, playerSide, playerFaction);
 
   const isCampaign = Boolean(options?.campaign);
+  let strengthTriggeredHard = false;
+  if (isCampaign && options?.carriedUnits !== undefined && def.enemy.matchStrength !== undefined) {
+    const baseKeys: UnitKey[] = [];
+    for (const f of def.player.forces) {
+      if (f.fixed) continue;
+      const spec = resolveForceSpec(f, playerFaction);
+      baseKeys.push(...spec.units, ...spec.passengers);
+    }
+    const base = forceStrength(baseKeys);
+    const carried = forceStrength(carriedSpawnedKeys);
+    if (base > 0 && carried / base >= def.enemy.matchStrength) {
+      strengthTriggeredHard = true;
+    }
+  }
+  const enemyHard = difficulty === 'hard' || strengthTriggeredHard;
   const enemyAmmoScale = def.applyEnemySupply && isCampaign ? Math.max(0, options?.enemySupply?.ammo ?? 1) : 1;
   const enemyFuelScale = def.applyEnemySupply && isCampaign ? Math.max(0, options?.enemySupply?.fuel ?? 1) : 1;
 
@@ -876,7 +924,7 @@ export function setupMission(
       }
     }
     if (f.reserve) {
-      const delay = difficulty === 'hard' && f.reserve.hardDelay !== undefined ? f.reserve.hardDelay : f.reserve.delay;
+      const delay = enemyHard && f.reserve.hardDelay !== undefined ? f.reserve.hardDelay : f.reserve.delay;
       reserves.push({
         unitIds: spawned.map((u) => u.id),
         delay,
@@ -887,7 +935,7 @@ export function setupMission(
     }
     if (f.counterattack && f.counterattack.sites.length > 0) {
       const delay =
-        difficulty === 'hard' && f.counterattack.hardDelay !== undefined
+        enemyHard && f.counterattack.hardDelay !== undefined
           ? f.counterattack.hardDelay
           : (f.counterattack.delay ?? 30);
       counterattacks.push({
@@ -925,7 +973,7 @@ export function setupMission(
     }
   };
   for (const f of def.enemy.forces) spawnEnemyForce(f);
-  if (difficulty === 'hard') {
+  if (enemyHard) {
     for (const f of def.enemy.hardForces ?? []) spawnEnemyForce(f);
   }
 
@@ -961,7 +1009,7 @@ export function setupMission(
     clearTimer: 0,
   }));
 
-  const state = new MissionState(def.id, playerFaction, objectives, startIds, startVehicleIds, difficulty, def);
+  const state = new MissionState(def.id, playerFaction, objectives, startIds, startVehicleIds, difficulty, def, enemyHard);
   state.campaign = isCampaign;
   state.toppedUp = toppedUp;
   state.convoy = convoy;
@@ -996,6 +1044,9 @@ export function setupMission(
     }
   }
   sim.mission = state;
+  if (enemyHard && difficulty !== 'hard') {
+    sim.message(playerSide, 'Wróg widzi siłę twojego zgrupowania i wzmocnił obronę.');
+  }
   return state;
 }
 
@@ -1489,7 +1540,7 @@ function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide:
       } else if (action.kind === 'wave') {
         const wave = action.wave;
         const unitIds: number[] = [];
-        const allForces = state.difficulty === 'hard' && wave.hardForces
+        const allForces = state.enemyHard && wave.hardForces
           ? [...wave.forces, ...wave.hardForces]
           : wave.forces;
         for (const f of allForces) {
@@ -1540,7 +1591,7 @@ function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide:
           }
         }
       } else if (action.kind === 'fpvWave') {
-        const count = state.difficulty === 'hard' && action.hardCount !== undefined ? action.hardCount : action.count;
+        const count = state.enemyHard && action.hardCount !== undefined ? action.hardCount : action.count;
         const from = resolvePlace(sim, action.from, enemySide);
         const fallbackPt = action.target
           ? resolvePlace(sim, action.target, playerSide)

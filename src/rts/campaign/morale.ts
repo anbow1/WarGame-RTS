@@ -102,7 +102,7 @@ export function updateMorale(sim: Sim, def: MissionDef, state: MissionState, pla
     if (u.side !== enemySide || !u.alive || u.isAir || u.carrierId >= 0) continue;
 
     let delta = 0;
-    if (u.cutOff) delta += MORALE_CUT_OFF_DELTA;
+    if (u.cutOff) delta += MORALE_CUT_OFF_DELTA * (def.morale.cutOffScale ?? 1);
     if (u.suppression > MORALE_SUPPRESSION_THRESHOLD) delta += MORALE_SUPPRESSION_DELTA;
     if (isOutOfFuel(u)) delta += MORALE_OUT_OF_FUEL_DELTA;
     for (const w of u.weapons) {

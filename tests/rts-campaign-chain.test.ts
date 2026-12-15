@@ -1,3 +1,4 @@
+import { forceStrength } from '../src/rts/campaign/mission';
 import { describe, expect, it } from 'vitest';
 import {
   buyRefitPackage,
@@ -124,6 +125,7 @@ async function runCampaignChain(faction: 'pl' | 'nato'): Promise<void> {
     camp.phase = 'briefing';
     commitPreMissionSnapshot(camp);
 
+    const carriedStr = def.index > 1 ? forceStrength(camp.survivors.map((u) => u.key)) : 0;
     const r = runner.run(def, faction, runner.seed, {
       setup: {
         campaign: true,
@@ -153,7 +155,7 @@ async function runCampaignChain(faction: 'pl' | 'nato'): Promise<void> {
 
     // eslint-disable-next-line no-console
     console.log(
-      `[${faction}] ${def.id} result=${r.result} time=${r.time}s lost=${ownLost}/${startUnits} survivors=${camp.survivors.length} points=${camp.points} enemySupply=${JSON.stringify(camp.enemySupply)}`,
+      `[${faction}] ${def.id} result=${r.result} time=${r.time}s lost=${ownLost}/${startUnits} survivors=${camp.survivors.length} points=${camp.points} enemySupply=${JSON.stringify(camp.enemySupply)} enemyHard=${r.state.enemyHard} carried=${carriedStr}`,
     );
   }
 

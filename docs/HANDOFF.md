@@ -93,14 +93,16 @@ Nie skończone:
 
 - Skrypty gracza z testów balansu są w `tests/scripts/missionN.ts` (`runMission(..., { setup, difficulty })`). Testy balansu tylko je wywołują, wyniki są identyczne jak przed przeniesieniem.
 - `tests/rts-campaign-chain.test.ts` gra misje 1 do 7 po kolei jak prawdziwa gra: ocaleli przechodzą dalej, `recordMissionVictory`, naprawa, uzupełnienie, dozbrojenie i dokupienie pakietów za punkty. Jedno ziarno na stronę, około 3,5 minuty.
-- Wynik: Polska i NATO wygrywają wszystkie 7 misji. Siły rosną z 11 jednostek do 20 do 25 w misjach 5 i 6. Misja 6 pada w 4 do 5 minut, więc z przeniesionymi siłami kampania jest pod koniec raczej łatwa. W misji 7 gracz traci około połowy sił.
+- Wynik: Polska i NATO wygrywają wszystkie 7 misji. W misji 7 gracz traci około połowy sił.
+- Przeniesione siły nie są silniejsze od domyślnych: siła ocalałych (`forceStrength`: czołg 3, BWP 2, KTO 1,5, piechota, plot, moździerz i artyleria po 1) to 0,8 do 1,1 raza siły domyślnej. Liczba jednostek rośnie, bo minimum z `applyMissionFloor` dokłada brakujące role i dochodzą stałe jednostki misji. Misja 6 pada w 4 do 5 minut, ale tak samo szybko pada bez kampanii (test balansu: 5 do 11 minut).
+- Zabezpieczenie (bez commita): `MissionDef.enemy.matchStrength`. Gdy w kampanii siła przeniesionych jednostek przekroczy podaną krotność siły domyślnej, wróg dostaje zawartość z poziomu trudnego (`hardForces`, fale, opóźnienia, `hardTimes` przebicia), a gracz dostaje komunikat. Flaga `MissionState.enemyHard` jest w zapisie. Ustawione: misja 5 na 1,5, misja 6 na 1,0 (w kampanii misja 6 prawie zawsze gra z wrogiem z poziomu trudnego, bo minimum sił dokłada jednostki). Test: `tests/rts-mission-strength.test.ts`.
 - Zniszczone magazyny z misji 4 obniżają zapas wroga do 60% w misjach 5 i 6, jak w planie.
 
 ## Sprawy otwarte
 
 - Użytkownik jeszcze nie zdecydował, czy zostaje silniejszy Poprad (8 Piorunów, przeładowanie 2,5 s, plus WKM) i RPG-7 skuteczne na miękkie cele (zmiany z misji 3).
 - Misja 5: zgrupowanie Północ często traci ponad połowę sił. Poziom trudny nie był testowany osobno.
-- Misja 6: rozsądna gra traci 9 do 16 z 21 jednostek, a kocioł pada w 6 do 12 minucie, często przed drugim przebiciem. Poziom trudny nie był testowany.
+- Misja 6 (zmiana bez commita): morale w kotle spada wolniej (`morale.cutOffScale: 0.7`, nowe pole), przebicia o 4. i 8. minucie (trudny: 3,5. i 7.). Test balansu: 8/8, misja trwa 5 do 10 minut, oba przebicia w 7 z 8 gier. W kampanii (wróg z poziomu trudnego): 7,5 do 8 minut, wygrana.
 - Lista kampanii pokazuje "Dostępna" przy każdej odblokowanej misji, nawet gdy postęp to misja 1.
 - Beczki w składzie paliwa (misja 4) są bardzo ciemne.
 - Później: animacja pojazdów (koła, gąsienice, zawieszenie, wieża, wirniki, rampy), tanio dla wydajności.
