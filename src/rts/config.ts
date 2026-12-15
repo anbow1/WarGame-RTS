@@ -63,6 +63,8 @@ export interface WeaponSpec {
   range: number;
   /** maximum range against aircraft (m); 0 = cannot engage aircraft */
   airRange: number;
+  /** fire-control bonus against drones (autocannons): 1 = old sight (BMP), 1.25 Bradley, 1.5 ZSSW-30 */
+  droneFcs?: number;
   /** seconds between bursts (or between single shots) */
   reload: number;
   /** rounds per burst */
@@ -213,8 +215,8 @@ const W = {
   rh120: { name: '120 mm Rh 120 L/44', kind: 'gun', range: 3300, airRange: 0, reload: 6.2, burst: 1, burstGap: 0, ammo: 42, round: DM53, roundSoft: DM11, dispersionMil: 0.22, movingFactor: 2.2, vsArmour: true, vsSoft: true },
   a46m5: { name: '125 mm 2A46M-5', kind: 'gun', range: 3200, airRange: 0, reload: 7.0, burst: 1, burstGap: 0, ammo: 42, round: BM60, roundSoft: OF26, dispersionMil: 0.25, movingFactor: 2.5, vsArmour: true, vsSoft: true },
   a46m5b: { name: '125 mm 2A46M-5', kind: 'gun', range: 3000, airRange: 0, reload: 7.4, burst: 1, burstGap: 0, ammo: 42, round: BM60, roundSoft: OF26, dispersionMil: 0.3, movingFactor: 3.0, vsArmour: true, vsSoft: true },
-  m242: { name: '25 mm M242', kind: 'autocannon', range: 2200, airRange: 1500, reload: 1.4, burst: 3, burstGap: 0.3, ammo: 300, round: M919, roundSoft: M792, dispersionMil: 0.8, movingFactor: 1.8, vsArmour: true, vsSoft: true },
-  zssw30: { name: '30 mm ZSSW-30', kind: 'autocannon', range: 2400, airRange: 1600, reload: 1.4, burst: 3, burstGap: 0.28, ammo: 300, round: MK258, roundSoft: MK238, dispersionMil: 0.75, movingFactor: 1.7, vsArmour: true, vsSoft: true },
+  m242: { name: '25 mm M242', kind: 'autocannon', range: 2200, airRange: 1500, droneFcs: 1.25, reload: 1.4, burst: 3, burstGap: 0.3, ammo: 300, round: M919, roundSoft: M792, dispersionMil: 0.8, movingFactor: 1.8, vsArmour: true, vsSoft: true },
+  zssw30: { name: '30 mm ZSSW-30', kind: 'autocannon', range: 2400, airRange: 1600, droneFcs: 1.5, reload: 1.4, burst: 3, burstGap: 0.28, ammo: 300, round: MK258, roundSoft: MK238, dispersionMil: 0.75, movingFactor: 1.7, vsArmour: true, vsSoft: true },
   a42: { name: '30 mm 2A42', kind: 'autocannon', range: 2200, airRange: 1500, reload: 1.4, burst: 4, burstGap: 0.2, ammo: 500, round: UBR8, roundSoft: UOF8, dispersionMil: 0.9, movingFactor: 2.0, vsArmour: true, vsSoft: true },
   a72: { name: '30 mm 2A72', kind: 'autocannon', range: 2200, airRange: 1500, reload: 1.5, burst: 3, burstGap: 0.22, ammo: 500, round: UBR8, roundSoft: UOF8, dispersionMil: 1.0, movingFactor: 2.0, vsArmour: true, vsSoft: true },
   a70atgm: { name: '100 mm 2A70 (9M117)', kind: 'atgm', range: 4500, airRange: 0, reload: 11, burst: 1, burstGap: 0, ammo: 8, round: BASTION, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
@@ -658,7 +660,7 @@ export const DRONE = {
   hmgRange: 800,
   /** reach of SAMs against high drones (recon missions, Lancets): radar systems and MANPADS-class launchers */
   radarSamRange: 5000,
-  manpadsSamRange: 3000,
+  manpadsSamRange: 4000,
 };
 
 export const FPV_ROUND: Round = round({

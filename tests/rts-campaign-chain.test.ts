@@ -4,6 +4,7 @@ import {
   buyRefitPackage,
   commitPreMissionSnapshot,
   createNewCampaign,
+  restorePreMissionSnapshot,
   infantryRefillCost,
   rearmAllUnits,
   recordMissionVictory,
@@ -110,8 +111,8 @@ function spendPointsSensibly(camp: CampaignSave, nextDef: MissionDef | undefined
 
 const yieldTick = () => new Promise<void>((r) => setTimeout(r, 0));
 
-async function runCampaignChain(faction: 'pl' | 'nato'): Promise<void> {
-  const camp = createNewCampaign(faction, 'normal');
+async function runCampaignChain(faction: 'pl' | 'nato', difficulty: 'normal' | 'hard' = 'normal', retries = 0): Promise<void> {
+  const camp = createNewCampaign(faction, difficulty);
   const orderedMissions = [...MISSIONS].sort((a, b) => a.index - b.index);
   let missionsWon = 0;
 
@@ -126,14 +127,23 @@ async function runCampaignChain(faction: 'pl' | 'nato'): Promise<void> {
     commitPreMissionSnapshot(camp);
 
     const carriedStr = def.index > 1 ? forceStrength(camp.survivors.map((u) => u.key)) : 0;
-    const r = runner.run(def, faction, runner.seed, {
-      setup: {
-        campaign: true,
-        carriedUnits: def.index > 1 ? camp.survivors : undefined,
-        enemySupply: camp.enemySupply,
-      },
-    });
-    await yieldTick();
+    let r!: MissionStepResult;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      // a retry restarts the mission from the pre-mission checkpoint, like the game's "Powtórz misję"
+      if (attempt > 0) restorePreMissionSnapshot(camp);
+      r = runner.run(def, faction, runner.seed + attempt * 1000, {
+        difficulty,
+        setup: {
+          campaign: true,
+          carriedUnits: def.index > 1 ? camp.survivors : undefined,
+          enemySupply: camp.enemySupply,
+        },
+      });
+      await yieldTick();
+      if (r.result === 'win') break;
+      // eslint-disable-next-line no-console
+      console.log(`[${faction}/${difficulty}] ${def.id} attempt ${attempt + 1} ${r.result}: ${r.state.failReason || r.failReason || 'unknown'}`);
+    }
 
     const startUnits = r.state.startIds.length + (r.state.convoy ? r.state.convoy.truckIds.length : 0);
     const ownLost = r.sim.sides[0].losses;
@@ -155,7 +165,7 @@ async function runCampaignChain(faction: 'pl' | 'nato'): Promise<void> {
 
     // eslint-disable-next-line no-console
     console.log(
-      `[${faction}] ${def.id} result=${r.result} time=${r.time}s lost=${ownLost}/${startUnits} survivors=${camp.survivors.length} points=${camp.points} enemySupply=${JSON.stringify(camp.enemySupply)} enemyHard=${r.state.enemyHard} carried=${carriedStr}`,
+      `[${faction}${difficulty === 'hard' ? '/hard' : ''}] ${def.id} result=${r.result} time=${r.time}s lost=${ownLost}/${startUnits} survivors=${camp.survivors.length} points=${camp.points} enemySupply=${JSON.stringify(camp.enemySupply)} enemyHard=${r.state.enemyHard} carried=${carriedStr}`,
     );
   }
 
@@ -172,4 +182,13 @@ describe('full campaign chain (missions 1 to 7 with survivor & supply carryover)
   it('completes all 7 missions for nato on normal difficulty', async () => {
     await runCampaignChain('nato');
   }, 1_800_000);
+});
+
+// Hard campaign: slow, only with HARD=1. A lost mission may be retried twice (new seed), as a player would.
+describe.runIf((globalThis as any).process.env.HARD)('full campaign chain on hard (up to 2 retries per mission)', () => {
+  for (const faction of ['pl', 'nato'] as const) {
+    it(`completes all 7 missions for ${faction} on hard`, async () => {
+      await runCampaignChain(faction, 'hard', 2);
+    }, 5_400_000);
+  }
 });

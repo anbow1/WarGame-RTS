@@ -550,6 +550,8 @@ export interface BuildingInstanceRef {
   sz: number;
 }
 
+/** side of the map cells building instances are grouped by, for frustum culling (m) */
+const BUILDING_CELL_M = 700;
 const WHITE = new THREE.Color(0xffffff);
 
 async function buildChurches(
@@ -705,9 +707,23 @@ export async function buildGlbBuildings(
 
   const group = new THREE.Group();
 
-  for (const [name, placements] of instancesByVariant) {
+  // One instanced mesh per variant and map cell, not per variant over the whole map: a map-wide mesh
+  // has a bounding sphere the size of the map, so it was drawn (and shadow-cast) even when off screen.
+  const byCell = <T extends { x: number; z: number }>(list: T[]): T[][] => {
+    const cells = new Map<string, T[]>();
+    for (const p of list) {
+      const key = `${Math.floor(p.x / BUILDING_CELL_M)},${Math.floor(p.z / BUILDING_CELL_M)}`;
+      let c = cells.get(key);
+      if (!c) cells.set(key, (c = []));
+      c.push(p);
+    }
+    return [...cells.values()];
+  };
+
+  for (const [name, all] of instancesByVariant) {
     const prims = primitivesByVariant.get(name);
-    if (!prims || placements.length === 0) continue;
+    if (!prims || all.length === 0) continue;
+    for (const placements of byCell(all))
     for (const prim of prims) {
       const inst = new THREE.InstancedMesh(prim.geometry, prim.material, placements.length);
       for (let i = 0; i < placements.length; i++) {
@@ -725,9 +741,10 @@ export async function buildGlbBuildings(
     }
   }
 
-  if (plinthPlacements.length > 0) {
-    const plinthGeo = new THREE.BoxGeometry(1, 0.5, 1).translate(0, -0.25, 0);
-    const plinthMat = new THREE.MeshStandardMaterial({ color: 0x56534c, roughness: 0.95, metalness: 0 });
+  const plinthGeo = new THREE.BoxGeometry(1, 0.5, 1).translate(0, -0.25, 0);
+  const plinthMat = new THREE.MeshStandardMaterial({ color: 0x56534c, roughness: 0.95, metalness: 0 });
+  for (const plinthCell of plinthPlacements.length > 0 ? byCell(plinthPlacements) : []) {
+    const plinthPlacements = plinthCell;
     const plinths = new THREE.InstancedMesh(plinthGeo, plinthMat, plinthPlacements.length);
     for (let i = 0; i < plinthPlacements.length; i++) {
       const p = plinthPlacements[i]!;

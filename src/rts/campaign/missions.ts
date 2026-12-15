@@ -51,7 +51,7 @@ export const MISSIONS: MissionDef[] = [
       'Nasza grupa bojowa musi jak najszybciej odbić Lipnik i oczyścić okolicę z pozostałości wroga, zanim nieprzyjaciel przerzuci posiłki przez most w Mostkach.',
     ],
     briefingHard: {
-      1: 'Rozpoznanie potwierdziło obecność wzmocnionego plutonu strzelców zmotoryzowanych z bojowymi wozami BMP-2M, wspieranego przez czołg oraz baterię moździerzy na wschodnim podejściu. Na zachód od miasta nieprzyjaciel wysunął posterunek osłaniający podejście.',
+      1: 'Rozpoznanie potwierdziło obecność wzmocnionego plutonu strzelców zmotoryzowanych z bojowymi wozami BMP-2M, wspieranego przez czołg oraz baterię moździerzy na wschodnim podejściu.',
     },
     debriefWin: 'Lipnik został odbity i zabezpieczony. Przyczółek nieprzyjaciela na zachodnim brzegu został zlikwidowany.',
     debriefLose: 'Nie udało się odbić Lipnika na czas lub straty uniemożliwiły dalsze natarcie. Wróg utrzymał zachodni brzeg.',
@@ -84,10 +84,7 @@ export const MISSIONS: MissionDef[] = [
         { units: ['chosta', 'chosta'], at: { site: 'Lipnik', dx: 500, dz: 0 }, heading: -Math.PI / 2 },
       ],
       hardForces: [
-        { units: ['ruInf'], at: { site: 'Lipnik', dx: -80, dz: 80 }, heading: -Math.PI / 2 },
-        { units: ['ruInf'], at: { site: 'Lipnik', dx: 60, dz: -60 }, heading: -Math.PI / 2 },
         { units: ['ruInf'], at: { site: 'Lipnik', dx: 60, dz: 90 }, heading: -Math.PI / 2 },
-        { units: ['ruInf', 'bmp2m'], at: { site: 'Lipnik', dx: -380, dz: 0 }, heading: -Math.PI / 2 },
       ],
     },
     objectives: [
@@ -607,7 +604,7 @@ export const MISSIONS: MissionDef[] = [
         depots: ['rudnik-ammo', 'borowa-fuel'],
         required: 1,
         winAtTimeout: true,
-        label: 'Zniszcz magazyny pod Rudnikiem i Borową',
+        label: 'Zniszcz magazyn pod Rudnikiem lub Borową',
         primary: true,
       },
       {
@@ -637,7 +634,7 @@ export const MISSIONS: MissionDef[] = [
       'Prowadź natarcie obiema grupami bojowymi równolegle z zachodnich wjazdów, przejdź do ciasnej obrony po zajęciu węzłów i nie pozwól na rozbicie żadnego z zgrupowań.',
     ],
     briefingHard: {
-      1: 'Zdobądź oba węzły i utrzymaj je jednocześnie przez 10 minut, aby zamknąć kocioł. Oba węzły obsadzono dodatkowymi zespołami ppk Kornet, a po upadku pierwszego węzła ze środka ruszy silniejszy kontratak z dodatkowymi czołgami T-90M i wozami BMP-3.',
+      1: 'Zdobądź oba węzły i utrzymaj je jednocześnie przez 10 minut, aby zamknąć kocioł. Oba węzły obsadzono dodatkowymi zespołami ppk Kornet, a po upadku pierwszego węzła ze środka ruszy silniejszy kontratak z dodatkowym czołgiem T-90M.',
     },
     debriefWin: 'Kamionka i Grabowo pozostały w naszych rękach. Kocioł między Lipnikiem a Mostkami został zamknięty, a siły wroga straciły łączność z zapleczem.',
     debriefLose: 'Nie udało się zamknąć kotła w wyznaczonym czasie, nieprzyjaciel odbił jeden z węzłów lub któreś ze zgrupowań zostało rozbite.',
@@ -717,12 +714,6 @@ export const MISSIONS: MissionDef[] = [
         {
           units: ['t90m'],
           at: { site: 'Mostki', dx: -470, dz: 0 },
-          heading: -Math.PI / 2,
-          counterattack: { sites: ['Kamionka', 'Grabowo'], delay: 75, hardDelay: 45 },
-        },
-        {
-          units: ['bmp3'],
-          at: { site: 'Mostki', dx: -560, dz: 0 },
           heading: -Math.PI / 2,
           counterattack: { sites: ['Kamionka', 'Grabowo'], delay: 75, hardDelay: 45 },
         },
@@ -898,7 +889,7 @@ export const MISSIONS: MissionDef[] = [
       'Faza druga: wróg rzuci odsiecz ze wschodu, przez Olszyny i Zalesie, w trzech falach (najpierw piechota na BWP, potem czołgi T-90M, na końcu najsilniejszy rzut z Pancyrem i dronami Lancet), a co pięć minut jego haubice Msta-S i wyrzutnie Tornado-S będą bić w most. Utrzymaj Mostki przez dwadzieścia pięć minut i nie pozwól zniszczyć mostu. Na początku fazy drugiej dołączy pluton czołgów K2, Poprad i Narew (u NATO czołgi M1A2 i dwa M-SHORAD), a na żądanie masz dwa przeloty F-16 i jedno uderzenie F-35A. Rzeka jest twoją fosą: broń się z domów zachodniego brzegu, a zestawy przeciwlotnicze ukryj za domami, bo wróg ma pociski Kornet.',
     ],
     briefingHard: {
-      1: 'Faza pierwsza: w ciągu dwudziestu minut oczyść miasto i zdobądź Mostki. Rozpoznanie widzi wzmocnione zgrupowanie na zachodnim brzegu: strzelców zmotoryzowanych na dwóch BMP-2M, zespoły Kornet i czołg T-72B3M. Za rzeką wróg zostawił słabą osłonę w domach. Nie niszcz mostu, bo będzie potrzebny.',
+      1: 'Faza pierwsza: w ciągu dwudziestu minut oczyść miasto i zdobądź Mostki. Rozpoznanie widzi wzmocnione zgrupowanie na zachodnim brzegu: strzelców zmotoryzowanych na dwóch BMP-2M, zespoły Kornet i czołg T-72B3M. Wschodni brzeg jest na razie pusty. Nie niszcz mostu, bo będzie potrzebny.',
       2: 'Faza druga: odsiecz ze wschodu przez Olszyny i Zalesie przyjdzie w trzech silniejszych falach (BWP, czołgi T-90M, a na końcu Pancyr i Lancety), a co pięć minut wróg będzie bił artylerią w most. Utrzymaj Mostki przez dwadzieścia pięć minut i nie daj zniszczyć mostu. Na początku fazy drugiej dołączy pluton czołgów K2, Poprad i Narew (u NATO czołgi M1A2 i dwa M-SHORAD), a na żądanie masz dwa przeloty F-16 i jedno uderzenie F-35A. Rzeka jest twoją fosą: broń się z domów zachodniego brzegu, a zestawy przeciwlotnicze ukryj za domami, bo wróg ma pociski Kornet.',
     },
     debriefWin: 'Mostki zostały utrzymane, a most przetrwał ostrzał i natarcie odsieczy. Nieprzyjaciel wycofał się na wschód, a przeprawa przez rzekę jest otwarta dla naszych wojsk.',
@@ -937,11 +928,7 @@ export const MISSIONS: MissionDef[] = [
       ],
       hardForces: [
         { units: ['bmp2m'], passengers: ['ruInf'], at: { site: 'Mostki', dx: -250, dz: 90 }, heading: -Math.PI / 2, group: 'garrison' },
-        { units: ['ruInf'], at: { site: 'Mostki', dx: -50, dz: -180 }, group: 'garrison' },
         { units: ['t72b3m'], at: { site: 'Mostki', dx: -380, dz: -40 }, heading: -Math.PI / 2, group: 'garrison' },
-        // east bank: a rear guard only on the hard difficulty
-        { units: ['ruInf'], at: { site: 'Mostki', dx: 130, dz: -100 }, group: 'garrison' },
-        { units: ['ruInf'], at: { site: 'Mostki', dx: 180, dz: 190 }, group: 'garrison' },
       ],
     },
     phases: [

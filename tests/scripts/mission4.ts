@@ -62,7 +62,6 @@ export function runMission(
   const carrierOf = new Map<number, Unit>();
   for (const v of allStartIfvs) for (const id of v.passengers) carrierOf.set(id, v);
   const g1IfvIds = new Set<number>(allStartIfvs.slice(0, 2).map((u) => u.id));
-  const g1InfIds = new Set<number>(allStartIfvs.slice(0, 2).flatMap((u) => u.passengers));
 
   let apacheUsed = 0;
   let apacheLost = 0;
@@ -75,10 +74,23 @@ export function runMission(
   let phase: 'toRudnikRally' | 'rudnik' | 'regroup' | 'toBorowaDetour' | 'borowa' = 'toRudnikRally';
 
   const rudnikRally = { x: -1650, z: 450 };
-  const rudnikStandoff = { x: -920, z: 600 }; // long-range ridge ~1700 m south of Rudnik with direct LOS to Pancyr/BMP-2M
-  // Detour west of Mostki on the way south to Borowa
-  const borowaDetour = [{ x: -1650, z: -200 }, { x: -1450, z: -1250 }];
-  const borowaStandoff = { x: borowaDepot.x - 220, z: borowaDepot.z + 650 }; // (-699, -1600) north of Borowa
+  const rudnikStandoff = { x: -800, z: 600 }; // ridge south of Rudnik (~1760 m from Pancyr, ~1643 m from BMP-2M), hidden from Mostki T-72
+  // Detour west of Mostki on the way south to Borowa (uses gentle slopes <= 0.27, completely out of T-72 LOS)
+  const borowaDetour = [
+    { x: -850, z: 1050 },
+    { x: -1700, z: 1250 },
+    { x: -2350, z: 800 },
+    { x: -2350, z: -500 },
+    { x: -1800, z: -1200 },
+  ];
+  const directBorowa = [
+    { x: -700, z: -200 },
+    { x: -700, z: -1200 },
+  ];
+  let activeDetour = borowaDetour;
+  const borowaStandoff = { x: -490, z: -1420 }; // open ridge with clear LOS to Borowa BMP-2M (~795 m), Wierba (~872 m, >850 m PKM) and depot (~830 m)
+  const t72b3m = sim.unitList.find((u) => u.side === 1 && u.key === 't72b3m');
+  const mostkiInf = sim.unitList.find((u) => u.side === 1 && u.key === 'ruInf');
   let wp = 0;
   let regroupAt = 0;
   let rallyFirstAt = -1;
@@ -88,20 +100,30 @@ export function runMission(
 
   const maxEngageRange = (u: Unit, target: Unit): number => {
     if (u.spec.cls === 'aa') return 1400;
-    if (u.isInfantry) return target.armoured ? (faction === 'pl' ? 3800 : 2450) : 750;
-    return target.armoured ? 3700 : 2200;
+    if (u.isInfantry) return target.armoured ? (faction === 'pl' ? 3800 : 2450) : 850;
+    if (target.armoured) return 3700;
+    const hasAcAmmo = u.weapons.some((w) => w.spec.kind === 'autocannon' && w.ammo > 0);
+    return hasAcAmmo ? 2350 : 900;
   };
 
-  // Keep AA and unarmed truck safely in the rear; IFVs/tanks advance together as a cohesive group
-  const orderMarch = (tx: number, tz: number) => {
-    const vehs = allCombatVehs.filter((u) => u.alive && u.onMap && !isGuiding(u));
-    if (vehs.length > 0) orderMove(sim, vehs, tx, tz, { fast: true, aggressive: true });
+  // Keep AA and unarmed truck safely in the rear; mobile IFVs/tanks advance individually so one stalled unit never freezes others
+  const orderMarch = (tx: number, tz: number, fast = true) => {
+    const vehs = allCombatVehs.filter((u) => u.alive && u.onMap && !u.immobilized && !isGuiding(u));
+    for (const u of vehs) {
+      const o = u.orders[0];
+      if (o?.kind === 'move' && Math.hypot(o.x - tx, o.z - tz) < 80 && u.path) continue;
+      orderMove(sim, [u], tx, tz, { fast, aggressive: true });
+    }
   };
 
   if (mode === 'sensible') {
-    // Keep AA and truck sheltered at Lipnik; truck stays weapons-safe, IFVs weapons-free
+    // Keep AA and truck sheltered at Lipnik; unload truck ATGM squad locally so its 5 km FPV drone can support
     for (const u of [...allStartAas, ...trucks]) {
-      if (u.onMap && u.spec.cls === 'truck') u.holdFire = true;
+      if (!u.onMap) continue;
+      if (u.spec.cls === 'truck') {
+        u.holdFire = true;
+        if (u.passengers.length > 0) unloadNow(sim, u);
+      }
     }
     orderMarch(rudnikRally.x, rudnikRally.z);
   } else {
@@ -174,14 +196,14 @@ export function runMission(
       ? Math.min(...combatVehs.map((u) => Math.hypot(u.x - depot.x, u.z - depot.z)))
       : Math.min(...mobile.map((u) => Math.hypot(u.x - depot.x, u.z - depot.z)));
 
-    // Unload Group 1 infantry at Rudnik standoff; unload remaining embarked infantry at Borowa standoff
+    // Unload Group 1 infantry near Rudnik standoff; unload remaining embarked infantry near Borowa standoff
     for (const u of ifvs) {
       if (u.passengers.length === 0) continue;
       if (isRudnik) {
-        if (g1IfvIds.has(u.id) && Math.hypot(u.x - standoff.x, u.z - standoff.z) < 480) {
+        if (g1IfvIds.has(u.id) && Math.hypot(u.x - standoff.x, u.z - standoff.z) < 240) {
           unloadNow(sim, u);
         }
-      } else if (Math.hypot(u.x - standoff.x, u.z - standoff.z) < 420) {
+      } else if (Math.hypot(u.x - standoff.x, u.z - standoff.z) < 260) {
         unloadNow(sim, u);
       }
     }
@@ -202,20 +224,46 @@ export function runMission(
       (d) =>
         !d.done &&
         !d.shotDown &&
+        (isRudnik || d.phase !== 'return') &&
         d.side === 0 &&
         d.visionRadius > 0 &&
         Math.hypot(d.tx - depot.x, d.tz - depot.z) < 700,
     );
 
-    if (distLead < (isRudnik ? 1950 : 1550) && !hasActiveReconNearDepot) {
-      // Orbit recon near the depot so guards stay spotted while minimizing overflight of AA
-      const rx = depot.x + (standoff.x - depot.x) * 0.25;
-      const rz = depot.z + (standoff.z - depot.z) * 0.25;
-      const sqWithRecon = active.find((u) => u.isInfantry && u.reconDrones > 0 && Math.hypot(u.x - rx, u.z - rz) <= 2900);
+    const hasActiveMissionRecon = sim.drones.some(
+      (d) =>
+        !d.done &&
+        !d.shotDown &&
+        d.phase !== 'return' &&
+        d.side === 0 &&
+        d.kind === 'mission' &&
+        Math.hypot(d.tx - depot.x, d.tz - depot.z) < 700,
+    );
+
+    const borowaGuardsNeedSpot =
+      !isRudnik &&
+      ((borowaBmp?.alive && !borowaBmp.visibleTo[0]) || (wierba?.alive && !wierba.visibleTo[0]));
+
+    if (
+      !isRudnik &&
+      (!pancyr || !pancyr.alive) &&
+      borowaGuardsNeedSpot &&
+      distLead < 1650 &&
+      !hasActiveMissionRecon &&
+      sim.sides[0].reconMissions > 0 &&
+      sim.time - lastReconAt >= 8
+    ) {
+      if (callReconMission(sim, 0, depot.x + 30, depot.z - 20)) lastReconAt = sim.time;
+    }
+
+    if (distLead < (isRudnik ? 1950 : 1400) && !hasActiveReconNearDepot && (isRudnik || borowaGuardsNeedSpot)) {
+      // Orbit squad recon near the depot so guards stay spotted while minimizing overflight of AA
+      const rx = isRudnik ? depot.x + (standoff.x - depot.x) * 0.35 : depot.x + 30;
+      const rz = isRudnik ? depot.z + (standoff.z - depot.z) * 0.35 : depot.z - 20;
+      const allInf = sim.unitList.filter((u) => u.side === 0 && u.alive && u.onMap && u.isInfantry);
+      const sqWithRecon = allInf.find((u) => u.reconDrones > 0 && Math.hypot(u.x - rx, u.z - rz) <= 2900);
       if (sqWithRecon) {
         launchReconDrone(sim, sqWithRecon, rx, rz);
-      } else if (sim.sides[0].reconMissions > 0 && sim.time - lastReconAt >= 35) {
-        if (callReconMission(sim, 0, rx, rz)) lastReconAt = sim.time;
       }
     }
 
@@ -240,30 +288,38 @@ export function runMission(
       (e) => e.side === 1 && e.alive && e.onMap && !e.isAir && Math.hypot(e.x - depot.x, e.z - depot.z) < 650,
     );
 
-    for (const u of active) u.holdFire = false;
+    // At Borowa, hold fire when no guard threat is engaged so ATGMs/autocannon ammo aren't wasted on the depot before guards die
+    const mobileCombatVehs = combatVehs.filter((u) => !u.immobilized);
+    const conserveForGuards = !isRudnik && guardsAlive;
+    const borowaInfOnly = !isRudnik && (!borowaBmp || !borowaBmp.alive) && Boolean(wierba && wierba.alive);
+    const hasAcVeh = mobileCombatVehs.some((v) => v.weapons.some((w) => w.spec.kind === 'autocannon' && w.ammo > 0));
+    for (const u of active) u.holdFire = conserveForGuards && threats.length === 0;
 
-    const highValue = threats.find((t) => !t.isInfantry || t.key === 'ruAaInf');
-    if (highValue) {
-      const fpvInFlight = sim.drones.some((d) => !d.done && !d.shotDown && d.side === 0 && d.kind === 'fpv' && d.targetId === highValue.id);
+    const fpvTarget =
+      threats.find((t) => t.spec.cls === 'tank' || t.spec.cls === 'ifv') ??
+      threats.find((t) => t.key === 'ruAaInf') ??
+      threats.find((t) => !t.isInfantry);
+    if (fpvTarget) {
+      const fpvInFlight = sim.drones.some((d) => !d.done && !d.shotDown && d.side === 0 && d.kind === 'fpv' && d.targetId === fpvTarget.id);
       if (!fpvInFlight) {
-        const fpvSq = active.find((u) => u.isInfantry && u.fpvDrones > 0 && Math.hypot(u.x - highValue.x, u.z - highValue.z) <= 4900);
-        if (fpvSq) launchFpvDrone(sim, fpvSq, highValue.x, highValue.z, highValue.id);
+        const fpvSq = sim.unitList.find(
+          (u) => u.side === 0 && u.alive && u.onMap && u.isInfantry && u.fpvDrones > 0 && Math.hypot(u.x - fpvTarget.x, u.z - fpvTarget.z) <= 4900,
+        );
+        if (fpvSq) launchFpvDrone(sim, fpvSq, fpvTarget.x, fpvTarget.z, fpvTarget.id);
       }
     }
 
-    const moveToward = (u: Unit, tx: number, tz: number) => {
+    const moveToward = (u: Unit, tx: number, tz: number, aggressive = true, fast = true) => {
       if (isGuiding(u)) return;
       const o = u.orders[0];
       if (o?.kind === 'move' && Math.hypot(o.x - tx, o.z - tz) < 80) return;
-      orderMove(sim, [u], tx, tz, { fast: true, aggressive: true });
+      orderMove(sim, [u], tx, tz, { fast, aggressive });
     };
 
-    const mobileCombatVehs = combatVehs.filter((u) => !u.immobilized);
     const standoffDist = Math.hypot(standoff.x - depot.x, standoff.z - depot.z);
     const atStandoff =
       !isRudnik &&
-      mobileCombatVehs.length > 0 &&
-      mobileCombatVehs.some((u) => Math.hypot(u.x - depot.x, u.z - depot.z) <= standoffDist + 200);
+      active.some((u) => Math.hypot(u.x - depot.x, u.z - depot.z) <= standoffDist + 200);
     if (threats.length === 0 && guardsAlive && atStandoff) {
       if (standoffQuietSince < 0) standoffQuietSince = sim.time;
     } else {
@@ -285,28 +341,53 @@ export function runMission(
           });
         const directTarget = inLos[0];
         if (directTarget) {
+          const dDirect = Math.hypot(directTarget.x - u.x, directTarget.z - u.z);
+          const coaxOnlyVsInf =
+            !u.isInfantry &&
+            directTarget.isInfantry &&
+            !u.weapons.some((w) => w.spec.kind === 'autocannon' && w.ammo > 0);
+          const infTooFarVsAa = u.isInfantry && borowaInfOnly && (!hasAcVeh || mobileCombatVehs.length === 0) && directTarget.key === 'ruAaInf' && dDirect > 450;
+          if (((coaxOnlyVsInf && dDirect > 350) || infTooFarVsAa) && borowaInfOnly) {
+            u.holdFire = false;
+            moveToward(u, directTarget.x - 20, directTarget.z + 250, true);
+            continue;
+          }
+          u.holdFire = false;
           if (u.orders[0]?.kind !== 'attack' || u.orders[0]?.targetId !== directTarget.id) {
             orderAttack(sim, [u], directTarget);
           }
           continue;
         }
+        if (conserveForGuards) u.holdFire = true;
 
         const target =
           (u.isInfantry ? threats.find((t) => t.armoured) ?? threats.find((t) => u.canFireAt(t)) : threats.find((t) => u.canFireAt(t))) ??
           threats[0]!;
         const dTarget = Math.hypot(target.x - u.x, target.z - u.z);
         if (u.isInfantry) {
-          // Keep nearby ATGM infantry near standoff instead of marching on foot into autocannons
-          const dStand = Math.hypot(u.x - standoff.x, u.z - standoff.z);
-          if (dStand > 150 && dStand < 1200 && u.orders.length === 0) {
-            moveToward(u, standoff.x, standoff.z);
+          if (borowaInfOnly && (!hasAcVeh || mobileCombatVehs.length === 0) && target.key === 'ruAaInf' && Math.hypot(u.x - depot.x, u.z - depot.z) < 1500) {
+            u.holdFire = false;
+            if (u.orders[0]?.kind !== 'attack' || u.orders[0]?.targetId !== target.id) {
+              orderAttack(sim, [u], target);
+            }
+          } else {
+            // Keep nearby ATGM infantry near standoff instead of marching on foot into autocannons
+            const dStand = Math.hypot(u.x - standoff.x, u.z - standoff.z);
+            if (dStand > 150 && dStand < 1200 && u.orders.length === 0) {
+              moveToward(u, standoff.x, standoff.z);
+            }
           }
         } else {
-          // Move to standoff first; once near standoff, creep cautiously toward target for LOS without rushing point-blank
-          if (Math.hypot(u.x - standoff.x, u.z - standoff.z) > 220 && dTarget > 900) {
-            moveToward(u, standoff.x, standoff.z);
-          } else if (dTarget > 420) {
-            const stepDist = Math.min(180, dTarget - 380);
+          // If BMP-2M is dead and only Wierba remains, close in to finish Wierba; otherwise hold standoff ridge
+          if (borowaInfOnly && target.key === 'ruAaInf') {
+            u.holdFire = false;
+            if (u.orders[0]?.kind !== 'attack' || u.orders[0]?.targetId !== target.id) {
+              orderAttack(sim, [u], target);
+            }
+          } else if (Math.hypot(u.x - standoff.x, u.z - standoff.z) > 90) {
+            moveToward(u, standoff.x, standoff.z, !conserveForGuards);
+          } else if (isRudnik && dTarget > 720) {
+            const stepDist = Math.min(180, dTarget - 680);
             const stepX = u.x + ((target.x - u.x) / Math.max(1, dTarget)) * stepDist;
             const stepZ = u.z + ((target.z - u.z) / Math.max(1, dTarget)) * stepDist;
             moveToward(u, stepX, stepZ);
@@ -314,9 +395,10 @@ export function runMission(
         }
       } else if (!depot.destroyed) {
         const dDepot = Math.hypot(depot.x - u.x, depot.z - u.z);
+        const maxDepotRange = u.isInfantry ? 850 : faction === 'pl' ? 2300 : 2100;
         const hasDepotLos =
           depot.knownTo[0] && sim.clearLine(u.x, u.y + u.eyeHeight, u.z, depot.x, depot.y + 1.8, depot.z, u.garrison);
-        if (!guardsAlive && u.canFireAtDepot() && dDepot <= 1600 && hasDepotLos) {
+        if (!guardsAlive && u.canFireAtDepot() && ((dDepot <= maxDepotRange && hasDepotLos) || (u.isInfantry && mobileCombatVehs.length === 0))) {
           if (dDepot < 140) {
             if (u.orders.length > 0 || u.path) {
               u.orders = [];
@@ -326,30 +408,59 @@ export function runMission(
             orderAttackDepot(sim, [u], depot);
           }
         } else if (u.isInfantry) {
-          const dStand = Math.hypot(u.x - standoff.x, u.z - standoff.z);
-          if (dStand > 150 && dStand < 1200 && u.orders.length === 0) {
-            moveToward(u, standoff.x, standoff.z);
+          if (borowaInfOnly && (!hasAcVeh || mobileCombatVehs.length === 0) && Math.hypot(u.x - depot.x, u.z - depot.z) < 1500) {
+            u.holdFire = false;
+            moveToward(u, wierba!.x - 20, wierba!.z + 250, true);
+          } else {
+            const dStand = Math.hypot(u.x - standoff.x, u.z - standoff.z);
+            if (dStand > 150 && dStand < 1200 && u.orders.length === 0) {
+              moveToward(u, standoff.x, standoff.z);
+            }
           }
         } else {
-          // Hold at standoff while waiting for recon; if quiet with guards still unspotted, probe closer to spot them
+          // Hold at standoff ridge while waiting for recon (moving into z < -1450 loses LOS to Borowa guards/depot)
           const quietSec = standoffQuietSince >= 0 ? sim.time - standoffQuietSince : 0;
+          const noReconLeft = !hasActiveMissionRecon && !hasActiveReconNearDepot && sim.sides[0].reconMissions === 0;
           const wantPt = !guardsAlive
             ? { x: depot.x + (isRudnik ? 60 : -60), z: depot.z + (isRudnik ? -280 : 280) }
-            : quietSec > 35
-              ? { x: depot.x + (isRudnik ? 40 : -40), z: depot.z + (isRudnik ? -320 : 320) }
-              : quietSec > 12
-                ? { x: (standoff.x + depot.x) * 0.5, z: (standoff.z + depot.z) * 0.5 }
+            : borowaInfOnly && (noReconLeft || quietSec > 20 || !hasAcVeh)
+              ? { x: wierba!.x - 20, z: wierba!.z + 250 }
+              : !isRudnik && noReconLeft && quietSec > 45 && (!borowaBmp || !borowaBmp.alive)
+                ? { x: depot.x - 40, z: depot.z + 550 }
                 : standoff;
-          if (Math.hypot(u.x - wantPt.x, u.z - wantPt.z) > 120 || (u.orders.length === 0 && !u.path)) {
-            moveToward(u, wantPt.x, wantPt.z);
+          if (Math.hypot(u.x - wantPt.x, u.z - wantPt.z) > 65 || (u.orders.length === 0 && !u.path)) {
+            moveToward(
+              u,
+              wantPt.x,
+              wantPt.z,
+              !guardsAlive || (borowaInfOnly && (noReconLeft || quietSec > 20 || !hasAcVeh)),
+              !isRudnik,
+            );
           }
         }
+      } else if (isRudnik && ((pancyr && pancyr.alive) || (rudnikBmp && rudnikBmp.alive)) && !u.isInfantry) {
+        // Rudnik depot fell early while Pancyr/BMP-2M is still alive: hold standoff to finish them before moving south
+        if (Math.hypot(u.x - standoff.x, u.z - standoff.z) > 140) moveToward(u, standoff.x, standoff.z, true);
       }
     }
   };
 
   const m4dbg = Boolean((globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.M4DBG);
   if (m4dbg) {
+    for (let gx = -1600; gx <= -400; gx += 200) {
+      for (let gz = 300; gz <= 1300; gz += 200) {
+        const gy = map.heightAt(gx, gz) + 2.0;
+        const cPan = pancyr ? sim.clearLine(gx, gy, gz, pancyr.x, pancyr.y + 2, pancyr.z) : false;
+        const cBmp = rudnikBmp ? sim.clearLine(gx, gy, gz, rudnikBmp.x, rudnikBmp.y + 2, rudnikBmp.z) : false;
+        const cT72 = t72b3m ? sim.clearLine(gx, gy, gz, t72b3m.x, t72b3m.y + 2, t72b3m.z) : false;
+        const cDep = sim.clearLine(gx, gy, gz, rudnikDepot.x, rudnikDepot.y + 1.8, rudnikDepot.z);
+        if (cPan || cBmp || cDep) {
+          console.log(
+            `RGRID@${gx},${gz}: pan=${cPan}(${pancyr ? Math.round(Math.hypot(gx - pancyr.x, gz - pancyr.z)) : 0}) bmp=${cBmp}(${rudnikBmp ? Math.round(Math.hypot(gx - rudnikBmp.x, gz - rudnikBmp.z)) : 0}) dep=${cDep} t72=${cT72}`,
+          );
+        }
+      }
+    }
     console.log(
       'SETT ' +
         map.settlements.map((q) => `${q.name}@${Math.round(q.x)},${Math.round(q.z)}`).join(' ') +
@@ -400,94 +511,166 @@ export function runMission(
     }
     if (i % 30 === 0) {
       if (mode === 'sensible') {
+        for (const v of allStartIfvs) {
+          if (v.alive && v.onMap && v.immobilized && v.passengers.length > 0) unloadNow(sim, v);
+        }
         const rudnikPhase = phase === 'toRudnikRally' || phase === 'rudnik';
-        const reached = (pt: { x: number; z: number }, r: number, requireAll = false) => {
+        const reached = (pt: { x: number; z: number }, r: number, requireAll = false, timeout = 35) => {
           const alive = allCombatVehs.filter((u) => u.alive && u.onMap && !u.immobilized);
           if (alive.length === 0) return false;
           const arrived = alive.filter((u) => Math.hypot(u.x - pt.x, u.z - pt.z) < r).length;
-          if (!requireAll) return arrived >= Math.min(2, alive.length);
+          if (!requireAll) {
+            if (arrived >= 1) {
+              rallyFirstAt = -1;
+              return true;
+            }
+            return false;
+          }
           if (arrived >= alive.length) {
             rallyFirstAt = -1;
             return true;
           }
-          if (arrived >= Math.min(2, alive.length)) {
+          if (arrived >= 1) {
             if (rallyFirstAt < 0) rallyFirstAt = sim.time;
-            else if (sim.time - rallyFirstAt > 40) {
+            else if (sim.time - rallyFirstAt > timeout) {
               rallyFirstAt = -1;
               return true;
             }
           }
           return false;
         };
-        if (rudnikPhase && rudnikDepot.destroyed) {
+        if (rudnikPhase && rudnikDepot.destroyed && (!pancyr || !pancyr.alive) && (!rudnikBmp || !rudnikBmp.alive)) {
           phase = 'regroup';
           regroupAt = sim.time;
           standoffQuietSince = -1;
-          for (const sq of sim.unitList) {
-            if (!sq.alive || !sq.onMap || !sq.isInfantry || sq.side !== 0) continue;
+        }
+        if (phase === 'regroup') {
+          const mobileVehs = allCombatVehs.filter((u) => u.alive && u.onMap && !u.immobilized);
+          const groupPt = mobileVehs.length > 0
+            ? {
+                x: mobileVehs.reduce((s, u) => s + u.x, 0) / mobileVehs.length,
+                z: mobileVehs.reduce((s, u) => s + u.z, 0) / mobileVehs.length,
+              }
+            : rudnikStandoff;
+          const dismountedNear = sim.unitList.filter(
+            (sq) =>
+              sq.side === 0 &&
+              sq.alive &&
+              sq.onMap &&
+              sq.isInfantry &&
+              sq.carrierId < 0 &&
+              Math.hypot(sq.x - groupPt.x, sq.z - groupPt.z) < 1200,
+          );
+          const reserved = new Map<number, number>();
+          const pickupCarriers = new Set<number>();
+          const embarkPairs: { sq: Unit; dest: Unit }[] = [];
+          const freeIfvs = mobileVehs.filter((v) => v.spec.cls === 'ifv');
+          for (const sq of dismountedNear) {
             const car = carrierOf.get(sq.id);
-            const fallback = allStartIfvs.find((v) => v.alive && v.onMap && !v.immobilized && v.passengers.length < v.spec.capacity);
-            const dest = car && car.alive && car.onMap && !car.immobilized ? car : fallback;
-            if (dest) orderEmbark(sim, [sq], dest);
-          }
-        } else if (phase === 'regroup') {
-          const waiting = [...g1InfIds].some((id) => {
-            const sq = sim.units.get(id);
-            return Boolean(sq && sq.alive && sq.onMap);
-          });
-          if (!waiting || sim.time - regroupAt > 45) {
-            for (const sq of sim.unitList) {
-              if (sq.side === 0 && sq.alive && sq.onMap && sq.isInfantry && sq.orders[0]?.kind === 'embark') {
-                sq.orders = [];
-                sq.path = null;
+            const hasRoom = (v: Unit) => v.passengers.length + (reserved.get(v.id) ?? 0) < v.spec.capacity;
+            const dest =
+              car && car.alive && car.onMap && !car.immobilized && hasRoom(car)
+                ? car
+                : freeIfvs
+                    .filter(hasRoom)
+                    .sort((a, b) => Math.hypot(a.x - sq.x, a.z - sq.z) - Math.hypot(b.x - sq.x, b.z - sq.z))[0];
+            if (dest) {
+              reserved.set(dest.id, (reserved.get(dest.id) ?? 0) + 1);
+              pickupCarriers.add(dest.id);
+              embarkPairs.push({ sq, dest });
+              if (sq.orders[0]?.kind !== 'embark' || sq.orders[0]?.targetId !== dest.id) {
+                orderEmbark(sim, [sq], dest);
+              }
+              if (Math.hypot(dest.x - sq.x, dest.z - sq.z) > 18) {
+                const o = dest.orders[0];
+                if (o?.kind !== 'move' || Math.hypot(o.x - sq.x, o.z - sq.z) > 15 || !dest.path) {
+                  orderMove(sim, [dest], sq.x, sq.z, { fast: true, aggressive: true });
+                }
+              } else {
+                dest.orders = [];
+                dest.path = null;
+              }
+            } else {
+              const o = sq.orders[0];
+              if (o?.kind !== 'move' || Math.hypot(o.x - groupPt.x, o.z - groupPt.z) > 100) {
+                orderMove(sim, [sq], groupPt.x, groupPt.z, { fast: true, aggressive: true });
               }
             }
+          }
+          let stragglers = 0;
+          for (const v of mobileVehs) {
+            if (pickupCarriers.has(v.id)) continue;
+            if (Math.hypot(v.x - groupPt.x, v.z - groupPt.z) > 200) {
+              stragglers++;
+              const o = v.orders[0];
+              if (o?.kind !== 'move' || Math.hypot(o.x - groupPt.x, o.z - groupPt.z) > 80 || !v.path) {
+                orderMove(sim, [v], groupPt.x, groupPt.z, { fast: true, aggressive: true });
+              }
+            }
+          }
+          if (mobileVehs.length === 0 || (embarkPairs.length === 0 && stragglers === 0) || sim.time - regroupAt > 40) {
+            for (const sq of sim.unitList) {
+              if (sq.side === 0 && sq.alive && sq.onMap && sq.isInfantry) {
+                if (sq.orders[0]?.kind === 'embark') {
+                  sq.orders = [];
+                  sq.path = null;
+                }
+                if (sq.carrierId < 0 && Math.hypot(sq.x - groupPt.x, sq.z - groupPt.z) < 1500) {
+                  orderMove(sim, [sq], borowaStandoff.x, borowaStandoff.z, { fast: true, aggressive: true });
+                }
+              }
+            }
+            const routeClear = (!t72b3m || !t72b3m.alive) && (!mostkiInf || !mostkiInf.alive);
+            activeDetour = routeClear ? directBorowa : borowaDetour;
+            wp = 0;
             phase = 'toBorowaDetour';
-            orderMarch(borowaDetour[0]!.x, borowaDetour[0]!.z);
+            orderMarch(activeDetour[0]!.x, activeDetour[0]!.z);
           }
         } else if (phase === 'toRudnikRally') {
           if (!engageSpottedPatrol(rudnikDepot)) {
-            const idleVehs = allCombatVehs.filter((u) => u.alive && u.onMap && !isGuiding(u) && u.orders.length === 0 && !u.path);
+            const idleVehs = allCombatVehs.filter(
+              (u) => u.alive && u.onMap && !u.immobilized && !isGuiding(u) && (u.orders.length === 0 || (u.orders[0]?.kind === 'move' && !u.path)),
+            );
             if (idleVehs.length > 0) orderMarch(rudnikRally.x, rudnikRally.z);
           }
-          if (reached(rudnikRally, 320, true)) {
+          if (reached(rudnikRally, 320, true, 40)) {
             phase = 'rudnik';
             standoffQuietSince = -1;
-            orderMarch(rudnikStandoff.x, rudnikStandoff.z);
+            orderMarch(rudnikStandoff.x, rudnikStandoff.z, false);
           }
         } else if (phase === 'rudnik') {
           runSensiblePhase(rudnikDepot, rudnikStandoff, true);
         } else if (phase === 'toBorowaDetour') {
-          const goal = borowaDetour[wp]!;
+          const goal = activeDetour[wp]!;
           if (!engageSpottedPatrol(borowaDepot)) {
-            const idleVehs = allCombatVehs.filter((u) => u.alive && u.onMap && !isGuiding(u) && u.orders.length === 0 && !u.path);
+            const idleVehs = allCombatVehs.filter(
+              (u) => u.alive && u.onMap && !u.immobilized && !isGuiding(u) && (u.orders.length === 0 || (u.orders[0]?.kind === 'move' && !u.path)),
+            );
             if (idleVehs.length > 0) orderMarch(goal.x, goal.z);
           }
-          if (reached(goal, 300, wp === borowaDetour.length - 1)) {
-            if (wp + 1 < borowaDetour.length) {
+          if (reached(goal, 300, wp === activeDetour.length - 1, 45)) {
+            if (wp + 1 < activeDetour.length) {
               wp++;
-              orderMarch(borowaDetour[wp]!.x, borowaDetour[wp]!.z);
+              orderMarch(activeDetour[wp]!.x, activeDetour[wp]!.z);
             } else {
               phase = 'borowa';
               standoffQuietSince = -1;
-              if (sim.sides[0].reconMissions > 0 && sim.time - lastReconAt >= 35) {
-                if (callReconMission(sim, 0, borowaDepot.x, borowaDepot.z + 150)) lastReconAt = sim.time;
-              }
-              orderMarch(borowaStandoff.x, borowaStandoff.z);
+              const vehs = allCombatVehs.filter((u) => u.alive && u.onMap && !u.immobilized && !isGuiding(u));
+              for (const u of vehs) orderMove(sim, [u], borowaStandoff.x, borowaStandoff.z, { fast: true, aggressive: false });
             }
           }
         } else if (!borowaDepot.destroyed) {
           runSensiblePhase(borowaDepot, borowaStandoff, false);
         }
 
-        // Call Apache onto Rudnik ONLY after Pancyr & BMP-2M at Rudnik are dead
-        if (!apacheRudnikCalled && (!pancyr || !pancyr.alive) && (!rudnikBmp || !rudnikBmp.alive) && !rudnikDepot.destroyed) {
+        // Save Apache from Wierba's 6 km MANPADS while attacking Rudnik; use Apache on Rudnik only if Wierba is also dead
+        if (!apacheRudnikCalled && (!pancyr || !pancyr.alive) && (!wierba || !wierba.alive) && !rudnikDepot.destroyed) {
           if (callMissionAirSupport(sim, 0, rudnikDepot.x, rudnikDepot.z)) {
             apacheRudnikCalled = true;
             apacheUsed++;
           }
         }
-        // Call Apache onto Borowa ONLY after Wierba, Borowa BMP-2M, and long-range Pancyr SAM are dead
+        // Call Apache onto Borowa only after Wierba, Borowa BMP-2M (30mm AA), and Pancyr SAM are dead
         if (!rudnikPhase && !apacheBorowaCalled && (!wierba || !wierba.alive) && (!borowaBmp || !borowaBmp.alive) && (!pancyr || !pancyr.alive) && !borowaDepot.destroyed) {
           if (callMissionAirSupport(sim, 0, borowaDepot.x, borowaDepot.z)) {
             apacheBorowaCalled = true;

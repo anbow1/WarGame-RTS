@@ -93,14 +93,14 @@ describe('campaign mission engine', () => {
     }
   });
 
-  it('hard difficulty adds the hardForces (5 more enemy units) and normal does not', () => {
+  it('hard difficulty adds the hardForces (1 more enemy unit) and normal does not', () => {
     const normal = new Sim(map, 101, ['pl', m1.enemy.faction], m1);
     setupMission(normal, m1, 'pl');
     expect(normal.unitList.filter((u) => u.side === 1)).toHaveLength(6);
 
     const hard = new Sim(map, 101, ['pl', m1.enemy.faction], m1);
     setupMission(hard, m1, 'pl', 'hard');
-    expect(hard.unitList.filter((u) => u.side === 1)).toHaveLength(11);
+    expect(hard.unitList.filter((u) => u.side === 1)).toHaveLength(7);
     expect(hard.unitList.filter((u) => u.side === 0)).toHaveLength(11);
   });
 
@@ -115,7 +115,7 @@ describe('campaign mission engine', () => {
     expect(n).toHaveLength(m1.briefing.length);
     expect(h[1]).not.toBe(n[1]);
     expect(h[0]).toBe(n[0]);
-    expect(h[1]).toContain('posterunek');
+    expect(h[1]).toContain('wzmocnionego plutonu');
 
     const raw = encodeRetryFlag({ missionId: 'm1-lipnik', faction: 'nato', difficulty: 'hard' });
     expect(decodeRetryFlag(raw)).toEqual({ missionId: 'm1-lipnik', faction: 'nato', difficulty: 'hard' });

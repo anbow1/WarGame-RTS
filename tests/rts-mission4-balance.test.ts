@@ -38,6 +38,9 @@ describe('mission 4 balance (headless, scripted depot raids)', () => {
     console.log(summarise('sensible raid (recon + standoff AA/guard kill + Apache after AA dead + both depots)', sensible));
 
     expect(sensible.every((r) => r.result === 'win')).toBe(true);
+    // one depot wins; both is the bonus objective, a careful raid should get it in most runs
+    expect(sensible.filter((r) => r.mainDestroyed === 2).length).toBeGreaterThanOrEqual(4);
+    expect(sensible.every((r) => r.lostP <= 5)).toBe(true);
   }, 300000);
 
   it('careless raid fails at least once across the 8 runs', async () => {

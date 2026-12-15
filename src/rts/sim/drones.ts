@@ -709,7 +709,7 @@ function droneGroundFire(sim: Sim, d: Drone): void {
         effRange = Math.min(w.spec.airRange, 1000);
         if (dist3 > effRange) continue;
         const baseHit = isLow ? 0.22 : 0.09;
-        hitP = baseHit * (1 - 0.55 * (dist3 / effRange));
+        hitP = baseHit * (w.spec.droneFcs ?? 1) * (1 - 0.55 * (dist3 / effRange));
         tracerCount = 2;
         ammoUse = Math.min(w.ammo, w.spec.burst);
       } else if (isLow && k === 'smallarms' && w.spec.hmg && !highBandOnly) {

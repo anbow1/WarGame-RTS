@@ -105,9 +105,11 @@ Nie skończone:
 - RPG-7 zostaje skuteczne na miękkie cele (zmiana z misji 3), decyzja użytkownika z 2026-12-15.
 - Misja 5: zgrupowanie Północ często traci ponad połowę sił. Poziom trudny nie był testowany osobno.
 - Misja 6 (zmiana bez commita): morale w kotle spada wolniej (`morale.cutOffScale: 0.7`, nowe pole), przebicia o 4. i 8. minucie (trudny: 3,5. i 7.). Test balansu: 8/8, misja trwa 5 do 10 minut, oba przebicia w 7 z 8 gier. W kampanii (wróg z poziomu trudnego): 7,5 do 8 minut, wygrana.
-- Lista kampanii pokazuje "Dostępna" przy każdej odblokowanej misji, nawet gdy postęp to misja 1.
-- Beczki w składzie paliwa (misja 4) są bardzo ciemne.
-- Później: animacja pojazdów (koła, gąsienice, zawieszenie, wieża, wirniki, rampy), tanio dla wydajności.
+- Poziom trudny (2026-12-15): test `HARD=1 npx vitest run tests/rts-hard-sweep.test.ts` (każda misja osobno, `HARD_ONLY=n`) i `HARD=1 npx vitest run tests/rts-campaign-chain.test.ts -t hard` (cała kampania, do 2 powtórek misji). Kampania na trudnym przechodzi dla PL i NATO (najwyżej 1 powtórka misji). Osłabione dodatki trudnego: m1 tylko +1 drużyna w mieście, m5 bez BMP-3 w kontrataku, m7 bez osłony na wschodnim brzegu. Straty na trudnym są wysokie (m2 około 8/9, m7 do 85%).
+- Limit plot na wysokie drony: radarowe 5 km, przenośne 4 km (`DRONE.radarSamRange`, `manpadsSamRange`). Działka BWP na drony: `droneFcs` (Bradley 1,25, ZSSW-30 1,5, BMP 1,0).
+- Misja 4: skrypt gracza (Gemini) zbiera cały oddział przed Borową. Wygrana wymaga 1 magazynu, oba to cel dodatkowy (opis celu poprawiony).
+- Wydajność (2026-12-15): domy są instancjonowane osobno dla każdej komórki mapy 700 m (`BUILDING_CELL_M` w `buildingModels.ts`), a nie jednym obiektem na całą mapę. Trójkąty na klatkę spadły z około 3,9 mln do 0,4 do 0,6 mln, wywołania rysowania z około 430 do 135 do 270.
+- Animacja pojazdów jest gotowa od 7d2cb9a (koła, gąsienice, zawieszenie, wieża, odrzut, rampy, wirniki, przechył śmigłowca). Rampy mają tylko modele z rampą w pliku (Stryker, Borsuk, Bradley).
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 
