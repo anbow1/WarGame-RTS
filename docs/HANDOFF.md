@@ -112,6 +112,17 @@ Nie skończone:
 - Mosty (2026-12-15, `findBridges` w `mapgen.ts`): dwie połówki mostu przy mieście na rzece leżą na jednej prostej (`straightenHalves`), a dwa mosty w V z jednego punktu brzegu łączą się w jeden prosty most z prostymi dojazdami 25 m (`mergeFan`, `BRIDGE_APPROACH_M`). Punkt mostu w misji 7: `Mostki dx -14, dz -13`.
 - Animacja pojazdów jest gotowa od 7d2cb9a (koła, gąsienice, zawieszenie, wieża, odrzut, rampy, wirniki, przechył śmigłowca). Rampy mają tylko modele z rampą w pliku (Stryker, Borsuk, Bradley).
 
+## Szczegóły z bliska (2026-12-21, bez commita)
+
+Porównanie ze zwiastunem gry Armata. Zmiany:
+- Kamera (`ui/camera.ts`, `cameraPitch`): poniżej 110 m schodzi łagodnie do około 17° przy 18 m, widać horyzont. `roofClearY` podnosi kamerę nad dachy między nią a celem (łagodnie, bez skoków).
+- Kurz za pojazdami (`effects.ts`, `dustParams`): dwa kłęby co 0,2 s (po jednym na gąsienicę), rośnie z prędkością, też na drogach gruntowych. Tylko "wysoka".
+- Wybuchy według Tanks (`anbow1/tanks`, `src/game/effects.ts`): `explosionCore` (kula ognia, iskry z grawitacją, dym) i `debris` (grudy ziemi lub odłamki wraku). Ogień rysowany po dymie (`renderOrder`), żeby świecił przez kurz.
+- Ślady gąsienic i kół oraz wypalenia (`render/decals.ts`, z Tanks `src/world/decals.ts`): pierścień instancji, wysyłane tylko nowe instancje. Ślady tylko w 900 m od celu kamery. "Minimalna" nie ma śladów ani wypaleń.
+- Auta w miastach (`render/parkedCars.ts`): 8 modeli z "Generic passenger car pack" (Comrade1280, CC BY, wersje `_lod2` z `anbow1/fps`, około 1450 trójkątów), w `public/models/rts/cars/`. Stoją przy krawężniku ulic miejskich. Gęstość: wysoka 0,32, niska 0,22, minimalna 0,1 (na mapie kampanii 219 / 146 / 70 aut). Pojazd wojskowy, który najedzie na auto, albo wybuch obok zostawia spłaszczony, spalony wrak (tylko grafika, symulacja aut nie zna).
+- Tekstura ziemi z bliska: bez zmian, gra ma już zdjęcia Poly Haven (kafel 1,6 m, na "wysokiej" z mapami normalnych).
+- Ustawienia "wysoka" nie da się sprawdzić w chmurze (brak karty graficznej, grafika się resetuje). Sprawdzone na "niska" i na osobnej stronie podglądu efektów.
+
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 
 - Gemini ma twardy limit 30 minut. Dłuższe strojenie balansu kończy się przekroczeniem czasu.

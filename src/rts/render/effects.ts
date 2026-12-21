@@ -8,6 +8,7 @@ import type { DepotKind } from '../campaign/types';
 import type { Side } from '../config';
 import type { Sim, SimEvent } from '../sim/sim';
 import { smokeRadius } from '../sim/support';
+import type { Decals } from './decals';
 
 const MAX_PARTICLES = 6000;
 const MAX_LINES = 1200;
@@ -270,6 +271,23 @@ export function impactCloud(size: number, highQuality: boolean): { puffs: number
   return { puffs, life: 18 + Math.min(10, s * 1.5), radius: 5 + s * 2 };
 }
 
+/**
+ * Vehicle dust by speed (m/s): puffs per track side per burst, start size and growth (m, m/s),
+ * life (s), opacity, rise (m/s) and sideways spread (m/s).
+ */
+export function dustParams(speed: number): { puffs: number; size: number; grow: number; life: number; alpha: number; up: number; spread: number } {
+  const k = Math.max(0, Math.min(1, (speed - 3) / 14));
+  return {
+    puffs: 1,
+    size: 2.2 + 2.3 * k,
+    grow: 2.4 + 3.6 * k,
+    life: 4 + 5 * k,
+    alpha: 0.16 + 0.16 * k,
+    up: 0.4 + 1.4 * k,
+    spread: 0.6 + 1.6 * k,
+  };
+}
+
 /** Metres of flight between two puffs of a rocket's smoke trail. */
 export function trailSpacing(highQuality: boolean): number {
   return highQuality ? 3.5 : 7;
@@ -296,6 +314,8 @@ export class Effects {
   private tracers: TracerAnim[] = [];
   private fires: Fire[] = [];
   private time = 0;
+  /** ground scorch marks and track imprints, when the preset has them */
+  decals: Decals | null = null;
   /** distance flown since the last trail puff, per projectile */
   private readonly trailAcc = new WeakMap<object, number>();
 
@@ -305,6 +325,9 @@ export class Effects {
     g.setAttribute('color', new THREE.BufferAttribute(this.lineCol, 3).setUsage(THREE.DynamicDrawUsage));
     this.lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.lines.frustumCulled = false;
+    // fire and sparks glow through the smoke drawn before them
+    this.fire.points.renderOrder = 1;
+    this.lines.renderOrder = 1;
     this.group.add(this.smoke.points, this.fire.points, this.lines);
   }
 
@@ -313,16 +336,30 @@ export class Effects {
     this.scale.value = heightPx / (2 * Math.tan((fovDeg * Math.PI) / 360));
   }
 
-  /** Kick up a low dust puff behind a moving ground vehicle on open ground. */
-  dustPuff(x: number, y: number, z: number, vx = 0, vz = 0): void {
+  /**
+   * Kick up dust behind a moving ground vehicle on open ground or a dirt road: one puff behind each
+   * track or wheel row, growing taller and longer-lived with speed, so a column at full speed drags
+   * a wide brown cloud behind it.
+   */
+  dustPuff(x: number, y: number, z: number, vx = 0, vz = 0, speed = 8, width = 3, road = false): void {
     if (!this.highQuality) return;
     if (this.smoke.fill > SOFT_LIMIT) return;
-    this.smoke.spawn(
-      x + rnd(0.9), y + 0.3, z + rnd(0.9),
-      vx * 0.6 + rnd(1.0), 0.3 + Math.random() * 0.5, vz * 0.6 + rnd(1.0),
-      3 + Math.random() * 2, 2.4, 3.2,
-      0.68, 0.6, 0.47, 0.2, 0.05, y,
-    );
+    const d = dustParams(speed);
+    // across-track direction from the backwards drift (vx, vz)
+    const len = Math.hypot(vx, vz) || 1;
+    const sx = -vz / len, sz = vx / len;
+    const half = width * 0.42;
+    const [r, g, b] = road ? [0.72, 0.64, 0.5] : [0.66, 0.58, 0.45];
+    for (let side = -1; side <= 1; side += 2) {
+      for (let i = 0; i < d.puffs; i++) {
+        this.smoke.spawn(
+          x + sx * half * side + rnd(0.8), y + 0.4, z + sz * half * side + rnd(0.8),
+          vx * 0.8 + sx * side * d.spread + rnd(1.2), d.up * (0.6 + Math.random() * 0.8), vz * 0.8 + sz * side * d.spread + rnd(1.2),
+          d.life * (0.8 + Math.random() * 0.4), d.size * (0.8 + Math.random() * 0.4), d.grow,
+          r, g, b, d.alpha, 0.08, y,
+        );
+      }
+    }
   }
 
   handle(sim: Sim, events: SimEvent[]): void {
@@ -499,10 +536,53 @@ export class Effects {
     }
   }
 
+  /**
+   * Fireball, sparks and a dark smoke core (recipe from the Tanks project): fire puffs thrown out in
+   * a dome, sparks that arc down under gravity, and a sooty core that rises and spreads.
+   */
+  private explosionCore(x: number, y: number, z: number, scale: number): void {
+    const q = this.highQuality ? 1 : 0.5;
+    const nFire = Math.round((16 * scale + 6) * q);
+    for (let i = 0; i < nFire; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const e = Math.random() * 1.2;
+      const sp = 3 + Math.random() * 10 * scale;
+      const size = (2.5 * scale + 1) * (0.7 + Math.random() * 0.5);
+      // start half a puff above the ground so the ball is not sliced by the terrain
+      this.fire.spawn(x, y + size * 0.45, z, Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp + 2, Math.sin(a) * Math.cos(e) * sp, 0.25 + Math.random() * 0.35, size, size * 1.6, 1, 0.5 + Math.random() * 0.14, 0.16, 0.8);
+    }
+    const nSpark = Math.round(12 * scale * q);
+    for (let i = 0; i < nSpark; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 14 + Math.random() * 36;
+      this.fire.spawn(x, y, z, Math.cos(a) * sp, 6 + Math.random() * 20, Math.sin(a) * sp, 0.5 + Math.random() * 0.7, 0.35, 0, 1, 0.8, 0.45, 1, -14);
+    }
+    if (this.smoke.fill > SOFT_LIMIT) return;
+    const nSmoke = Math.round(10 * scale * q);
+    for (let i = 0; i < nSmoke; i++) {
+      const shade = 0.16 + Math.random() * 0.1;
+      const size = (2.2 * scale + 1) * (0.6 + Math.random() * 0.7);
+      this.smoke.spawn(x + rnd(1.5 * scale), y + size * 0.4 + Math.random() * 2 * scale, z + rnd(1.5 * scale), rnd(2.5 * scale), 2 + Math.random() * 4, rnd(2.5 * scale), 4 + Math.random() * 5, size, 1.4 * scale, shade, shade * 0.95, shade * 0.9, 0.42, 0.5, y);
+    }
+  }
+
+  /** Clods of earth or wreck fragments thrown up in arcs that fall back under gravity. */
+  private debris(x: number, y: number, z: number, n: number, up: number, out: number, dark: boolean): void {
+    if (this.smoke.fill > SOFT_LIMIT) return;
+    const count = Math.round(n * (this.highQuality ? 1 : 0.5));
+    const [r, g, b] = dark ? [0.08, 0.08, 0.08] : [0.24, 0.19, 0.14];
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const o = out * (0.3 + Math.random() * 0.7);
+      this.smoke.spawn(x, y + 0.3, z, Math.cos(a) * o, up * (0.5 + Math.random() * 0.7), Math.sin(a) * o, 1.2 + Math.random() * 1.2, 0.35 + Math.random() * 0.45, 0, r, g, b, 1, -16, -1e5);
+    }
+  }
+
   private hit(x: number, y: number, z: number, pen: boolean): void {
     for (let i = 0; i < (pen ? 18 : 10); i++) this.fire.spawn(x, y, z, rnd(18), Math.random() * 12, rnd(18), 0.25 + Math.random() * 0.3, 0.7, 0, 1, 0.75, 0.4, 1);
     if (pen) {
       this.fire.spawn(x, y, z, 0, 0, 0, 0.3, 6, 10, 1, 0.55, 0.2, 1);
+      this.explosionCore(x, y, z, 0.4);
       for (let i = 0; i < 4; i++) this.smoke.spawn(x, y, z, rnd(2), 2, rnd(2), 3, 3, 3, 0.15, 0.14, 0.13, 0.6, 0.5);
     }
   }
@@ -514,7 +594,12 @@ export class Effects {
       if (water) this.smoke.spawn(x + rnd(1), y, z + rnd(1), rnd(3), up, rnd(3), 1.4, 2 * size + 1, 3, 0.85, 0.9, 0.92, 0.7);
       else this.smoke.spawn(x + rnd(1), y, z + rnd(1), rnd(4) * size, up, rnd(4) * size, 2.2, 2.5 * size + 1, 3 * size, 0.33, 0.27, 0.2, 0.75, -2);
     }
-    if (size > 0.5 && !water) this.fire.spawn(x, y + 1, z, 0, 0, 0, 0.18, 5 * size, 15, 1, 0.6, 0.25, 1);
+    if (size > 0.5 && !water) {
+      this.fire.spawn(x, y + 1, z, 0, 0, 0, 0.18, 5 * size, 15, 1, 0.6, 0.25, 1);
+      this.explosionCore(x, y + 0.6, z, Math.min(2.5, size * 0.7));
+      this.debris(x, y, z, 10 + size * 12, 14 + size * 6, 4 + size * 3, false);
+      this.decals?.addScorch(x, z, 1.5 + size * 2.2);
+    }
     if (!water) this.lingeringCloud(x, y, z, size);
   }
 
@@ -537,6 +622,9 @@ export class Effects {
 
   private bomb(x: number, y: number, z: number): void {
     this.fire.spawn(x, y + 4, z, 0, 0, 0, 0.5, 30, 40, 1, 0.55, 0.2, 1);
+    this.explosionCore(x, y + 2, z, 3);
+    this.debris(x, y, z, 60, 30, 16, false);
+    this.decals?.addScorch(x, z, 16);
     for (let i = 0; i < 16; i++) this.fire.spawn(x + rnd(5), y + 3, z + rnd(5), rnd(14), Math.random() * 18, rnd(14), 0.7, 7, 6, 1, 0.45, 0.12, 0.9);
     for (let i = 0; i < 30; i++) this.smoke.spawn(x + rnd(6), y + 2, z + rnd(6), rnd(12), 6 + Math.random() * 20, rnd(12), 4 + Math.random() * 3, 10, 8, 0.35, 0.31, 0.27, 0.65, -1, y);
     this.lingeringCloud(x, y, z, 8);
@@ -544,6 +632,9 @@ export class Effects {
 
   private death(x: number, y: number, z: number, catastrophic: boolean, unitId: number): void {
     this.fire.spawn(x, y + 2, z, 0, 0, 0, 0.45, catastrophic ? 22 : 10, 20, 1, 0.55, 0.2, 1);
+    this.explosionCore(x, y + 1.5, z, catastrophic ? 2.5 : 1);
+    this.debris(x, y + 1, z, catastrophic ? 60 : 16, catastrophic ? 22 : 12, catastrophic ? 16 : 7, true);
+    this.decals?.addScorch(x, z, catastrophic ? 11 : 7);
     for (let i = 0; i < (catastrophic ? 26 : 10); i++) this.fire.spawn(x + rnd(2), y + 2, z + rnd(2), rnd(10), 5 + Math.random() * 14, rnd(10), 0.8, 4, 3, 1, 0.5, 0.15, 0.9);
     for (let i = 0; i < 12; i++) this.smoke.spawn(x + rnd(3), y + 2, z + rnd(3), rnd(5), 4 + Math.random() * 6, rnd(5), 5, 8, 5, 0.18, 0.17, 0.16, 0.6, 0.5, y);
     this.fires.push({ x, y, z, until: this.time + (catastrophic ? 150 : 70), big: catastrophic, unitId });
@@ -551,6 +642,9 @@ export class Effects {
 
   private depotDestroyed(x: number, y: number, z: number, kind: DepotKind): void {
     this.fire.spawn(x, y + 4, z, 0, 0, 0, 0.55, 32, 42, 1, 0.58, 0.22, 1);
+    this.explosionCore(x, y + 2, z, 3);
+    this.debris(x, y + 1, z, 60, 26, 18, true);
+    this.decals?.addScorch(x, z, 20);
     for (let i = 0; i < 20; i++) {
       this.fire.spawn(x + rnd(5), y + 3, z + rnd(5), rnd(14), Math.random() * 18, rnd(14), 0.8, 6, 5, 1, 0.45, 0.12, 0.9);
     }

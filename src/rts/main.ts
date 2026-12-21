@@ -29,6 +29,8 @@ import type { CampaignDifficulty, CampaignSave, MissionDef } from './campaign/ty
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
+import { Decals, decalBudget } from './render/decals';
+import { carDensity, ParkedCars } from './render/parkedCars';
 import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys, missionUnitKeys } from './render/glbModels';
 import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } from './render/infantryModels';
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
@@ -722,8 +724,12 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   // 3D grass needs the terrain's splat map, so it exists only on the photo-ground presets
   const grass = quality.grass && terrain.splatTexture ? new GrassField(map, terrain.splatTexture, terrain.colourTexture, quality.grass) : null;
   const effects = new Effects(preset === 'high');
+  const decals = new Decals(map, decalBudget(preset));
+  effects.decals = decals;
   const units = new UnitView(side, effects);
-  view.scene.add(terrain.group, world.group, units.group, effects.group);
+  const cars = new ParkedCars(map, carDensity(preset), quality.shadows);
+  view.scene.add(terrain.group, decals.group, world.group, cars.group, units.group, effects.group);
+  void cars.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('auta', e));
   if (grass) view.scene.add(grass.group);
 
   const enemy = (1 - side) as Side;
@@ -954,6 +960,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       else if (e.t === 'bridgeDestroyed') world.setBridgeState(e.index, 'destroyed');
     }
     effects.handle(sim, sim.events);
+    cars.update(sim, sim.events, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!);
     sound.handle(sim.events, cam.tx, cam.tz, view.camera.position.y - cam.ty);
     sound.updateDroneBuzz(sim.drones, view.camera.position.x, view.camera.position.y, view.camera.position.z);
     units.handleEvents(sim.events);
@@ -966,7 +973,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     world.syncBuildings(sim);
     world.syncDepots(sim, side);
     grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
+    decals.setFocus(cam.tx, cam.tz);
     units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
+    decals.update();
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
     view.render();
 
@@ -1135,7 +1144,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     mem();
   });
   requestAnimationFrame(loop);
-  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, mem };
+  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, decals, cars, mem };
 }
 
 function nextFrame(): Promise<void> {
