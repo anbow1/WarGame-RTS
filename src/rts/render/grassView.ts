@@ -12,6 +12,7 @@ import { G } from '../../render/shaderPatch';
 import { CELL_M, GRID_N, MAP_HALF_M, MAP_SIZE_M } from '../config';
 import { COVER, type GameMap } from '../map/gameMap';
 import { atmosphereUniforms, cloudGlsl } from './atmosphere';
+import { ROAD_MAX_D } from './groundRoads';
 import { SUN_DIR } from './scene';
 import { weather } from './weather';
 
@@ -58,6 +59,7 @@ uniform sampler2D uHeight;
 uniform sampler2D uSplat;
 uniform sampler2D uColour;
 uniform sampler2D uMask;
+uniform sampler2D uRoads; // R road distance, G kind (see groundRoads.ts)
 uniform vec2 uFocus;
 uniform float uTime;
 uniform vec2 uWind;
@@ -76,6 +78,7 @@ ${cloudGlsl(2)}
 const float HALF = ${MAP_HALF_M.toFixed(1)};
 const float SIZE = ${MAP_SIZE_M.toFixed(1)};
 const float CELL = ${CELL_M.toFixed(1)};
+const float ROAD_MAX = ${ROAD_MAX_D.toFixed(1)};
 const int GRID = ${GRID_N};
 
 float hash11(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
@@ -108,6 +111,10 @@ void main() {
   vec2 uv = (xz + HALF) / SIZE;
   vec4 sp = textureLod(uSplat, uv, 0.0);
   float mask = textureLod(uMask, uv, 0.0).r;
+  vec4 rd = textureLod(uRoads, uv, 0.0);
+  // the drawn edge of the road: half the carriageway, plus the pavement along a street
+  float edge = mix(2.6, 5.2, rd.g);
+  mask *= smoothstep(edge - 0.1, edge + 0.7, rd.r * ROAD_MAX);
   float tot = sp.r + sp.g + sp.b;
   float dens = min(1.0, sp.r + 0.6 * sp.g + 0.22 * sp.b) * mask;
   float dry = sp.g / max(tot, 1e-4);
@@ -117,7 +124,7 @@ void main() {
   scale *= smoothstep(r0, r0 + 0.12, dens);
 
   float H = mix(0.35, 0.8, r1) * (1.0 + 0.45 * dry) * mix(0.7, 1.0, smoothstep(0.0, 0.5, dens));
-  float W = mix(0.05, 0.085, r2) * uWidth;
+  float W = mix(0.028, 0.055, r2) * uWidth;
   float lean = 0.12 + 0.5 * r3;
   float yaw = r4 * 6.2831853;
   vec2 side = vec2(cos(yaw), sin(yaw));
@@ -138,7 +145,7 @@ void main() {
   vWorld = world;
 
   vec3 ground = textureLod(uColour, uv, 1.0).rgb;
-  vec3 tint = mix(vec3(0.9, 1.1, 0.78), vec3(1.2, 1.02, 0.68), dry);
+  vec3 tint = mix(vec3(0.95, 1.08, 0.82), vec3(1.12, 1.0, 0.76), dry);
   float shade = mix(0.42, 1.2, t) * (0.82 + 0.36 * r1);
   vCol = ground * tint * shade;
   vCloud = tk_cloudShadow(vec3(xz.x, gy, xz.y));
@@ -184,7 +191,7 @@ export class GrassField {
   private readonly textures: THREE.Texture[] = [];
   private readonly geo: THREE.BufferGeometry;
 
-  constructor(map: GameMap, splat: THREE.Texture, colour: THREE.Texture, q: GrassQuality) {
+  constructor(map: GameMap, splat: THREE.Texture, colour: THREE.Texture, roads: THREE.Texture, q: GrassQuality) {
     const height = new THREE.DataTexture(map.heights, GRID_N, GRID_N, THREE.RedFormat, THREE.FloatType);
     height.minFilter = height.magFilter = THREE.NearestFilter;
     height.generateMipmaps = false;
@@ -214,6 +221,7 @@ export class GrassField {
           uSplat: { value: splat },
           uColour: { value: colour },
           uMask: { value: mask },
+          uRoads: { value: roads },
           uFocus: focus,
           uTime: G.uTime,
           uWind: G.uWind,

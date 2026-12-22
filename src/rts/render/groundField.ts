@@ -6,13 +6,13 @@
 
 // sRGB colours, late August in Central Europe
 export const CROPS: [number, number, number][] = [
-  [178, 160, 98], // ripe wheat
-  [160, 146, 96], // stubble
-  [112, 132, 64], // maize / beet, green
-  [128, 146, 72], // second-cut clover
+  [176, 158, 102], // ripe wheat
+  [158, 144, 100], // stubble
+  [102, 113, 64], // maize / beet, green
+  [118, 127, 74], // second-cut clover
   [104, 88, 64], // ploughed
   [150, 138, 84], // barley stubble
-  [96, 124, 60], // potatoes
+  [90, 106, 60], // potatoes
 ];
 /** which photo layer family each crop (index into CROPS) gets: 0 grass, 1 dry, 3 mud */
 export const CROP_FAMILY = [1, 1, 0, 0, 3, 1, 0];

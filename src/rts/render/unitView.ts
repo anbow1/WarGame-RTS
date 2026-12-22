@@ -22,6 +22,7 @@ import type { SimEvent } from '../sim/sim';
 import {
   expSmooth, type SpringState, stanceFromHeights, stanceSamplePoints, stepSpring, suspensionBob, suspensionTargets,
 } from './stance';
+import { ContactShadows } from './contactShadow';
 import { InfantryView } from './infantryView';
 import { jetGeometry, missionDroneModel, quadDroneModel, unitModel } from './unitModels';
 import type { Drone } from '../sim/drones';
@@ -96,13 +97,15 @@ export class UnitView {
   private boarding = new Set<number>();
   private boardingPrev = new Set<number>();
   readonly infantry = new InfantryView();
+  /** dark patches under vehicles, only while shadow maps are off */
+  private readonly blobs = new ContactShadows();
   private camPos = new THREE.Vector3(0, 1e9, 0);
   private lastTime = -1;
   private lastSimTime = -1;
   private lastSimTickWall = -1;
 
   constructor(private readonly playerSide: Side, private readonly effects?: Effects) {
-    this.group.add(this.infantry.group);
+    this.group.add(this.infantry.group, this.blobs.mesh);
     for (const side of [0, 1] as Side[]) {
       for (let k = 0; k < 3; k++) {
         const jet = glbJet(side) ?? new THREE.Mesh(jetGeometry(side), this.material);
@@ -150,6 +153,7 @@ export class UnitView {
     }
     const simStalled = time - this.lastSimTickWall > 0.12;
     this.infantry.begin(camera, shadows);
+    this.blobs.begin();
     for (const u of sim.unitList) {
       const seen = u.side === this.playerSide || u.visibleTo[this.playerSide] || !u.alive;
       if (u.isInfantry) {
@@ -181,8 +185,10 @@ export class UnitView {
       }
       if (!u.alive && !u.surrendered && !u.escaped && !view.wreck) this.makeWreck(view, u);
       this.place(sim, u, view, alpha, time, dt, simDt, simStalled);
+      if (!shadows && !u.isAir && view.root.position.distanceToSquared(this.camPos) < 1.44e6) this.blobs.add(view.root, u.spec.size.w, u.spec.size.l);
     }
     this.infantry.end(sim);
+    this.blobs.end();
     this.updateJets(sim);
     this.updateDrones(sim, alpha, time);
   }

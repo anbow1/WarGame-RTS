@@ -4,15 +4,6 @@ import { GameMap } from '../src/rts/map/gameMap';
 import { carDensity, KERB_OFFSET_M, placeParkedCars } from '../src/rts/render/parkedCars';
 import { decalBudget } from '../src/rts/render/decals';
 
-function insideAnyBuilding(map: GameMap, x: number, z: number): boolean {
-  return map.buildings.some((b) => {
-    const c = Math.cos(b.rot), s = Math.sin(b.rot);
-    const lx = (x - b.x) * c + (z - b.z) * s;
-    const lz = -(x - b.x) * s + (z - b.z) * c;
-    return Math.abs(lx) < b.w / 2 + 0.5 && Math.abs(lz) < b.d / 2 + 0.5;
-  });
-}
-
 describe('parked cars', () => {
   const map = new GameMap(CAMPAIGN_LAYOUT.seed, CAMPAIGN_LAYOUT);
 
@@ -22,7 +13,7 @@ describe('parked cars', () => {
     expect(cars.length).toBeLessThan(1500);
     expect(placeParkedCars(map, carDensity('high'))).toEqual(cars);
     for (const c of cars) {
-      expect(insideAnyBuilding(map, c.x, c.z)).toBe(false);
+      expect(map.buildingAt(c.x, c.z, 0.5)).toBe(-1);
       expect(map.heightAt(c.x, c.z)).toBeGreaterThan(0.5);
     }
     for (let i = 0; i < cars.length; i++) {

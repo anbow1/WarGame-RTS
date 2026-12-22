@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { applyAtmosphere, driftClouds, installAtmosphere, makeSky } from './atmosphere';
 import { type DeviceInfo, detectDeviceInfo, isIosDevice, type QualityPreset } from './textureBudget';
+import { HDR_OUTPUT, PostProcess } from './post';
 import { weather } from './weather';
 
 export interface RtsQuality {
@@ -11,6 +12,8 @@ export interface RtsQuality {
   shadowMapSize: number;
   pixelRatioCap: number;
   antialias?: boolean;
+  /** ambient occlusion and glow of bright spots (post.ts) */
+  post?: boolean;
   /** trees closer than this get full branch cards (m) */
   treeFull: number;
   /** closer than this: lite cards; beyond: impostors (m) */
@@ -28,9 +31,9 @@ export interface RtsQuality {
 }
 
 export const RTS_QUALITY: Record<'high' | 'low' | 'minimal', RtsQuality> = {
-  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, antialias: true, treeFull: 100, treeLite: 380, treeDistance: 4200, ground: 'full', grass: { radius: 70, density: 22 }, bushes: { distance: 1500, density: 1 }, houseDistance: 1500 },
-  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, antialias: false, treeFull: 50, treeLite: 220, treeDistance: 2600, ground: 'lite', grass: { radius: 35, density: 11 }, bushes: { distance: 800, density: 0.7 }, houseDistance: 600 },
-  minimal: { shadows: false, shadowMapSize: 1024, pixelRatioCap: 0.75, antialias: false, treeFull: 25, treeLite: 120, treeDistance: 1500, ground: 'flat', grass: null, bushes: { distance: 400, density: 0.35 }, houseDistance: 250 },
+  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, antialias: true, post: true, treeFull: 100, treeLite: 380, treeDistance: 4200, ground: 'full', grass: { radius: 75, density: 34 }, bushes: { distance: 1500, density: 1 }, houseDistance: 1100 },
+  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, antialias: false, treeFull: 50, treeLite: 220, treeDistance: 2600, ground: 'lite', grass: { radius: 38, density: 15 }, bushes: { distance: 800, density: 0.7 }, houseDistance: 350 },
+  minimal: { shadows: false, shadowMapSize: 1024, pixelRatioCap: 0.75, antialias: false, treeFull: 25, treeLite: 120, treeDistance: 1500, ground: 'flat', grass: null, bushes: { distance: 400, density: 0.35 }, houseDistance: 90 },
 };
 
 /** Applies iOS/iPadOS renderer caps (pixel ratio, shadow map size, antialias) for a quality preset. */
@@ -42,6 +45,7 @@ export function qualityForDevice(preset: QualityPreset, device: DeviceInfo = det
     shadowMapSize: Math.min(base.shadowMapSize, 1024),
     pixelRatioCap: Math.min(base.pixelRatioCap, preset === 'high' ? 1.5 : 1),
     antialias: preset === 'high',
+    post: false,
   };
 }
 
@@ -209,6 +213,7 @@ export class RtsScene {
   onContextRestored?: () => void;
 
   private readonly isIos = isIosDevice(detectDeviceInfo());
+  private post: PostProcess | null = null;
   private contextLost = false;
   private lastViewportW = 0;
   private lastViewportH = 0;
@@ -232,14 +237,19 @@ export class RtsScene {
     // patches three's shader chunks, so it must come before the first material compiles
     installAtmosphere(this.quality.ground === 'full' ? 3 : this.quality.ground === 'lite' ? 2 : 1);
     applyAtmosphere(this.weather, this.sunDir);
-    const antialias = this.quality.antialias ?? this.quality.shadows;
+    if (this.quality.post && !this.isIos) this.post = new PostProcess();
+    // with post-processing the scene target is the multisampled one
+    const antialias = !this.post && (this.quality.antialias ?? this.quality.shadows);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
+    // several passes make one frame: the counters are reset per frame in render()
+    this.renderer.info.autoReset = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.toneMappingExposure = this.weather.exposure * (this.post ? 1.08 : 1);
     this.renderer.shadowMap.enabled = this.quality.shadows;
     this.renderer.shadowMap.autoUpdate = this.quality.shadows;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    HDR_OUTPUT.value = this.post ? 1 : 0;
     this.resize();
 
     canvas.addEventListener('webglcontextlost', (e) => {
@@ -301,6 +311,7 @@ export class RtsScene {
     this.lastCap = this.quality.pixelRatioCap;
     // Update size and pixelRatio in one step without overriding CSS width/height 100%.
     this.renderer.setDrawingBufferSize(m.cssWidth, m.cssHeight, m.pixelRatio);
+    this.post?.setSize(this.canvas.width, this.canvas.height);
     this.renderer.setScissor(0, 0, m.cssWidth, m.cssHeight);
     this.renderer.setScissorTest(false);
     this.camera.aspect = m.cssWidth / m.cssHeight;
@@ -332,6 +343,27 @@ export class RtsScene {
     this.sun.castShadow = viewDist < 3500;
   }
 
+  /** True while ambient occlusion and glow are on. */
+  get postOn(): boolean {
+    return this.post !== null;
+  }
+
+  /** Falls back to drawing straight to the screen (materials compile once more). */
+  dropPost(): void {
+    if (!this.post) return;
+    this.post.dispose();
+    this.post = null;
+    HDR_OUTPUT.value = 0;
+    this.renderer.setRenderTarget(null);
+  }
+
+  /** Compiles every material for the target it will be drawn to. */
+  compile(): void {
+    this.renderer.setRenderTarget(this.post?.scene ?? null);
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+  }
+
   render(): void {
     if (this.contextLost || this.renderer.getContext().isContextLost()) return;
     const { width, height, dpr } = readViewportSize();
@@ -347,7 +379,9 @@ export class RtsScene {
       this.resize();
     }
     driftClouds(performance.now() / 1000);
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.info.reset();
+    if (this.post) this.post.render(this.renderer, this.scene, this.camera);
+    else this.renderer.render(this.scene, this.camera);
   }
 
   /** Prefiltered environment from the cloudless sky, for reflections and ambient. */

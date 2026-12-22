@@ -26,6 +26,9 @@ export interface Weather {
   fogDensity: number;
   /** brightness of smoke and dust (they are not lit by the scene's lights) */
   smokeLight: number;
+  exposure: number;
+  /** wetness of the streets 0..1 */
+  wet: number;
 }
 
 export const WEATHERS: Record<WeatherId, Weather> = {
@@ -37,7 +40,7 @@ export const WEATHERS: Record<WeatherId, Weather> = {
     zenith: 0x39444d, horizon: 0x76838a,
     cloudLit: 0x66737b, cloudDark: 0x2c343a,
     cover: 0.66, cloudShadow: 0.7, cloudSize: 1500,
-    haze: 0.45, fogDensity: 0.00021, smokeLight: 0.8,
+    haze: 0.45, fogDensity: 0.00021, smokeLight: 0.8, wet: 1, exposure: 1.06,
   },
   fair: {
     id: 'fair',
@@ -46,7 +49,7 @@ export const WEATHERS: Record<WeatherId, Weather> = {
     zenith: 0x5d86b8, horizon: 0xc9d6df,
     cloudLit: 0xf4f6f8, cloudDark: 0x9aa6b2,
     cover: 0.46, cloudShadow: 0.45, cloudSize: 650,
-    haze: 0.15, fogDensity: 0.00011, smokeLight: 1,
+    haze: 0.15, fogDensity: 0.00011, smokeLight: 1, wet: 0, exposure: 0.95,
   },
 };
 

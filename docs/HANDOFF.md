@@ -122,13 +122,19 @@ Porównanie ze zwiastunem gry Armata. Zmiany:
 - Auta w miastach (`render/parkedCars.ts`): 8 modeli z "Generic passenger car pack" (Comrade1280, CC BY, wersje `_lod2` z `anbow1/fps`, około 1450 trójkątów), w `public/models/rts/cars/`. Stoją przy krawężniku ulic miejskich. Gęstość: wysoka 0,32, niska 0,22, minimalna 0,1 (na mapie kampanii 219 / 146 / 70 aut). Pojazd wojskowy, który najedzie na auto, albo wybuch obok zostawia spłaszczony, spalony wrak (tylko grafika, symulacja aut nie zna).
 - Tekstura ziemi z bliska: bez zmian, gra ma już zdjęcia Poly Haven (kafel 1,6 m, na "wysokiej" z mapami normalnych).
 - "Wysoka" działa w chmurze, tylko bardzo wolno. Zrzuty rób na zbudowanej grze (`vite build` + `vite preview`), nie na serwerze dev, bo ten przeładowuje stronę przy każdej zmianie pliku. Płynności na prawdziwym sprzęcie nie da się tam zmierzyć.
-- Niska kamera widzi horyzont, więc bez zabezpieczeń gra rysuje domy z całej mapy. Dlatego domy są w komórkach 700 m (`worldView.ts`, `HouseCell`): dalej niż `houseDistance` od kamery komórka to jedna prosta bryła. Przy zmianach kamery sprawdzaj liczbę trójkątów przy ziemi.
+- Niska kamera widzi horyzont, więc bez zabezpieczeń gra rysuje domy z całej mapy. Dlatego domy są w komórkach 220 m (`worldView.ts`, `HouseCell`): dalej niż `houseDistance` od kamery komórka to jedna prosta bryła. Przy zmianach kamery sprawdzaj liczbę trójkątów przy ziemi.
 
 ## Niebo, światło i pogoda
 
 - `render/weather.ts`: dwa zestawy, "front burzowy" (domyślny) i "pogodnie", wybór w menu. Tylko grafika, symulacja pogody nie zna.
 - `render/atmosphere.ts` (z `anbow1/tanks`): chmury na niebie, ich cienie sunące po ziemi i mgła gęstsza w dolinach. Wpięte w shadery three.js (`ShaderChunk`), bez dodatkowych przebiegów. `installAtmosphere` musi być wołane przed pierwszym materiałem.
 - Tolerancja cieni słońca rośnie z wielkością teksla (`shadowBias`). Stała wartość 0,6 kasowała z bliska cień czołgu.
+- Obróbka obrazu (`render/post.ts`), tylko "wysoka" i nie na iPadzie: cienie w zagłębieniach, poświata jasnych miejsc, bez drugiego rysowania sceny. Gdy gra przez 150 klatek ma średnio ponad 45 ms, sama się wyłącza. Adres z `?post` blokuje to wyłączanie (do zrzutów w chmurze). Cząstki piszą gotowe kolory ekranu, więc cofają mapowanie tonów (`HDR_OUTPUT`).
+- "Niska" i "minimalna" nie mają map cieni: pod pojazdami jest ciemna plama (`contactShadow.ts`).
+- Woda (`waterView.ts`): kolor i przezroczystość z głębokości dna, fale z prądem, piana przy brzegu.
+- Ulice: przerywana linia środkowa (`roadMarks.ts`), przy burzy mokry asfalt (`Weather.wet`).
+- Wieś (`farmProps.ts`): płoty wokół domów i przy drogach, betonowe przy zakładach, ciągniki, bele na ścierniskach. Modele CC BY w `public/models/rts/farm/`, pobrane ze zbioru Objaverse (`huggingface.co/datasets/allenai/objaverse`). Auta i te rekwizyty mają wspólną klasę `propField.ts`: pojazd wojskowy je tratuje, tylko grafika.
+- Obrót domu: oś x to (cos, -sin), oś z to (sin, cos). Do odległości od domów używaj `map.buildingAt`.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

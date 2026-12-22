@@ -552,7 +552,7 @@ export interface BuildingInstanceRef {
 }
 
 /** side of the map cells building instances are grouped by, for frustum culling (m) */
-const BUILDING_CELL_M = 700;
+const BUILDING_CELL_M = 220;
 
 /** Key of the map cell a building at (x, z) belongs to; also set as `userData.cell` on its meshes. */
 export function buildingCell(x: number, z: number): string {

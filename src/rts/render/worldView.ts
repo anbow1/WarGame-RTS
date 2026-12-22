@@ -14,6 +14,7 @@ import { BushView } from './bushView';
 import { ForestView, type ForestQuality } from './forestView';
 import { glbDepot } from './glbModels';
 import type { RtsQuality } from './scene';
+import { buildWater } from './waterView';
 import { computeTextureBudget, type TextureBudget } from './textureBudget';
 
 export class WorldView {
@@ -40,7 +41,7 @@ export class WorldView {
     this.houseDistance = quality.houseDistance;
     ({ group: this.houses, cells: this.houseCells } = buildHouses(map, this.shadows));
     this.bridgePlaceholder = buildBridges(map);
-    this.group.add(this.forest.group, this.bushes.group, this.houses, this.bridgePlaceholder, buildWater(), buildApron(map));
+    this.group.add(this.forest.group, this.bushes.group, this.houses, this.bridgePlaceholder, buildWater(map), buildApron(map));
     const effectiveBudget = budget ?? computeTextureBudget(quality.ground === 'full' ? 'high' : quality.ground === 'lite' ? 'low' : 'minimal');
     this.ready = Promise.all([
       this.loadBuildingModels(map, effectiveBudget),
@@ -317,16 +318,7 @@ function buildApron(map: GameMap): THREE.Mesh {
     new THREE.PlaneGeometry(far - MAP_HALF_M, MAP_SIZE_M).rotateX(-Math.PI / 2).translate(-(far + MAP_HALF_M) / 2, 0, 0),
     new THREE.PlaneGeometry(far - MAP_HALF_M, MAP_SIZE_M).rotateX(-Math.PI / 2).translate((far + MAP_HALF_M) / 2, 0, 0),
   ];
-  const mesh = new THREE.Mesh(mergeGeometries(parts)!, new THREE.MeshStandardMaterial({ color: 0x6f7a48, roughness: 1 }));
+  const mesh = new THREE.Mesh(mergeGeometries(parts)!, new THREE.MeshStandardMaterial({ color: 0x5f6a42, roughness: 1 }));
   mesh.position.y = sum / n - 3;
-  return mesh;
-}
-
-function buildWater(): THREE.Mesh {
-  const geo = new THREE.PlaneGeometry(MAP_SIZE_M, MAP_SIZE_M).rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshStandardMaterial({ color: 0x24404a, roughness: 0.08, metalness: 0.0, transparent: true, opacity: 0.86 });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.y = WATER_LEVEL_M;
-  mesh.receiveShadow = true;
   return mesh;
 }

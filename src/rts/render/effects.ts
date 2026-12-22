@@ -9,6 +9,7 @@ import type { Side } from '../config';
 import type { Sim, SimEvent } from '../sim/sim';
 import { smokeRadius } from '../sim/support';
 import type { Decals } from './decals';
+import { HDR_OUTPUT } from './post';
 import { weather } from './weather';
 
 const MAX_PARTICLES = 6000;
@@ -132,9 +133,9 @@ class Particles {
           mv.xy += position.xy * psize * 0.5;
           gl_Position = projectionMatrix * mv;
         }`,
-      uniforms: { uLight: { value: weather().smokeLight } },
+      uniforms: { uLight: { value: weather().smokeLight }, uHdr: HDR_OUTPUT },
       fragmentShader: `
-        uniform float uLight;
+        uniform float uLight; uniform float uHdr;
         varying vec4 vColor; varying vec2 vUv; varying float vRand; varying vec4 vGround;
         float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)) + vRand * 91.7) * 43758.5453); }
         float vnoise(vec2 p){
@@ -173,6 +174,14 @@ class Particles {
           #if !ADDITIVE
             rgb *= uLight; // smoke and dust are unlit: dimmer under a dark sky
           #endif
+          if (uHdr > 0.5) {
+            // approximate inverse of the sRGB curve and the ACES tone curve
+            vec3 lin = pow(max(rgb, vec3(0.0)), vec3(2.2));
+            rgb = lin * 1.1 / (1.04 - 0.88 * min(lin, vec3(1.0)));
+            #if ADDITIVE
+              rgb *= 1.6;
+            #endif
+          }
           gl_FragColor = vec4(rgb, vColor.a * a);
         }`,
     });
