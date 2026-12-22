@@ -1,0 +1,257 @@
+// Global atmosphere from the Tanks project: height fog with sun in-scattering and a drifting cloud
+// layer that shades the ground. Both are patched into three's shared shader chunks, so every
+// built-in material gets them without extra passes or draw calls. The sky dome draws the same
+// cloud field, so the shadow on the ground belongs to a cloud above it.
+//
+// The uniforms are plain Float32Arrays. three clones a built-in material's uniforms per program,
+// but typed arrays are copied by reference, so one write here reaches every material.
+
+import * as THREE from 'three';
+import type { Weather } from './weather';
+
+const ATMO = {
+  /** x fog density (1/m), y height falloff (1/m), z reference height (m), w sun in-scatter on/off */
+  fog: new Float32Array([0, 1 / 260, 0, 1]),
+  /** haze colour, linear (three's own fogColor is already output-encoded) */
+  fogCol: new Float32Array([0, 0, 0, 1]),
+  /** rgb: sun glow, a: Mie g */
+  fogSun: new Float32Array([0, 0, 0, 0.76]),
+  /** xyz sun direction, w unused */
+  sunDir: new Float32Array([0, 1, 0, 0]),
+  /** xy wind offset of the cloud field (m), z coverage 0..1, w ground shadow strength */
+  cloud: new Float32Array([0, 0, 0, 0]),
+  /** xy = sun.xz / sun.y (projects a ground point up to the cloud deck), z deck height (m), w 1/feature size */
+  cloudP: new Float32Array([0, 0, 1400, 1 / 650]),
+};
+
+const UNIFORMS = {
+  tkFog: { value: ATMO.fog },
+  tkFogCol: { value: ATMO.fogCol },
+  tkFogSun: { value: ATMO.fogSun },
+  tkSunDir: { value: ATMO.sunDir },
+  tkCloud: { value: ATMO.cloud },
+  tkCloudP: { value: ATMO.cloudP },
+};
+
+/** Uniform entries for custom ShaderMaterials that use GLSL_CLOUDS. */
+export function atmosphereUniforms(): Record<string, THREE.IUniform> {
+  return { ...UNIFORMS };
+}
+
+/**
+ * Cloud density field shared by the sky and the ground shadows. `octaves` 1..3: fewer on the weak
+ * presets, since every lit pixel evaluates it (soft shadows do not show the difference much).
+ */
+export function cloudGlsl(octaves: number): string {
+  const n = octaves >= 3
+    ? '0.5714 * tk_n2(p) + 0.2857 * tk_n2(p * 2.03 + 5.1) + 0.1429 * tk_n2(p * 4.07 + 1.7)'
+    : octaves === 2
+      ? '0.64 * tk_n2(p) + 0.36 * tk_n2(p * 2.03 + 5.1)'
+      : 'tk_n2(p)';
+  return /* glsl */ `
+uniform vec4 tkCloud;
+uniform vec4 tkCloudP;
+float tk_h2(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float tk_n2(vec2 p) {
+  vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(tk_h2(i), tk_h2(i + vec2(1.0, 0.0)), f.x), mix(tk_h2(i + vec2(0.0, 1.0)), tk_h2(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+// p: metres on the cloud deck
+float tk_cloudCov(vec2 p) {
+  p = (p + tkCloud.xy) * tkCloudP.w;
+  float n = ${n};
+  return smoothstep(1.0 - tkCloud.z, 1.18 - tkCloud.z, n);
+}
+float tk_cloudShadow(vec3 wp) {
+  if (tkCloud.w <= 0.0) return 1.0;
+  return 1.0 - tkCloud.w * tk_cloudCov(wp.xz + tkCloudP.xy * (tkCloudP.z - wp.y));
+}
+`;
+}
+
+const FOG_PARS_VERTEX = /* glsl */ `
+#ifdef USE_FOG
+  varying float vFogDepth;
+  varying vec3 vFogRel;
+#endif`;
+
+const FOG_VERTEX = /* glsl */ `
+#ifdef USE_FOG
+  vFogDepth = - mvPosition.z;
+  // view space -> world space offset from the camera (rotation only: the view matrix is orthonormal)
+  vFogRel = transpose(mat3(viewMatrix)) * mvPosition.xyz;
+#endif`;
+
+const FOG_PARS_FRAGMENT = /* glsl */ `
+#ifdef USE_FOG
+  uniform vec3 fogColor;
+  varying float vFogDepth;
+  varying vec3 vFogRel;
+  uniform vec4 tkFog;
+  uniform vec4 tkFogCol;
+  uniform vec4 tkFogSun;
+  uniform vec4 tkSunDir;
+  // the haze is mixed in after tone mapping, so it takes the same output transform as the sky
+  vec3 tkFogOut(vec3 c) {
+    #ifdef TONE_MAPPING
+      c = toneMapping(c);
+    #endif
+    return linearToOutputTexel(vec4(c, 1.0)).rgb;
+  }
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+  #else
+    uniform float fogNear;
+    uniform float fogFar;
+  #endif
+#endif`;
+
+const FOG_FRAGMENT = /* glsl */ `
+#ifdef USE_FOG
+{
+  // Height fog: exp² distance falloff scaled by the mean density along the ray, so valleys and the
+  // far plain sit in haze while the view straight down from high up stays clear.
+  float atmL = length(vFogRel);
+  vec3 atmRd = vFogRel / max(atmL, 1e-3);
+  float atmFb = tkFog.y;
+  float atmH0 = exp(-atmFb * max(cameraPosition.y - tkFog.z, -60.0));
+  float atmFk = clamp(atmFb * atmRd.y * atmL, -60.0, 60.0);
+  float atmMean = atmH0 * (abs(atmFk) > 1e-3 ? (1.0 - exp(-atmFk)) / atmFk : 1.0 - 0.5 * atmFk);
+  float atmDd = tkFog.x * atmL;
+  float fogFactor = 1.0 - exp(-atmDd * atmDd * atmMean);
+  // sun in-scattering: the same Mie lobe as the sky's halo at the horizon
+  float atmMu = dot(atmRd, tkSunDir.xyz);
+  float atmG = tkFogSun.w;
+  float atmMie = (1.0 - atmG * atmG) / pow(1.0 + atmG * atmG - 2.0 * atmG * atmMu, 1.5) * 0.08;
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, tkFogOut(tkFogCol.rgb + tkFogSun.rgb * atmMie * 1.35 * tkFog.w), fogFactor);
+}
+#endif`;
+
+let installed = false;
+
+/** Patches three's shader chunks. Must run before the first material compiles. */
+export function installAtmosphere(octaves: number): void {
+  if (installed) return;
+  installed = true;
+  const C = THREE.ShaderChunk as Record<string, string>;
+  C.fog_pars_vertex = FOG_PARS_VERTEX;
+  C.fog_vertex = FOG_VERTEX;
+  C.fog_pars_fragment = FOG_PARS_FRAGMENT;
+  C.fog_fragment = FOG_FRAGMENT;
+
+  // cloud shadow on the sun (the only directional light): computed once per fragment
+  C.lights_pars_begin = `${C.lights_pars_begin}\n${cloudGlsl(octaves)}`;
+  const anchor = 'getDirectionalLightInfo( directionalLight, directLight );';
+  const block = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )';
+  if (!C.lights_fragment_begin!.includes(anchor) || !C.lights_fragment_begin!.includes(block)) throw new Error('lights_fragment_begin anchor missing');
+  C.lights_fragment_begin = C.lights_fragment_begin!
+    .replace(block, `float tkCloudSh = tk_cloudShadow(cameraPosition + transpose(mat3(viewMatrix)) * (-vViewPosition));\n${block}`)
+    .replace(anchor, `${anchor}\n\t\tdirectLight.color *= tkCloudSh;`);
+
+  for (const lib of Object.values(THREE.ShaderLib)) {
+    if ('fogColor' in lib.uniforms || 'directionalLights' in lib.uniforms) Object.assign(lib.uniforms, UNIFORMS);
+  }
+}
+
+/** Writes the weather into the shared uniforms. */
+export function applyAtmosphere(w: Weather, sunDir: THREE.Vector3): void {
+  const glow = sunGlow(w);
+  const sy = Math.max(sunDir.y, 0.12);
+  ATMO.fog[0] = w.fogDensity;
+  const haze = new THREE.Color(w.horizon);
+  ATMO.fogCol.set([haze.r, haze.g, haze.b, 1]);
+  ATMO.fogSun.set([glow.r, glow.g, glow.b, 0.76 - 0.16 * w.haze]);
+  ATMO.sunDir.set([sunDir.x, sunDir.y, sunDir.z, 0]);
+  ATMO.cloud[2] = w.cover;
+  ATMO.cloud[3] = w.cloudShadow;
+  ATMO.cloudP.set([sunDir.x / sy, sunDir.z / sy, 1400, 1 / w.cloudSize]);
+}
+
+/** Drifts the clouds with the wind; `t` in seconds. */
+export function driftClouds(t: number): void {
+  ATMO.cloud[0] = t * 7;
+  ATMO.cloud[1] = t * 3;
+}
+
+function sunGlow(w: Weather): THREE.Color {
+  return new THREE.Color(w.sunColor).multiplyScalar(w.sunIntensity * 0.035 * (1 + w.haze));
+}
+
+const SKY_VERT = /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  // rotation only: the dome is always centred on the camera and sits on the far plane
+  gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0)).xyww;
+}`;
+
+const SKY_FRAG = /* glsl */ `
+uniform vec3 uSun; uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uGround;
+uniform vec3 uSunDisk; uniform vec3 uGlow; uniform float uHaze;
+uniform float uCloudOn; uniform vec3 uCloudLit; uniform vec3 uCloudDark;
+varying vec3 vDir;
+${cloudGlsl(3)}
+// the sky gets extra octaves on top of the shadow field, so outlines stay crisp
+float tk_cloudSky(vec2 p) {
+  p = (p + tkCloud.xy) * tkCloudP.w;
+  float n = 0.5714 * tk_n2(p) + 0.2857 * tk_n2(p * 2.03 + 5.1) + 0.1429 * tk_n2(p * 4.07 + 1.7);
+  n += (tk_n2(p * 8.3 + 9.2) - 0.5) * 0.1 + (tk_n2(p * 17.1 + 3.3) - 0.5) * 0.05;
+  return smoothstep(1.0 - tkCloud.z, 1.18 - tkCloud.z, n);
+}
+void main() {
+  vec3 d = normalize(vDir);
+  float h = d.y;
+  vec3 col = mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), mix(0.45, 0.9, uHaze)));
+  col = h < 0.0 ? mix(uHorizon, uGround, smoothstep(0.0, -0.08, h)) : col;
+  float mu = dot(d, uSun);
+  float g = mix(0.76, 0.6, uHaze);
+  float mie = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.08;
+  col += uGlow * mie * (0.35 + exp(-abs(h) * mix(9.0, 3.0, uHaze)));
+  float cloud = 0.0;
+  if (uCloudOn > 0.5 && h > 0.0) {
+    // intersect the view ray with the cloud deck; the ground shadows use the same field
+    float t = max(tkCloudP.z - cameraPosition.y, 200.0) / max(h, 0.015);
+    vec2 cp = cameraPosition.xz + d.xz * t;
+    cloud = tk_cloudSky(cp) * smoothstep(0.0, mix(0.1, 0.035, uHaze * 2.0), h) * exp(-t / mix(30000.0, 90000.0, uHaze * 2.0));
+    if (cloud > 0.0) {
+      // thicker cloud towards the sun reads as a darker base; thin edges catch a silver lining
+      float toward = tk_cloudSky(cp + uSun.xz / max(uSun.y, 0.12) * 140.0);
+      // slow variation of the base, so a closed deck is not one flat tone
+      float body = tk_n2((cp + tkCloud.xy) * tkCloudP.w * 1.7 + 31.0);
+      vec3 cc = mix(uCloudLit, uCloudDark, toward * mix(0.45, 1.0, body));
+      cc += uGlow * mie * 2.5 * (1.0 - toward);
+      col = mix(col, cc, cloud * 0.96);
+    }
+  }
+  col += uSunDisk * smoothstep(0.99992, 0.99996, mu) * step(-0.01, h) * (1.0 - cloud);
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+/** Sky dome; `clouds` off for the environment map, which is built once. */
+export function makeSky(w: Weather, sunDir: THREE.Vector3, clouds: boolean): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> {
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG,
+    uniforms: {
+      uSun: { value: sunDir.clone() },
+      uZenith: { value: new THREE.Color(w.zenith) },
+      uHorizon: { value: new THREE.Color(w.horizon) },
+      uGround: { value: new THREE.Color(0.32, 0.31, 0.27).multiplyScalar(clouds ? 0.6 : 1) },
+      uSunDisk: { value: clouds ? new THREE.Color(w.sunColor).multiplyScalar(20) : new THREE.Color(0, 0, 0) },
+      uGlow: { value: sunGlow(w) },
+      uHaze: { value: w.haze },
+      uCloudOn: { value: clouds ? 1 : 0 },
+      uCloudLit: { value: new THREE.Color(w.cloudLit) },
+      uCloudDark: { value: new THREE.Color(w.cloudDark) },
+      ...atmosphereUniforms(),
+    },
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), mat);
+  sky.frustumCulled = false;
+  return sky;
+}

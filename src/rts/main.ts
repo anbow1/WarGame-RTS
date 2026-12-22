@@ -29,11 +29,17 @@ import type { CampaignDifficulty, CampaignSave, MissionDef } from './campaign/ty
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
+import { Decals, decalBudget } from './render/decals';
+import { FarmProps } from './render/farmProps';
+import { FrameWatch } from './render/post';
+import { RoadMarks } from './render/roadMarks';
+import { carDensity, carDistance, ParkedCars } from './render/parkedCars';
 import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys, missionUnitKeys } from './render/glbModels';
 import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } from './render/infantryModels';
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
 import { qualityForDevice, readViewportSize, resetIosPageZoom, resolveInitialQuality, RtsScene } from './render/scene';
+import { parseWeather, setWeather } from './render/weather';
 import { computeTextureBudget, logTextureMemory } from './render/textureBudget';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
@@ -182,6 +188,21 @@ qualitySel.value = resolveInitialQuality(storedQuality);
 qualitySel.onchange = () => {
   try {
     localStorage.setItem(QUALITY_KEY, qualityKey(qualitySel.value));
+  } catch {
+    // ignore
+  }
+};
+
+const WEATHER_KEY = 'zelazna-kurtyna-weather';
+const weatherSel = $<HTMLSelectElement>('set-weather');
+try {
+  weatherSel.value = parseWeather(localStorage.getItem(WEATHER_KEY));
+} catch {
+  weatherSel.value = parseWeather(null);
+}
+weatherSel.onchange = () => {
+  try {
+    localStorage.setItem(WEATHER_KEY, parseWeather(weatherSel.value));
   } catch {
     // ignore
   }
@@ -693,6 +714,8 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   await nextFrame();
   setStatus('Wczytywanie modeli…');
   await nextFrame();
+  // every material and light below reads the weather, so it is fixed before the scene exists
+  setWeather(parseWeather(weatherSel.value));
   const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
   // glTF models from public/models/rts, fitted to the length of the box models; the renderer
   // picks the KTX2 texture format, so this runs once the scene exists and before units are drawn
@@ -720,10 +743,17 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   const terrain = new TerrainView(map, ground, quality.ground, field);
   const world = new WorldView(map, quality, budget);
   // 3D grass needs the terrain's splat map, so it exists only on the photo-ground presets
-  const grass = quality.grass && terrain.splatTexture ? new GrassField(map, terrain.splatTexture, terrain.colourTexture, quality.grass) : null;
+  const grass = quality.grass && terrain.splatTexture ? new GrassField(map, terrain.splatTexture, terrain.colourTexture, terrain.auxTexture, quality.grass) : null;
   const effects = new Effects(preset === 'high');
+  const decals = new Decals(map, decalBudget(preset));
+  effects.decals = decals;
   const units = new UnitView(side, effects);
-  view.scene.add(terrain.group, world.group, units.group, effects.group);
+  const cars = new ParkedCars(map, carDensity(preset), quality.shadows, carDistance(preset));
+  const marks = new RoadMarks(map, preset === 'high' ? 450 : 220);
+  const farm = new FarmProps(map, preset, quality.shadows);
+  view.scene.add(terrain.group, decals.group, world.group, cars.group, farm.group, marks.group, units.group, effects.group);
+  void cars.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('auta', e));
+  void farm.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('wieś', e));
   if (grass) view.scene.add(grass.group);
 
   const enemy = (1 - side) as Side;
@@ -919,7 +949,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
 
   // compile every material before the first frame of play
   cam.apply(view.camera);
-  view.renderer.compile(view.scene, view.camera);
+  view.compile();
   $('menu').style.display = 'none';
   $('briefing').style.display = 'none';
   $('hud').style.display = '';
@@ -933,9 +963,12 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   let acc = 0;
   let ended = false;
   let firstFrameSettled = false;
+  const postWatch = new FrameWatch();
+  const autoPost = !new URLSearchParams(location.search).has('post');
   const loop = (now: number) => {
     requestAnimationFrame(loop);
-    const dt = Math.min(0.1, (now - last) / 1000);
+    const frameMs = now - last;
+    const dt = Math.min(0.1, frameMs / 1000);
     last = now;
     controls.update(dt);
     if (!paused && !menuOpen && sim.winner < 0) {
@@ -954,6 +987,8 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       else if (e.t === 'bridgeDestroyed') world.setBridgeState(e.index, 'destroyed');
     }
     effects.handle(sim, sim.events);
+    cars.update(sim, sim.events, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!);
+    farm.update(sim, sim.events, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!);
     sound.handle(sim.events, cam.tx, cam.tz, view.camera.position.y - cam.ty);
     sound.updateDroneBuzz(sim.drones, view.camera.position.x, view.camera.position.y, view.camera.position.z);
     units.handleEvents(sim.events);
@@ -963,12 +998,19 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     view.followTarget(cam.tx, cam.ty, cam.tz, cam.dist);
     terrain.update(view.camera.position);
     world.update(view.camera.position, cam.dist);
+    cars.cull(view.camera.position);
+    farm.cull(view.camera.position);
+    marks.cull(view.camera.position);
     world.syncBuildings(sim);
     world.syncDepots(sim, side);
     grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
+    decals.setFocus(cam.tx, cam.tz);
     units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
+    decals.update();
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
     view.render();
+    // too slow for the extra passes: go on without them rather than stutter
+    if (view.postOn && !paused && !menuOpen && autoPost && postWatch.add(frameMs)) view.dropPost();
 
     screen.update(sim, view.camera, alpha);
     overlay.draw(sim, view.camera, controls, cam.dist);
@@ -1135,7 +1177,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     mem();
   });
   requestAnimationFrame(loop);
-  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, mem };
+  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, decals, cars, farm, mem };
 }
 
 function nextFrame(): Promise<void> {

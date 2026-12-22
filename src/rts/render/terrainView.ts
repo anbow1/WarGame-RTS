@@ -5,6 +5,7 @@
 // from a distance field (groundRoads.ts), so their edges stay crisp at any zoom.
 
 import * as THREE from 'three';
+import { weather } from './weather';
 import { tileableFbm } from '../../core/noise';
 import type { Area } from '../campaign/types';
 import { CELL_M, MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
@@ -38,6 +39,8 @@ export class TerrainView {
   /** colour map (sRGB, flipY off) and splat map (null on the flat preset), shared with the grass */
   readonly colourTexture: THREE.Texture;
   splatTexture: THREE.DataTexture | null = null;
+  /** road distance and kind, field and bridge masks (groundRoads.ts) */
+  readonly auxTexture: THREE.DataTexture;
   private readonly chunks: Chunk[] = [];
   private readonly areaUniform = { value: new THREE.Vector4(-1e9, 1e9, -1e9, 1e9) };
 
@@ -69,6 +72,7 @@ export class TerrainView {
     const photo = ground !== 'flat';
     const full = ground === 'full';
     // shared with the shader: updated in place when the photo textures arrive
+    this.auxTexture = makeAuxTexture(map, field, ground);
     const uniforms = {
       detailMap: { value: makeDetailTexture() },
       tkReady: { value: 0 },
@@ -76,7 +80,7 @@ export class TerrainView {
       tkColA: { value: null as THREE.DataArrayTexture | null },
       tkNrmA: { value: null as THREE.DataArrayTexture | null },
       tkMean: { value: Array.from({ length: GROUND_LAYERS.length }, () => new THREE.Vector3(0.2, 0.2, 0.2)) },
-      tkAux: { value: makeAuxTexture(map, field, ground) },
+      tkAux: { value: this.auxTexture },
       tkSeed: { value: map.seed | 0 },
       tkCrops: { value: CROPS.map(([r, g, b]) => new THREE.Vector3(toLinear(r), toLinear(g), toLinear(b))) },
     };
@@ -106,6 +110,7 @@ export class TerrainView {
       shader.uniforms.tkSeed = uniforms.tkSeed;
       shader.uniforms.tkCrops = uniforms.tkCrops;
       shader.uniforms.tkArea = this.areaUniform;
+      shader.uniforms.tkWet = { value: weather().wet };
       if (photo) Object.assign(shader.uniforms, { tkReady: uniforms.tkReady, tkSplat: uniforms.tkSplat, tkColA: uniforms.tkColA, tkMean: uniforms.tkMean });
       if (full) shader.uniforms.tkNrmA = uniforms.tkNrmA;
       shader.vertexShader = shader.vertexShader
@@ -134,6 +139,12 @@ export class TerrainView {
             diffuseColor.rgb *= mix(1.0, 0.55, tkOut);
           }`,
         );
+      // wet streets catch the sky, more so in the hollows
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, mix(0.6, 0.42, smoothstep(0.35, 0.7, dA)), tkWet * tkRoadW * tkStreet);`,
+      );
       if (full) {
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <normal_fragment_maps>',
@@ -331,6 +342,7 @@ function makeAuxTexture(map: GameMap, field: Uint8Array, ground: GroundMode): TH
 
 function fieldDecl(): string {
   return `uniform sampler2D tkAux;
+uniform float tkWet;
 ${FIELD_GLSL}`;
 }
 
@@ -386,9 +398,9 @@ function groundBody(photo: boolean, full: boolean): string {
             tkCropW = tkFld * (1.0 - tkHl) * tkAn;
             tkHlW = tkFld * tkHl * tkHf * tkAn;
             diffuseColor.rgb = mix(diffuseColor.rgb, tkCrops[tkCrop], tkCropW);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.107, 0.202, 0.032), tkHlW);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.105, 0.152, 0.042), tkHlW);
             tkFam = ${cropFamilyExpr()};
-${full ? `            if (tkPx < 0.6) {
+            if (tkPx < 0.6) {
               if (tkCrop == ${CROP_PLOUGHED}) {
                 // furrows every 0.8 m along the strip
                 float tkFa = 1.0 - smoothstep(0.1, 0.35, tkPx);
@@ -401,7 +413,7 @@ ${full ? `            if (tkPx < 0.6) {
                 float tkTl = 1.0 - smoothstep(0.11 - tkLa, 0.11 + tkLa, abs(abs(tkVm) - 0.9));
                 tkFurr = 1.0 - 0.15 * tkTl * (1.0 - smoothstep(0.12, 0.5, tkPx));
               }
-            }` : ''}
+            }
           }
 
           // roads from the distance field: country road 5 m of dirt with a worn verge, town street
@@ -423,7 +435,7 @@ ${full ? `            if (tkPx < 0.6) {
           float dA = texture2D(detailMap, vWorldXZ.xz / 41.0).r;
           float dB = texture2D(detailMap, vWorldXZ.xz / 233.0 + 0.37).r;
           diffuseColor.rgb *= 0.78 + 0.26 * dA + 0.18 * dB;
-          ${photo ? photoBody(full) : ''}
+          ${photo ? photoBody(full) : FLAT_GRAIN}
           diffuseColor.rgb *= mix(1.0, tkFurr, tkCropW);
 
           if (tkRoadMask > 0.002) {
@@ -436,10 +448,21 @@ ${photo ? `            if (tkReady > 0.5) {
               tkRc *= mix(vec3(1.0), clamp(tkRp / tkMean[tkRi], 0.3, 3.0), 1.0 - smoothstep(60.0, 700.0, tkDist));
             }` : ''}
             float tkLine = (1.0 - smoothstep(0.07 - tkRaa, 0.07 + tkRaa, abs(tkRd - (tkHwR - 0.45)))) * tkStreet * (1.0 - smoothstep(0.15, 0.6, tkPx));
-            tkRc = mix(tkRc, vec3(0.5), 0.3 * tkLine * tkRoadW);
+            tkRc = mix(tkRc, vec3(0.5), 0.45 * tkLine * tkRoadW);
+            // rain-dark asphalt under the storm front
+            tkRc *= 1.0 - 0.28 * tkWet * tkRoadW * (0.4 + 0.6 * tkStreet);
             diffuseColor.rgb = mix(diffuseColor.rgb, tkRc, tkRoadMask);
           }`;
 }
+
+/** The preset without photo textures: clods and tufts from the noise texture near the camera. */
+const FLAT_GRAIN = `
+          float tkGr = 1.0 - smoothstep(50.0, 260.0, tkDist);
+          if (tkGr > 0.01) {
+            float tkG1 = texture2D(detailMap, tkP / 5.3).r;
+            float tkG2 = texture2D(detailMap, tkP.yx / 1.37 + 0.31).r;
+            diffuseColor.rgb *= 1.0 + tkGr * ((tkG1 - 0.5) * 0.7 + (tkG2 - 0.5) * 0.85);
+          }`;
 
 /** Photo grain on top of the colour map: final = macro colour * (photo / layer average). */
 function photoBody(full: boolean): string {

@@ -16,7 +16,8 @@ import { alphaCoveragePatch, FOLIAGE, lodWindowPatch, translucencyPatch, windPat
 import { broadleafGeometry, coniferGeometry, makeBarkTexture, makeLeafTexture, makeNeedleTexture } from './treeModels';
 import { bakeAtlas, impostorGeometry, type TreeKind } from './treeImpostor';
 import { addPatch, addThermalConst } from '../../render/shaderPatch';
-import { SUN_COLOR, SUN_DIR, SUN_INTENSITY } from './scene';
+import { SUN_DIR } from './scene';
+import { weather } from './weather';
 
 const NEAR_M = 128;
 const NEAR_N = MAP_SIZE_M / NEAR_M;
@@ -97,7 +98,7 @@ export class ForestView {
 
   constructor(map: GameMap, quality: ForestQuality) {
     this.q = quality;
-    FOLIAGE.sunIrr.value.set(SUN_COLOR).multiplyScalar(SUN_INTENSITY);
+    FOLIAGE.sunIrr.value.set(weather().sunColor).multiplyScalar(weather().sunIntensity);
     G.uSunDir.value.copy(SUN_DIR);
     const seed = map.seed;
     const needleMap = makeNeedleTexture(seed + 1);

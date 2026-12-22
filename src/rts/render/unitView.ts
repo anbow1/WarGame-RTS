@@ -12,6 +12,7 @@ import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import { isIndirectWeapon } from '../config';
 import type { Effects } from './effects';
+import { TRACK_MARK_STEP_M } from './decals';
 import { burnGlb, type GlbInstance, glbDrone, glbInstance, glbJet, hasGlbF35, poseTurret, turnNode } from './glbModels';
 import {
   ANIM_RANGE_M, bankTarget, directElevation, ELEV_RATE, heliPitchTarget, indirectElevation, KIND_RAMP, MISSION_HOLD_S,
@@ -21,9 +22,13 @@ import type { SimEvent } from '../sim/sim';
 import {
   expSmooth, type SpringState, stanceFromHeights, stanceSamplePoints, stepSpring, suspensionBob, suspensionTargets,
 } from './stance';
+import { ContactShadows } from './contactShadow';
 import { InfantryView } from './infantryView';
 import { jetGeometry, missionDroneModel, quadDroneModel, unitModel } from './unitModels';
 import type { Drone } from '../sim/drones';
+
+/** Seconds between two dust bursts behind a moving ground vehicle. */
+const DUST_INTERVAL_S = 0.2;
 
 interface View {
   root: THREE.Group;
@@ -51,6 +56,8 @@ interface View {
   suspPitch: SpringState;
   suspRoll: SpringState;
   dustTimer: number;
+  /** metres driven since the last track imprint */
+  trackAcc: number;
   wasHidden: boolean;
   blown: boolean;
   /** gun or launcher elevation now (rad) */
@@ -90,13 +97,15 @@ export class UnitView {
   private boarding = new Set<number>();
   private boardingPrev = new Set<number>();
   readonly infantry = new InfantryView();
+  /** dark patches under vehicles, only while shadow maps are off */
+  private readonly blobs = new ContactShadows();
   private camPos = new THREE.Vector3(0, 1e9, 0);
   private lastTime = -1;
   private lastSimTime = -1;
   private lastSimTickWall = -1;
 
   constructor(private readonly playerSide: Side, private readonly effects?: Effects) {
-    this.group.add(this.infantry.group);
+    this.group.add(this.infantry.group, this.blobs.mesh);
     for (const side of [0, 1] as Side[]) {
       for (let k = 0; k < 3; k++) {
         const jet = glbJet(side) ?? new THREE.Mesh(jetGeometry(side), this.material);
@@ -144,6 +153,7 @@ export class UnitView {
     }
     const simStalled = time - this.lastSimTickWall > 0.12;
     this.infantry.begin(camera, shadows);
+    this.blobs.begin();
     for (const u of sim.unitList) {
       const seen = u.side === this.playerSide || u.visibleTo[this.playerSide] || !u.alive;
       if (u.isInfantry) {
@@ -175,8 +185,10 @@ export class UnitView {
       }
       if (!u.alive && !u.surrendered && !u.escaped && !view.wreck) this.makeWreck(view, u);
       this.place(sim, u, view, alpha, time, dt, simDt, simStalled);
+      if (!shadows && !u.isAir && view.root.position.distanceToSquared(this.camPos) < 1.44e6) this.blobs.add(view.root, u.spec.size.w, u.spec.size.l);
     }
     this.infantry.end(sim);
+    this.blobs.end();
     this.updateJets(sim);
     this.updateDrones(sim, alpha, time);
   }
@@ -213,7 +225,7 @@ export class UnitView {
       lastSpeed: u.speed, lastSimH: u.heading, accel: 0, yawRate: 0,
       stanceInit: false, pitch: 0, roll: 0,
       suspPitch: { pos: 0, vel: 0 }, suspRoll: { pos: 0, vel: 0 },
-      dustTimer: (u.id % 5) * 0.05, wasHidden: false, blown: false,
+      dustTimer: (u.id % 5) * 0.05, trackAcc: 0, wasHidden: false, blown: false,
       elev: 0, missionAt: -100, missionRange: 3000, recoilT: 1, recoilPeak: 0,
       ramp: { t: 0, hold: 0 }, lastPassengers: u.passengers.length,
       rotorRate: u.altitude > 0.5 || u.speed > 0.5 ? 1 : 0.3, rotorAngle: (u.id * 1.7) % 6.28,
@@ -340,14 +352,33 @@ export class UnitView {
     this.euler.set(view.pitch + view.suspPitch.pos, heading, view.roll + view.suspRoll.pos, 'YXZ');
     view.root.quaternion.setFromEuler(this.euler);
 
-    if (this.effects && !u.isAir && u.alive && simDt > 0 && u.speed > 3 && sim.map.coverAt(x, z) === COVER.OPEN) {
+    const decals = this.effects?.decals;
+    if (decals?.tracksOn && !u.isAir && u.alive && simDt > 0 && u.speed > 0.5 && !u.isInfantry && decals.nearFocus(x, z)) {
+      view.trackAcc += u.speed * simDt;
+      if (view.trackAcc >= TRACK_MARK_STEP_M) {
+        view.trackAcc %= TRACK_MARK_STEP_M;
+        const cover = sim.map.coverAt(x, z);
+        if (cover === COVER.OPEN || cover === COVER.ROAD || cover === COVER.FOREST) {
+          const tracked = u.spec.mobility === 'tracked';
+          const tw = tracked ? Math.min(0.75, u.spec.size.w * 0.2) : 0.35;
+          const off = u.spec.size.w * 0.5 - tw * 0.5 - 0.05;
+          const rx = Math.cos(heading);
+          const rz = -Math.sin(heading);
+          decals.addTrack(x + rx * off, z + rz * off, heading, tw);
+          decals.addTrack(x - rx * off, z - rz * off, heading, tw);
+        }
+      }
+    }
+    const dustCover = this.effects && !u.isAir && u.alive && simDt > 0 && u.speed > 3 ? sim.map.coverAt(x, z) : -1;
+    if (dustCover === COVER.OPEN || dustCover === COVER.ROAD) {
       view.dustTimer += simDt;
-      if (view.dustTimer >= 0.25) {
-        view.dustTimer %= 0.25;
-        const back = u.spec.size.l * 0.55;
+      const every = DUST_INTERVAL_S;
+      if (view.dustTimer >= every) {
+        view.dustTimer %= every;
+        const back = u.spec.size.l * 0.5;
         const fx = Math.sin(heading);
         const fz = Math.cos(heading);
-        this.effects.dustPuff(x - fx * back, y, z - fz * back, -fx * 1.5, -fz * 1.5);
+        this.effects!.dustPuff(x - fx * back, y, z - fz * back, -fx * 1.5, -fz * 1.5, u.speed, u.spec.size.w, dustCover === COVER.ROAD);
       }
     } else {
       view.dustTimer = Math.min(view.dustTimer, 0.2);

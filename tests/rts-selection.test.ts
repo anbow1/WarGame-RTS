@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { GameMap } from '../src/rts/map/gameMap';
-import { MAX_DIST, MIN_DIST, RtsCamera } from '../src/rts/ui/camera';
+import { cameraPitch, LOW_VIEW_START_M, roofClearY, MAX_DIST, MIN_DIST, RtsCamera } from '../src/rts/ui/camera';
 import {
   addCommandGroup,
   DESELECT_AFTER_ORDER_TOUCH,
@@ -41,6 +41,33 @@ describe('camera zoom at MIN_DIST = 18', () => {
     expect(camera.near).toBe(0.5);
     const camGround = Math.max(map.heightAt(camera.position.x, camera.position.z), 0);
     expect(camera.position.y).toBeGreaterThanOrEqual(camGround + 5);
+  });
+});
+
+describe('low camera view close in', () => {
+  it('drops from ~45° at the start of the low view to under 20° at MIN_DIST, horizon in sight', () => {
+    const deg = (r: number) => (r * 180) / Math.PI;
+    expect(deg(cameraPitch(MIN_DIST))).toBeLessThan(20);
+    expect(deg(cameraPitch(LOW_VIEW_START_M))).toBeGreaterThan(40);
+    expect(deg(cameraPitch(1400))).toBeGreaterThan(55);
+    // monotonic: zooming out never lowers the view
+    let prev = 0;
+    for (let d = MIN_DIST; d <= MAX_DIST; d *= 1.18) {
+      const p = cameraPitch(d);
+      expect(p).toBeGreaterThanOrEqual(prev - 1e-9);
+      prev = p;
+    }
+  });
+});
+
+describe('camera over roofs', () => {
+  it('rises over a house between the camera and its target, not over open ground', () => {
+    // a 12 m house from x = 5 to 15; the target at x = 0, the camera out at x = 20
+    const map = { heightAt: () => 0, buildingHeightAt: (x: number) => (x > 5 && x < 15 ? 12 : 0) } as unknown as GameMap;
+    const need = roofClearY(map, 0, 0, 0, 20, 0);
+    expect(need).toBeGreaterThan(13.5);
+    const open = { heightAt: () => 0, buildingHeightAt: () => 0 } as unknown as GameMap;
+    expect(roofClearY(open, 0, 0, 0, 20, 0)).toBe(-Infinity);
   });
 });
 

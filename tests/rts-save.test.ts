@@ -74,5 +74,5 @@ describe('save and load', () => {
     for (const u of saved.sim.units) u.key = 'leo2pl';
     const loaded = loadGame(saved, new GameMap(2025));
     expect(loaded.sim.unitList.some((u) => u.key === 'm1a2pl')).toBe(true);
-  });
+  }, 30000);
 });

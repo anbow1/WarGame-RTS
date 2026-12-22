@@ -2,13 +2,18 @@
 // ground target and grows with zoom; shadows switch off when the view is too high to see them.
 
 import * as THREE from 'three';
+import { applyAtmosphere, driftClouds, installAtmosphere, makeSky } from './atmosphere';
 import { type DeviceInfo, detectDeviceInfo, isIosDevice, type QualityPreset } from './textureBudget';
+import { HDR_OUTPUT, PostProcess } from './post';
+import { weather } from './weather';
 
 export interface RtsQuality {
   shadows: boolean;
   shadowMapSize: number;
   pixelRatioCap: number;
   antialias?: boolean;
+  /** ambient occlusion and glow of bright spots (post.ts) */
+  post?: boolean;
   /** trees closer than this get full branch cards (m) */
   treeFull: number;
   /** closer than this: lite cards; beyond: impostors (m) */
@@ -21,12 +26,14 @@ export interface RtsQuality {
   grass: { radius: number; density: number } | null;
   /** bushes: draw distance (m) and share of the high-preset count */
   bushes: { distance: number; density: number };
+  /** villages beyond this are drawn as simple houses (m) */
+  houseDistance: number;
 }
 
 export const RTS_QUALITY: Record<'high' | 'low' | 'minimal', RtsQuality> = {
-  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, antialias: true, treeFull: 100, treeLite: 380, treeDistance: 4200, ground: 'full', grass: { radius: 70, density: 22 }, bushes: { distance: 1500, density: 1 } },
-  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, antialias: false, treeFull: 50, treeLite: 220, treeDistance: 2600, ground: 'lite', grass: { radius: 35, density: 11 }, bushes: { distance: 800, density: 0.7 } },
-  minimal: { shadows: false, shadowMapSize: 1024, pixelRatioCap: 0.75, antialias: false, treeFull: 25, treeLite: 120, treeDistance: 1500, ground: 'flat', grass: null, bushes: { distance: 400, density: 0.35 } },
+  high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, antialias: true, post: true, treeFull: 100, treeLite: 380, treeDistance: 4200, ground: 'full', grass: { radius: 75, density: 34 }, bushes: { distance: 1500, density: 1 }, houseDistance: 1100 },
+  low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, antialias: false, treeFull: 50, treeLite: 220, treeDistance: 2600, ground: 'lite', grass: { radius: 38, density: 15 }, bushes: { distance: 800, density: 0.7 }, houseDistance: 350 },
+  minimal: { shadows: false, shadowMapSize: 1024, pixelRatioCap: 0.75, antialias: false, treeFull: 25, treeLite: 120, treeDistance: 1500, ground: 'flat', grass: null, bushes: { distance: 400, density: 0.35 }, houseDistance: 90 },
 };
 
 /** Applies iOS/iPadOS renderer caps (pixel ratio, shadow map size, antialias) for a quality preset. */
@@ -38,6 +45,7 @@ export function qualityForDevice(preset: QualityPreset, device: DeviceInfo = det
     shadowMapSize: Math.min(base.shadowMapSize, 1024),
     pixelRatioCap: Math.min(base.pixelRatioCap, preset === 'high' ? 1.5 : 1),
     antialias: preset === 'high',
+    post: false,
   };
 }
 
@@ -177,19 +185,27 @@ export function resetIosPageZoom(): void {
   }, 0);
 }
 
-export const SUN_COLOR = 0xfff1dc;
-export const SUN_INTENSITY = 3.1;
 export const SUN_DIR = new THREE.Vector3(-0.45, 0.72, 0.52).normalize();
 
-const SKY_TOP = new THREE.Color(0x5d86b8);
-const SKY_HORIZON = new THREE.Color(0xc9d6df);
+/** depth range of the sun's shadow camera (m) */
+const SHADOW_NEAR = 10;
+const SHADOW_FAR = 6000;
+
+/**
+ * Shadow offsets for a given texel size (m). They must follow the texel: too large and a vehicle's
+ * shadow disappears close up, too small and flat ground shadows itself when zoomed out.
+ */
+export function shadowBias(texel: number): { bias: number; normalBias: number } {
+  return { bias: -(0.03 + texel * 0.6) / (SHADOW_FAR - SHADOW_NEAR), normalBias: 0.02 + texel * 0.8 };
+}
 
 export class RtsScene {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(40, 1, 2, 30000);
-  readonly sun = new THREE.DirectionalLight(SUN_COLOR, SUN_INTENSITY);
-  readonly hemi = new THREE.HemisphereLight(0xbcd2ea, 0x55513f, 0.9);
+  readonly weather = weather();
+  readonly sun = new THREE.DirectionalLight(this.weather.sunColor, this.weather.sunIntensity);
+  readonly hemi = new THREE.HemisphereLight(this.weather.hemiSky, this.weather.hemiGround, this.weather.hemiIntensity);
   /** sun direction (towards the sun) */
   readonly sunDir = SUN_DIR.clone();
 
@@ -197,6 +213,7 @@ export class RtsScene {
   onContextRestored?: () => void;
 
   private readonly isIos = isIosDevice(detectDeviceInfo());
+  private post: PostProcess | null = null;
   private contextLost = false;
   private lastViewportW = 0;
   private lastViewportH = 0;
@@ -217,14 +234,22 @@ export class RtsScene {
     canvas.style.width = '';
     canvas.style.height = '';
 
-    const antialias = this.quality.antialias ?? this.quality.shadows;
+    // patches three's shader chunks, so it must come before the first material compiles
+    installAtmosphere(this.quality.ground === 'full' ? 3 : this.quality.ground === 'lite' ? 2 : 1);
+    applyAtmosphere(this.weather, this.sunDir);
+    if (this.quality.post && !this.isIos) this.post = new PostProcess();
+    // with post-processing the scene target is the multisampled one
+    const antialias = !this.post && (this.quality.antialias ?? this.quality.shadows);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
+    // several passes make one frame: the counters are reset per frame in render()
+    this.renderer.info.autoReset = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.95;
+    this.renderer.toneMappingExposure = this.weather.exposure * (this.post ? 1.08 : 1);
     this.renderer.shadowMap.enabled = this.quality.shadows;
     this.renderer.shadowMap.autoUpdate = this.quality.shadows;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    HDR_OUTPUT.value = this.post ? 1 : 0;
     this.resize();
 
     canvas.addEventListener('webglcontextlost', (e) => {
@@ -247,16 +272,18 @@ export class RtsScene {
       this.resize();
     });
 
-    this.scene.background = this.makeSkyTexture();
-    this.scene.fog = new THREE.Fog(SKY_HORIZON.clone(), 6000, 22000);
+    const sky = makeSky(this.weather, this.sunDir, true);
+    // last of the opaque objects: only the pixels left free by the terrain are shaded
+    sky.renderOrder = 1000;
+    this.scene.add(sky);
+    // switches the fog code on in every material; its values live in atmosphere.ts
+    this.scene.fog = new THREE.FogExp2(this.weather.horizon, this.weather.fogDensity);
     this.scene.environment = this.makeEnvironment();
-    this.scene.environmentIntensity = 0.45;
+    this.scene.environmentIntensity = this.weather.envIntensity;
 
     this.sun.castShadow = this.quality.shadows;
     if (this.quality.shadows) {
       this.sun.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
-      this.sun.shadow.bias = -0.0004;
-      this.sun.shadow.normalBias = 0.6;
     }
     this.scene.add(this.sun, this.sun.target, this.hemi);
   }
@@ -284,6 +311,7 @@ export class RtsScene {
     this.lastCap = this.quality.pixelRatioCap;
     // Update size and pixelRatio in one step without overriding CSS width/height 100%.
     this.renderer.setDrawingBufferSize(m.cssWidth, m.cssHeight, m.pixelRatio);
+    this.post?.setSize(this.canvas.width, this.canvas.height);
     this.renderer.setScissor(0, 0, m.cssWidth, m.cssHeight);
     this.renderer.setScissorTest(false);
     this.camera.aspect = m.cssWidth / m.cssHeight;
@@ -302,16 +330,38 @@ export class RtsScene {
     cam.right = extent;
     cam.top = extent;
     cam.bottom = -extent;
-    cam.near = 10;
-    cam.far = 6000;
+    cam.near = SHADOW_NEAR;
+    cam.far = SHADOW_FAR;
     cam.updateProjectionMatrix();
     // snap to shadow texels so the shadows do not shimmer while panning
     const texel = (extent * 2) / this.quality.shadowMapSize;
+    Object.assign(this.sun.shadow, shadowBias(texel));
     const sx = Math.round(x / texel) * texel;
     const sz = Math.round(z / texel) * texel;
     this.sun.target.position.set(sx, y, sz);
     this.sun.position.set(sx + this.sunDir.x * 3000, y + this.sunDir.y * 3000, sz + this.sunDir.z * 3000);
     this.sun.castShadow = viewDist < 3500;
+  }
+
+  /** True while ambient occlusion and glow are on. */
+  get postOn(): boolean {
+    return this.post !== null;
+  }
+
+  /** Falls back to drawing straight to the screen (materials compile once more). */
+  dropPost(): void {
+    if (!this.post) return;
+    this.post.dispose();
+    this.post = null;
+    HDR_OUTPUT.value = 0;
+    this.renderer.setRenderTarget(null);
+  }
+
+  /** Compiles every material for the target it will be drawn to. */
+  compile(): void {
+    this.renderer.setRenderTarget(this.post?.scene ?? null);
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
   }
 
   render(): void {
@@ -328,50 +378,23 @@ export class RtsScene {
     ) {
       this.resize();
     }
-    this.renderer.render(this.scene, this.camera);
+    driftClouds(performance.now() / 1000);
+    this.renderer.info.reset();
+    if (this.post) this.post.render(this.renderer, this.scene, this.camera);
+    else this.renderer.render(this.scene, this.camera);
   }
 
-  private makeSkyTexture(): THREE.Texture {
-    const c = document.createElement('canvas');
-    c.width = 4;
-    c.height = 256;
-    const g = c.getContext('2d')!;
-    const grad = g.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, `#${SKY_TOP.getHexString()}`);
-    grad.addColorStop(0.62, `#${SKY_HORIZON.getHexString()}`);
-    grad.addColorStop(1, '#b7c0b8');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, 4, 256);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  }
-
-  /** Prefiltered environment from a gradient sky with a sun glow, for reflections and ambient. */
+  /** Prefiltered environment from the cloudless sky, for reflections and ambient. */
   private makeEnvironment(): THREE.Texture {
     const skyScene = new THREE.Scene();
-    const geo = new THREE.SphereGeometry(100, 32, 16);
-    const mat = new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      uniforms: { top: { value: SKY_TOP }, horizon: { value: SKY_HORIZON }, sun: { value: this.sunDir } },
-      vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-      fragmentShader: `
-        uniform vec3 top; uniform vec3 horizon; uniform vec3 sun; varying vec3 vDir;
-        void main(){
-          float h = clamp(vDir.y, -1., 1.);
-          vec3 c = mix(horizon, top, pow(max(h, 0.), 0.6));
-          c = mix(c, vec3(0.32, 0.31, 0.27), smoothstep(0.0, -0.15, h));
-          c += vec3(1.0, 0.9, 0.7) * pow(max(dot(normalize(vDir), sun), 0.), 64.) * 6.;
-          gl_FragColor = vec4(c, 1.);
-        }`,
-    });
-    skyScene.add(new THREE.Mesh(geo, mat));
+    const sky = makeSky(this.weather, this.sunDir, false);
+    skyScene.add(sky);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const pmremSize = this.isIos ? 64 : 256;
     const env = pmrem.fromScene(skyScene, 0.02, 0.1, 100, { size: pmremSize }).texture;
     pmrem.dispose();
-    geo.dispose();
-    mat.dispose();
+    sky.geometry.dispose();
+    sky.material.dispose();
     return env;
   }
 }

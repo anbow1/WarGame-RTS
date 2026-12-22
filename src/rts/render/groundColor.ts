@@ -10,9 +10,9 @@ import { CROP_FAMILY, CROPS } from './groundField';
 
 export const GROUND_TEX = 2048;
 
-const MEADOW: [number, number, number] = [104, 132, 66];
+const MEADOW: [number, number, number] = [104, 119, 70];
 const FOREST_FLOOR: [number, number, number] = [52, 66, 38];
-const GARDEN: [number, number, number] = [98, 116, 70];
+const GARDEN: [number, number, number] = [96, 108, 70];
 const MUD: [number, number, number] = [92, 84, 64];
 
 /**
