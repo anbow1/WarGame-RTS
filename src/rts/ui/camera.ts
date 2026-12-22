@@ -29,15 +29,22 @@ export const LOW_VIEW_START_M = 110;
 /** Pitch (rad) the low view reaches at MIN_DIST before the player's tilt. */
 export const LOW_VIEW_PITCH = 0.31;
 
+/** 0 from LOW_VIEW_START_M outwards, rising smoothly to 1 at the closest zoom. */
+function lowView(dist: number): number {
+  const k = Math.max(0, Math.min(1, (LOW_VIEW_START_M - dist) / (LOW_VIEW_START_M - MIN_DIST)));
+  return k * k * (3 - 2 * k);
+}
+
+/** How far (rad) the close view looks above its target, so the horizon and the sky come into frame. */
+const LOW_VIEW_RAISE = 0.1;
+
 /** Camera pitch above the horizon (rad) for a zoom distance and the player's tilt offset. */
 export function cameraPitch(dist: number, tilt = 0): number {
   const t = Math.log(dist / MIN_DIST) / Math.log(MAX_DIST / MIN_DIST);
   const auto = 0.66 + t * 0.6;
-  // smoothstep from LOW_VIEW_START_M down to MIN_DIST: 0 far, 1 at the closest zoom
-  const k = Math.max(0, Math.min(1, (LOW_VIEW_START_M - dist) / (LOW_VIEW_START_M - MIN_DIST)));
-  const low = k * k * (3 - 2 * k);
-  const base = auto + (LOW_VIEW_PITCH - auto) * low;
-  const minPitch = Math.max(0.25, Math.min(0.45, 5.5 / dist));
+  const base = auto + (LOW_VIEW_PITCH - auto) * lowView(dist);
+  // the player may tilt a close view further down, towards the sky
+  const minPitch = tilt < 0 ? Math.max(0.16, Math.min(0.45, 3.5 / dist)) : Math.max(0.25, Math.min(0.45, 5.5 / dist));
   return Math.min(1.5, Math.max(minPitch, base + tilt));
 }
 
@@ -143,6 +150,7 @@ export class RtsCamera {
     z = Math.max(-MAP_HALF_M * 1.6, Math.min(MAP_HALF_M * 1.6, z));
     camera.position.set(x, y, z);
     camera.lookAt(this.tx, this.ty, this.tz);
+    camera.rotateX(LOW_VIEW_RAISE * lowView(this.dist));
     camera.far = Math.max(12000, this.dist * 4);
     camera.near = Math.max(0.5, this.dist / 400);
     camera.updateProjectionMatrix();

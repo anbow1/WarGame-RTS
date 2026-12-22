@@ -487,11 +487,12 @@ async function loadBuildingSet(
 export function gableRoof(w: number, d: number, h: number): THREE.BufferGeometry {
   const x = w / 2;
   const z = d / 2;
+  // counter-clockwise seen from outside
   const v = [
-    -x, 0, -z, 0, h, -z, 0, h, z, -x, 0, -z, 0, h, z, -x, 0, z,
-    x, 0, -z, x, 0, z, 0, h, z, x, 0, -z, 0, h, z, 0, h, -z,
-    -x, 0, -z, x, 0, -z, 0, h, -z,
-    -x, 0, z, 0, h, z, x, 0, z,
+    -x, 0, -z, 0, h, z, 0, h, -z, -x, 0, -z, -x, 0, z, 0, h, z,
+    x, 0, -z, 0, h, z, x, 0, z, x, 0, -z, 0, h, -z, 0, h, z,
+    -x, 0, -z, 0, h, -z, x, 0, -z,
+    -x, 0, z, x, 0, z, 0, h, z,
   ];
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
@@ -501,13 +502,13 @@ export function gableRoof(w: number, d: number, h: number): THREE.BufferGeometry
 
 /** Paints a non-indexed BufferGeometry with a uniform linear vertex colour and strips extra attributes. */
 export function paintGeometry(g: THREE.BufferGeometry, c: THREE.Color): void {
-  const lin = c.clone().convertSRGBToLinear();
+  // THREE.Color already holds linear values
   const n = g.getAttribute('position').count;
   const a = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
-    a[i * 3] = lin.r;
-    a[i * 3 + 1] = lin.g;
-    a[i * 3 + 2] = lin.b;
+    a[i * 3] = c.r;
+    a[i * 3 + 1] = c.g;
+    a[i * 3 + 2] = c.b;
   }
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
   for (const k of Object.keys(g.attributes)) {
@@ -552,6 +553,12 @@ export interface BuildingInstanceRef {
 
 /** side of the map cells building instances are grouped by, for frustum culling (m) */
 const BUILDING_CELL_M = 700;
+
+/** Key of the map cell a building at (x, z) belongs to; also set as `userData.cell` on its meshes. */
+export function buildingCell(x: number, z: number): string {
+  return `${Math.floor(x / BUILDING_CELL_M)},${Math.floor(z / BUILDING_CELL_M)}`;
+}
+
 const WHITE = new THREE.Color(0xffffff);
 
 async function buildChurches(
@@ -712,7 +719,7 @@ export async function buildGlbBuildings(
   const byCell = <T extends { x: number; z: number }>(list: T[]): T[][] => {
     const cells = new Map<string, T[]>();
     for (const p of list) {
-      const key = `${Math.floor(p.x / BUILDING_CELL_M)},${Math.floor(p.z / BUILDING_CELL_M)}`;
+      const key = buildingCell(p.x, p.z);
       let c = cells.get(key);
       if (!c) cells.set(key, (c = []));
       c.push(p);
@@ -732,6 +739,7 @@ export async function buildGlbBuildings(
         inst.setColorAt(i, WHITE);
         if (refsOut) refsOut[p.bi]?.push({ mesh: inst, index: i, x: p.x, y: p.y, z: p.z, yaw: p.yaw, sx: p.sx, sy: p.sy, sz: p.sz });
       }
+      inst.userData.cell = buildingCell(placements[0]!.x, placements[0]!.z);
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       inst.computeBoundingSphere();
@@ -752,6 +760,7 @@ export async function buildGlbBuildings(
       plinths.setColorAt(i, WHITE);
       if (refsOut) refsOut[p.bi]?.push({ mesh: plinths, index: i, x: p.x, y: p.y, z: p.z, yaw: p.yaw, sx: p.sx, sy: p.sy, sz: p.sz });
     }
+    plinths.userData.cell = buildingCell(plinthPlacements[0]!.x, plinthPlacements[0]!.z);
     plinths.instanceMatrix.needsUpdate = true;
     if (plinths.instanceColor) plinths.instanceColor.needsUpdate = true;
     plinths.computeBoundingSphere();

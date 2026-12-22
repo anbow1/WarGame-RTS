@@ -121,7 +121,14 @@ Porównanie ze zwiastunem gry Armata. Zmiany:
 - Ślady gąsienic i kół oraz wypalenia (`render/decals.ts`, z Tanks `src/world/decals.ts`): pierścień instancji, wysyłane tylko nowe instancje. Ślady tylko w 900 m od celu kamery. "Minimalna" nie ma śladów ani wypaleń.
 - Auta w miastach (`render/parkedCars.ts`): 8 modeli z "Generic passenger car pack" (Comrade1280, CC BY, wersje `_lod2` z `anbow1/fps`, około 1450 trójkątów), w `public/models/rts/cars/`. Stoją przy krawężniku ulic miejskich. Gęstość: wysoka 0,32, niska 0,22, minimalna 0,1 (na mapie kampanii 219 / 146 / 70 aut). Pojazd wojskowy, który najedzie na auto, albo wybuch obok zostawia spłaszczony, spalony wrak (tylko grafika, symulacja aut nie zna).
 - Tekstura ziemi z bliska: bez zmian, gra ma już zdjęcia Poly Haven (kafel 1,6 m, na "wysokiej" z mapami normalnych).
-- Ustawienia "wysoka" nie da się sprawdzić w chmurze (brak karty graficznej, grafika się resetuje). Sprawdzone na "niska" i na osobnej stronie podglądu efektów.
+- "Wysoka" działa w chmurze, tylko bardzo wolno. Zrzuty rób na zbudowanej grze (`vite build` + `vite preview`), nie na serwerze dev, bo ten przeładowuje stronę przy każdej zmianie pliku. Płynności na prawdziwym sprzęcie nie da się tam zmierzyć.
+- Niska kamera widzi horyzont, więc bez zabezpieczeń gra rysuje domy z całej mapy. Dlatego domy są w komórkach 700 m (`worldView.ts`, `HouseCell`): dalej niż `houseDistance` od kamery komórka to jedna prosta bryła. Przy zmianach kamery sprawdzaj liczbę trójkątów przy ziemi.
+
+## Niebo, światło i pogoda
+
+- `render/weather.ts`: dwa zestawy, "front burzowy" (domyślny) i "pogodnie", wybór w menu. Tylko grafika, symulacja pogody nie zna.
+- `render/atmosphere.ts` (z `anbow1/tanks`): chmury na niebie, ich cienie sunące po ziemi i mgła gęstsza w dolinach. Wpięte w shadery three.js (`ShaderChunk`), bez dodatkowych przebiegów. `installAtmosphere` musi być wołane przed pierwszym materiałem.
+- Tolerancja cieni słońca rośnie z wielkością teksla (`shadowBias`). Stała wartość 0,6 kasowała z bliska cień czołgu.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

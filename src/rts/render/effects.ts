@@ -9,6 +9,7 @@ import type { Side } from '../config';
 import type { Sim, SimEvent } from '../sim/sim';
 import { smokeRadius } from '../sim/support';
 import type { Decals } from './decals';
+import { weather } from './weather';
 
 const MAX_PARTICLES = 6000;
 const MAX_LINES = 1200;
@@ -131,7 +132,9 @@ class Particles {
           mv.xy += position.xy * psize * 0.5;
           gl_Position = projectionMatrix * mv;
         }`,
+      uniforms: { uLight: { value: weather().smokeLight } },
       fragmentShader: `
+        uniform float uLight;
         varying vec4 vColor; varying vec2 vUv; varying float vRand; varying vec4 vGround;
         float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)) + vRand * 91.7) * 43758.5453); }
         float vnoise(vec2 p){
@@ -166,6 +169,9 @@ class Particles {
             // lighter on top, darker underneath, slightly grey
             rgb *= mix(0.78, 1.05, vUv.y * 0.5 + 0.5) * (0.92 + 0.12 * n);
             rgb = mix(rgb, vec3(dot(rgb, vec3(0.333))), 0.15);
+          #endif
+          #if !ADDITIVE
+            rgb *= uLight; // smoke and dust are unlit: dimmer under a dark sky
           #endif
           gl_FragColor = vec4(rgb, vColor.a * a);
         }`,

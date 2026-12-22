@@ -9,7 +9,7 @@ import type { GameMap } from '../map/gameMap';
 import { WRECKED_HEIGHT_SCALE } from '../sim/garrison';
 import type { Sim } from '../sim/sim';
 import { type BridgeState, BridgeView, loadBridgeTemplate } from './bridgeView';
-import { buildGlbBuildings, type BuildingInstanceRef, gableRoof, paintGeometry } from './buildingModels';
+import { buildGlbBuildings, buildingCell, type BuildingInstanceRef, gableRoof, paintGeometry } from './buildingModels';
 import { BushView } from './bushView';
 import { ForestView, type ForestQuality } from './forestView';
 import { glbDepot } from './glbModels';
@@ -21,7 +21,10 @@ export class WorldView {
   readonly forest: ForestView;
   readonly bushes: BushView;
   readonly ready: Promise<void>;
-  private houses: THREE.Object3D;
+  private readonly houses: THREE.Group;
+  private readonly houseCells: Map<string, HouseCell>;
+  /** beyond this distance (m) a village is drawn as one simple mesh per cell */
+  private houseDistance: number;
   private bridgePlaceholder: THREE.Group | null;
   private bridgeView: BridgeView | null = null;
   private readonly bridgeStates = new Map<number, BridgeState>();
@@ -30,11 +33,12 @@ export class WorldView {
   private readonly wreckedApplied = new Set<number>();
   private readonly depotViews = new Map<string, { root: THREE.Group; intact: THREE.Object3D | null; destroyed: THREE.Object3D | null }>();
 
-  constructor(map: GameMap, quality: RtsQuality, budget?: TextureBudget) {
+  constructor(private readonly map: GameMap, quality: RtsQuality, budget?: TextureBudget) {
     this.shadows = quality.shadows;
     this.forest = new ForestView(map, forestQuality(quality));
     this.bushes = new BushView(map, { ...quality.bushes, shadows: quality.shadows });
-    this.houses = buildHouses(map, this.shadows);
+    this.houseDistance = quality.houseDistance;
+    ({ group: this.houses, cells: this.houseCells } = buildHouses(map, this.shadows));
     this.bridgePlaceholder = buildBridges(map);
     this.group.add(this.forest.group, this.bushes.group, this.houses, this.bridgePlaceholder, buildWater(), buildApron(map));
     const effectiveBudget = budget ?? computeTextureBudget(quality.ground === 'full' ? 'high' : quality.ground === 'lite' ? 'low' : 'minimal');
@@ -46,6 +50,7 @@ export class WorldView {
 
   setQuality(q: RtsQuality): void {
     this.shadows = q.shadows;
+    this.houseDistance = q.houseDistance;
     this.forest.setQuality(forestQuality(q));
     setBuildingShadows(this.houses, q.shadows);
     if (this.bridgePlaceholder) setBuildingShadows(this.bridgePlaceholder, q.shadows);
@@ -62,11 +67,19 @@ export class WorldView {
   update(cam: THREE.Vector3, viewDist: number): void {
     this.forest.update(cam, viewDist);
     this.bushes.update(cam);
+    // a low camera sees to the horizon: full models only for the villages near it
+    for (const c of this.houseCells.values()) {
+      if (c.models.length === 0) continue;
+      const near = Math.hypot(cam.x - c.x, cam.y, cam.z - c.z) - c.r < this.houseDistance;
+      if (c.mesh.visible !== near) continue;
+      c.mesh.visible = !near;
+      for (const m of c.models) m.visible = near;
+    }
   }
 
   /** Darkens and lowers any newly wrecked buildings on the loaded building instances. */
   syncBuildings(sim: Sim): void {
-    if (!this.glbRefs) return;
+    if (!this.glbRefs) return; // loading: applied once the models are in
     const m = new THREE.Matrix4();
     const pos = new THREE.Vector3();
     const q = new THREE.Quaternion();
@@ -75,6 +88,9 @@ export class WorldView {
     for (let bi = 0; bi < sim.buildings.length; bi++) {
       if (!sim.buildings[bi]?.wrecked || this.wreckedApplied.has(bi)) continue;
       this.wreckedApplied.add(bi);
+      const b = this.map.buildings[bi]!;
+      const cell = this.houseCells.get(buildingCell(b.x, b.z));
+      if (cell) wreckHouse(cell, bi, dark);
       for (const ref of this.glbRefs[bi] ?? []) {
         pos.set(ref.x, ref.y, ref.z);
         q.setFromAxisAngle(UP, ref.yaw);
@@ -136,15 +152,14 @@ export class WorldView {
       const refs: BuildingInstanceRef[][] = Array.from({ length: map.buildings.length }, () => []);
       const glbBuildings = await buildGlbBuildings(map, this.shadows, budget, refs);
       setBuildingShadows(glbBuildings, this.shadows);
-      this.group.remove(this.houses);
-      if ((this.houses as THREE.Mesh).isMesh) {
-        const mesh = this.houses as THREE.Mesh;
-        mesh.geometry.dispose();
-        (mesh.material as THREE.Material).dispose();
+      for (const o of glbBuildings.children) {
+        const cell = this.houseCells.get(o.userData.cell as string);
+        if (!cell) continue; // churches: one mesh, always shown
+        o.visible = false;
+        cell.models.push(o);
       }
-      this.houses = glbBuildings;
       this.glbRefs = refs;
-      this.group.add(this.houses);
+      this.houses.add(glbBuildings);
     } catch (err) {
       console.warn('Building glTF models unavailable, keeping procedural buildings:', err);
     }
@@ -180,14 +195,29 @@ function forestQuality(q: RtsQuality): ForestQuality {
 
 const UP = new THREE.Vector3(0, 1, 0);
 
-/** Every house in one vertex-coloured mesh: plastered or brick walls, tiled or sheet roofs. */
-function buildHouses(map: GameMap, shadows: boolean): THREE.Mesh {
-  const parts: THREE.BufferGeometry[] = [];
+/** One map cell of simple houses: plastered or brick walls, tiled or sheet roofs, one draw call. */
+interface HouseCell {
+  mesh: THREE.Mesh;
+  /** centre and reach of the houses in the cell (m) */
+  x: number;
+  z: number;
+  r: number;
+  /** vertex range [from, to) and ground height of each building in the cell */
+  ranges: Map<number, { from: number; to: number; y: number }>;
+  /** the full models of the same houses, once loaded */
+  models: THREE.Object3D[];
+}
+
+/** Simple houses, shown until the models load and in place of them in the distance. */
+export function buildHouses(map: GameMap, shadows: boolean): { group: THREE.Group; cells: Map<string, HouseCell> } {
   const walls = [0xd8cfb8, 0xcbbf9c, 0xa8563f, 0xe2dccb, 0x9a8f7c];
   const roofs = [0x8e3b2a, 0x6f3a2c, 0x4a4a4a, 0x7a6a5a];
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
+  const build = new Map<string, { parts: THREE.BufferGeometry[]; verts: number; ranges: HouseCell['ranges'] }>();
   map.buildings.forEach((b, k) => {
+    // churches have a single far-visible model of their own
+    if (b.kind === 5) return;
     const y = map.heightAt(b.x, b.z);
     const h = hash2(k, 7, map.seed);
     const wall = new THREE.Color(b.kind === 1 ? 0x7c6650 : walls[Math.floor(h * walls.length)]!);
@@ -198,19 +228,50 @@ function buildHouses(map: GameMap, shadows: boolean): THREE.Mesh {
     q.setFromAxisAngle(UP, b.rot);
     m.compose(new THREE.Vector3(b.x, y, b.z), q, new THREE.Vector3(1, 1, 1));
     body.applyMatrix4(m);
-    parts.push(body);
+    const key = buildingCell(b.x, b.z);
+    let c = build.get(key);
+    if (!c) build.set(key, (c = { parts: [], verts: 0, ranges: new Map() }));
+    const from = c.verts;
+    c.parts.push(body);
+    c.verts += body.getAttribute('position').count;
     if (b.kind !== 2) {
       const roofGeo = gableRoof(b.w + 0.8, b.d + 0.8, b.h - wallH).translate(0, wallH, 0);
       paintGeometry(roofGeo, roof);
       roofGeo.applyMatrix4(m);
-      parts.push(roofGeo);
+      c.parts.push(roofGeo);
+      c.verts += roofGeo.getAttribute('position').count;
     }
+    c.ranges.set(k, { from, to: c.verts, y });
   });
-  const merged = mergeGeometries(parts)!;
-  const mesh = new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
-  mesh.castShadow = shadows;
-  mesh.receiveShadow = shadows;
-  return mesh;
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+  const group = new THREE.Group();
+  const cells = new Map<string, HouseCell>();
+  for (const [key, c] of build) {
+    const geo = mergeGeometries(c.parts)!;
+    for (const p of c.parts) p.dispose();
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = shadows;
+    mesh.receiveShadow = shadows;
+    group.add(mesh);
+    const s = geo.boundingSphere!;
+    cells.set(key, { mesh, x: s.center.x, z: s.center.z, r: s.radius, ranges: c.ranges, models: [] });
+  }
+  return { group, cells };
+}
+
+/** Squashes and darkens a wrecked building in its cell's simple mesh, like its full model. */
+function wreckHouse(c: HouseCell, bi: number, dark: THREE.Color): void {
+  const r = c.ranges.get(bi);
+  if (!r) return;
+  const pos = c.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const col = c.mesh.geometry.getAttribute('color') as THREE.BufferAttribute;
+  for (let i = r.from; i < r.to; i++) {
+    pos.setY(i, r.y + (pos.getY(i) - r.y) * WRECKED_HEIGHT_SCALE);
+    col.setXYZ(i, col.getX(i) * dark.r, col.getY(i) * dark.g, col.getZ(i) * dark.b);
+  }
+  pos.needsUpdate = true;
+  col.needsUpdate = true;
 }
 
 function buildBridges(map: GameMap): THREE.Group {

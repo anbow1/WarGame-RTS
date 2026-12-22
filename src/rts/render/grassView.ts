@@ -11,7 +11,9 @@ import * as THREE from 'three';
 import { G } from '../../render/shaderPatch';
 import { CELL_M, GRID_N, MAP_HALF_M, MAP_SIZE_M } from '../config';
 import { COVER, type GameMap } from '../map/gameMap';
-import { SUN_COLOR, SUN_DIR, SUN_INTENSITY } from './scene';
+import { atmosphereUniforms, cloudGlsl } from './atmosphere';
+import { SUN_DIR } from './scene';
+import { weather } from './weather';
 
 export interface GrassQuality {
   /** outer radius of the grass around the focus (m) */
@@ -69,7 +71,8 @@ varying vec3 vN;
 varying vec3 vCol;
 varying float vT;
 varying vec3 vWorld;
-
+varying float vCloud;
+${cloudGlsl(2)}
 const float HALF = ${MAP_HALF_M.toFixed(1)};
 const float SIZE = ${MAP_SIZE_M.toFixed(1)};
 const float CELL = ${CELL_M.toFixed(1)};
@@ -138,6 +141,7 @@ void main() {
   vec3 tint = mix(vec3(0.9, 1.1, 0.78), vec3(1.2, 1.02, 0.68), dry);
   float shade = mix(0.42, 1.2, t) * (0.82 + 0.36 * r1);
   vCol = ground * tint * shade;
+  vCloud = tk_cloudShadow(vec3(xz.x, gy, xz.y));
 
   gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
   if (scale < 0.02) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -151,17 +155,25 @@ varying vec3 vN;
 varying vec3 vCol;
 varying float vT;
 varying vec3 vWorld;
+varying float vCloud;
 
 void main() {
   vec3 n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
   float ndl = max(dot(n, uSunDir), 0.0);
   vec3 view = normalize(vWorld - cameraPosition);
   float back = pow(max(dot(view, uSunDir), 0.0), 3.0);
-  vec3 light = uSunCol * (0.12 + 0.88 * ndl + 0.55 * back * vT) + uAmbient;
+  vec3 light = uSunCol * vCloud * (0.12 + 0.88 * ndl + 0.55 * back * vT) + uAmbient;
   gl_FragColor = vec4(vCol * light, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
+
+/** Sky light on the blades, in proportion to the hemisphere light of the weather. */
+function grassAmbient(): THREE.Vector3 {
+  const w = weather();
+  const c = new THREE.Color(w.hemiSky).multiplyScalar(w.hemiIntensity * 0.62);
+  return new THREE.Vector3(c.r, c.g, c.b);
+}
 
 export class GrassField {
   readonly group = new THREE.Group();
@@ -187,7 +199,7 @@ export class GrassField {
     const focus = { value: new THREE.Vector2() };
     const fade = { value: 1 };
     this.shared = { uFocus: focus, uFade: fade };
-    const sunCol = new THREE.Color(SUN_COLOR).multiplyScalar(SUN_INTENSITY / Math.PI);
+    const sunCol = new THREE.Color(weather().sunColor).multiplyScalar(weather().sunIntensity / Math.PI);
     for (const ring of RINGS) {
       const bpt = Math.max(1, Math.round(GRASS_TILE_M * GRASS_TILE_M * q.density * ring.density));
       const outer = q.radius * ring.to;
@@ -212,7 +224,8 @@ export class GrassField {
           uWin: { value: new THREE.Vector4(inner - band, inner, outer - band, outer) },
           uSunDir: { value: SUN_DIR },
           uSunCol: { value: new THREE.Vector3(sunCol.r, sunCol.g, sunCol.b) },
-          uAmbient: { value: new THREE.Vector3(0.36, 0.4, 0.44) },
+          uAmbient: { value: grassAmbient() },
+          ...atmosphereUniforms(),
         },
       });
       // tiles of this ring: those whose centre is within the ring (plus the tile's half diagonal)

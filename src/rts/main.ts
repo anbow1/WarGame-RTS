@@ -36,6 +36,7 @@ import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } f
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
 import { qualityForDevice, readViewportSize, resetIosPageZoom, resolveInitialQuality, RtsScene } from './render/scene';
+import { parseWeather, setWeather } from './render/weather';
 import { computeTextureBudget, logTextureMemory } from './render/textureBudget';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
@@ -184,6 +185,21 @@ qualitySel.value = resolveInitialQuality(storedQuality);
 qualitySel.onchange = () => {
   try {
     localStorage.setItem(QUALITY_KEY, qualityKey(qualitySel.value));
+  } catch {
+    // ignore
+  }
+};
+
+const WEATHER_KEY = 'zelazna-kurtyna-weather';
+const weatherSel = $<HTMLSelectElement>('set-weather');
+try {
+  weatherSel.value = parseWeather(localStorage.getItem(WEATHER_KEY));
+} catch {
+  weatherSel.value = parseWeather(null);
+}
+weatherSel.onchange = () => {
+  try {
+    localStorage.setItem(WEATHER_KEY, parseWeather(weatherSel.value));
   } catch {
     // ignore
   }
@@ -695,6 +711,8 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   await nextFrame();
   setStatus('Wczytywanie modeli…');
   await nextFrame();
+  // every material and light below reads the weather, so it is fixed before the scene exists
+  setWeather(parseWeather(weatherSel.value));
   const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
   // glTF models from public/models/rts, fitted to the length of the box models; the renderer
   // picks the KTX2 texture format, so this runs once the scene exists and before units are drawn
