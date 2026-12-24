@@ -17,6 +17,9 @@ export const FORMATION_LABEL: Record<Formation, string> = { column: 'Kolumna', l
 const CLASS_ORDER: Record<string, number> = { tank: 0, ifv: 1, aa: 2, infantry: 3, mortar: 4, artillery: 5, truck: 6, supply: 7, heli: 8 };
 const TRAIL_STEP_M = 5;
 const TRAIL_MAX = 600;
+/** The group stops when a member is this far (m) from its place, and waits for it this long (s). */
+const LAG_STOP_M = 300;
+const LAG_PATIENCE_S = 40;
 
 export class BattleGroup {
   members: number[] = [];
@@ -36,6 +39,8 @@ export class BattleGroup {
   finalHeading: number | null = null;
   /** front to deploy on at the end of the path: line, facing, spacing */
   front: { heading: number; spacing: number } | null = null;
+  /** seconds the group has stood waiting for a member left far behind */
+  waited = 0;
   /** anchor track, oldest first, one point every TRAIL_STEP_M */
   trail: [number, number][] = [];
 
@@ -178,15 +183,22 @@ export function updateGroup(sim: Sim, g: BattleGroup, dt: number): void {
   if (!Number.isFinite(v)) v = 0;
   // wait for stragglers
   let lag = 0;
+  let left = 0;
   for (let i = 0; i < units.length; i++) {
     const s = slot(g, i, units);
     if (cannotMove(units[i]!)) continue;
-    lag = Math.max(lag, Math.hypot(s[0] - units[i]!.x, s[1] - units[i]!.z));
+    const d = Math.hypot(s[0] - units[i]!.x, s[1] - units[i]!.z);
+    // after a long wait the group goes on; the one left behind follows by its own way
+    if (d > LAG_STOP_M && g.waited > LAG_PATIENCE_S && units.length > 1) left++;
+    else lag = Math.max(lag, d);
   }
+  if (left === units.length) lag = Infinity;
+  if (g.path && lag > LAG_STOP_M) g.waited += dt;
+  else if (left === 0) g.waited = Math.max(0, g.waited - dt * 2);
   // an attack-moving group stops while any member is fighting
   if (g.aggressive && units.some((u) => isEngaging(sim, u))) v = 0;
   if (!g.fast) v *= MARCH_PACE;
-  if (lag > 300) v = 0;
+  if (lag > LAG_STOP_M) v = 0;
   else if (lag > 120) v *= 0.3;
   v *= 0.92;
 
@@ -256,6 +268,22 @@ export function updateGroup(sim: Sim, g: BattleGroup, dt: number): void {
   }
 }
 
+/** True when a straight drive from a to b would cross a house or, for a longer one, ground the vehicle cannot pass. */
+function blockedBetween(sim: Sim, u: Unit, bx: number, bz: number): boolean {
+  if (houseBetween(sim, u.x, u.z, bx, bz)) return true;
+  const d = Math.hypot(bx - u.x, bz - u.z);
+  if (d < 60) return false;
+  const n = Math.ceil(d / 8);
+  for (let k = 1; k < n; k++) {
+    const x = u.x + ((bx - u.x) * k) / n;
+    const z = u.z + ((bz - u.z) * k) / n;
+    const c = sim.effectiveCoverAt(x, z);
+    if (c === COVER.ROAD || c === COVER.BRIDGE) continue;
+    if (coverSpeedFactor(u.spec.mobility, u.spec.amphibious, c, sim.map.slopeAt(x, z)) === 0) return true;
+  }
+  return false;
+}
+
 /** True when a straight drive from a to b would cross a house (cover grid check). */
 function houseBetween(sim: Sim, ax: number, az: number, bx: number, bz: number): boolean {
   const d = Math.hypot(bx - ax, bz - az);
@@ -268,12 +296,12 @@ function houseBetween(sim: Sim, ax: number, az: number, bx: number, bz: number):
 }
 
 /**
- * A vehicle far from its slot with a house in the way steers along a path round the houses
- * (waypoint by waypoint) instead of driving into the wall.
+ * A vehicle far from its slot with a house, a river or a steep bank in the way steers along a path
+ * round it (waypoint by waypoint) instead of driving into it and stopping the whole group.
  */
 function detourSlot(sim: Sim, u: Unit, sx: number, sz: number): [number, number] {
   const d = Math.hypot(sx - u.x, sz - u.z);
-  if (d < 20 || !houseBetween(sim, u.x, u.z, sx, sz)) {
+  if (d < 20 || !blockedBetween(sim, u, sx, sz)) {
     u.slotPath = null;
     return [sx, sz];
   }

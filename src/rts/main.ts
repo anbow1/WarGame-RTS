@@ -747,6 +747,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   const effects = new Effects(preset === 'high');
   const decals = new Decals(map, decalBudget(preset));
   effects.decals = decals;
+  world.onCollapse = (x, y, z, w, d, h) => effects.collapse(x, y, z, w, d, h);
   const units = new UnitView(side, effects);
   const cars = new ParkedCars(map, carDensity(preset), quality.shadows, carDistance(preset));
   const marks = new RoadMarks(map, preset === 'high' ? 450 : 220);
@@ -1003,7 +1004,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     marks.cull(view.camera.position);
     world.syncBuildings(sim);
     world.syncDepots(sim, side);
-    grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
+    grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty, decals);
     decals.setFocus(cam.tx, cam.tz);
     units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
     decals.update();

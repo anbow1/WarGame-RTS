@@ -4,6 +4,7 @@
 
 import { AIRSTRIKE, DRONE, isIndirectWeapon, MAP_HALF_M, type Package, packagesFor, type Side, SPEC } from '../config';
 import { airstrikeReadyIn, callAirstrike } from './air';
+import { canReach, Tactics, type TacticsState } from './aiTactics';
 import { buyPackage } from './battle';
 import { callReconMission, launchFpvDrone, launchReconDrone } from './drones';
 import { buildingCapacity, canGarrison, garrisonWindow } from './garrison';
@@ -72,6 +73,8 @@ export class AiCommander {
   private allowBuy: boolean;
   private defendSites: string[];
   private ambushOpts?: AiAmbushOptions;
+  /** withdrawal and massed assaults, used in a skirmish only */
+  readonly tactics: Tactics;
 
   constructor(
     readonly side: Side,
@@ -84,6 +87,7 @@ export class AiCommander {
     this.defendSites = opts?.defendSites ? [...opts.defendSites] : [];
     this.ambushOpts = opts?.ambush ? structuredClone(opts.ambush) : undefined;
     if (this.posture === 'ambush') this.nextThink = 0;
+    this.tactics = new Tactics(side);
   }
 
   /** Plain state for a saved game. */
@@ -98,6 +102,7 @@ export class AiCommander {
     posture?: 'attack' | 'defend' | 'waves' | 'ambush';
     buy?: boolean;
     defendSites?: string[];
+    tactics?: TacticsState;
   } {
     return {
       nextThink: this.nextThink,
@@ -110,6 +115,7 @@ export class AiCommander {
       posture: this.posture,
       buy: this.allowBuy,
       defendSites: [...this.defendSites],
+      tactics: this.tactics.saveState(),
     };
   }
 
@@ -121,6 +127,7 @@ export class AiCommander {
     this.allowBuy = s.buy ?? true;
     this.defendSites = s.defendSites ? [...s.defendSites] : [];
     this.ambushOpts = s.ambushOpts;
+    if (s.tactics) this.tactics.loadState(s.tactics);
     this.groupTasks.clear();
     for (const [k, v] of s.groupTasks) this.groupTasks.set(k, v);
     this.truckTasks.clear();
@@ -147,6 +154,7 @@ export class AiCommander {
       this.runAmbush(sim);
     } else {
       this.formGroups(sim);
+      if (!sim.mission) this.tactics.update(sim, [...sim.groups.values()].filter((g) => g.side === this.side));
       this.runGroups(sim);
       this.runTransports(sim);
     }
@@ -462,6 +470,7 @@ export class AiCommander {
         u.groupId < 0 &&
         !u.isAir &&
         !u.isInfantry &&
+        (sim.mission !== null || !u.immobilized) &&
         (u.spec.cls === 'tank' || u.spec.cls === 'ifv' || u.spec.cls === 'aa') &&
         u.orders.length === 0 &&
         !u.path,
@@ -490,13 +499,23 @@ export class AiCommander {
     let best = 0;
     let bestScore = -Infinity;
     sim.objectives.forEach((o, i) => {
-      const s = this.objectiveScore(o, x, z, i);
+      let s = this.objectiveScore(o, x, z, i);
+      if (!sim.mission && i === this.tactics.focus()) s *= 2.5;
       if (s > bestScore) {
         bestScore = s;
         best = i;
       }
     });
     return best;
+  }
+
+  /** Objective for a group on its own; in a skirmish one it has a way to and that needs no massed assault. */
+  private pickForGroup(sim: Sim, g: BattleGroup): number {
+    if (sim.mission) return this.pickObjective(sim, g.ax, g.az);
+    const scored = sim.objectives
+      .map((o, i) => ({ i, o, s: this.tactics.mayTakeAlone(sim, o) ? this.objectiveScore(o, g.ax, g.az, i) : 0 }))
+      .sort((a, b) => b.s - a.s);
+    return (scored.find((c) => c.s > 0 && canReach(sim, g, c.o.site.x, c.o.site.z)) ?? scored[0]!).i;
   }
 
   private runGroups(sim: Sim): void {
@@ -506,8 +525,13 @@ export class AiCommander {
       const units = g.units(sim);
       if (units.length === 0 || units.some((u) => sim.mission?.isManagedEnemyUnit(u.id))) continue;
       let task = this.groupTasks.get(g.id);
+      if (!sim.mission && this.tactics.commands(g.id)) {
+        this.groupTasks.delete(g.id); // a new task once the withdrawal or the assault is over
+        this.fightOnTheWay(sim, g, units);
+        continue;
+      }
       if (!task || sim.time > task.retaskAt) {
-        const objective = this.pickObjective(sim, g.ax, g.az);
+        const objective = this.pickForGroup(sim, g);
         task = { objective, resumeAt: 0, retaskAt: sim.time + 60 };
         this.groupTasks.set(g.id, task);
         this.sendGroup(sim, g, objective);
@@ -534,9 +558,26 @@ export class AiCommander {
     }
   }
 
+  /** A group under the orders of an assault: squads get out short of the objective and vehicles spread out. */
+  private fightOnTheWay(sim: Sim, g: BattleGroup, units: Unit[]): void {
+    const plan = this.tactics.plan;
+    if (!plan || this.tactics.isWithdrawing(g.id) || plan.phase !== 'assault') return;
+    const o = sim.objectives[plan.objective]!;
+    if (Math.hypot(o.site.x - g.ax, o.site.z - g.az) > 600) return;
+    const carriers = units.filter((u) => u.passengers.length > 0);
+    if (carriers.length > 0) orderUnload(sim, carriers);
+  }
+
   private sendGroup(sim: Sim, g: BattleGroup, objective: number): void {
     const o = sim.objectives[objective]!;
     const dist = Math.hypot(o.site.x - g.ax, o.site.z - g.az);
+    if (!sim.mission && this.tactics.boarding(sim, g, dist)) {
+      // runGroups sends it off once the squads are in
+      g.path = null;
+      const task = this.groupTasks.get(g.id);
+      if (task) task.resumeAt = sim.time + 4;
+      return;
+    }
     g.formation = dist > 1500 ? 'column' : 'wedge';
     groupMove(sim, g, o.site.x + (sim.rng.next() - 0.5) * 120, o.site.z + (sim.rng.next() - 0.5) * 120, { aggressive: true });
   }

@@ -59,6 +59,8 @@ uniform sampler2D uHeight;
 uniform sampler2D uSplat;
 uniform sampler2D uColour;
 uniform sampler2D uMask;
+uniform sampler2D uBare; // craters and burnt ground near the focus: no grass
+uniform vec3 uBareO; // its corner (xz) and 1 / size
 uniform sampler2D uRoads; // R road distance, G kind (see groundRoads.ts)
 uniform vec2 uFocus;
 uniform float uTime;
@@ -115,6 +117,7 @@ void main() {
   // the drawn edge of the road: half the carriageway, plus the pavement along a street
   float edge = mix(2.6, 5.2, rd.g);
   mask *= smoothstep(edge - 0.1, edge + 0.7, rd.r * ROAD_MAX);
+  mask *= 1.0 - textureLod(uBare, (xz - uBareO.xy) * uBareO.z, 0.0).r;
   float tot = sp.r + sp.g + sp.b;
   float dens = min(1.0, sp.r + 0.6 * sp.g + 0.22 * sp.b) * mask;
   float dry = sp.g / max(tot, 1e-4);
@@ -165,7 +168,9 @@ varying vec3 vWorld;
 varying float vCloud;
 
 void main() {
-  vec3 n = normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0);
+  vec3 n = normalize(vN);
+  // the back of a blade faces the other way, but still up at the sky
+  if (!gl_FrontFacing) n.xz = -n.xz;
   float ndl = max(dot(n, uSunDir), 0.0);
   vec3 view = normalize(vWorld - cameraPosition);
   float back = pow(max(dot(view, uSunDir), 0.0), 3.0);
@@ -190,6 +195,7 @@ export class GrassField {
   private readonly shared: { uFocus: THREE.IUniform<THREE.Vector2>; uFade: THREE.IUniform<number> };
   private readonly textures: THREE.Texture[] = [];
   private readonly geo: THREE.BufferGeometry;
+  private readonly bare: { tex: THREE.DataTexture; data: Uint8Array; n: number; origin: THREE.Vector3; key: string };
 
   constructor(map: GameMap, splat: THREE.Texture, colour: THREE.Texture, roads: THREE.Texture, q: GrassQuality) {
     const height = new THREE.DataTexture(map.heights, GRID_N, GRID_N, THREE.RedFormat, THREE.FloatType);
@@ -201,6 +207,15 @@ export class GrassField {
     mask.generateMipmaps = false;
     mask.needsUpdate = true;
     this.textures.push(height, mask);
+
+    const bareN = Math.ceil(2 * (q.radius + 2 * GRASS_TILE_M));
+    const bareData = new Uint8Array(bareN * bareN);
+    const bareTex = new THREE.DataTexture(bareData, bareN, bareN, THREE.RedFormat, THREE.UnsignedByteType);
+    bareTex.minFilter = bareTex.magFilter = THREE.LinearFilter;
+    bareTex.unpackAlignment = 1;
+    bareTex.needsUpdate = true;
+    this.textures.push(bareTex);
+    this.bare = { tex: bareTex, data: bareData, n: bareN, origin: new THREE.Vector3(0, 0, 1 / bareN), key: '' };
 
     this.geo = bladeGeometry();
     const focus = { value: new THREE.Vector2() };
@@ -221,6 +236,8 @@ export class GrassField {
           uSplat: { value: splat },
           uColour: { value: colour },
           uMask: { value: mask },
+          uBare: { value: bareTex },
+          uBareO: { value: this.bare.origin },
           uRoads: { value: roads },
           uFocus: focus,
           uTime: G.uTime,
@@ -259,7 +276,7 @@ export class GrassField {
    * Moves the tile window to the focus (the ground point the camera looks at) and sets the fade
    * from the camera's height above the ground there.
    */
-  update(cam: THREE.Vector3, focusX: number, focusZ: number, groundY: number): void {
+  update(cam: THREE.Vector3, focusX: number, focusZ: number, groundY: number, decals?: BarePatches): void {
     const fade = grassFade(cam.y - groundY);
     G.uTime.value = performance.now() / 1000;
     this.shared.uFade.value = fade;
@@ -273,6 +290,7 @@ export class GrassField {
     const T = GRASS_TILE_M;
     const ci = Math.floor(focusX / T);
     const cj = Math.floor(focusZ / T);
+    if (decals) this.updateBare(decals, ci * T, cj * T);
     let blades = 0;
     for (const r of this.rings) {
       const span = Math.ceil((r.to + T) / T);
@@ -302,6 +320,18 @@ export class GrassField {
     this.drawnBlades = blades;
   }
 
+  /** Redraws the bare patches around the focus when it has moved to another tile or a new one appeared. */
+  private updateBare(decals: BarePatches, tileX: number, tileZ: number): void {
+    const b = this.bare;
+    const key = `${tileX},${tileZ},${decals.bareVersion}`;
+    if (key === b.key) return;
+    b.key = key;
+    b.origin.x = tileX - Math.floor(b.n / 2);
+    b.origin.y = tileZ - Math.floor(b.n / 2);
+    stampBare(b.data, b.n, b.origin.x, b.origin.y, decals.bare);
+    b.tex.needsUpdate = true;
+  }
+
   dispose(): void {
     for (const r of this.rings) {
       r.geo.dispose();
@@ -310,6 +340,31 @@ export class GrassField {
     this.geo.dispose();
     for (const t of this.textures) t.dispose();
     this.group.clear();
+  }
+}
+
+/** Patches of ground without grass, kept by the decals. */
+export interface BarePatches {
+  readonly bare: readonly { x: number; z: number; r: number }[];
+  readonly bareVersion: number;
+}
+
+/** Draws the patches into an `n` x `n` map of 1 m texels whose corner is at (x0, z0): 255 = bare. */
+export function stampBare(data: Uint8Array, n: number, x0: number, z0: number, patches: BarePatches['bare']): void {
+  data.fill(0);
+  for (const p of patches) {
+    const reach = p.r + 1;
+    const i0 = Math.max(0, Math.floor(p.x - reach - x0));
+    const i1 = Math.min(n - 1, Math.ceil(p.x + reach - x0));
+    const j0 = Math.max(0, Math.floor(p.z - reach - z0));
+    const j1 = Math.min(n - 1, Math.ceil(p.z + reach - z0));
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(x0 + i + 0.5 - p.x, z0 + j + 0.5 - p.z);
+        const v = Math.round(255 * Math.max(0, Math.min(1, p.r + 0.5 - d)));
+        if (v > data[j * n + i]!) data[j * n + i] = v;
+      }
+    }
   }
 }
 

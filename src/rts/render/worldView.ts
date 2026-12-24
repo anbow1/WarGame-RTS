@@ -9,10 +9,11 @@ import type { GameMap } from '../map/gameMap';
 import { WRECKED_HEIGHT_SCALE } from '../sim/garrison';
 import type { Sim } from '../sim/sim';
 import { type BridgeState, BridgeView, loadBridgeTemplate } from './bridgeView';
-import { buildGlbBuildings, buildingCell, type BuildingInstanceRef, gableRoof, paintGeometry } from './buildingModels';
+import { buildGlbBuildings, buildingCell, type BuildingInstanceRef, type BuildingLook, gableRoof, paintGeometry } from './buildingModels';
 import { BushView } from './bushView';
 import { ForestView, type ForestQuality } from './forestView';
 import { glbDepot } from './glbModels';
+import { RuinView, ruinHeaps } from './ruinView';
 import type { RtsQuality } from './scene';
 import { buildWater } from './waterView';
 import { computeTextureBudget, type TextureBudget } from './textureBudget';
@@ -32,6 +33,10 @@ export class WorldView {
   private shadows: boolean;
   private glbRefs: BuildingInstanceRef[][] | null = null;
   private readonly wreckedApplied = new Set<number>();
+  private readonly ruins: RuinView;
+  /** called when a building collapses during play (not for ruins of a loaded save) */
+  onCollapse: ((x: number, y: number, z: number, w: number, d: number, h: number) => void) | null = null;
+  private ruinsSynced = false;
   private readonly depotViews = new Map<string, { root: THREE.Group; intact: THREE.Object3D | null; destroyed: THREE.Object3D | null }>();
 
   constructor(private readonly map: GameMap, quality: RtsQuality, budget?: TextureBudget) {
@@ -42,7 +47,9 @@ export class WorldView {
     ({ group: this.houses, cells: this.houseCells } = buildHouses(map, this.shadows));
     this.bridgePlaceholder = buildBridges(map);
     this.group.add(this.forest.group, this.bushes.group, this.houses, this.bridgePlaceholder, buildWater(map), buildApron(map));
-    const effectiveBudget = budget ?? computeTextureBudget(quality.ground === 'full' ? 'high' : quality.ground === 'lite' ? 'low' : 'minimal');
+    const preset = quality.ground === 'full' ? 'high' : quality.ground === 'lite' ? 'low' : 'minimal';
+    const effectiveBudget = budget ?? computeTextureBudget(preset);
+    this.ruins = new RuinView((x, z) => map.heightAt(x, z), ruinHeaps(preset), quality.shadows);
     this.ready = Promise.all([
       this.loadBuildingModels(map, effectiveBudget),
       this.loadBridgeModels(map, effectiveBudget),
@@ -54,6 +61,7 @@ export class WorldView {
     this.houseDistance = q.houseDistance;
     this.forest.setQuality(forestQuality(q));
     setBuildingShadows(this.houses, q.shadows);
+    this.ruins.setShadows(q.shadows);
     if (this.bridgePlaceholder) setBuildingShadows(this.bridgePlaceholder, q.shadows);
     this.bridgeView?.setShadows(q.shadows);
   }
@@ -78,31 +86,46 @@ export class WorldView {
     }
   }
 
-  /** Darkens and lowers any newly wrecked buildings on the loaded building instances. */
+  /** Turns any newly wrecked buildings into ruins. */
   syncBuildings(sim: Sim): void {
     if (!this.glbRefs) return; // loading: applied once the models are in
-    const m = new THREE.Matrix4();
-    const pos = new THREE.Vector3();
-    const q = new THREE.Quaternion();
-    const sc = new THREE.Vector3();
-    const dark = new THREE.Color().setRGB(0.36, 0.33, 0.3); // multiplies the albedo: dusty, scorched, not black
     for (let bi = 0; bi < sim.buildings.length; bi++) {
       if (!sim.buildings[bi]?.wrecked || this.wreckedApplied.has(bi)) continue;
       this.wreckedApplied.add(bi);
       const b = this.map.buildings[bi]!;
-      const cell = this.houseCells.get(buildingCell(b.x, b.z));
-      if (cell) wreckHouse(cell, bi, dark);
-      for (const ref of this.glbRefs[bi] ?? []) {
-        pos.set(ref.x, ref.y, ref.z);
-        q.setFromAxisAngle(UP, ref.yaw);
-        sc.set(ref.sx, ref.sy * WRECKED_HEIGHT_SCALE, ref.sz);
-        m.compose(pos, q, sc);
-        ref.mesh.setMatrixAt(ref.index, m);
-        ref.mesh.setColorAt(ref.index, dark);
-        ref.mesh.instanceMatrix.needsUpdate = true;
-        if (ref.mesh.instanceColor) ref.mesh.instanceColor.needsUpdate = true;
-      }
+      const key = buildingCell(b.x, b.z);
+      const cell = this.houseCells.get(key);
+      if (cell) wreckHouse(cell, bi);
+      const refs = this.glbRefs[bi] ?? [];
+      if (this.ruins.ready && refs.length > 0) this.addRuin(b, bi, key, cell, refs);
+      else for (const ref of refs) flatten(ref, WRECKED_HEIGHT_SCALE);
+      if (this.ruinsSynced) this.onCollapse?.(b.x, this.map.heightAt(b.x, b.z), b.z, b.w, b.d, b.h);
     }
+    this.ruinsSynced = true;
+  }
+
+  /** Swaps the instances of a building's model for its broken walls and rubble. */
+  private addRuin(b: GameMap['buildings'][number], bi: number, key: string, cell: HouseCell | undefined, refs: BuildingInstanceRef[]): void {
+    const parts = [];
+    let height = b.h;
+    let y = refs[0]!.y;
+    for (const ref of refs) {
+      if (ref.mesh.userData.plinth) continue; // the foundation stays
+      const matrix = new THREE.Matrix4();
+      ref.mesh.getMatrixAt(ref.index, matrix);
+      const geometry = ref.mesh.geometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+      height = Math.max(parts.length === 0 ? 0 : height, geometry.boundingBox!.max.y * ref.sy);
+      y = ref.y;
+      parts.push({ geometry, material: ref.mesh.material as THREE.Material, matrix });
+      flatten(ref, 0);
+    }
+    const group = this.ruins.add(b.kind === 5 ? 'churches' : key, { index: bi, building: b, y, height, parts });
+    if (!group) return;
+    this.houses.add(group);
+    if (!cell || b.kind === 5) return; // churches: always shown
+    group.visible = !cell.mesh.visible;
+    cell.models.push(group);
   }
 
   /** Creates and updates mission supply depot meshes, visibility (fog of war) and intact/destroyed state. */
@@ -151,7 +174,19 @@ export class WorldView {
   private async loadBuildingModels(map: GameMap, budget: TextureBudget): Promise<void> {
     try {
       const refs: BuildingInstanceRef[][] = Array.from({ length: map.buildings.length }, () => []);
-      const glbBuildings = await buildGlbBuildings(map, this.shadows, budget, refs);
+      const looks: (BuildingLook | undefined)[] = [];
+      const [glbBuildings] = await Promise.all([
+        buildGlbBuildings(map, this.shadows, budget, refs, looks),
+        this.ruins.load(budget).catch((err) => console.warn('Ruin models unavailable:', err)),
+      ]);
+      // repaint and resize the simple houses after the models they stand in for
+      for (const [key, next] of houseCells(map, looks)) {
+        const cell = this.houseCells.get(key);
+        if (!cell) continue;
+        cell.mesh.geometry.dispose();
+        cell.mesh.geometry = next.geometry;
+        cell.ranges = next.ranges;
+      }
       setBuildingShadows(glbBuildings, this.shadows);
       for (const o of glbBuildings.children) {
         const cell = this.houseCells.get(o.userData.cell as string);
@@ -198,7 +233,7 @@ const UP = new THREE.Vector3(0, 1, 0);
 
 /** One map cell of simple houses: plastered or brick walls, tiled or sheet roofs, one draw call. */
 interface HouseCell {
-  mesh: THREE.Mesh;
+  mesh: THREE.Mesh<THREE.BufferGeometry>;
   /** centre and reach of the houses in the cell (m) */
   x: number;
   z: number;
@@ -209,10 +244,10 @@ interface HouseCell {
   models: THREE.Object3D[];
 }
 
-/** Simple houses, shown until the models load and in place of them in the distance. */
-export function buildHouses(map: GameMap, shadows: boolean): { group: THREE.Group; cells: Map<string, HouseCell> } {
+/** Merged geometry of the simple houses of each map cell; `looks` gives the models they stand in for. */
+function houseCells(map: GameMap, looks: readonly (BuildingLook | undefined)[] = []): Map<string, { geometry: THREE.BufferGeometry; ranges: HouseCell['ranges'] }> {
   const walls = [0xd8cfb8, 0xcbbf9c, 0xa8563f, 0xe2dccb, 0x9a8f7c];
-  const roofs = [0x8e3b2a, 0x6f3a2c, 0x4a4a4a, 0x7a6a5a];
+  const roofs = [0x846450, 0x737f7c, 0x6b6355, 0x7a6a5a];
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const build = new Map<string, { parts: THREE.BufferGeometry[]; verts: number; ranges: HouseCell['ranges'] }>();
@@ -221,55 +256,103 @@ export function buildHouses(map: GameMap, shadows: boolean): { group: THREE.Grou
     if (b.kind === 5) return;
     const y = map.heightAt(b.x, b.z);
     const h = hash2(k, 7, map.seed);
-    const wall = new THREE.Color(b.kind === 1 ? 0x7c6650 : walls[Math.floor(h * walls.length)]!);
-    const roof = new THREE.Color(b.kind === 2 ? 0x5a5a58 : roofs[Math.floor(hash2(k, 9, map.seed) * roofs.length)]!);
-    const wallH = b.kind === 2 ? b.h : b.h * 0.55;
-    const body = new THREE.BoxGeometry(b.w, wallH + 2, b.d).translate(0, wallH / 2 - 1, 0).toNonIndexed();
-    paintGeometry(body, wall);
-    q.setFromAxisAngle(UP, b.rot);
+    const look = looks[k];
+    const wall = look?.wall ?? new THREE.Color(b.kind === 1 ? 0x7c6650 : walls[Math.floor(h * walls.length)]!);
+    const roof = look?.roof ?? new THREE.Color(b.kind === 2 ? 0x5a5a58 : roofs[Math.floor(hash2(k, 9, map.seed) * roofs.length)]!);
+    const flat = look ? look.flat : b.kind === 2;
+    const w = look?.w ?? b.w;
+    const d = look?.d ?? b.d;
+    const full = look?.h ?? b.h;
+    const wallH = flat ? full : full * (look?.eave ?? 0.55);
+    q.setFromAxisAngle(UP, look?.yaw ?? b.rot);
     m.compose(new THREE.Vector3(b.x, y, b.z), q, new THREE.Vector3(1, 1, 1));
-    body.applyMatrix4(m);
     const key = buildingCell(b.x, b.z);
     let c = build.get(key);
     if (!c) build.set(key, (c = { parts: [], verts: 0, ranges: new Map() }));
     const from = c.verts;
-    c.parts.push(body);
-    c.verts += body.getAttribute('position').count;
-    if (b.kind !== 2) {
-      const roofGeo = gableRoof(b.w + 0.8, b.d + 0.8, b.h - wallH).translate(0, wallH, 0);
-      paintGeometry(roofGeo, roof);
-      roofGeo.applyMatrix4(m);
-      c.parts.push(roofGeo);
-      c.verts += roofGeo.getAttribute('position').count;
+    const add = (g: THREE.BufferGeometry, colour: THREE.Color): void => {
+      paintGeometry(g, colour);
+      g.applyMatrix4(m);
+      c.parts.push(g);
+      c.verts += g.getAttribute('position').count;
+    };
+    const body = new THREE.BoxGeometry(w, wallH + 2, d).translate(0, wallH / 2 - 1, 0).toNonIndexed();
+    if (flat) {
+      // the top face in the colour of the roof
+      paintGeometry(body, wall);
+      const col = body.getAttribute('color') as THREE.BufferAttribute;
+      const nor = body.getAttribute('normal');
+      for (let i = 0; i < col.count; i++) if (nor.getY(i) > 0.5) col.setXYZ(i, roof.r, roof.g, roof.b);
+      body.applyMatrix4(m);
+      c.parts.push(body);
+      c.verts += body.getAttribute('position').count;
+    } else {
+      add(body, wall);
+      add(gableRoof(w + 0.8, d + 0.8, full - wallH).translate(0, wallH, 0), roof);
     }
     c.ranges.set(k, { from, to: c.verts, y });
   });
+  const out = new Map<string, { geometry: THREE.BufferGeometry; ranges: HouseCell['ranges'] }>();
+  for (const [key, c] of build) {
+    const geometry = mergeGeometries(c.parts)!;
+    for (const p of c.parts) p.dispose();
+    geometry.computeBoundingSphere();
+    out.set(key, { geometry, ranges: c.ranges });
+  }
+  return out;
+}
+
+/** Simple houses, shown until the models load and in place of them in the distance. */
+export function buildHouses(map: GameMap, shadows: boolean): { group: THREE.Group; cells: Map<string, HouseCell> } {
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
   const group = new THREE.Group();
   const cells = new Map<string, HouseCell>();
-  for (const [key, c] of build) {
-    const geo = mergeGeometries(c.parts)!;
-    for (const p of c.parts) p.dispose();
-    geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, mat);
+  for (const [key, c] of houseCells(map)) {
+    const mesh = new THREE.Mesh(c.geometry, mat);
     mesh.castShadow = shadows;
     mesh.receiveShadow = shadows;
     group.add(mesh);
-    const s = geo.boundingSphere!;
+    const s = c.geometry.boundingSphere!;
     cells.set(key, { mesh, x: s.center.x, z: s.center.z, r: s.radius, ranges: c.ranges, models: [] });
   }
   return { group, cells };
 }
 
-/** Squashes and darkens a wrecked building in its cell's simple mesh, like its full model. */
-function wreckHouse(c: HouseCell, bi: number, dark: THREE.Color): void {
+/** Scales an instance's height; 0 hides it. */
+function flatten(ref: BuildingInstanceRef, k: number): void {
+  const m = new THREE.Matrix4();
+  if (k > 0) m.compose(new THREE.Vector3(ref.x, ref.y, ref.z), new THREE.Quaternion().setFromAxisAngle(UP, ref.yaw), new THREE.Vector3(ref.sx, ref.sy * k, ref.sz));
+  else m.makeScale(0, 0, 0).setPosition(ref.x, ref.y, ref.z);
+  ref.mesh.setMatrixAt(ref.index, m);
+  ref.mesh.instanceMatrix.needsUpdate = true;
+}
+
+/**
+ * Turns a building of its cell's simple mesh into a burnt-out shell: ragged, sooty walls and gables
+ * around a black hollow where the roof fell in.
+ */
+function wreckHouse(c: HouseCell, bi: number): void {
   const r = c.ranges.get(bi);
   if (!r) return;
   const pos = c.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
   const col = c.mesh.geometry.getAttribute('color') as THREE.BufferAttribute;
+  const nor = c.mesh.geometry.getAttribute('normal') as THREE.BufferAttribute;
+  let top = 0;
+  for (let i = r.from; i < r.to; i++) top = Math.max(top, pos.getY(i) - r.y);
   for (let i = r.from; i < r.to; i++) {
-    pos.setY(i, r.y + (pos.getY(i) - r.y) * WRECKED_HEIGHT_SCALE);
-    col.setXYZ(i, col.getX(i) * dark.r, col.getY(i) * dark.g, col.getZ(i) * dark.b);
+    const up = pos.getY(i) - r.y;
+    const n = hash2(Math.round(pos.getX(i) * 4), Math.round(pos.getZ(i) * 4), 5);
+    const roof = nor.getY(i) > 0.3;
+    // the ridge drops into the house; every corner of the walls stands at its own height
+    if (roof && up > top * 0.85 && up > 0) pos.setY(i, r.y + 0.3 + n * 0.5);
+    else if (up > 0) pos.setY(i, r.y + up * (0.35 + 0.6 * n));
+    if (roof) {
+      const ash = 0.045 + 0.09 * n;
+      col.setXYZ(i, ash * 1.15, ash, ash * 0.9);
+    } else {
+      const soot = up > 0 ? 0.28 : 0.6;
+      col.setXYZ(i, col.getX(i) * soot + 0.02, col.getY(i) * soot + 0.018, col.getZ(i) * soot + 0.015);
+    }
   }
   pos.needsUpdate = true;
   col.needsUpdate = true;

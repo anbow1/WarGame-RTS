@@ -118,7 +118,7 @@ Porównanie ze zwiastunem gry Armata. Zmiany:
 - Kamera (`ui/camera.ts`, `cameraPitch`): poniżej 110 m schodzi łagodnie do około 17° przy 18 m, widać horyzont. `roofClearY` podnosi kamerę nad dachy między nią a celem (łagodnie, bez skoków).
 - Kurz za pojazdami (`effects.ts`, `dustParams`): dwa kłęby co 0,2 s (po jednym na gąsienicę), rośnie z prędkością, też na drogach gruntowych. Tylko "wysoka".
 - Wybuchy według Tanks (`anbow1/tanks`, `src/game/effects.ts`): `explosionCore` (kula ognia, iskry z grawitacją, dym) i `debris` (grudy ziemi lub odłamki wraku). Ogień rysowany po dymie (`renderOrder`), żeby świecił przez kurz.
-- Ślady gąsienic i kół oraz wypalenia (`render/decals.ts`, z Tanks `src/world/decals.ts`): pierścień instancji, wysyłane tylko nowe instancje. Ślady tylko w 900 m od celu kamery. "Minimalna" nie ma śladów ani wypaleń.
+- Ślady gąsienic i kół oraz wypalenia (`render/decals.ts`, z Tanks `src/world/decals.ts`): pierścień instancji, wysyłane tylko nowe instancje. Ślady tylko w 900 m od celu kamery. "Minimalna" nie ma śladów, ma mało wypaleń.
 - Auta w miastach (`render/parkedCars.ts`): 8 modeli z "Generic passenger car pack" (Comrade1280, CC BY, wersje `_lod2` z `anbow1/fps`, około 1450 trójkątów), w `public/models/rts/cars/`. Stoją przy krawężniku ulic miejskich. Gęstość: wysoka 0,32, niska 0,22, minimalna 0,1 (na mapie kampanii 219 / 146 / 70 aut). Pojazd wojskowy, który najedzie na auto, albo wybuch obok zostawia spłaszczony, spalony wrak (tylko grafika, symulacja aut nie zna).
 - Tekstura ziemi z bliska: bez zmian, gra ma już zdjęcia Poly Haven (kafel 1,6 m, na "wysokiej" z mapami normalnych).
 - "Wysoka" działa w chmurze, tylko bardzo wolno. Zrzuty rób na zbudowanej grze (`vite build` + `vite preview`), nie na serwerze dev, bo ten przeładowuje stronę przy każdej zmianie pliku. Płynności na prawdziwym sprzęcie nie da się tam zmierzyć.
@@ -135,6 +135,20 @@ Porównanie ze zwiastunem gry Armata. Zmiany:
 - Ulice: przerywana linia środkowa (`roadMarks.ts`), przy burzy mokry asfalt (`Weather.wet`).
 - Wieś (`farmProps.ts`): płoty wokół domów i przy drogach, betonowe przy zakładach, ciągniki, bele na ścierniskach. Modele CC BY w `public/models/rts/farm/`, pobrane ze zbioru Objaverse (`huggingface.co/datasets/allenai/objaverse`). Auta i te rekwizyty mają wspólną klasę `propField.ts`: pojazd wojskowy je tratuje, tylko grafika.
 - Obrót domu: oś x to (cos, -sin), oś z to (sin, cos). Do odległości od domów używaj `map.buildingAt`.
+
+## Skutki walki i taktyka przeciwnika (2026-12-24, pakiet A)
+
+- Ruiny (`render/ruinView.ts`, modele w `public/models/rts/ruins/`): zburzony dom to jego własny model ucięty w shaderze na postrzępionej wysokości (`BREAK_GLSL`) plus gruz, belki, kominy i kawałki ścian. Liczba hałd: 5 / 3 / 1 na wysoka / niska / minimalna. Chmura kurzu przy zawaleniu: `effects.collapse`. Kościoły zostają całe.
+- Dalekie, uproszczone domy mają kolory i dachy prawdziwych modeli (`buildings/looks.json`). Nowy zestaw domów wymaga dopisania kolorów, pilnuje tego `tests/rts-ruins.test.ts`.
+- `pl_set.glb`: szyby są nieprzezroczyste. Materiał `KHR_materials_transmission` kazał three.js rysować całą scenę drugi raz, więc nie używaj go w modelach. Po zmianie z bliska w mieście jest o połowę mniej trójkątów (minimalna 668 tys. -> 333 tys. na klatkę).
+- Dym i kurz niesie wiatr (`WIND`, `windShare` w `effects.ts`). Wraki mają rdzę, sadzę i popiół (`wreckMaterial.ts`).
+- Leje (`decals.ts`, `addCrater`): zdjęcia Poly Haven, na wysokiej i niskiej z wypukłym brzegiem, na minimalnej płaskie (do 80). Trawa w lejach znika (`stampBare` w `grassView.ts`).
+- Napisy miejscowości nie zachodzą na siebie, a okręgi celów znikają, gdy patrzy się na nie z boku (`ui/labels.ts`).
+- Przeciwnik w potyczce (`sim/aiTactics.ts`, w misjach wyłączone): rozbita grupa stawia dym i cofa się, resztki dołączają do innych grup, desant wsiada przed dłuższą jazdą, a zajęte cele atakuje kilka grup naraz po ostrzale artylerii. Do 210. sekundy (`OPENING_S`) wszyscy ścigają się o wolne cele.
+- Naprawione stare błędy ruchu: na części map potyczki (np. 3, 8, 9, 10, 77) ukośne mosty były zamknięte dla czołgów i kół (`linkBridge` w `gameMap.ts`), pojazd zepchnięty do rzeki zostawał tam na zawsze (`wayOut` w `movement.ts`), a grupa stała bez końca, gdy jeden pojazd utknął (`LAG_PATIENCE_S` w `groups.ts`).
+- Wyjazd z zaułka między domami po wielu nieudanych próbach (`WEDGED_TRIES` w `movement.ts`) działa tylko w potyczce. W misji 4 pojazd, który dawniej utknął, wyjeżdżał pod ostrzał i test balansu przegrywał.
+
+Następne: pakiet B (noc i pogoda wpływająca na walkę, zagłuszanie dronów, saperzy), potem C (nagrane dźwięki, meldunki, nowe tryby). Lista assetów: `docs/ASSETY.md`.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

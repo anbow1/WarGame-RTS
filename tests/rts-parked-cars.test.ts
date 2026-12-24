@@ -34,8 +34,12 @@ describe('parked cars', () => {
 });
 
 describe('ground decal budget', () => {
-  it('has no decals on the minimal preset (iPad 7)', () => {
-    expect(decalBudget('minimal')).toEqual({ tracks: 0, scorch: 0 });
+  it('keeps only a few flat craters and scorch marks on the minimal preset (iPad 7)', () => {
+    const min = decalBudget('minimal');
+    expect(min.tracks).toBe(0);
+    expect(min.relief).toBe(false);
+    expect(min.craters).toBeLessThan(decalBudget('low').craters);
+    expect(min.scorch).toBeLessThan(decalBudget('low').scorch);
     expect(decalBudget('high').tracks).toBeGreaterThan(decalBudget('low').tracks);
   });
 });

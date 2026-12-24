@@ -23,6 +23,9 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/** Length (m) of the road before a bridge that has to join it for the path finder. */
+const BRIDGE_APPROACH_M = 20;
+
 /** Reference speeds (m/s) behind the navigation costs: road, cross-country. */
 const NAV_SPEED: Record<NavClass, [number, number]> = {
   tracked: [17, 11],
@@ -361,9 +364,10 @@ export class GameMap {
 
   /**
    * Short exact route (3 m grid, houses only) for a vehicle that is wedged among houses. Heads for
-   * the goal, or for a point 100 m towards it when it is farther. Null when no way out was found.
+   * the goal, or for a point 100 m towards it when it is farther. When that spot is walled in the
+   * answer is null, or with `nearest` the way to the closest place to it that can be reached.
    */
-  routeAroundBuildings(ax: number, az: number, gx: number, gz: number, r: number): [number, number][] | null {
+  routeAroundBuildings(ax: number, az: number, gx: number, gz: number, r: number, nearest = false): [number, number][] | null {
     const STEP = 3;
     const R = 40;
     const d = Math.hypot(gx - ax, gz - az);
@@ -429,15 +433,18 @@ export class GameMap {
     const hx = (c: number) => Math.hypot((c % w) - (goal % w), Math.floor(c / w) - Math.floor(goal / w));
     g[start] = 0;
     push(start, hx(start));
-    let found = false;
+    let end = start;
+    let endD = hx(start);
     while (heap.length > 0) {
       const c = pop();
       if (done[c]) continue;
       done[c] = 1;
-      if (c === goal) {
-        found = true;
-        break;
+      const toGoal = hx(c);
+      if (toGoal < endD) {
+        end = c;
+        endD = toGoal;
       }
+      if (c === goal) break;
       const ci = c % w;
       const cj = Math.floor(c / w);
       for (let dj = -1; dj <= 1; dj++) {
@@ -457,9 +464,10 @@ export class GameMap {
         }
       }
     }
-    if (!found) return null;
+    // no way to the very spot: only worth the trip when it ends clearly nearer to it
+    if (end !== goal && (!nearest || endD > hx(start) * 0.6)) return null;
     const pts: [number, number][] = [];
-    for (let c = goal; c >= 0 && c !== start; c = from[c]!) pts.push([x0 + (c % w) * STEP, z0 + Math.floor(c / w) * STEP]);
+    for (let c = end; c >= 0 && c !== start; c = from[c]!) pts.push([x0 + (c % w) * STEP, z0 + Math.floor(c / w) * STEP]);
     pts.reverse();
     // pull the route straight where the line is clear
     const out: [number, number][] = [];
@@ -822,6 +830,34 @@ export class GameMap {
         out[j * n + i] = f > 0 ? 1 / (offV * f) : onRoad ? 1 / roadV : Infinity;
       }
     }
+    for (const b of this.bridges) this.linkBridge(out, b, 1 / roadV);
     return out;
+  }
+
+  /**
+   * A slanting bridge can leave cells that touch at their corners only, with water on both sides, and
+   * the path finder does not cut such corners: the river would be closed to everything that cannot
+   * swim. Then every cell under the deck is opened.
+   */
+  private linkBridge(cost: Float32Array, b: Bridge, price: number): void {
+    const n = NAV_N;
+    const len = Math.hypot(b.bx - b.ax, b.bz - b.az);
+    const cells: number[] = [];
+    // a little of the approach on both banks belongs to it
+    for (let s = -BRIDGE_APPROACH_M; s <= len + BRIDGE_APPROACH_M; s += 0.5) {
+      const c = this.nav.cellOf(b.ax + ((b.bx - b.ax) * s) / len, b.az + ((b.bz - b.az) * s) / len);
+      if (cells[cells.length - 1] !== c) cells.push(c);
+    }
+    const open = cells.filter((c) => Number.isFinite(cost[c]!));
+    const linked = open.every((c, k) => {
+      if (k === 0) return true;
+      const p = open[k - 1]!;
+      const di = (c % n) - (p % n);
+      const dj = Math.floor(c / n) - Math.floor(p / n);
+      if (Math.abs(di) > 1 || Math.abs(dj) > 1) return false;
+      return di === 0 || dj === 0 || (Number.isFinite(cost[p + di]!) && Number.isFinite(cost[p + dj * n]!));
+    });
+    if (linked && open.length > 1) return;
+    for (const c of cells) if (!Number.isFinite(cost[c]!)) cost[c] = price;
   }
 }

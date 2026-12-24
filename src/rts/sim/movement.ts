@@ -16,6 +16,8 @@ export const MARCH_PACE = 0.7;
 export const DIG_IN_SECONDS = 60;
 /** anchor for detecting vehicles oscillating in place while wall-sliding */
 const slideAnchor = new WeakMap<Unit, { x: number; z: number; t: number }>();
+/** A vehicle that failed this often to find a way round the houses at one spot counts as wedged. */
+const WEDGED_TRIES = 6;
 
 export function updateDigIn(u: Unit, dt: number): void {
   if (!u.alive || !u.onMap || u.isAir || u.garrison >= 0 || Math.abs(u.speed) > 0.05) {
@@ -65,6 +67,26 @@ function steerGoal(sim: Sim, u: Unit): { x: number; z: number; final: boolean; c
   return { x, z, final, cap: Infinity };
 }
 
+/** Whether the unit can stand and drive on the ground at (x, z). */
+function passable(sim: Sim, u: Unit, x: number, z: number): boolean {
+  const c = sim.effectiveCoverAt(x, z);
+  return c === COVER.ROAD || c === COVER.BRIDGE || coverSpeedFactor(u.spec.mobility, u.spec.amphibious, c, sim.map.slopeAt(x, z)) > 0;
+}
+
+/** Nearest ground the unit can drive on, for one that ended up in a river or on a steep bank. */
+function wayOut(sim: Sim, u: Unit): { x: number; z: number } | null {
+  for (let r = 6; r <= 120; r += 6) {
+    const n = Math.max(8, Math.round(r / 3));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const x = u.x + Math.sin(a) * r;
+      const z = u.z + Math.cos(a) * r;
+      if (passable(sim, u, x, z) && (u.isInfantry || !sim.map.pushOutOfBuildings(x, z, hullRadius(u) * 0.8))) return { x, z };
+    }
+  }
+  return null;
+}
+
 function updateGround(sim: Sim, u: Unit, dt: number): void {
   const map = sim.map;
   const startX = u.x;
@@ -81,6 +103,16 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   // an attack-move halts to fight whatever it has in its sights
   const halt = u.immobilized || noFuel || (order?.kind === 'move' && order.aggressive === true && isEngaging(sim, u));
   let goal = halt ? null : steerGoal(sim, u);
+  // shoved into the water or onto a bank: crawl back to firm ground first
+  const stranded = !passable(sim, u, u.x, u.z);
+  if (stranded && !u.immobilized && !noFuel) {
+    const out = wayOut(sim, u);
+    if (out) {
+      goal = { ...out, final: false, cap: 3 };
+      u.detourPts = [];
+      u.detourBackT = 0;
+    }
+  }
   if (!goal && u.detourBackT > 0) {
     u.detourBackT = 0;
     if (u.speed < 0) u.speed = 0;
@@ -173,9 +205,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
 
   let nx = u.x + Math.sin(u.heading) * u.speed * dt;
   let nz = u.z + Math.cos(u.heading) * u.speed * dt;
-  const nCover = sim.effectiveCoverAt(nx, nz);
-  const nRoad = nCover === COVER.ROAD || nCover === COVER.BRIDGE;
-  if (!nRoad && coverSpeedFactor(u.spec.mobility, u.spec.amphibious, nCover, map.slopeAt(nx, nz)) === 0) {
+  if (!stranded && !passable(sim, u, nx, nz)) {
     // blocked (river bank, cliff): stop here and let the path finder take another way
     nx = u.x;
     nz = u.z;
@@ -270,7 +300,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
           u.detourStuck += dt;
         }
         if (u.detourStuck > 1 && u.detourPts.length === 0 && goal) {
-          if (!planDetour(map, u, nx, nz, goal.x, goal.z, sim.time)) {
+          if (!planDetour(sim, u, nx, nz, goal.x, goal.z, sim.time)) {
             u.detourFails++;
             if (u.detourFails >= 2) {
               u.detourBackT = 1.8;
@@ -288,6 +318,11 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
       if (u.detourStuck === 0 && u.detourPts.length === 0 && !backingUp) u.detourFails = 0;
     }
   }
+  // a neighbour or a wall must not shove the unit off a bridge or a bank
+  if (!stranded && !passable(sim, u, nx, nz)) {
+    nx = startX;
+    nz = startZ;
+  }
   const lim = MAP_HALF_M - EDGE_MARGIN_M;
   u.x = Math.max(-lim, Math.min(lim, nx));
   u.z = Math.max(-lim, Math.min(lim, nz));
@@ -298,7 +333,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   if (backingUp && u.detourBackT === 0) {
     u.speed = Math.max(0, u.speed);
     u.detourStuck = 0;
-    if (goal) planDetour(map, u, u.x, u.z, goal.x, goal.z, sim.time);
+    if (goal) planDetour(sim, u, u.x, u.z, goal.x, goal.z, sim.time);
     if (u.path || u.formationTarget) sim.requestRepath(u);
   }
   const ground = map.groundY(u.x, u.z);
@@ -307,11 +342,24 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
 }
 
 /** Plans a short exact detour starting from a point pushed clear of buildings at the route radius. */
-function planDetour(map: Sim['map'], u: Unit, x: number, z: number, gx: number, gz: number, time: number): boolean {
+function planDetour(sim: Sim, u: Unit, x: number, z: number, gx: number, gz: number, time: number): boolean {
+  const map = sim.map;
   const r = hullRadius(u) * 0.8 + 0.15;
   const start = map.pushOutOfBuildings(x, z, r) ?? { x, z };
-  const route = map.routeAroundBuildings(start.x, start.z, gx, gz, r);
-  if (!route || route.length === 0) return false;
+  const sameSpot = u.wedgedN > 0 && Math.hypot(u.wedgedX - x, u.wedgedZ - z) < 15;
+  // after many vain tries at one spot any way out that leads closer will do (missions are balanced
+  // without it: there it would send vehicles out of a dead end straight into the enemy's fire)
+  const route = map.routeAroundBuildings(start.x, start.z, gx, gz, r, !sim.mission && sameSpot && u.wedgedN >= WEDGED_TRIES);
+  if (!route || route.length === 0) {
+    if (sameSpot) u.wedgedN++;
+    else {
+      u.wedgedX = x;
+      u.wedgedZ = z;
+      u.wedgedN = 1;
+    }
+    return false;
+  }
+  u.wedgedN = 0;
   u.detourPts = route;
   u.detourIdx = 0;
   u.detourUntil = time + 20;

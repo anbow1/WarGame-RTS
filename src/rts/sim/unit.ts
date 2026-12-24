@@ -106,6 +106,10 @@ export class Unit {
   detourCheckT = 0;
   detourBackT = 0;
   detourFails = 0;
+  /** where the vehicle last found no way round the houses, and how many times in a row */
+  wedgedX = 0;
+  wedgedZ = 0;
+  wedgedN = 0;
   /** vehicle far from its formation slot with a house in between: a path round the houses (groups.ts) */
   slotPath: [number, number][] | null = null;
   slotPathIdx = 0;
