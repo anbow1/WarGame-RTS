@@ -84,6 +84,10 @@
             <button id="cmd-smoke-auto" title="Dym automatyczny zaznaczonych pojazdów: włącz / wyłącz [Shift+M]">Dym auto: wł. <kbd>⇧M</kbd></button>
             <button id="cmd-fire" data-mode="fireMission" title="Moździerze i artyleria: ostrzał wskazanego punktu [J]">Ostrzał <kbd>J</kbd></button>
             <button id="cmd-fire-smoke" data-mode="fireSmoke" title="Moździerze i haubice: zasłona dymna w punkcie [Shift+J]">Dym art. <kbd>⇧J</kbd></button>
+            <button id="cmd-fire-light" data-mode="fireLight" title="Moździerze i haubice: pocisk oświetlający nad punktem [Shift+L]">Oświetl <kbd>⇧L</kbd></button>
+            <button id="cmd-mine" data-mode="layMines" title="Saperzy: postaw pole minowe przeciw pojazdom [Y]">Miny <kbd>Y</kbd></button>
+            <button id="cmd-dig" data-mode="digIn" title="Saperzy: zbuduj stanowisko z worków dla piechoty [Shift+Y]">Okop <kbd>⇧Y</kbd></button>
+            <button id="cmd-jam" title="Wóz zakłóceń: włącz / wyłącz zakłócanie dronów [Shift+O]">Zakłócanie: wł. <kbd>⇧O</kbd></button>
             <button id="cmd-drone-recon" data-mode="droneRecon" title="Drużyna piechoty: wyślij dron rozpoznawczy (do 3 km) [I]">Dron rozp. <kbd>I</kbd></button>
             <button id="cmd-drone-fpv" data-mode="droneFpv" title="Drużyna piechoty: wyślij dron uderzeniowy FPV (do 5 km) [L]">Dron FPV <kbd>L</kbd></button>
           </div>
@@ -98,7 +102,7 @@
         <p id="offline-state" class="offline-state"></p>
         <div class="menu-cols">
           <div class="menu-skirmish">
-            <p class="sub">Starcie spotkaniowe, 2025. Pole walki 8 × 8 km.</p>
+            <p class="sub" id="kind-info">Potyczka, 2025. Pole walki 8 × 8 km.</p>
             <div class="row">
               <label>Frakcja
                 <select id="set-faction">
@@ -127,10 +131,21 @@
                   <option value="minimal">minimalna</option>
                 </select>
               </label>
+              <label>Rodzaj bitwy
+                <select id="set-kind">
+                  <option value="meeting">bój spotkaniowy</option>
+                  <option value="defend">obrona</option>
+                  <option value="attack">natarcie</option>
+                </select>
+              </label>
               <label>Pogoda
                 <select id="set-weather">
                   <option value="storm">front burzowy</option>
                   <option value="fair">pogodnie</option>
+                  <option value="dusk">zmierzch</option>
+                  <option value="rain">deszcz</option>
+                  <option value="fog">mgła</option>
+                  <option value="night">noc</option>
                 </select>
               </label>
               <label>Mapa (ziarno)
@@ -228,6 +243,24 @@
             <tr><td>Rural Brick House with Barn and Chicken Coop (zagroda wiejska)</td><td><a href="https://sketchfab.com/3d-models/rural-brick-house-with-barn-and-chicken-coop-4708a315b2ff42d08c55c6f5d5ca7c21" target="_blank" rel="noopener">Vitalii.Sandula</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
             <tr><td>Low-poly Brick House (dom ceglany)</td><td><a href="https://sketchfab.com/3d-models/low-poly-brick-house-ea82ea891829493aadeea889cd473e89" target="_blank" rel="noopener">Vitalii.Sandula</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
             <tr><td>Old Cottage (stara chata wiejska)</td><td><a href="https://sketchfab.com/3d-models/old-cottage-ceff67ca56cd47a6b5890f74325ddd7f" target="_blank" rel="noopener">LukaszKmak</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>MTLB (wóz zakłócania na MT-LB)</td><td><a href="https://sketchfab.com/3d-models/369d8a7eb1ed4daeaa52843ba7563beb" target="_blank" rel="noopener">citizensnip</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>HUMVEE(LOW POLY) (wóz zakłócania na HMMWV)</td><td><a href="https://sketchfab.com/3d-models/a6936c219966427c8f444d39ce87410e" target="_blank" rel="noopener">lm9241221</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Antenna (maszt anteny)</td><td><a href="https://sketchfab.com/3d-models/59d8e7e0dc7d40f381c90c5873ab9638" target="_blank" rel="noopener">Hendo.exe</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Soviet AT Land Mine (mina przeciwpancerna)</td><td><a href="https://sketchfab.com/3d-models/b087652da1b6446c856494df7804503c" target="_blank" rel="noopener">GameDevNick</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Sandbag [Low Poly Realist] (worek z piaskiem)</td><td><a href="https://sketchfab.com/3d-models/7d52600a15c747749d845d9f906045cf" target="_blank" rel="noopener">Islide</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Heap of construction debris bricks (gruz z cegieł)</td><td><a href="https://sketchfab.com/3d-models/0ab5415789a1454a925d82f0650910ff" target="_blank" rel="noopener">fts_ltx</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Rubble (gruzowisko)</td><td><a href="https://sketchfab.com/3d-models/9a180893d6454f68a764e62be3fc5c92" target="_blank" rel="noopener">pertdoherty</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Destroyed House 2 (ruina domu)</td><td><a href="https://sketchfab.com/3d-models/42353d5e2a7f4f5ca6d7849a6d40c81c" target="_blank" rel="noopener">Blacker</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Destroyed house 1 (belki i komin)</td><td><a href="https://sketchfab.com/3d-models/15a11987563d4ba68d4fd0aa17aa68bc" target="_blank" rel="noopener">Blacker</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Damage buildings (zburzona ściana)</td><td><a href="https://sketchfab.com/3d-models/a704327ed28f45808f80dfdc3ff68820" target="_blank" rel="noopener">Ashkelon</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Dźwięk: daleki wybuch</td><td><a href="https://freesound.org/s/212594/" target="_blank" rel="noopener">loud explosion 131231_04.wav</a>: klankbeeld · <a href="http://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></td></tr>
+            <tr><td>Dźwięki: moździerz M224</td><td><a href="https://freesound.org/s/426161/" target="_blank" rel="noopener">M224 Mortar Firing Close 03</a>, <a href="https://freesound.org/s/426162/" target="_blank" rel="noopener">M224 Mortar Firing Close 02</a>, <a href="https://freesound.org/s/426164/" target="_blank" rel="noopener">M224 Mortar Impact Medium Distance 01</a>, <a href="https://freesound.org/s/426163/" target="_blank" rel="noopener">M224 Mortar Impact Medium Distance 02</a>, <a href="https://freesound.org/s/426167/" target="_blank" rel="noopener">M224 Mortar Impact  Distant 03</a>: Nanashi · <a href="http://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></td></tr>
+            <tr><td>Dźwięk: start rakiety</td><td><a href="https://freesound.org/s/81455/" target="_blank" rel="noopener">fireworks_launch_denoised.wav</a>: csengeri · <a href="http://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></td></tr>
+            <tr><td>Dźwięki: odrzutowiec A-10, rakieta</td><td><a href="https://freesound.org/s/238955/" target="_blank" rel="noopener">Fireworks Rocket</a>, <a href="https://freesound.org/s/189644/" target="_blank" rel="noopener">A-10 Thunderbolt &quot;Warthog&quot; Jet Flyby.flac</a>: qubodup · <a href="http://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></td></tr>
+            <tr><td>Dźwięk: wybuch z odłamkami</td><td><a href="https://freesound.org/s/390182/" target="_blank" rel="noopener">Explosion.wav</a>: eardeer · <a href="http://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></td></tr>
+            <tr><td>Dźwięk: przelot F-35</td><td><a href="https://freesound.org/s/431473/" target="_blank" rel="noopener">F35 Jet Low-Flyby.mp3</a>: johnnythesalesman · <a href="http://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></td></tr>
+            <tr><td>Dźwięk: świerszcze</td><td><a href="https://freesound.org/s/195617/" target="_blank" rel="noopener">Animals - Crickets (Loop)</a>: xDimebagx · <a href="http://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a></td></tr>
+            <tr><td>Pozostałe dźwięki bitwy</td><td>qubodup, ldezem, SuperPhat, Sandermotions, Anthousai, sophoclesarvanitis, dr19, speedyrce, Sevin7, Maxyspb (kolekcja <a href="https://huggingface.co/datasets/Fhrozen/FSD50k" target="_blank" rel="noopener">FSD50K</a>) · <a href="http://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener">CC0 1.0</a></td></tr>
           </table>
         </details>
         <details>
@@ -244,9 +277,11 @@
             <tr><td>Ctrl+1…9 / 1…9</td><td>zapamiętaj / zaznacz oddział (2× — kamera do niego; pasek „+ Oddział” na dole, przytrzymaj — usuń); Ctrl+F5…F8 / F5…F8 — zapamiętaj / przywróć widok</td></tr>
             <tr><td>N</td><td>nalot (wskaż cel); T — punkt zbiórki posiłków; R — śmigłowiec po amunicję</td></tr>
             <tr><td>M</td><td>granaty dymne (zaznaczone pojazdy; lecą w stronę zagrożenia); Shift+M — dym automatyczny wł./wył.; J / Shift+J — moździerze i artyleria: ostrzał / dym w punkt</td></tr>
+            <tr><td>Y / Shift+Y / Shift+O / Shift+L</td><td>saperzy: pole minowe / stanowisko z worków (kliknij i przeciągnij w stronę wroga; stojące pojazdy obok naprawiają sami); wóz zakłóceń wł./wył.; pocisk oświetlający (noc)</td></tr>
             <tr><td>I / L / K</td><td>drony: I — dron rozpoznawczy drużyny (do 3 km); L — dron FPV na wykryty cel (do 5 km); K — misja rozpoznania dronem ze wsparcia</td></tr>
             <tr><td>Dotyk</td><td>1× na swojej — zaznacz jedną (2× — ten typ, 3× — wszystkie na ekranie); stuknięcie w cel/teren — rozkaz (2× — bieg) i odznaczenie; przytrzymaj i przeciągnij — front; jeden palec — przesuń mapę; dwa palce — przybliż i obróć; „+ Oddział” — grupy (przytrzymaj — usuń)</td></tr>
             <tr><td>Spacja</td><td>aktywna pauza; Esc bez zaznaczenia — menu (zapis, wczytanie); [ / ] lub , / . — prędkość gry ×0.5 / ×1 / ×2 / ×3 (stuknięcie w zegar — kolejna); Home — kamera na zaznaczone</td></tr>
+            <tr><td>Backspace / stuknięcie w meldunek</td><td>kamera do miejsca meldunku radiowego (kontakt z wrogiem, ostrzał, straty); głos i dźwięk radia ustawisz w menu gry (Esc)</td></tr>
           </table>
         </details>
         <p id="build-version" class="build-version"></p>
@@ -278,6 +313,14 @@
               <option value="0.3">30%</option>
               <option value="0.7" selected>70%</option>
               <option value="1">100%</option>
+            </select>
+          </label>
+          <label>Meldunki radiowe
+            <select id="ig-radio">
+              <option value="noise" selected>Napisy i dźwięk radia</option>
+              <option value="voice">Napisy i głos urządzenia</option>
+              <option value="text">Same napisy</option>
+              <option value="off">Wyłączone</option>
             </select>
           </label>
         </div>

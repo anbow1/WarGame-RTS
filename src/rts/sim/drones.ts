@@ -14,6 +14,7 @@ import type { Sim } from './sim';
 import { isCounterBatteryReady, isRevealedArtillery } from './spotting';
 import { smokeBlocks } from './support';
 import type { Unit } from './unit';
+import { isLit } from './weatherRules';
 
 export type DroneKind = 'recon' | 'fpv' | 'mission' | 'lancet';
 export type DronePhase = 'fly' | 'loiter' | 'return' | 'dive';
@@ -55,6 +56,10 @@ export interface Drone {
   shotDown: boolean;
   done: boolean;
   visibleTo: [boolean, boolean];
+  /** inside an enemy jammer's reach this tick: no picture comes back */
+  jammed?: boolean;
+  /** flown over a fibre-optic cable (decided at the first jammer it meets) */
+  fibre?: boolean;
   /** scripted strike drones: optical seeker range and target-class preference */
   seekerRange?: number;
   preferConvoy?: boolean;
@@ -533,6 +538,7 @@ function updateFpv(sim: Sim, d: Drone, dt: number): void {
   if (d.phase === 'fly') {
     if (horiz <= diveDist) {
       d.phase = 'dive';
+      if (d.kind === 'fpv') loseSight(sim, d);
     } else {
       const step = Math.min(horiz, d.speed * dt);
       d.vx = (dx / horiz) * d.speed;
@@ -573,6 +579,17 @@ function updateFpv(sim: Sim, d: Drone, dt: number): void {
   d.y += d.vy * dt;
   d.z += d.vz * dt;
   if (horiz > 0.2) d.heading = Math.atan2(dx, dz);
+}
+
+/** Darkness, rain or fog in the last metres: the pilot may lose the target and hit the ground beside it. */
+function loseSight(sim: Sim, d: Drone): void {
+  const miss = sim.wx.fpvMiss;
+  if (miss <= 0 || (sim.wx.night && isLit(sim, d.tx, d.tz)) || sim.rng.next() >= miss) return;
+  const a = sim.rng.next() * Math.PI * 2;
+  const r = 9 + sim.rng.next() * 12;
+  d.targetId = -1;
+  d.tx += Math.sin(a) * r;
+  d.tz += Math.cos(a) * r;
 }
 
 function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number, dirX: number, dirY: number, dirZ: number): void {
@@ -642,7 +659,7 @@ function updateDroneVisibility(sim: Sim, d: Drone): void {
   let seen = false;
   for (const u of sim.unitList) {
     if (!u.onMap || u.side !== enemy) continue;
-    const maxD = droneDetectRange(u, d);
+    const maxD = droneDetectRange(u, d) * (u.spec.cls === 'aa' || !sim.wx.on ? 1 : u.spec.thermal ? sim.wx.thermal : sim.wx.optic);
     const dist = Math.hypot(d.x - u.x, d.z - u.z);
     if (dist > maxD) continue;
     const origin = u.garrison >= 0 ? garrisonWindow(sim, u.garrison, d.x, d.z, 0.3) : { x: u.x, y: u.y + u.eyeHeight, z: u.z };
@@ -734,6 +751,7 @@ function droneGroundFire(sim: Sim, d: Drone): void {
 
       u.firedAt = sim.time;
       if (!u.isInfantry) u.turretYaw = wrapPi(Math.atan2(d.x - u.x, d.z - u.z) - u.heading);
+      if (sim.wx.on && !isAa) hitP *= 0.5 + 0.5 * (u.spec.thermal ? sim.wx.thermal : sim.wx.optic);
       if (ammoUse > 0) w.ammo = Math.max(0, w.ammo - ammoUse);
       w.cooldown = w.spec.reload * (1 + u.suppression);
       sim.emit({ t: 'shot', x: origin.x, y: origin.y, z: origin.z, kind: k, side: u.side, unitId: u.id });

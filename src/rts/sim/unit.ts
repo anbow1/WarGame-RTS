@@ -1,7 +1,7 @@
 import { hash2 } from '../../core/rng';
 import { isIndirectWeapon, type Side, type UnitKey, type UnitSpec, type WeaponSpec, SPEC } from '../config';
 
-export type OrderKind = 'move' | 'attack' | 'embark' | 'unload' | 'rearm' | 'fire' | 'garrison';
+export type OrderKind = 'move' | 'attack' | 'embark' | 'unload' | 'rearm' | 'fire' | 'garrison' | 'mine' | 'dig';
 
 export interface Order {
   kind: OrderKind;
@@ -18,6 +18,8 @@ export interface Order {
   /** fire mission (mortars and artillery): rounds still to fire, and smoke instead of high explosive */
   rounds?: number;
   smoke?: boolean;
+  /** fire mission: an illumination round */
+  light?: boolean;
   /** fire mission: once the last round is away, drive off to a new firing position ("strzel i zmień stanowisko") */
   scoot?: boolean;
   /** move: full speed ("bieg"); false is the march pace: slower, quieter, steadier */
@@ -106,6 +108,10 @@ export class Unit {
   detourCheckT = 0;
   detourBackT = 0;
   detourFails = 0;
+  /** where the vehicle last found no way round the houses, and how many times in a row */
+  wedgedX = 0;
+  wedgedZ = 0;
+  wedgedN = 0;
   /** vehicle far from its formation slot with a house in between: a path round the houses (groups.ts) */
   slotPath: [number, number][] | null = null;
   slotPathIdx = 0;
@@ -166,6 +172,15 @@ export class Unit {
   /** infantry squads: squad-level recon and FPV strike drone charges */
   reconDrones: number;
   fpvDrones: number;
+  /** electronic warfare vehicles: transmitter switched on, and when the enemy next gets a bearing on it (0 = silent) */
+  jamOn = true;
+  jamFixAt = 0;
+  /** engineers: minefields and prepared positions left, and seconds put into the job at hand */
+  minesLeft: number;
+  worksLeft: number;
+  workT = 0;
+  /** seconds of repair done on this vehicle since its last fix */
+  repairT = 0;
   /** temporary AI-controlled friendly unit (e.g. mission air support): not selectable/orderable by player */
   aiControlled = false;
   /** optional engagement zone constraint (units/depots outside radius are ignored) */
@@ -200,6 +215,8 @@ export class Unit {
     this.supplyLeft = this.spec.supply ?? 0;
     this.reconDrones = this.spec.reconDrones ?? 0;
     this.fpvDrones = this.spec.fpvDrones ?? 0;
+    this.minesLeft = this.spec.engineer?.mines ?? 0;
+    this.worksLeft = this.spec.engineer?.works ?? 0;
     // per-unit scatter from the id, so a battle replays the same from the same start
     const rnd = (k: number) => hash2(id, k, 9173);
     this.weapons = this.spec.weapons.map((w, i) => ({

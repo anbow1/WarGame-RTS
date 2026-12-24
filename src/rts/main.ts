@@ -31,6 +31,7 @@ import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
 import { Decals, decalBudget } from './render/decals';
 import { FarmProps } from './render/farmProps';
+import { FieldWorksView } from './render/fieldWorksView';
 import { FrameWatch } from './render/post';
 import { RoadMarks } from './render/roadMarks';
 import { carDensity, carDistance, ParkedCars } from './render/parkedCars';
@@ -39,8 +40,12 @@ import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } f
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
 import { qualityForDevice, readViewportSize, resetIosPageZoom, resolveInitialQuality, RtsScene } from './render/scene';
-import { parseWeather, setWeather } from './render/weather';
+import { LightPools } from './render/lightPools';
+import { Rain } from './render/rain';
+import { parseWeather, setWeather, weather } from './render/weather';
+import { WEATHER_RULES } from './sim/weatherRules';
 import { computeTextureBudget, logTextureMemory } from './render/textureBudget';
+import { parseRadioMode, polishVoice, RADIO_CLIP_NAMES, RadioSound } from './render/radioSound';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
 import { TerrainView } from './render/terrainView';
@@ -48,12 +53,14 @@ import { UnitView } from './render/unitView';
 import { unitModel } from './render/unitModels';
 import { WorldView } from './render/worldView';
 import { AiCommander } from './sim/ai';
+import { attackerHolds, type BattleKind, isDefender, parseBattleKind, setupSiege, SIEGE } from './sim/siege';
 import { loadGame, mapForSave, readSave, type SaveData, saveGame, storeSave } from './sim/save';
 import { Sim } from './sim/sim';
 import { RtsCamera } from './ui/camera';
 import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
 import { Overlay, ScreenCache } from './ui/overlay';
+import { acknowledge, RadioNet } from './ui/radio';
 import { cycleSpeedIdx, DEFAULT_SPEED_IDX, drainSteps, SPEEDS, stepSpeedIdx } from './ui/speed';
 import { startOffline } from './ui/offline';
 import { TouchInput } from './ui/touch';
@@ -77,6 +84,16 @@ const LOAD_FLAG = 'zelazna-kurtyna-load';
 const RETRY_FLAG = 'zelazna-kurtyna-retry';
 /** set before a reload that launches the next campaign mission cleanly */
 const CAMPAIGN_LAUNCH_FLAG = 'zelazna-kurtyna-camp-launch';
+const VOLUME_KEY = 'zelazna-kurtyna-volume';
+const RADIO_KEY = 'zelazna-kurtyna-radio';
+/** Keeps a setting for the next battle, where the browser allows it. */
+const remember = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // private window: the setting lasts for this battle
+  }
+};
 
 const setStatus = (msg: string) => {
   status.textContent = msg;
@@ -117,8 +134,8 @@ document.addEventListener(
 );
 
 // audio may only start inside a click: the start button, or the first click after a reload
-const sound = new BattleSound();
-window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
+const sound = new BattleSound(RADIO_CLIP_NAMES);
+window.addEventListener('pointerdown', () => sound.unlock());
 
 startOffline();
 const buildEl = document.getElementById('build-version');
@@ -203,6 +220,29 @@ try {
 weatherSel.onchange = () => {
   try {
     localStorage.setItem(WEATHER_KEY, parseWeather(weatherSel.value));
+  } catch {
+    // ignore
+  }
+};
+
+const KIND_KEY = 'zelazna-kurtyna-bitwa';
+const kindSel = $<HTMLSelectElement>('set-kind');
+const KIND_INFO: Record<BattleKind, string> = {
+  meeting: 'Bój spotkaniowy: obie strony wjeżdżają i walczą o pięć miejscowości.',
+  defend: `Obrona: trzy miejscowości, ${SIEGE.prepS / 60} min na przygotowanie, potem natarcie wroga falami.`,
+  attack: `Natarcie: zdobądź trzy umocnione miejscowości w ${SIEGE.limitS / 60} min. Każda dodaje ${SIEGE.extendS / 60} min.`,
+};
+const showKind = () => ($('kind-info').textContent = KIND_INFO[parseBattleKind(kindSel.value)]);
+try {
+  kindSel.value = parseBattleKind(localStorage.getItem(KIND_KEY));
+} catch {
+  kindSel.value = parseBattleKind(null);
+}
+showKind();
+kindSel.onchange = () => {
+  showKind();
+  try {
+    localStorage.setItem(KIND_KEY, parseBattleKind(kindSel.value));
   } catch {
     // ignore
   }
@@ -715,7 +755,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   setStatus('Wczytywanie modeli…');
   await nextFrame();
   // every material and light below reads the weather, so it is fixed before the scene exists
-  setWeather(parseWeather(weatherSel.value));
+  // battles with their own rules for night, rain or fog are skirmishes; a save keeps its weather
+  let weatherId = parseWeather(weatherSel.value);
+  if (saved?.sim.weather) weatherId = parseWeather(saved.sim.weather as string);
+  else if ((saved || missionDef) && WEATHER_RULES[weatherId].on) weatherId = 'storm';
+  setWeather(weatherId);
   const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
   // glTF models from public/models/rts, fitted to the length of the box models; the renderer
   // picks the KTX2 texture format, so this runs once the scene exists and before units are drawn
@@ -747,13 +791,23 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   const effects = new Effects(preset === 'high');
   const decals = new Decals(map, decalBudget(preset));
   effects.decals = decals;
+  if (view.poolSlots > 0) effects.pools = new LightPools(view.poolSlots);
+  const rain = weather().rain ? new Rain(preset === 'high' ? 5000 : preset === 'low' ? 2800 : 1400, weather().smokeLight) : null;
+  if (rain) view.scene.add(rain.lines);
+  const collapsed: [number, number][] = [];
+  world.onCollapse = (x, y, z, w, d, h) => {
+    effects.collapse(x, y, z, w, d, h);
+    collapsed.push([x, z]);
+  };
   const units = new UnitView(side, effects);
   const cars = new ParkedCars(map, carDensity(preset), quality.shadows, carDistance(preset));
   const marks = new RoadMarks(map, preset === 'high' ? 450 : 220);
   const farm = new FarmProps(map, preset, quality.shadows);
-  view.scene.add(terrain.group, decals.group, world.group, cars.group, farm.group, marks.group, units.group, effects.group);
+  const fieldWorks = new FieldWorksView(map, preset, quality.shadows, decals);
+  view.scene.add(terrain.group, decals.group, world.group, cars.group, farm.group, fieldWorks.group, marks.group, units.group, effects.group);
   void cars.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('auta', e));
   void farm.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('wieś', e));
+  if (!missionDef) void fieldWorks.load(Boolean(view.scene.environment)).catch((e) => console.warn('saperzy', e));
   if (grass) view.scene.add(grass.group);
 
   const enemy = (1 - side) as Side;
@@ -789,8 +843,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   } else {
     sim = new Sim(map, seed * 31 + 7, factions);
     sim.playerSide = side;
-    for (const s of [0, 1] as Side[]) START_FORCE[factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
+    const kind = parseBattleKind(kindSel.value);
+    if (kind === 'meeting') for (const s of [0, 1] as Side[]) START_FORCE[factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
+    else setupSiege(sim, kind === 'attack' ? side : enemy, kind === 'attack' ? 0 : SIEGE.prepS);
     ai = new AiCommander(enemy, difficulty);
+    sim.setWeather(weatherId);
   }
   for (const b of sim.bridges) world.setBridgeState(b.index, b.state);
   terrain.setMissionArea(sim.area);
@@ -813,6 +870,12 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     }
     cam.yaw = side === 0 ? Math.PI / 2 : -Math.PI / 2;
     cam.dist = 900;
+  } else if (isDefender(sim, side)) {
+    // open on the place nearest the enemy
+    const front = sim.siege!.defended.map((i) => sim.objectives[i]!.site).sort((a, b) => (side === 0 ? b.x - a.x : a.x - b.x))[0]!;
+    cam.lookAt(front.x, front.z);
+    cam.yaw = side === 0 ? Math.PI / 2 : -Math.PI / 2;
+    cam.dist = 1000;
   } else {
     // open on the player's first column, on its entry road
     const firstEntry = map.entries.filter((e) => e.side === side)[0]!;
@@ -892,7 +955,40 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     location.reload();
   };
   $('ig-restart').onclick = () => location.reload();
-  $<HTMLSelectElement>('ig-volume').onchange = (e) => sound.setVolume(Number((e.target as HTMLSelectElement).value));
+  const radio = new RadioNet(side);
+  const radioSound = new RadioSound(sound, factions[side]);
+  const volumeSel = $<HTMLSelectElement>('ig-volume');
+  const radioSel = $<HTMLSelectElement>('ig-radio');
+  const setVolume = () => {
+    sound.setVolume(Number(volumeSel.value));
+    radioSound.volume = Number(volumeSel.value);
+  };
+  try {
+    const v = localStorage.getItem(VOLUME_KEY);
+    if (v !== null && [...volumeSel.options].some((o) => o.value === v)) volumeSel.value = v;
+    radioSel.value = parseRadioMode(localStorage.getItem(RADIO_KEY));
+  } catch {
+    // no storage: the defaults stay
+  }
+  setVolume();
+  radioSound.mode = parseRadioMode(radioSel.value);
+  volumeSel.onchange = () => {
+    setVolume();
+    remember(VOLUME_KEY, volumeSel.value);
+  };
+  radioSel.onchange = () => {
+    radioSound.mode = parseRadioMode(radioSel.value);
+    remember(RADIO_KEY, radioSel.value);
+    igStatus.textContent = radioSound.mode === 'voice' && !polishVoice() ? 'To urządzenie nie ma polskiego głosu: będzie słychać sam dźwięk radia' : '';
+    radioSound.report('ack', 'Radio działa, odbiór');
+  };
+  window.addEventListener('pointerdown', () => radioSound.prime(), { once: true });
+  controls.onOrderMark = (mark) => {
+    if (radioSound.mode === 'off') return;
+    const a = acknowledge(mark, controls.selection()[0]?.spec.cls);
+    if (a) radioSound.ack(a.kind, a.speech);
+  };
+  controls.onLastReport = () => hud.goToLastReport();
   controls.onSpeed = (d) => setSpeed(stepSpeedIdx(speedIdx, d));
   const onResize = () => {
     view.resize();
@@ -956,7 +1052,8 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   if (missionDef) {
     hud.log(`${missionDef.title}. Wykonaj cele misji.`);
   } else {
-    hud.log(`Dowodzisz siłami: ${FACTION_NAME[factions[side]]}. Zdobądź i utrzymaj punkty kontrolne.`);
+    hud.log(`Dowodzisz siłami: ${FACTION_NAME[factions[side]]}.${sim.siege ? '' : ' Zdobądź i utrzymaj punkty kontrolne.'}`);
+    if (sim.wx.hint) hud.log(sim.wx.hint);
   }
 
   let last = performance.now();
@@ -989,7 +1086,17 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     effects.handle(sim, sim.events);
     cars.update(sim, sim.events, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!);
     farm.update(sim, sim.events, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!);
-    sound.handle(sim.events, cam.tx, cam.tz, view.camera.position.y - cam.ty);
+    const report = radio.update(sim, now / 1000);
+    if (report && radioSound.mode !== 'off') {
+      if (report.text) hud.log(report.text, report);
+      radioSound.report(report.kind, report.speech);
+    }
+    const ear = { x: cam.tx, z: cam.tz, h: view.camera.position.y - cam.ty };
+    const [rightX, rightZ] = cam.right();
+    sound.handle(sim, ear, rightX, rightZ);
+    for (const [x, z] of collapsed) sound.collapse(x, z, ear, rightX, rightZ);
+    collapsed.length = 0;
+    sound.ambient(sim, side, ear, weather().id, paused || menuOpen || sim.winner >= 0);
     sound.updateDroneBuzz(sim.drones, view.camera.position.x, view.camera.position.y, view.camera.position.z);
     units.handleEvents(sim.events);
     sim.events.length = 0;
@@ -1000,14 +1107,17 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     world.update(view.camera.position, cam.dist);
     cars.cull(view.camera.position);
     farm.cull(view.camera.position);
+    fieldWorks.update(sim, side, view.camera.position, dt);
     marks.cull(view.camera.position);
     world.syncBuildings(sim);
     world.syncDepots(sim, side);
-    grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty);
+    grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty, decals);
     decals.setFocus(cam.tx, cam.tz);
     units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
     decals.update();
+    effects.pools?.focus(cam.tx, cam.tz);
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
+    rain?.update(paused || menuOpen ? 0 : dt);
     view.render();
     // too slow for the extra passes: go on without them rather than stutter
     if (view.postOn && !paused && !menuOpen && autoPost && postWatch.add(frameMs)) view.dropPost();
@@ -1160,7 +1270,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
         const won = sim.winner === side;
         $('end-title').textContent = won ? 'Zwycięstwo' : 'Porażka';
         const them = sim.sides[enemy];
-        $('end-stats').innerHTML = `Czas bitwy: ${Math.floor(sim.time / 60)} min<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b><br>Punkty zwycięstwa: ${Math.floor(me.victory)} : ${Math.floor(them.victory)}`;
+        $('end-stats').innerHTML = `Czas bitwy: ${Math.floor(sim.time / 60)} min<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b><br>${
+          sim.siege
+            ? `Miejscowości zdobyte przez nacierających: ${attackerHolds(sim)} z ${sim.siege.defended.length}`
+            : `Punkty zwycięstwa: ${Math.floor(me.victory)} : ${Math.floor(them.victory)}`
+        }`;
       }
       setTimeout(() => ($('end').style.display = ''), 2500);
     }

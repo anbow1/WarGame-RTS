@@ -8,9 +8,11 @@ import type { DepotKind } from '../campaign/types';
 import type { Side } from '../config';
 import type { Sim, SimEvent } from '../sim/sim';
 import { smokeRadius } from '../sim/support';
-import type { Decals } from './decals';
+import { craterWidth, type Decals } from './decals';
 import { HDR_OUTPUT } from './post';
+import { flareGlow, type LightPools } from './lightPools';
 import { weather } from './weather';
+import { flareHeight } from '../sim/weatherRules';
 
 const MAX_PARTICLES = 6000;
 const MAX_LINES = 1200;
@@ -63,6 +65,9 @@ class Particles {
   private readonly rise: Float32Array;
   private readonly rnd: Float32Array;
   private readonly baseY: Float32Array;
+  /** share of the wind the puff takes, and how far it pales to light grey over its life */
+  private readonly drift: Float32Array;
+  private readonly pale: Float32Array;
   private count = 0;
 
   get fill(): number {
@@ -81,6 +86,8 @@ class Particles {
     this.rise = new Float32Array(MAX_PARTICLES);
     this.rnd = new Float32Array(MAX_PARTICLES);
     this.baseY = new Float32Array(MAX_PARTICLES);
+    this.drift = new Float32Array(MAX_PARTICLES);
+    this.pale = new Float32Array(MAX_PARTICLES);
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);
@@ -189,7 +196,7 @@ class Particles {
     this.points.frustumCulled = false;
   }
 
-  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, grow: number, r: number, g: number, b: number, a: number, rise = 0, groundY = y): void {
+  spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, grow: number, r: number, g: number, b: number, a: number, rise = 0, groundY = y, drift = 0, pale = 0): void {
     if (this.count >= MAX_PARTICLES) return;
     const i = this.count++;
     this.pos.set([x, y, z], i * 3);
@@ -202,6 +209,8 @@ class Particles {
     this.rise[i] = rise;
     this.rnd[i] = Math.random();
     this.baseY[i] = groundY;
+    this.drift[i] = drift;
+    this.pale[i] = pale;
   }
 
   update(dt: number): void {
@@ -223,11 +232,20 @@ class Particles {
       this.pos[k]! += this.vel[k]! * dt;
       this.pos[k + 1]! += this.vel[k + 1]! * dt;
       this.pos[k + 2]! += this.vel[k + 2]! * dt;
+      const w = this.drift[i]!;
+      if (w > 0) {
+        // the wind picks up with height; each puff also wanders a little on its own
+        const push = windShare(this.pos[k + 1]! - this.baseY[i]!) * w * dt;
+        const ph = this.rnd[i]! * 40 + this.life[i]! * (0.5 + this.rnd[i]! * 0.5);
+        this.pos[k]! += (WIND.x + Math.sin(ph) * 1.3) * push;
+        this.pos[k + 2]! += (WIND.z + Math.cos(ph * 1.27) * 1.3) * push;
+      }
       this.size[i]! += this.grow[i]! * dt;
       const c = i * 4;
-      this.col[c] = this.base[c]!;
-      this.col[c + 1] = this.base[c + 1]!;
-      this.col[c + 2] = this.base[c + 2]!;
+      const f = this.pale[i]! * Math.min(1, t * 1.3);
+      this.col[c] = this.base[c]! + (0.46 - this.base[c]!) * f;
+      this.col[c + 1] = this.base[c + 1]! + (0.45 - this.base[c + 1]!) * f;
+      this.col[c + 2] = this.base[c + 2]! + (0.44 - this.base[c + 2]!) * f;
       this.col[c + 3] = this.base[c + 3]! * (1 - t) * Math.min(1, t * 12);
       i++;
     }
@@ -253,7 +271,17 @@ class Particles {
     this.rise[to] = this.rise[from]!;
     this.rnd[to] = this.rnd[from]!;
     this.baseY[to] = this.baseY[from]!;
+    this.drift[to] = this.drift[from]!;
+    this.pale[to] = this.pale[from]!;
   }
+}
+
+/** Wind that carries smoke and dust (m/s at 30 m and above), the way the clouds and trees go. */
+export const WIND = { x: 3.2, z: 1.4 } as const;
+
+/** Share of the wind felt `h` metres above the ground: weak at the surface, full from 30 m up. */
+export function windShare(h: number): number {
+  return Math.max(0.12, Math.min(1, h / 30));
 }
 
 interface TracerAnim {
@@ -276,6 +304,8 @@ interface Fire {
   big: boolean;
   unitId: number;
   scale?: number;
+  /** grey smoke without flames */
+  smoulder?: boolean;
 }
 
 /** Lingering ground haze left by a heavy impact (howitzer, MLRS, bomb); none for small rounds. */
@@ -331,6 +361,8 @@ export class Effects {
   private time = 0;
   /** ground scorch marks and track imprints, when the preset has them */
   decals: Decals | null = null;
+  /** light on the ground at night */
+  pools: LightPools | null = null;
   /** distance flown since the last trail puff, per projectile */
   private readonly trailAcc = new WeakMap<object, number>();
 
@@ -371,7 +403,7 @@ export class Effects {
           x + sx * half * side + rnd(0.8), y + 0.4, z + sz * half * side + rnd(0.8),
           vx * 0.8 + sx * side * d.spread + rnd(1.2), d.up * (0.6 + Math.random() * 0.8), vz * 0.8 + sz * side * d.spread + rnd(1.2),
           d.life * (0.8 + Math.random() * 0.4), d.size * (0.8 + Math.random() * 0.4), d.grow,
-          r, g, b, d.alpha, 0.08, y,
+          r, g, b, d.alpha, 0.08, y, 0.7,
         );
       }
     }
@@ -413,20 +445,26 @@ export class Effects {
     this.time += dt;
     // burning wrecks and damaged vehicles
     this.fires = this.fires.filter((f) => f.until > this.time);
+    this.lights(sim, dt, alpha);
     for (const f of this.fires) {
       const sc = f.scale ?? 1;
       const fuelColumn = sc > 1.5;
-      if (Math.random() < dt * (f.big ? 7 : 4) * Math.min(2, sc)) {
+      // the column thins out as the fire dies down
+      const left = Math.min(1, (f.until - this.time) / 25);
+      if (Math.random() < dt * (f.big ? 7 : 4) * Math.min(2, sc) * (0.35 + 0.65 * left)) {
+        const grey = f.smoulder ? 0.34 : fuelColumn ? 0.055 : 0.1 + Math.random() * 0.07;
         this.smoke.spawn(
           f.x + rnd(0.7 * sc), f.y + 2 * Math.min(1.5, sc), f.z + rnd(0.7 * sc),
-          rnd(0.4) + 1.0, (6 + Math.random() * 3) * (fuelColumn ? 1.5 : 1), rnd(0.4),
-          ((this.highQuality ? 14 : 10) + Math.random() * 6) * (fuelColumn ? 1.4 : 1),
-          3 * sc, (f.big ? 3.2 : 2.4) * Math.min(1.5, sc),
-          fuelColumn ? 0.08 : 0.16, fuelColumn ? 0.075 : 0.15, fuelColumn ? 0.075 : 0.14,
-          fuelColumn ? 0.62 : 0.45, 1.6 * Math.min(1.6, sc), f.y,
+          rnd(1.2), (4 + Math.random() * 4) * (fuelColumn ? 1.5 : 1), rnd(1.2),
+          ((this.highQuality ? 15 : 11) + Math.random() * 7) * (fuelColumn ? 1.4 : 1),
+          (2.2 + Math.random() * 1.2) * sc, (f.big ? 1.7 : 1.2) * Math.min(1.5, sc) * (0.7 + Math.random() * 0.6),
+          grey, grey * 0.97, grey * 0.93,
+          (fuelColumn ? 0.66 : f.smoulder ? 0.3 : 0.5) * (0.75 + Math.random() * 0.4),
+          (f.big ? 4.6 : 3.4) * Math.min(1.6, sc) * (0.75 + Math.random() * 0.5), f.y,
+          1, fuelColumn ? 0.35 : 0.75,
         );
       }
-      if (Math.random() < dt * (f.big ? 8 : 3) * Math.min(2, sc)) {
+      if (!f.smoulder && Math.random() < dt * (f.big ? 8 : 3) * Math.min(2, sc) * left) {
         this.fire.spawn(
           f.x + rnd(0.8 * sc), f.y + 1.5, f.z + rnd(0.8 * sc),
           rnd(0.3), 2.5 * Math.min(1.8, sc), rnd(0.3),
@@ -435,7 +473,7 @@ export class Effects {
       }
     }
     for (const u of sim.unitList) {
-      if (u.alive && u.burning > 0 && u.onMap && Math.random() < dt * 4) this.smoke.spawn(u.x, u.y + 2.5, u.z, rnd(0.4), 2.5, rnd(0.4), 6, 4, 2, 0.1, 0.1, 0.1, 0.5, 0.4, u.y);
+      if (u.alive && u.burning > 0 && u.onMap && Math.random() < dt * 4) this.smoke.spawn(u.x, u.y + 2.5, u.z, rnd(0.8), 2.5, rnd(0.8), 7, 2.4, 1.5, 0.1, 0.1, 0.1, 0.5, 3, u.y, 0.8, 0.6);
     }
     // shot-down drones fall trailing fire and dark smoke
     for (const d of sim.drones) {
@@ -484,6 +522,30 @@ export class Effects {
     this.updateLines(sim, alpha);
   }
 
+  /** Fires, burning vehicles, rocket motors and flares, for the light they throw on the ground. */
+  private lights(sim: Sim, dt: number, alpha: number): void {
+    for (const f of sim.flares) {
+      const k = flareGlow(sim.time - f.born);
+      const y = flareHeight(sim, f);
+      this.fire.spawn(f.x, y, f.z, 0, 0, 0, 0.09, 7 * k + 1, 0, 1, 0.97, 0.85, 1, 0, -1e5);
+      this.fire.spawn(f.x, y, f.z, 0, 0, 0, 0.09, 26 * k + 1, 0, 1, 0.9, 0.7, 0.35, 0, -1e5);
+      if (Math.random() < dt * 5) this.smoke.spawn(f.x, y + 2, f.z, rnd(0.4), 0.6, rnd(0.4), 7, 1.6, 1.1, 0.9, 0.9, 0.88, 0.35, 0.05, -1e5, 0.8);
+    }
+    const p = this.pools;
+    if (!p) return;
+    p.begin(dt);
+    for (const f of this.fires) {
+      const sc = f.scale ?? 1;
+      const left = Math.min(1, (f.until - this.time) / 25);
+      p.fire(f.x, f.y + 3 * sc, f.z, (f.smoulder ? 16 : f.big ? 46 : 32) * Math.min(1.8, sc), (f.smoulder ? 1.2 : f.big ? 7 : 5) * (0.3 + 0.7 * left), f.x + f.z);
+    }
+    for (const u of sim.unitList) if (u.alive && u.burning > 0 && u.onMap) p.fire(u.x, u.y + 3.5, u.z, 26, 3.5, u.id);
+    for (const r of sim.projectiles) {
+      if (isRocketRound(r.round)) p.add(r.px + (r.x - r.px) * alpha, r.py + (r.y - r.py) * alpha, r.pz + (r.z - r.pz) * alpha, 26, 3.4, 2.4, 1.3, 1 / 64);
+    }
+    p.commit(sim);
+  }
+
   private updateLines(sim: Sim, alpha: number): void {
     let n = 0;
     const push = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number, g: number, b: number, fade: number) => {
@@ -521,17 +583,20 @@ export class Effects {
       return;
     }
     if (kind === 'mortar') {
+      this.pools?.flash(x, y + 3, z, 40, 5, 0.12);
       this.fire.spawn(x, y + 1, z, 0, 0, 0, 0.1, 4, 10, 1, 0.75, 0.4, 1);
       for (let i = 0; i < 6; i++) this.smoke.spawn(x + rnd(1), y + 2, z + rnd(1), rnd(2), 4 + Math.random() * 4, rnd(2), 2.5, 3, 3, 0.7, 0.68, 0.64, 0.4, 0.2);
       return;
     }
     if (kind === 'howitzer') {
+      this.pools?.flash(x, y + 5, z, 95, 9, 0.22);
       this.fire.spawn(x, y + 1.5, z, 0, 0, 0, 0.16, 11, 22, 1.0, 0.72, 0.35, 1);
       for (let i = 0; i < 10; i++) this.smoke.spawn(x + rnd(1.5), y + 2, z + rnd(1.5), rnd(6), 3 + Math.random() * 4, rnd(6), 3.5, 5, 4, 0.65, 0.63, 0.58, 0.45, 0.3);
       for (let i = 0; i < 8; i++) this.smoke.spawn(x + rnd(4), y - 0.5, z + rnd(4), rnd(10), 1, rnd(10), 2.5, 4, 5, 0.55, 0.5, 0.4, 0.35);
       return;
     }
     if (kind === 'mlrs') {
+      this.pools?.flash(x, y + 6, z, 95, 9, 0.4);
       this.fire.spawn(x, y + 2, z, 0, 0, 0, 0.22, 14, 26, 1.0, 0.78, 0.35, 1);
       for (let i = 0; i < 6; i++) this.fire.spawn(x + rnd(0.4), y + 2.5 + i * 2.5, z + rnd(0.4), rnd(2), 18 + i * 5, rnd(2), 0.4, 4.5, 3, 1.0, 0.65, 0.25, 0.95);
       for (let i = 0; i < 16; i++) this.smoke.spawn(x + rnd(1), y + 2 + i * 2.2, z + rnd(1), rnd(2.5), 10 + i * 1.8, rnd(2.5), 4.5 + Math.random() * 1.5, 4, 5, 0.78, 0.76, 0.72, 0.55, 0.4);
@@ -540,6 +605,7 @@ export class Effects {
     }
     const big = kind === 'gun';
     const missile = kind === 'atgm' || kind === 'rocket' || kind === 'sam';
+    this.pools?.flash(x, y + 1.5, z, big ? 80 : missile ? 34 : 16, big ? 9 : missile ? 5 : 2.4, big ? 0.2 : 0.12);
     this.fire.spawn(x, y, z, 0, 0, 0, big ? 0.14 : 0.08, big ? 9 : missile ? 4 : 3, 20, 1.0, 0.7, 0.35, 1);
     const puffs = big ? 10 : missile ? 6 : 2;
     for (let i = 0; i < puffs; i++) {
@@ -577,7 +643,7 @@ export class Effects {
     for (let i = 0; i < nSmoke; i++) {
       const shade = 0.16 + Math.random() * 0.1;
       const size = (2.2 * scale + 1) * (0.6 + Math.random() * 0.7);
-      this.smoke.spawn(x + rnd(1.5 * scale), y + size * 0.4 + Math.random() * 2 * scale, z + rnd(1.5 * scale), rnd(2.5 * scale), 2 + Math.random() * 4, rnd(2.5 * scale), 4 + Math.random() * 5, size, 1.4 * scale, shade, shade * 0.95, shade * 0.9, 0.42, 0.5, y);
+      this.smoke.spawn(x + rnd(1.5 * scale), y + size * 0.4 + Math.random() * 2 * scale, z + rnd(1.5 * scale), rnd(2.5 * scale), 2 + Math.random() * 4, rnd(2.5 * scale), 4 + Math.random() * 5, size, 1.4 * scale, shade, shade * 0.95, shade * 0.9, 0.42, 1.1, y, 0.8, 0.6);
     }
   }
 
@@ -596,6 +662,7 @@ export class Effects {
   private hit(x: number, y: number, z: number, pen: boolean): void {
     for (let i = 0; i < (pen ? 18 : 10); i++) this.fire.spawn(x, y, z, rnd(18), Math.random() * 12, rnd(18), 0.25 + Math.random() * 0.3, 0.7, 0, 1, 0.75, 0.4, 1);
     if (pen) {
+      this.pools?.flash(x, y + 2, z, 40, 6, 0.35);
       this.fire.spawn(x, y, z, 0, 0, 0, 0.3, 6, 10, 1, 0.55, 0.2, 1);
       this.explosionCore(x, y, z, 0.4);
       for (let i = 0; i < 4; i++) this.smoke.spawn(x, y, z, rnd(2), 2, rnd(2), 3, 3, 3, 0.15, 0.14, 0.13, 0.6, 0.5);
@@ -610,10 +677,11 @@ export class Effects {
       else this.smoke.spawn(x + rnd(1), y, z + rnd(1), rnd(4) * size, up, rnd(4) * size, 2.2, 2.5 * size + 1, 3 * size, 0.33, 0.27, 0.2, 0.75, -2);
     }
     if (size > 0.5 && !water) {
+      this.pools?.flash(x, y + 3, z, 28 + 32 * size, 5 + 2 * size, 0.35 + 0.12 * size);
       this.fire.spawn(x, y + 1, z, 0, 0, 0, 0.18, 5 * size, 15, 1, 0.6, 0.25, 1);
       this.explosionCore(x, y + 0.6, z, Math.min(2.5, size * 0.7));
       this.debris(x, y, z, 10 + size * 12, 14 + size * 6, 4 + size * 3, false);
-      this.decals?.addScorch(x, z, 1.5 + size * 2.2);
+      this.decals?.addCrater(x, y, z, craterWidth(size));
     }
     if (!water) this.lingeringCloud(x, y, z, size);
   }
@@ -630,22 +698,46 @@ export class Effects {
         x + Math.cos(a) * d, y + puffSize * 0.4 + Math.random() * 3, z + Math.sin(a) * d,
         0.5 + rnd(0.4), 0.15 + Math.random() * 0.3, 0.3 + rnd(0.4),
         c.life * (0.75 + Math.random() * 0.25), puffSize, c.radius * 0.05,
-        0.66, 0.61, 0.52, 0.075, 0.01, y,
+        0.66, 0.61, 0.52, 0.075, 0.01, y, 0.6,
       );
     }
   }
 
   private bomb(x: number, y: number, z: number): void {
+    this.pools?.flash(x, y + 10, z, 190, 14, 0.9);
     this.fire.spawn(x, y + 4, z, 0, 0, 0, 0.5, 30, 40, 1, 0.55, 0.2, 1);
     this.explosionCore(x, y + 2, z, 3);
     this.debris(x, y, z, 60, 30, 16, false);
-    this.decals?.addScorch(x, z, 16);
+    this.decals?.addCrater(x, y, z, craterWidth(8));
     for (let i = 0; i < 16; i++) this.fire.spawn(x + rnd(5), y + 3, z + rnd(5), rnd(14), Math.random() * 18, rnd(14), 0.7, 7, 6, 1, 0.45, 0.12, 0.9);
     for (let i = 0; i < 30; i++) this.smoke.spawn(x + rnd(6), y + 2, z + rnd(6), rnd(12), 6 + Math.random() * 20, rnd(12), 4 + Math.random() * 3, 10, 8, 0.35, 0.31, 0.27, 0.65, -1, y);
     this.lingeringCloud(x, y, z, 8);
   }
 
+  /** A building comes down: dust billows out from its footprint, then the ruin smoulders for a while. */
+  collapse(x: number, y: number, z: number, w: number, d: number, h: number): void {
+    const q = this.highQuality ? 1 : 0.5;
+    const r = Math.max(w, d) / 2;
+    const n = Math.round(Math.min(34, 12 + r * 1.4) * q);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const o = Math.sqrt(Math.random());
+      const shade = 0.5 + Math.random() * 0.14;
+      const size = 4 + Math.random() * 4 + r * 0.2;
+      this.smoke.spawn(
+        x + Math.cos(a) * o * w * 0.5, y + 1 + Math.random() * h * 0.6, z + Math.sin(a) * o * d * 0.5,
+        Math.cos(a) * (5 + Math.random() * 9), Math.random() * 3 - 1, Math.sin(a) * (5 + Math.random() * 9),
+        7 + Math.random() * 9, size, 1.1 + Math.random(),
+        shade, shade * 0.95, shade * 0.86, 0.5, 0.35, y, 0.8, 0.3,
+      );
+    }
+    this.debris(x, y + h * 0.4, z, 26, 9, 10, false);
+    this.fires.push({ x: x + rnd(w * 0.25), y, z: z + rnd(d * 0.25), until: this.time + 90 + Math.random() * 60, big: true, unitId: -1, smoulder: true });
+    if (Math.random() < 0.5) this.fires.push({ x: x + rnd(w * 0.3), y, z: z + rnd(d * 0.3), until: this.time + 40 + Math.random() * 30, big: false, unitId: -1 });
+  }
+
   private death(x: number, y: number, z: number, catastrophic: boolean, unitId: number): void {
+    this.pools?.flash(x, y + 5, z, catastrophic ? 130 : 70, catastrophic ? 12 : 8, catastrophic ? 0.9 : 0.6);
     this.fire.spawn(x, y + 2, z, 0, 0, 0, 0.45, catastrophic ? 22 : 10, 20, 1, 0.55, 0.2, 1);
     this.explosionCore(x, y + 1.5, z, catastrophic ? 2.5 : 1);
     this.debris(x, y + 1, z, catastrophic ? 60 : 16, catastrophic ? 22 : 12, catastrophic ? 16 : 7, true);
@@ -656,6 +748,7 @@ export class Effects {
   }
 
   private depotDestroyed(x: number, y: number, z: number, kind: DepotKind): void {
+    this.pools?.flash(x, y + 10, z, 220, 15, 1.4);
     this.fire.spawn(x, y + 4, z, 0, 0, 0, 0.55, 32, 42, 1, 0.58, 0.22, 1);
     this.explosionCore(x, y + 2, z, 3);
     this.debris(x, y + 1, z, 60, 26, 18, true);

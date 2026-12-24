@@ -2,7 +2,7 @@
 // ground target and grows with zoom; shadows switch off when the view is too high to see them.
 
 import * as THREE from 'three';
-import { applyAtmosphere, driftClouds, installAtmosphere, makeSky } from './atmosphere';
+import { applyAtmosphere, driftClouds, installAtmosphere, makeSky, thinFog } from './atmosphere';
 import { type DeviceInfo, detectDeviceInfo, isIosDevice, type QualityPreset } from './textureBudget';
 import { HDR_OUTPUT, PostProcess } from './post';
 import { weather } from './weather';
@@ -207,7 +207,7 @@ export class RtsScene {
   readonly sun = new THREE.DirectionalLight(this.weather.sunColor, this.weather.sunIntensity);
   readonly hemi = new THREE.HemisphereLight(this.weather.hemiSky, this.weather.hemiGround, this.weather.hemiIntensity);
   /** sun direction (towards the sun) */
-  readonly sunDir = SUN_DIR.clone();
+  readonly sunDir = (this.weather.sun ? SUN_DIR.set(...this.weather.sun).normalize() : SUN_DIR).clone();
 
   onContextLost?: () => void;
   onContextRestored?: () => void;
@@ -235,7 +235,7 @@ export class RtsScene {
     canvas.style.height = '';
 
     // patches three's shader chunks, so it must come before the first material compiles
-    installAtmosphere(this.quality.ground === 'full' ? 3 : this.quality.ground === 'lite' ? 2 : 1);
+    installAtmosphere(this.quality.ground === 'full' ? 3 : this.quality.ground === 'lite' ? 2 : 1, this.poolSlots);
     applyAtmosphere(this.weather, this.sunDir);
     if (this.quality.post && !this.isIos) this.post = new PostProcess();
     // with post-processing the scene target is the multisampled one
@@ -320,6 +320,7 @@ export class RtsScene {
 
   /** Places the shadow box around the point the camera looks at. */
   followTarget(x: number, y: number, z: number, viewDist: number): void {
+    thinFog(this.weather, viewDist);
     if (!this.quality.shadows) {
       this.sun.castShadow = false;
       return;
@@ -341,6 +342,11 @@ export class RtsScene {
     this.sun.target.position.set(sx, y, sz);
     this.sun.position.set(sx + this.sunDir.x * 3000, y + this.sunDir.y * 3000, sz + this.sunDir.z * 3000);
     this.sun.castShadow = viewDist < 3500;
+  }
+
+  /** Night lights (fires, flashes, flares) this preset can afford; none by day. */
+  get poolSlots(): number {
+    return !this.weather.night ? 0 : this.quality.ground === 'full' ? 10 : this.quality.ground === 'lite' ? 6 : 4;
   }
 
   /** True while ambient occlusion and glow are on. */

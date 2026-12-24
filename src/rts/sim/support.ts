@@ -5,7 +5,7 @@
 // guided missile. Supply vehicles that stand still rearm the units around them and refill near
 // their own map edge.
 
-import { isIndirectWeapon, type Round, type Side, SMOKE, SUPPLY, type WeaponSpec } from '../config';
+import { FLARE, isIndirectWeapon, type Round, type Side, SMOKE, SUPPLY, type WeaponSpec } from '../config';
 import { applyBlast } from './damage';
 import { clampFuel, REFUEL_PER_S, REFUEL_SUPPLY_PER_TANK, usesFuel } from './fuel';
 import type { Sim } from './sim';
@@ -25,6 +25,8 @@ export interface Shell {
   /** 0..1 how big the burst looks and sounds */
   size: number;
   warned: boolean;
+  /** an illumination round: bursts high and hangs under a parachute */
+  light?: boolean;
 }
 
 export interface SmokeCloud {
@@ -102,15 +104,15 @@ const COUNTER_BATTERY_DELAY_MIN_S = 8;
 const COUNTER_BATTERY_DELAY_MAX_S = 15;
 
 /** Indirect shell/rocket: lands after a flight time that grows with range, scattered about (x, z). */
-export function fireIndirect(sim: Sim, u: Unit, w: WeaponSpec, x: number, z: number, smoke: boolean): void {
+export function fireIndirect(sim: Sim, u: Unit, w: WeaponSpec, x: number, z: number, smoke: boolean, light = false): void {
   const d = Math.hypot(x - u.x, z - u.z);
   const sd = 8 + ((w.sdPerKm ?? 10) * d) / 1000;
   const t = sim.time + 6 + d / (w.shellSpeed ?? 250);
   const size = w.kind === 'mlrs' ? 1.8 : w.kind === 'howitzer' ? 1.5 : 0.9;
-  const topPen = smoke ? 0 : w.kind === 'mortar' ? 25 : w.round?.pen0 ?? 65;
+  const topPen = smoke || light ? 0 : w.kind === 'mortar' ? 25 : w.round?.pen0 ?? 65;
   sim.shells.push({
     x: x + sim.rng.gauss() * sd, z: z + sim.rng.gauss() * sd, t, side: u.side,
-    round: smoke ? null : w.round ?? null, topPen, size, warned: false,
+    round: smoke || light ? null : w.round ?? null, topPen, size, warned: light, ...(light ? { light: true } : {}),
   });
   u.firedAt = sim.time;
   // indirect shots give away the shooter's position to the enemy side as artillery radar would
@@ -147,7 +149,9 @@ export function updateSupport(sim: Sim, dt: number): void {
         continue;
       }
       const g = sim.map.heightAt(s.x, s.z);
-      if (s.round) {
+      if (s.light) {
+        sim.flares.push({ x: s.x, z: s.z, y: Math.max(g, 0), born: sim.time, until: sim.time + FLARE.life });
+      } else if (s.round) {
         sim.emit({ t: 'impact', x: s.x, y: Math.max(g, 0), z: s.z, size: s.size * 1.3, water: g < 0 });
         applyBlast(sim, s.x, Math.max(g, 0), s.z, s.round, s.side, s.topPen);
       } else {
@@ -157,6 +161,7 @@ export function updateSupport(sim: Sim, dt: number): void {
     }
     sim.shells = left;
   }
+  if (sim.flares.length > 0 && sim.tick % 30 === 0) sim.flares = sim.flares.filter((f) => f.until > sim.time);
   if (sim.smokes.length > 0 && sim.tick % 30 === 0) sim.smokes = sim.smokes.filter((c) => c.until > sim.time);
   if (sim.tick % 30 === 0) resupply(sim, dt * 30);
 }

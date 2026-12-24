@@ -5,13 +5,17 @@
 import * as THREE from 'three';
 import { clipSegmentNearZ, sampleAreaPerimeter, type Vec3Plain } from '../campaign/missionUi';
 import type { Area } from '../campaign/types';
-import { ECONOMY, type Side, type UnitClass } from '../config';
+import { ECONOMY, FIELD, type Side, type UnitClass } from '../config';
 import { readViewportSize } from '../render/scene';
 import { detectDeviceInfo, isIosDevice } from '../render/textureBudget';
+import type { GameMap } from '../map/gameMap';
+import { fieldCorners } from '../sim/engineers';
 import { buildingCapacity } from '../sim/garrison';
+import { isJamming } from '../sim/jamming';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import type { Controls } from './controls';
+import { groundLineFade, type LabelBox, nameRange, placeLabels } from './labels';
 import { aimAngle, unitRanges } from './rangeDisplay';
 
 export interface ScreenPos {
@@ -135,6 +139,7 @@ export class Overlay {
     this.drawObjectives(sim, camera);
     this.drawDepots(sim, camera, camDist);
     this.drawGarrisons(sim, camera);
+    this.drawFields(sim, camera);
     this.drawGhosts(sim, camera);
     const sel = new Set(controls.selection().map((u) => u.id));
     for (const id of sel) this.drawOrders(sim, sim.units.get(id)!, camera);
@@ -150,6 +155,7 @@ export class Overlay {
       this.drawSymbol(u, p, sel.has(u.id), scale, sim.time);
     }
     this.drawDrones(sim, camera, scale);
+    this.drawJammers(sim, camera, sel);
     for (const m of controls.markers) {
       const s = this.project(camera, m.x, sim.map.heightAt(m.x, m.z), m.z);
       if (!s) continue;
@@ -170,7 +176,10 @@ export class Overlay {
       ctx.strokeRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
     }
     if (controls.front) this.drawFront(sim, camera, controls.front, sel.size, controls.run);
-    if (controls.mode !== 'none' && controls.mouseX >= 0) this.drawModeCursor(controls);
+    if (controls.mode !== 'none' && controls.mouseX >= 0) {
+      this.drawWorkPreview(sim, camera, controls);
+      this.drawModeCursor(controls);
+    }
     else {
       const hover = controls.hoveredGarrison();
       if (hover) this.drawGarrisonCursor(controls, hover);
@@ -452,53 +461,171 @@ export class Overlay {
 
   private drawObjectives(sim: Sim, camera: THREE.Camera): void {
     const ctx = this.ctx;
-    // every town and village keeps a small name tag; objective sites get the full flag below
-    const flagged = new Set(sim.objectives.map((o) => o.site));
-    ctx.font = '600 11px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    for (const site of sim.map.settlements) {
-      if (flagged.has(site)) continue;
-      const s = this.project(camera, site.x, site.h + 30, site.z);
-      if (!s) continue;
-      const w = ctx.measureText(site.name).width + 12;
-      ctx.fillStyle = 'rgba(10, 14, 12, 0.5)';
-      ctx.fillRect(s[0] - w / 2, s[1] - 15, w, 16);
-      ctx.fillStyle = 'rgba(232, 228, 208, 0.85)';
-      ctx.fillText(site.name, s[0], s[1] - 3);
-    }
+    const cam = camera.position;
+    const above = Math.max(1, cam.y - Math.max(0, sim.map.heightAt(cam.x, cam.z)));
+    const reach = nameRange(above);
     for (const o of sim.objectives) {
-      const s = this.project(camera, o.site.x, o.site.h + 30, o.site.z);
-      if (!s) continue;
-      const own = o.owner === this.side;
-      const colour = o.owner < 0 ? '#e8e4d0' : own ? '#80c8ff' : '#ff8080';
-      // capture ring on the ground
-      ctx.strokeStyle = colour;
-      ctx.globalAlpha = 0.5;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      for (let k = 0; k <= 48; k++) {
-        const a = (k / 48) * Math.PI * 2;
-        const x = o.site.x + Math.cos(a) * ECONOMY.captureRadius;
-        const z = o.site.z + Math.sin(a) * ECONOMY.captureRadius;
-        const p = this.project(camera, x, Math.max(0, sim.map.heightAt(x, z)) + 2, z);
-        if (!p) continue;
-        if (k === 0) ctx.moveTo(p[0], p[1]);
-        else ctx.lineTo(p[0], p[1]);
+      ctx.strokeStyle = o.owner < 0 ? '#e8e4d0' : o.owner === this.side ? '#80c8ff' : '#ff8080';
+      this.captureRing(sim, camera, o.site.x, o.site.z);
+    }
+    // every town and village keeps a small name tag; objective sites get the full flag with the control bar
+    const flagged = new Map(sim.objectives.map((o) => [o.site, o]));
+    const tags: (LabelBox & { site: GameMap['settlements'][number]; k: number })[] = [];
+    for (const site of sim.map.settlements) {
+      const objective = flagged.has(site);
+      const dist = Math.hypot(site.x - cam.x, site.h + 30 - cam.y, site.z - cam.z);
+      if (!objective && dist > reach) continue;
+      const s = this.project(camera, site.x, site.h + 30, site.z);
+      if (!s || s[0] < -80 || s[0] > this.viewW + 80 || s[1] < -40 || s[1] > this.viewH + 60) continue;
+      // smaller with distance when looking along the ground
+      const k = above < 400 ? Math.max(0.78, Math.min(1, 1.15 - dist / 9000)) : 1;
+      ctx.font = '600 11px system-ui, sans-serif';
+      const w = objective ? 104 * k : (ctx.measureText(site.name).width + 12) * k;
+      const h = (objective ? 26 : 16) * k;
+      tags.push({ site, k, x: s[0], y: s[1] - (objective ? 30 : 15) * k, w, h, priority: objective ? 1 : 0, dist });
+    }
+    ctx.textAlign = 'center';
+    for (const i of placeLabels(tags)) {
+      const t = tags[i]!;
+      const o = flagged.get(t.site);
+      if (!o) {
+        ctx.globalAlpha = Math.min(1, Math.max(0, (reach - t.dist) / (reach * 0.25)));
+        ctx.font = `600 ${(11 * t.k).toFixed(1)}px system-ui, sans-serif`;
+        ctx.fillStyle = 'rgba(10, 14, 12, 0.5)';
+        ctx.fillRect(t.x - t.w / 2, t.y, t.w, t.h);
+        ctx.fillStyle = 'rgba(232, 228, 208, 0.85)';
+        ctx.fillText(t.site.name, t.x, t.y + 12 * t.k);
+        ctx.globalAlpha = 1;
+        continue;
       }
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      // flag with the control bar
       ctx.fillStyle = 'rgba(10, 14, 12, 0.7)';
-      ctx.fillRect(s[0] - 52, s[1] - 30, 104, 26);
-      ctx.fillStyle = colour;
-      ctx.font = '600 12px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(`${o.contested ? '⚔ ' : ''}${o.site.name}`, s[0], s[1] - 16);
+      ctx.fillRect(t.x - t.w / 2, t.y, t.w, t.h);
+      ctx.fillStyle = o.owner < 0 ? '#e8e4d0' : o.owner === this.side ? '#80c8ff' : '#ff8080';
+      ctx.font = `600 ${(12 * t.k).toFixed(1)}px system-ui, sans-serif`;
+      ctx.fillText(`${o.contested ? '⚔ ' : ''}${sim.siege?.defended.includes(sim.objectives.indexOf(o)) ? '★ ' : ''}${o.site.name}`, t.x, t.y + 14 * t.k);
       const c = this.side === 0 ? o.control : -o.control;
       ctx.fillStyle = 'rgba(255,255,255,0.15)';
-      ctx.fillRect(s[0] - 46, s[1] - 11, 92, 4);
+      ctx.fillRect(t.x - 46 * t.k, t.y + 19 * t.k, 92 * t.k, 4 * t.k);
       ctx.fillStyle = c >= 0 ? '#80c8ff' : '#ff8080';
-      ctx.fillRect(s[0], s[1] - 11, c * 46, 4);
+      ctx.fillRect(t.x, t.y + 19 * t.k, c * 46 * t.k, 4 * t.k);
+    }
+  }
+
+  /** Capture ring of an objective on the ground; its parts seen edge-on from a low camera fade out. */
+  private captureRing(sim: Sim, camera: THREE.Camera, cx: number, cz: number): void {
+    const ctx = this.ctx;
+    const cam = camera.position;
+    ctx.lineWidth = 1.5;
+    let prev: [number, number] | null = null;
+    let level = -1;
+    ctx.beginPath();
+    for (let k = 0; k <= 48; k++) {
+      const a = (k / 48) * Math.PI * 2;
+      const x = cx + Math.cos(a) * ECONOMY.captureRadius;
+      const z = cz + Math.sin(a) * ECONOMY.captureRadius;
+      const y = Math.max(0, sim.map.heightAt(x, z)) + 2;
+      const p = this.project(camera, x, y, z);
+      const fade = Math.round(groundLineFade(cam.y - y, Math.hypot(x - cam.x, z - cam.z)) * 5);
+      if (prev && p && fade > 0) {
+        // one path per run of equal opacity
+        if (fade !== level) {
+          if (level > 0) ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(prev[0], prev[1]);
+          ctx.globalAlpha = 0.1 * fade;
+          level = fade;
+        }
+        ctx.lineTo(p[0], p[1]);
+      } else if (level > 0) {
+        ctx.stroke();
+        level = -1;
+      }
+      prev = p;
+    }
+    if (level > 0) ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
+  /** Outline of a minefield on the ground with a few mine signs in it. */
+  private fieldShape(sim: Sim, camera: THREE.Camera, f: { x: number; z: number; heading: number }, rgb: string, alpha: number): void {
+    const ctx = this.ctx;
+    const px = (x: number, z: number) => this.project(camera, x, sim.map.groundY(x, z) + 0.8, z);
+    const c = fieldCorners(f).map(([x, z]) => px(x, z));
+    if (c.some((p) => !p)) return;
+    const pts = c as [number, number][];
+    ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
+    ctx.fillStyle = `rgba(${rgb}, ${alpha * 0.12})`;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    pts.forEach((p, k) => (k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const wide = Math.hypot(pts[1]![0] - pts[0]![0], pts[1]![1] - pts[0]![1]);
+    if (wide < 26) return;
+    const s = Math.sin(f.heading);
+    const k = Math.cos(f.heading);
+    const r = Math.min(5, wide / 22);
+    ctx.fillStyle = `rgba(${rgb}, ${alpha})`;
+    for (const a of [-28, 0, 28]) {
+      const p = px(f.x + a * k, f.z - a * s);
+      if (!p) continue;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+      ctx.moveTo(p[0] - r * 1.2, p[1] - r * 0.6);
+      ctx.lineTo(p[0] - r * 1.7, p[1] - r * 2);
+      ctx.moveTo(p[0] + r * 1.2, p[1] - r * 0.6);
+      ctx.lineTo(p[0] + r * 1.7, p[1] - r * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  private drawFields(sim: Sim, camera: THREE.Camera): void {
+    for (const f of sim.mineFields) {
+      if (f.mines <= 0 || !f.knownTo[this.side]) continue;
+      this.fieldShape(sim, camera, f, f.side === this.side ? '143, 208, 255' : '255, 106, 90', 0.75);
+    }
+    // jobs ordered but not finished yet
+    for (const u of sim.unitList) {
+      if (!u.onMap || u.side !== this.side || !u.spec.engineer) continue;
+      for (const o of u.orders) {
+        if (o.kind === 'mine') this.fieldShape(sim, camera, { x: o.x, z: o.z, heading: o.facing ?? 0 }, '190, 255, 170', 0.5);
+        else if (o.kind === 'dig') this.workShape(sim, camera, o.x, o.z, '190, 255, 170', 0.6);
+      }
+    }
+  }
+
+  private workShape(sim: Sim, camera: THREE.Camera, x: number, z: number, rgb: string, alpha: number): void {
+    this.ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
+    this.ctx.lineWidth = 1.4;
+    this.ctx.setLineDash([5, 4]);
+    this.ring(sim, camera, x, z, FIELD.workRadius);
+    this.ctx.setLineDash([]);
+  }
+
+  private drawWorkPreview(sim: Sim, camera: THREE.Camera, controls: Controls): void {
+    const p = controls.workPreview(controls.mouseX, controls.mouseY);
+    if (!p) return;
+    const rgb = p.ok ? '190, 255, 170' : '255, 110, 90';
+    if (p.kind === 'mine') this.fieldShape(sim, camera, p, rgb, 0.9);
+    else this.workShape(sim, camera, p.x, p.z, rgb, 0.9);
+  }
+
+  /** Reach of the selected jammers, and of an enemy one in sight that is transmitting. */
+  private drawJammers(sim: Sim, camera: THREE.Camera, sel: Set<number>): void {
+    for (const u of sim.unitList) {
+      const j = u.spec.jammer;
+      if (!j || !u.onMap) continue;
+      const own = u.side === this.side;
+      if (own ? !sel.has(u.id) : !u.visibleTo[this.side] || !isJamming(sim, u)) continue;
+      this.ctx.strokeStyle = own ? `rgba(215, 170, 255, ${isJamming(sim, u) ? 0.75 : 0.3})` : 'rgba(255, 130, 200, 0.5)';
+      this.ctx.lineWidth = 1.4;
+      this.ctx.setLineDash([9, 6]);
+      this.ring(sim, camera, u.x, u.z, j.radius);
+      this.ctx.setLineDash([]);
     }
   }
 
@@ -787,6 +914,18 @@ export class Overlay {
         ctx.arc(x, y, Math.min(iw, ih) * 0.55, 0, Math.PI * 2);
         ctx.fill();
         return;
+      case 'ew':
+        // a mast with waves to both sides
+        ctx.moveTo(x, y + ih * 0.8);
+        ctx.lineTo(x, y - ih * 0.2);
+        for (const s of [-1, 1]) {
+          for (const r of [0.42, 0.78]) {
+            const a0 = s > 0 ? -0.8 : Math.PI - 0.8;
+            ctx.moveTo(x + Math.cos(a0) * iw * r, y - ih * 0.2 + Math.sin(a0) * iw * r);
+            ctx.arc(x, y - ih * 0.2, iw * r, a0, a0 + 1.6);
+          }
+        }
+        break;
       case 'supply':
         // supply bar and an ammunition round
         ctx.moveTo(x - iw, y + ih * 0.55);
@@ -884,7 +1023,8 @@ export class Overlay {
         ctx.font = `600 ${Math.round(9 * scale)}px system-ui`;
         ctx.textAlign = 'center';
         const tag = d.kind === 'fpv' ? 'FPV' : d.kind === 'lancet' ? 'LANCET' : d.kind === 'mission' ? 'UAV' : 'DRON';
-        ctx.fillText(tag, ix, iy - r - 3);
+        if (d.jammed) ctx.fillStyle = '#e0b8ff';
+        ctx.fillText(d.jammed ? `${tag} ZAKŁÓCONY` : tag, ix, iy - r - 3);
       }
     }
   }
@@ -895,6 +1035,7 @@ export class Overlay {
       attackMove: 'ATAK W RUCHU', unloadAt: 'WYSADŹ TUTAJ', airstrike: 'CEL NALOTU', airstrike2: 'CEL UDERZENIA F-35A',
       reconMission: 'ROZPOZNANIE DRONEM', droneRecon: 'DRON ROZPOZNAWCZY (3 km)', droneFpv: 'DRON FPV (5 km)',
       rally: 'PUNKT ZBIÓRKI', fireMission: 'OSTRZAŁ POŚREDNI', fireSmoke: 'ZASŁONA DYMNA',
+      fireLight: 'POCISK OŚWIETLAJĄCY', layMines: 'POLE MINOWE', digIn: 'STANOWISKO Z WORKÓW',
     };
     const label = LABEL[controls.mode] ?? '';
     const support = controls.mode === 'airstrike' || controls.mode === 'airstrike2';

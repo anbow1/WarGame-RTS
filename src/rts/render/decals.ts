@@ -1,22 +1,25 @@
-// Ground decals as ring-buffered instanced quads laid on the terrain normal: track and tyre
-// imprints behind moving vehicles and scorch marks after explosions. Adapted from the decals of
-// the Tanks project (same ring buffer, textures made the same way).
+// Ground decals as ring-buffered instanced meshes laid on the terrain normal: track and tyre
+// imprints behind moving vehicles, shell craters with a raised rim of thrown-out earth, and burnt
+// ground under wrecks. The ring buffer comes from the Tanks project; the crater and scorch textures
+// (public/textures/decals) are baked from CC0 soil photographs.
 
 import * as THREE from 'three';
 import { Rng } from '../../core/rng';
-import { tileableFbm } from '../../core/noise';
 import type { GameMap } from '../map/gameMap';
 
 /** Decal capacity per quality preset; zero turns that kind off. */
 export interface DecalBudget {
   tracks: number;
   scorch: number;
+  craters: number;
+  /** craters with a modelled rim and surface relief; otherwise flat */
+  relief: boolean;
 }
 
 export function decalBudget(preset: 'high' | 'low' | 'minimal'): DecalBudget {
-  if (preset === 'high') return { tracks: 8000, scorch: 300 };
-  if (preset === 'low') return { tracks: 3000, scorch: 150 };
-  return { tracks: 0, scorch: 0 };
+  if (preset === 'high') return { tracks: 8000, scorch: 160, craters: 360, relief: true };
+  if (preset === 'low') return { tracks: 3000, scorch: 80, craters: 180, relief: true };
+  return { tracks: 0, scorch: 40, craters: 80, relief: false };
 }
 
 /** Track marks are laid only within this distance (m) of the camera's ground target. */
@@ -103,27 +106,62 @@ function makeTrackMarkTexture(): THREE.CanvasTexture {
   return t;
 }
 
-/** Scorch alpha: dark blotch with a ragged edge. */
-function makeScorchTexture(): THREE.CanvasTexture {
-  const S = 128;
-  const [c, ctx] = canvas(S, S);
-  const img = ctx.createImageData(S, S);
-  const n = tileableFbm(S, 8, 4, 77);
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      const dx = (x - S / 2) / (S / 2);
-      const dy = (y - S / 2) / (S / 2);
-      const d = Math.sqrt(dx * dx + dy * dy) + (n[y * S + x]! - 0.5) * 0.6;
-      const a = Math.max(0, Math.min(1, (1 - d) * 2.2)) * (0.7 + 0.3 * n[y * S + x]!);
-      const i = (y * S + x) * 4;
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.round(a * 255);
-      img.data[i + 3] = 255;
+/** Share of a crater's decal taken by its bowl; the rest is rim and thrown-out earth. */
+export const CRATER_BOWL = 0.46;
+
+/** Width (m) of the crater decal left by a round of blast size `size`. */
+export function craterWidth(size: number): number {
+  return Math.min(26, 2 + size * 3.1);
+}
+
+/** Disc with a raised, slightly uneven rim: unit width, unit height scaled with the crater. */
+export function craterGeometry(segments = 18): THREE.BufferGeometry {
+  // radius (0..0.5), height as a share of the width
+  const rings: [number, number][] = [[0, 0.004], [0.16, 0.006], [0.215, 0.03], [0.255, 0.046], [0.31, 0.024], [0.4, 0.007], [0.5, 0]];
+  const pos: number[] = [0, rings[0]![1], 0];
+  const uv: number[] = [0.5, 0.5];
+  const idx: number[] = [];
+  for (let k = 1; k < rings.length; k++) {
+    const [r, h] = rings[k]!;
+    for (let i = 0; i < segments; i++) {
+      const a = (i / segments) * Math.PI * 2;
+      const bump = 1 + 0.35 * Math.sin(a * 3 + 1) + 0.2 * Math.sin(a * 7);
+      pos.push(Math.cos(a) * r, h * (h > 0.01 ? bump : 1), Math.sin(a) * r);
+      uv.push(0.5 + Math.cos(a) * r, 0.5 - Math.sin(a) * r);
+      const j = (i + 1) % segments;
+      const c = 1 + (k - 1) * segments;
+      if (k === 1) idx.push(0, 1 + j, 1 + i);
+      else idx.push(c - segments + i, c + j, c + i, c - segments + i, c - segments + j, c + j);
     }
   }
-  ctx.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.NoColorSpace;
-  return t;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+
+function photoMaterial(name: string, relief: boolean, offset: number): THREE.MeshLambertMaterial {
+  const load = (file: string, colour: boolean): THREE.Texture => {
+    const t = new THREE.TextureLoader().load(`${import.meta.env.BASE_URL}textures/decals/${file}.webp`);
+    t.colorSpace = colour ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.anisotropy = relief ? 4 : 1;
+    return t;
+  };
+  const m = new THREE.MeshLambertMaterial({
+    map: load(name, true),
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -offset,
+    polygonOffsetUnits: -offset * 2,
+  });
+  if (relief) {
+    m.normalMap = load(`${name}_n`, false);
+    m.normalScale.set(1.1, 1.1);
+  }
+  return m;
 }
 
 function decalMaterial(color: number, alphaMap: THREE.Texture, opacity: number, offset: number): THREE.MeshLambertMaterial {
@@ -143,6 +181,10 @@ export class Decals {
   readonly group = new THREE.Group();
   private readonly tracks: DecalRing | null;
   private readonly scorch: DecalRing | null;
+  private readonly craters: DecalRing | null;
+  /** bare patches (x, z, radius) where no grass grows any more; `bareVersion` counts the changes */
+  readonly bare: { x: number; z: number; r: number }[] = [];
+  bareVersion = 0;
   private focusX = 0;
   private focusZ = 0;
 
@@ -150,7 +192,9 @@ export class Decals {
     const geo = new THREE.PlaneGeometry(1, 1);
     geo.rotateX(-Math.PI / 2);
     this.tracks = budget.tracks > 0 ? new DecalRing(geo, decalMaterial(0x3a2e22, makeTrackMarkTexture(), 0.55, 2), budget.tracks) : null;
-    this.scorch = budget.scorch > 0 ? new DecalRing(geo, decalMaterial(0x161210, makeScorchTexture(), 0.8, 3), budget.scorch) : null;
+    this.scorch = budget.scorch > 0 ? new DecalRing(geo, photoMaterial('scorch', false, 3), budget.scorch) : null;
+    this.craters = budget.craters > 0 ? new DecalRing(budget.relief ? craterGeometry() : geo, photoMaterial('crater', budget.relief, 4), budget.craters) : null;
+    if (this.craters) this.group.add(this.craters.mesh);
     if (this.tracks) this.group.add(this.tracks.mesh);
     if (this.scorch) this.group.add(this.scorch.mesh);
   }
@@ -169,14 +213,14 @@ export class Decals {
     return Math.abs(x - this.focusX) < TRACK_MARK_RANGE_M && Math.abs(z - this.focusZ) < TRACK_MARK_RANGE_M;
   }
 
-  private place(ring: DecalRing, x: number, z: number, yaw: number, w: number, l: number, lift: number): void {
+  private place(ring: DecalRing, x: number, z: number, yaw: number, w: number, l: number, lift: number, h = 1): void {
     this.map.normalAt(x, z, _n);
     _nv.set(_n.x, _n.y, _n.z);
     _q.setFromUnitVectors(_up, _nv);
     _q2.setFromAxisAngle(_up, yaw);
     _q.multiply(_q2);
     _p.set(x, Math.max(0, this.map.heightAt(x, z)) + lift, z);
-    _s.set(w, 1, l);
+    _s.set(w, h, l);
     _m.compose(_p, _q, _s);
     ring.add(_m);
   }
@@ -186,14 +230,32 @@ export class Decals {
     if (this.tracks) this.place(this.tracks, x, z, yaw, width, TRACK_MARK_STEP_M + 0.1, 0.06);
   }
 
+  /** Burnt ground `size` m across. */
   addScorch(x: number, z: number, size: number): void {
-    if (this.scorch) this.place(this.scorch, x, z, Math.random() * Math.PI * 2, size, size, 0.08);
+    if (!this.scorch) return;
+    this.place(this.scorch, x, z, Math.random() * Math.PI * 2, size, size, 0.08);
+    this.clearGrass(x, z, size * 0.3);
+  }
+
+  /** Shell crater `width` m across with its thrown-out earth. */
+  addCrater(x: number, y: number, z: number, width: number): void {
+    if (!this.craters || y - this.map.heightAt(x, z) > 3) return; // burst on a roof or in the air
+    this.place(this.craters, x, z, Math.random() * Math.PI * 2, width, width, 0.1, width);
+    this.clearGrass(x, z, width * 0.36);
+  }
+
+  /** No grass grows within `r` m of (x, z) any more. */
+  clearGrass(x: number, z: number, r: number): void {
+    this.bare.push({ x, z, r });
+    if (this.bare.length > 600) this.bare.shift();
+    this.bareVersion++;
   }
 
   /** Uploads this frame's new decals. */
   update(): void {
     this.tracks?.flush();
     this.scorch?.flush();
+    this.craters?.flush();
   }
 }
 

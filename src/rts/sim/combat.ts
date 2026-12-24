@@ -12,6 +12,7 @@ import { wrapPi } from './movement';
 import { Projectile } from './projectiles';
 import type { Sim } from './sim';
 import { isCounterBatteryReady, isRevealedArtillery } from './spotting';
+import { canAimInWeather } from './weatherRules';
 import { type Unit, weaponCanEngage, weaponCanEngageDepot, type WeaponState } from './unit';
 
 const TURRET_RATE = 0.75;
@@ -70,7 +71,7 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
     w.retargetIn -= dt;
     const curUnit = sim.units.get(w.targetId);
     const curDepot = findDepot(sim, w.targetDepotId);
-    const unitOk = validTarget(u, w, curUnit);
+    const unitOk = validTarget(sim, u, w, curUnit);
     const depotOk = !unitOk && validDepotTarget(sim, u, w, curDepot);
     if (w.retargetIn <= 0 || (!unitOk && !depotOk) || (forcedDepot !== '' && w.targetDepotId !== forcedDepot)) {
       w.retargetIn = 0.5 + sim.rng.next() * 0.4;
@@ -83,7 +84,7 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
       }
     }
     const target = sim.units.get(w.targetId);
-    if (target && validTarget(u, w, target)) {
+    if (target && validTarget(sim, u, w, target)) {
       if (w.spec.kind !== 'smallarms') aimTarget ??= target;
       if (w.cooldown > 0 || w.ammo <= 0) continue;
       if (w.spec.movingFactor === 0 && (u.isAir ? u.speed > 4 : u.moving)) continue;
@@ -115,7 +116,7 @@ export function isEngaging(sim: Sim, u: Unit): boolean {
     if (w.guiding >= 0) return true;
     if (w.targetId >= 0) {
       const t = sim.units.get(w.targetId);
-      if (t && t.onMap && validTarget(u, w, t)) return true;
+      if (t && t.onMap && validTarget(sim, u, w, t)) return true;
     }
     if (w.targetDepotId !== '') {
       const d = findDepot(sim, w.targetDepotId);
@@ -146,10 +147,11 @@ function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: num
   let x: number;
   let z: number;
   let smoke = false;
+  let light = false;
   if (o?.kind === 'fire') {
     // a `scoot` mission with every round away is only waiting to drive off
     if (o.rounds !== undefined && o.rounds <= 0) return;
-    if (o.smoke && spec.kind === 'mlrs') {
+    if ((o.smoke || o.light) && spec.kind === 'mlrs') {
       u.orders.shift();
       return;
     }
@@ -158,7 +160,8 @@ function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: num
     x = o.x;
     z = o.z;
     smoke = o.smoke === true;
-    o.rounds = (o.rounds ?? spec.burst) - spec.burst;
+    light = o.light === true;
+    o.rounds = light ? 0 : (o.rounds ?? spec.burst) - spec.burst;
     if (o.rounds <= 0 && !o.scoot) u.orders.shift();
   } else {
     if (u.holdFire && forced < 0) return;
@@ -183,13 +186,13 @@ function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: num
     }
   }
   w.cooldown = spec.reload * (1 + u.suppression);
-  w.burstLeft = spec.burst - 1;
+  w.burstLeft = light ? 0 : spec.burst - 1;
   w.burstTimer = spec.burstGap;
   w.aimX = x;
   w.aimZ = z;
   w.aimSmoke = smoke;
   w.ammo--;
-  fireIndirect(sim, u, spec, x, z, smoke);
+  fireIndirect(sim, u, spec, x, z, smoke, light);
 }
 
 function indirectValue(t: Unit): number {
@@ -283,14 +286,14 @@ function pickDepotTarget(sim: Sim, u: Unit, w: WeaponState, forcedDepotId: strin
   return bestId;
 }
 
-function validTarget(u: Unit, w: WeaponState, t: Unit | undefined): t is Unit {
+function validTarget(sim: Sim, u: Unit, w: WeaponState, t: Unit | undefined): t is Unit {
   if (!t || !t.onMap || t.side === u.side) return false;
   if (!t.visibleTo[u.side] || !u.los.has(t.id)) return false;
   if (!weaponCanEngage(w.spec, t)) return false;
   if (u.engageZone && Math.hypot(t.x - u.engageZone.x, t.z - u.engageZone.z) > u.engageZone.radius) return false;
   const range = t.isAir ? w.spec.airRange : w.spec.range;
   const d = Math.hypot(t.x - u.x, t.z - u.z, t.y - u.y);
-  return d <= range;
+  return d <= range && canAimInWeather(sim, u, t, d);
 }
 
 /** Value of shooting `t` with weapon `w`, before distance. */
@@ -311,7 +314,7 @@ function pickTarget(sim: Sim, u: Unit, w: WeaponState, forced: number): number {
   let bestScore = 0;
   for (const id of u.los) {
     const t = sim.units.get(id);
-    if (!validTarget(u, w, t)) continue;
+    if (!validTarget(sim, u, w, t)) continue;
     const d = Math.hypot(t.x - u.x, t.z - u.z);
     // hold unguided AT rockets until effective ambush range unless explicitly ordered
     if (t.id !== forced && w.spec.kind === 'rocket' && d > w.spec.range * 0.6) continue;

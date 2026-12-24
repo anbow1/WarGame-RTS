@@ -4,11 +4,15 @@
 
 import { AIRSTRIKE, DRONE, isIndirectWeapon, MAP_HALF_M, type Package, packagesFor, type Side, SPEC } from '../config';
 import { airstrikeReadyIn, callAirstrike } from './air';
+import { type AssaultState, SiegeAssault } from './aiSiege';
+import { canReach, Tactics, type TacticsState } from './aiTactics';
+import { Specialists, type SpecialState } from './aiSpecial';
 import { buyPackage } from './battle';
 import { callReconMission, launchFpvDrone, launchReconDrone } from './drones';
 import { buildingCapacity, canGarrison, garrisonWindow } from './garrison';
 import { type BattleGroup, createGroup, groupMove, leaveGroup } from './groups';
 import { orderAttack, orderFireMission, orderGarrison, orderMove, orderUnload, unloadNow } from './orders';
+import { isAttacker, isDefender, wants } from './siege';
 import type { Objective, Sim } from './sim';
 import { isCounterBatteryReady, isRevealedArtillery } from './spotting';
 import type { Unit } from './unit';
@@ -26,6 +30,9 @@ interface TruckTask {
 
 /** Wanted shares of each kind of package in the AI's purchases. */
 const MIX: Record<string, number> = { tank: 0.28, ifv: 0.28, truck: 0.17, aa: 0.07, heli: 0.1, mortar: 0.06, supply: 0.04 };
+
+/** An army this big (squads and vehicles) buys no more in an attack-and-defence battle (at normal difficulty). */
+const SIEGE_MAX_UNITS = 62;
 
 export interface WaveTask {
   groupId: number;
@@ -72,6 +79,12 @@ export class AiCommander {
   private allowBuy: boolean;
   private defendSites: string[];
   private ambushOpts?: AiAmbushOptions;
+  /** withdrawal and massed assaults, used in a skirmish only */
+  readonly tactics: Tactics;
+  /** the attack on prepared positions, used in an attack-and-defence battle only */
+  private readonly assault: SiegeAssault;
+  /** engineers, jammers and illumination, used in a skirmish only */
+  private readonly special: Specialists;
 
   constructor(
     readonly side: Side,
@@ -84,6 +97,9 @@ export class AiCommander {
     this.defendSites = opts?.defendSites ? [...opts.defendSites] : [];
     this.ambushOpts = opts?.ambush ? structuredClone(opts.ambush) : undefined;
     if (this.posture === 'ambush') this.nextThink = 0;
+    this.tactics = new Tactics(side);
+    this.special = new Specialists(side);
+    this.assault = new SiegeAssault(side);
   }
 
   /** Plain state for a saved game. */
@@ -98,6 +114,9 @@ export class AiCommander {
     posture?: 'attack' | 'defend' | 'waves' | 'ambush';
     buy?: boolean;
     defendSites?: string[];
+    tactics?: TacticsState;
+    special?: SpecialState;
+    assault?: AssaultState;
   } {
     return {
       nextThink: this.nextThink,
@@ -110,6 +129,9 @@ export class AiCommander {
       posture: this.posture,
       buy: this.allowBuy,
       defendSites: [...this.defendSites],
+      tactics: this.tactics.saveState(),
+      special: this.special.saveState(),
+      ...(this.assault.st ? { assault: structuredClone(this.assault.st) } : {}),
     };
   }
 
@@ -121,6 +143,10 @@ export class AiCommander {
     this.allowBuy = s.buy ?? true;
     this.defendSites = s.defendSites ? [...s.defendSites] : [];
     this.ambushOpts = s.ambushOpts;
+    if (s.tactics) this.tactics.loadState(s.tactics);
+    if (s.special) this.special.loadState(s.special);
+    // (an endless distance comes back from a save as null)
+    this.assault.st = s.assault ? { ...s.assault, best: s.assault.best ?? Infinity } : null;
     this.groupTasks.clear();
     for (const [k, v] of s.groupTasks) this.groupTasks.set(k, v);
     this.truckTasks.clear();
@@ -137,6 +163,7 @@ export class AiCommander {
       sim.sides[this.side].points += (this.difficulty - 1) * 3;
       this.buy(sim);
     }
+    if (!sim.mission) this.special.update(sim, this.allowBuy);
     if (this.posture === 'defend') {
       this.runDefence(sim);
       // scripted waves (e.g. a phase-2 relief attack) march even while the garrison holds its site
@@ -145,8 +172,11 @@ export class AiCommander {
       this.runWaves(sim);
     } else if (this.posture === 'ambush') {
       this.runAmbush(sim);
+    } else if (isAttacker(sim, this.side)) {
+      this.assault.update(sim);
     } else {
       this.formGroups(sim);
+      if (!sim.mission) this.tactics.update(sim, [...sim.groups.values()].filter((g) => g.side === this.side));
       this.runGroups(sim);
       this.runTransports(sim);
     }
@@ -415,8 +445,10 @@ export class AiCommander {
   }
 
   private buy(sim: Sim): void {
-    const pkgs = packagesFor(sim.factions[this.side]);
+    const pkgs = packagesFor(sim.factions[this.side]).filter((p) => !p.special);
     const units = this.own(sim);
+    // the waves of an attack come on top of what is bought: keep the field manageable
+    if (sim.siege && units.length >= SIEGE_MAX_UNITS * this.difficulty) return;
     const queued = sim.sides[this.side].queue.map((q) => q.pkg);
     const count = (cls: string) => units.filter((u) => u.spec.cls === cls).length + queued.filter((p) => kindOf(p) === cls).length;
     // buy one artillery package when points allow (or save for it once basic support is out)
@@ -462,6 +494,7 @@ export class AiCommander {
         u.groupId < 0 &&
         !u.isAir &&
         !u.isInfantry &&
+        (sim.mission !== null || !u.immobilized) &&
         (u.spec.cls === 'tank' || u.spec.cls === 'ifv' || u.spec.cls === 'aa') &&
         u.orders.length === 0 &&
         !u.path,
@@ -486,17 +519,41 @@ export class AiCommander {
     return v / (1 + Math.hypot(o.site.x - fromX, o.site.z - fromZ) / 2500);
   }
 
+  /** How pressing an objective is to a defender: lost, fought over or with the enemy in sight of it, and not yet covered by others. */
+  private holdScore(sim: Sim, o: Objective, i: number, fromX: number, fromZ: number, groupId: number): number {
+    if (!wants(sim, this.side, i)) return 0;
+    let enemies = 0;
+    for (const e of sim.unitList) if (e.onMap && !e.isAir && e.side !== this.side && e.visibleTo[this.side] && Math.hypot(e.x - o.site.x, e.z - o.site.z) < 1300) enemies++;
+    let v = (o.owner === this.side ? 1 : 2) + (o.contested ? 1.5 : 0) + Math.min(2, enemies * 0.35);
+    let others = 0;
+    for (const [id, t] of this.groupTasks) if (id !== groupId && t.objective === i) others++;
+    v /= 1 + others * 0.7;
+    return v / (1 + Math.hypot(o.site.x - fromX, o.site.z - fromZ) / 2500);
+  }
+
   private pickObjective(sim: Sim, x: number, z: number): number {
+    if (this.assault.target >= 0) return this.assault.target;
     let best = 0;
     let bestScore = -Infinity;
     sim.objectives.forEach((o, i) => {
-      const s = this.objectiveScore(o, x, z, i);
+      let s = isDefender(sim, this.side) ? this.holdScore(sim, o, i, x, z, -1) : this.objectiveScore(o, x, z, i);
+      if (!sim.mission && i === this.tactics.focus()) s *= 2.5;
       if (s > bestScore) {
         bestScore = s;
         best = i;
       }
     });
     return best;
+  }
+
+  /** Objective for a group on its own; in a skirmish one it has a way to and that needs no massed assault. */
+  private pickForGroup(sim: Sim, g: BattleGroup): number {
+    if (sim.mission) return this.pickObjective(sim, g.ax, g.az);
+    const hold = isDefender(sim, this.side);
+    const scored = sim.objectives
+      .map((o, i) => ({ i, o, s: hold ? this.holdScore(sim, o, i, g.ax, g.az, g.id) : this.tactics.mayTakeAlone(sim, o) ? this.objectiveScore(o, g.ax, g.az, i) : 0 }))
+      .sort((a, b) => b.s - a.s);
+    return (scored.find((c) => c.s > 0 && canReach(sim, g, c.o.site.x, c.o.site.z)) ?? scored[0]!).i;
   }
 
   private runGroups(sim: Sim): void {
@@ -506,11 +563,19 @@ export class AiCommander {
       const units = g.units(sim);
       if (units.length === 0 || units.some((u) => sim.mission?.isManagedEnemyUnit(u.id))) continue;
       let task = this.groupTasks.get(g.id);
+      if (!sim.mission && this.tactics.commands(g.id)) {
+        this.groupTasks.delete(g.id); // a new task once the withdrawal or the assault is over
+        this.fightOnTheWay(sim, g, units);
+        continue;
+      }
       if (!task || sim.time > task.retaskAt) {
-        const objective = this.pickObjective(sim, g.ax, g.az);
+        const objective = this.pickForGroup(sim, g);
+        const site = sim.objectives[objective]!.site;
+        // a defending group already in place stays dug in
+        const stay = isDefender(sim, this.side) && !g.path && Math.hypot(site.x - g.ax, site.z - g.az) < 330;
         task = { objective, resumeAt: 0, retaskAt: sim.time + 60 };
         this.groupTasks.set(g.id, task);
-        this.sendGroup(sim, g, objective);
+        if (!stay) this.sendGroup(sim, g, objective);
       }
       const o = sim.objectives[task.objective]!;
       const dist = Math.hypot(o.site.x - g.ax, o.site.z - g.az);
@@ -534,9 +599,26 @@ export class AiCommander {
     }
   }
 
+  /** A group under the orders of an assault: squads get out short of the objective and vehicles spread out. */
+  private fightOnTheWay(sim: Sim, g: BattleGroup, units: Unit[]): void {
+    const plan = this.tactics.plan;
+    if (!plan || this.tactics.isWithdrawing(g.id) || plan.phase !== 'assault') return;
+    const o = sim.objectives[plan.objective]!;
+    if (Math.hypot(o.site.x - g.ax, o.site.z - g.az) > 600) return;
+    const carriers = units.filter((u) => u.passengers.length > 0);
+    if (carriers.length > 0) orderUnload(sim, carriers);
+  }
+
   private sendGroup(sim: Sim, g: BattleGroup, objective: number): void {
     const o = sim.objectives[objective]!;
     const dist = Math.hypot(o.site.x - g.ax, o.site.z - g.az);
+    if (!sim.mission && this.tactics.boarding(sim, g, dist)) {
+      // runGroups sends it off once the squads are in
+      g.path = null;
+      const task = this.groupTasks.get(g.id);
+      if (task) task.resumeAt = sim.time + 4;
+      return;
+    }
     g.formation = dist > 1500 ? 'column' : 'wedge';
     groupMove(sim, g, o.site.x + (sim.rng.next() - 0.5) * 120, o.site.z + (sim.rng.next() - 0.5) * 120, { aggressive: true });
   }
@@ -576,7 +658,7 @@ export class AiCommander {
     // idle squads (dismounted from groups or survivors) garrison held objectives or advance to take new ones
     for (const sq of this.own(sim)) {
       if (sim.mission?.isManagedEnemyUnit(sq.id)) continue;
-      if (!sq.isInfantry || !sq.onMap || sq.garrison >= 0 || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
+      if (!sq.isInfantry || sq.spec.engineer || !sq.onMap || sq.garrison >= 0 || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
       if (sim.tick % 4 !== 0) continue;
       if (canGarrison(sq)) {
         const held = sim.objectives.find((ob) => ob.owner === this.side && Math.hypot(ob.site.x - sq.x, ob.site.z - sq.z) <= ob.site.r + 120);

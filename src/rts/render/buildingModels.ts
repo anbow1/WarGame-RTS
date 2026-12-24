@@ -411,13 +411,25 @@ async function loadBuildingCatalog(prefix: BuildingSetName): Promise<BuildingCat
   return rawCatalog.filter(isAllowedBuilding).map((entry) => ({ ...entry, set: prefix }));
 }
 
+type LookTable = Record<string, { wall: string; roof: string; flat: boolean; eave: number }>;
+
+/** Average wall and roof colours of every model (looks.json, measured from the textures); empty when missing. */
+async function loadBuildingLooks(): Promise<LookTable> {
+  try {
+    const res = await fetch(`${BASE}looks.json`);
+    return res.ok ? ((await res.json()) as LookTable) : {};
+  } catch {
+    return {};
+  }
+}
+
 async function loadBuildingSet(
   prefix: BuildingSetName,
   catalog: readonly BuildingCatalogEntry[],
   usedVariants: ReadonlySet<string>,
   loader: GLTFLoader,
   budget?: TextureBudget,
-): Promise<Map<string, Primitive[]>> {
+): Promise<{ primitives: Map<string, Primitive[]>; brightness: number }> {
   const gltf = await loader.loadAsync(`${BASE}${prefix}.glb`);
 
   const keptGroup = new THREE.Group();
@@ -432,7 +444,7 @@ async function loadBuildingSet(
 
   // Normalise brightness and apply texture budget only to placed buildings; dispose excluded assets
   const allTextures = collectMaterialTextures(gltf.scene, `${prefix}.glb`);
-  normaliseMaterials(keptGroup, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
+  const brightness = normaliseMaterials(keptGroup, { hasEnv: false, dropDetailMaps: budget?.dropDetailMaps });
   disposeUnusedTextures(allTextures, keptGroup);
   const keptGeos = new Set<THREE.BufferGeometry>();
   const keptMats = new Set<THREE.Material>();
@@ -480,7 +492,7 @@ async function loadBuildingSet(
     });
     if (prims.length > 0) primitives.set(entry.name, prims);
   }
-  return primitives;
+  return { primitives, brightness };
 }
 
 /** Gable roof geometry with ridge along local Z. */
@@ -538,6 +550,20 @@ function minCornerTerrainY(map: GameMap, b: Pick<Building, 'x' | 'z' | 'w' | 'd'
 const CHURCH_URL = `${BASE}church_pl.glb`;
 const CHURCH_W = 13.82;
 const CHURCH_D = 18.85;
+
+/** Colours and shape of a building model, for the simple house drawn in its place far away. */
+export interface BuildingLook {
+  wall: THREE.Color;
+  roof: THREE.Color;
+  flat: boolean;
+  /** height of the eaves as a share of the full height */
+  eave: number;
+  /** size on the map (m) and rotation of the placed model */
+  w: number;
+  d: number;
+  h: number;
+  yaw: number;
+}
 
 export interface BuildingInstanceRef {
   mesh: THREE.InstancedMesh;
@@ -638,8 +664,10 @@ export async function buildGlbBuildings(
   shadows: boolean,
   budget?: TextureBudget,
   refsOut?: BuildingInstanceRef[][],
+  looksOut?: (BuildingLook | undefined)[],
 ): Promise<THREE.Group> {
   const loader = new GLTFLoader();
+  const looks = looksOut ? await loadBuildingLooks() : {};
   const catalogEntries = await Promise.all(SETS.map((s) => loadBuildingCatalog(s)));
   const catalogBySet = new Map<BuildingSetName, BuildingCatalogEntry[]>();
   const catalog: BuildingCatalogEntry[] = [];
@@ -664,6 +692,7 @@ export async function buildGlbBuildings(
   const usedSets = new Set<BuildingSetName>();
   const usedVariants = new Set<string>();
   const plinthPlacements: Placement[] = [];
+  const lookSets: (BuildingSetName | undefined)[] = [];
   const q = new THREE.Quaternion();
   const pos = new THREE.Vector3();
   const scale = new THREE.Vector3();
@@ -697,6 +726,14 @@ export async function buildGlbBuildings(
 
     const psx = choice.variant.w * sx;
     const psz = choice.variant.d * sz;
+    const look = looks[choice.variant.name];
+    if (looksOut && look) {
+      looksOut[bi] = {
+        wall: new THREE.Color(look.wall), roof: new THREE.Color(look.roof), flat: look.flat, eave: look.eave,
+        w: psx, d: psz, h: choice.variant.h * sy, yaw: choice.yaw,
+      };
+      lookSets[bi] = set;
+    }
     const plinthScale = new THREE.Vector3(psx, 1, psz);
     plinthPlacements.push({
       mat: new THREE.Matrix4().compose(pos, q, plinthScale),
@@ -708,9 +745,17 @@ export async function buildGlbBuildings(
     [...usedSets].map((s) => loadBuildingSet(s, catalogBySet.get(s)!, usedVariants, loader, budget)),
   );
   const primitivesByVariant = new Map<string, Primitive[]>();
-  for (const primsMap of loadedSets) {
-    for (const [name, prims] of primsMap) primitivesByVariant.set(name, prims);
-  }
+  const brightness = new Map<BuildingSetName, number>();
+  [...usedSets].forEach((s, i) => {
+    brightness.set(s, loadedSets[i]!.brightness);
+    for (const [name, prims] of loadedSets[i]!.primitives) primitivesByVariant.set(name, prims);
+  });
+  // the models are brightened when loaded: the far houses have to match
+  looksOut?.forEach((look, bi) => {
+    const k = brightness.get(lookSets[bi]!) ?? 1;
+    look?.wall.multiplyScalar(k);
+    look?.roof.multiplyScalar(k);
+  });
 
   const group = new THREE.Group();
 
@@ -760,6 +805,7 @@ export async function buildGlbBuildings(
       plinths.setColorAt(i, WHITE);
       if (refsOut) refsOut[p.bi]?.push({ mesh: plinths, index: i, x: p.x, y: p.y, z: p.z, yaw: p.yaw, sx: p.sx, sy: p.sy, sz: p.sz });
     }
+    plinths.userData.plinth = true;
     plinths.userData.cell = buildingCell(plinthPlacements[0]!.x, plinthPlacements[0]!.z);
     plinths.instanceMatrix.needsUpdate = true;
     if (plinths.instanceColor) plinths.instanceColor.needsUpdate = true;

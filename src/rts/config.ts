@@ -31,7 +31,7 @@ export function factionSide(faction: Faction): Side {
   return faction === 'ru' ? 1 : 0;
 }
 
-export type UnitClass = 'tank' | 'ifv' | 'truck' | 'infantry' | 'aa' | 'heli' | 'mortar' | 'artillery' | 'supply';
+export type UnitClass = 'tank' | 'ifv' | 'truck' | 'infantry' | 'aa' | 'heli' | 'mortar' | 'artillery' | 'supply' | 'ew';
 export type Mobility = 'tracked' | 'wheeled' | 'foot' | 'air';
 
 /** A flying round: the Tanks AmmoSpec plus what the RTS needs to resolve it. */
@@ -141,6 +141,10 @@ export interface UnitSpec {
   smoke?: number;
   /** active protection (ASOP, like Trophy): interceptions carried, arc covered (rad, 2π = all round; never top attack), chance per round */
   aps?: { charges: number; arc: number; chance: number };
+  /** electronic warfare vehicle: radius (m) in which enemy drones lose their radio link */
+  jammer?: { radius: number };
+  /** engineer squad: minefields and prepared positions it can still make; it also mends vehicles and lifts mines */
+  engineer?: { mines: number; works: number };
   /** supply vehicles: ammunition carried, in loadout-percent points (100 = one unit's full reload) */
   supply?: number;
   /** infantry squads: recon and FPV strike drone charges carried */
@@ -414,6 +418,42 @@ export const UNITS = {
     armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, signature: 0.3,
     weapons: [W.wierba, W.pkm, W.ak12], capacity: 0,
   },
+  plSap: {
+    key: 'plSap', name: 'Drużyna saperów', short: 'Saperzy', side: 0, cls: 'infantry', mobility: 'foot', hp: 6,
+    roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
+    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, thermal: true, signature: 0.3,
+    weapons: [W.carlGustaf, W.ukm2000, W.grot], capacity: 0, engineer: { mines: 3, works: 2 },
+  },
+  usSap: {
+    key: 'usSap', name: 'Drużyna saperów', short: 'Saperzy', side: 0, cls: 'infantry', mobility: 'foot', hp: 6,
+    roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
+    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, thermal: true, signature: 0.3,
+    weapons: [W.carlGustaf, W.m249, W.m4], capacity: 0, engineer: { mines: 3, works: 2 },
+  },
+  ruSap: {
+    key: 'ruSap', name: 'Drużyna saperów', short: 'Saperzy', side: 1, cls: 'infantry', mobility: 'foot', hp: 6,
+    roadSpeed: 1.9, offSpeed: 1.6, turnRate: 3, accel: 1, amphibious: false,
+    armour: SOFT, size: { l: 1, w: 1, hullH: 1.7, h: 1.8 }, optics: 1800, signature: 0.3,
+    weapons: [W.rpg7v2, W.pkm, W.ak12], capacity: 0, engineer: { mines: 3, works: 2 },
+  },
+  plEw: {
+    key: 'plEw', name: 'Stacja zakłóceń Przebiśnieg', short: 'Przebiśnieg', side: 0, cls: 'ew', mobility: 'tracked', hp: 1,
+    roadSpeed: 16.5, offSpeed: 9.5, turnRate: 38 * DEG, accel: 1.9, amphibious: true,
+    armour: LIGHT(14, 9), size: { l: 6.45, w: 2.85, hullH: 1.85, h: 2.4 }, optics: 1500, signature: 0.95,
+    weapons: [], capacity: 0, jammer: { radius: 1500 },
+  },
+  usEw: {
+    key: 'usEw', name: 'Wóz WRE na HMMWV', short: 'HMMWV WRE', side: 0, cls: 'ew', mobility: 'wheeled', hp: 1,
+    roadSpeed: 25, offSpeed: 12, turnRate: 40 * DEG, accel: 2.4, amphibious: false,
+    armour: SOFT, size: { l: 4.9, w: 2.2, hullH: 1.6, h: 1.95 }, optics: 1600, signature: 0.8,
+    weapons: [], capacity: 0, jammer: { radius: 1400 },
+  },
+  ruEw: {
+    key: 'ruEw', name: 'Stacja WRE Borysoglebsk-2', short: 'Borysoglebsk-2', side: 1, cls: 'ew', mobility: 'tracked', hp: 1,
+    roadSpeed: 16.5, offSpeed: 9.5, turnRate: 38 * DEG, accel: 1.9, amphibious: true,
+    armour: LIGHT(14, 9), size: { l: 6.45, w: 2.85, hullH: 1.85, h: 2.4 }, optics: 1500, signature: 0.95,
+    weapons: [], capacity: 0, jammer: { radius: 1700 },
+  },
   t90m: {
     key: 't90m', name: 'Czołg T-90M Proryw', short: 'T-90M', side: 1, cls: 'tank', mobility: 'tracked', hp: 1,
     roadSpeed: 18, offSpeed: 12, turnRate: 34 * DEG, accel: 2.3, amphibious: false,
@@ -516,6 +556,8 @@ export interface Package {
   passengers: UnitKey[];
   /** the package arrives as one battle group */
   grouped: boolean;
+  /** engineers and jammers: bought on purpose, never as part of the AI's usual mix (and never by it in a mission) */
+  special?: boolean;
 }
 
 export const PACKAGES: Package[] = [
@@ -531,6 +573,8 @@ export const PACKAGES: Package[] = [
   { id: 'n-howitzer', faction: 'nato', label: 'Haubica M109A7 Paladin', cost: 420, units: ['paladin'], passengers: [], grouped: false },
   { id: 'n-mlrs', faction: 'nato', label: 'Wyrzutnia M142 HIMARS', cost: 500, units: ['himars'], passengers: [], grouped: false },
   { id: 'n-supply', faction: 'nato', label: 'HEMTT z amunicją', cost: 60, units: ['hemtt'], passengers: [], grouped: false },
+  { id: 'n-eng', faction: 'nato', label: 'Saperzy (FMTV)', cost: 95, units: ['fmtv'], passengers: ['usSap'], grouped: false, special: true },
+  { id: 'n-ew', faction: 'nato', label: 'Wóz WRE (HMMWV)', cost: 130, units: ['usEw'], passengers: [], grouped: false, special: true },
   // Polska
   { id: 'p-tank', faction: 'pl', label: 'Pluton czołgów 3× K2GF', cost: 495, units: ['k2', 'k2', 'k2'], passengers: [], grouped: true },
   { id: 'p-tank2', faction: 'pl', label: 'Pluton czołgów 3× M1A2 SEPv3', cost: 520, units: ['m1a2pl', 'm1a2pl', 'm1a2pl'], passengers: [], grouped: true },
@@ -546,6 +590,8 @@ export const PACKAGES: Package[] = [
   { id: 'p-howitzer', faction: 'pl', label: 'Armatohaubica Krab', cost: 430, units: ['krab'], passengers: [], grouped: false },
   { id: 'p-mlrs', faction: 'pl', label: 'Wyrzutnia Homar-K', cost: 540, units: ['homar'], passengers: [], grouped: false },
   { id: 'p-supply', faction: 'pl', label: 'Jelcz z amunicją', cost: 60, units: ['jelczS'], passengers: [], grouped: false },
+  { id: 'p-eng', faction: 'pl', label: 'Saperzy (Jelcz)', cost: 95, units: ['jelcz'], passengers: ['plSap'], grouped: false, special: true },
+  { id: 'p-ew', faction: 'pl', label: 'Zakłócanie: Przebiśnieg', cost: 135, units: ['plEw'], passengers: [], grouped: false, special: true },
   // Rosja
   { id: 'r-tank', faction: 'ru', label: 'Pluton czołgów 3× T-90M', cost: 450, units: ['t90m', 't90m', 't90m'], passengers: [], grouped: true },
   { id: 'r-tank2', faction: 'ru', label: 'Pluton czołgów 3× T-72B3M', cost: 340, units: ['t72b3m', 't72b3m', 't72b3m'], passengers: [], grouped: true },
@@ -559,6 +605,8 @@ export const PACKAGES: Package[] = [
   { id: 'r-howitzer', faction: 'ru', label: 'Haubica 2S19 Msta-S', cost: 400, units: ['msta'], passengers: [], grouped: false },
   { id: 'r-mlrs', faction: 'ru', label: 'Wyrzutnia 9K515 Tornado-S', cost: 490, units: ['tornado'], passengers: [], grouped: false },
   { id: 'r-supply', faction: 'ru', label: 'KAMAZ z amunicją', cost: 55, units: ['kamazS'], passengers: [], grouped: false },
+  { id: 'r-eng', faction: 'ru', label: 'Saperzy (KAMAZ)', cost: 90, units: ['kamaz'], passengers: ['ruSap'], grouped: false, special: true },
+  { id: 'r-ew', faction: 'ru', label: 'WRE Borysoglebsk-2', cost: 135, units: ['ruEw'], passengers: [], grouped: false, special: true },
 ];
 
 export function packagesFor(faction: Faction): Package[] {
@@ -683,6 +731,54 @@ export const SMOKE = {
   shellLife: 70,
   /** seconds a cloud takes to reach full size */
   bloom: 4,
+};
+
+export const JAM = {
+  /** the mast is up this long after a halt (s) */
+  setupS: 6,
+  /** chance per second that a drone at the jammer loses its link; it falls to a tenth of it at the edge */
+  fpvLoss: 0.5,
+  reconLoss: 0.35,
+  /** share of FPV drones flown over a fibre-optic cable: no radio link to jam */
+  fibreShare: 0.2,
+  /** a transmitter is taken a bearing on this often (s), and how far off the fix is (m) */
+  fixEveryS: 40,
+  fixErrorM: 120,
+};
+
+export const FIELD = {
+  /** minefield: front and depth (m), mines laid, seconds of work */
+  mineFront: 90,
+  mineDepth: 26,
+  mines: 14,
+  layS: 30,
+  /** chance per metre driven in a full field that a vehicle finds a mine */
+  hitPerM: 0.026,
+  /** a squad this close to an enemy field sees it: engineers, other infantry (m) */
+  spotEngineerM: 80,
+  spotInfantryM: 18,
+  /** engineers lift one mine in this many seconds, from this far */
+  liftS: 2.5,
+  liftM: 60,
+  /** prepared position: radius of the cover (m), seconds of work, exposure of a man in it (open ground 1) */
+  workRadius: 16,
+  digS: 45,
+  workProt: 0.3,
+  workSignature: 0.7,
+  /** engineers mend halted vehicles this close (m): seconds for the running gear and the gun, strength per second up to a limit */
+  repairM: 35,
+  trackS: 25,
+  gunS: 45,
+  hpPerS: 0.008,
+  hpMax: 0.75,
+} as const;
+
+export const FLARE = {
+  /** ground lit by an illumination round (m), seconds it burns, and the height it opens at (m) */
+  radius: 380,
+  life: 45,
+  height: 260,
+  sinkPerS: 4,
 };
 
 export const SUPPLY = {

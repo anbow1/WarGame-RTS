@@ -16,8 +16,10 @@ import type { DepotState } from './depots';
 import { clampFuel } from './fuel';
 import { BattleGroup } from './groups';
 import { Projectile } from './projectiles';
+import type { Siege } from './siege';
 import { Sim } from './sim';
 import { Unit } from './unit';
+import { parseWeather } from './weatherRules';
 
 export const SAVE_KEY = 'zelazna-kurtyna-save';
 const VERSION = 5;
@@ -101,7 +103,12 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
     smokes: sim.smokes,
     radarWarnAt: sim.radarWarnAt,
   };
+  if (sim.weather !== 'storm') s.weather = sim.weather;
+  if (sim.flares.length > 0) s.flares = sim.flares;
+  if (sim.mineFields.length > 0) s.mineFields = sim.mineFields;
+  if (sim.works.length > 0) s.works = sim.works;
   if (sim.mission) s.mission = sim.mission.toPlain();
+  if (sim.siege) s.siege = sim.siege;
   if (sim.area) s.area = sim.area;
   const buildings = sim.buildings
     .map((b, i) => (b.wrecked || b.hp < b.maxHp || b.garrisonMask ? { i, hp: b.hp, wrecked: b.wrecked, ...(b.garrisonMask ? { garrisonMask: b.garrisonMask } : {}) } : null))
@@ -133,6 +140,7 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   if (s.mission) sim.mission = MissionState.fromPlain(s.mission as MissionSaveData);
   if (s.area) sim.area = s.area as Area;
   else if (missionDef) sim.area = { ...missionDef.area };
+  if (s.siege) sim.siege = structuredClone(s.siege) as Siege;
   sim.rng.state = s.rng as number;
   sim.time = s.time as number;
   sim.tick = s.tick as number;
@@ -172,6 +180,10 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   sim.drones = (s.drones as Sim['drones'] | undefined) ?? [];
   sim.shells = (s.shells as Plain[]).map((p) => ({ ...p, round: p.round ? roundByLabel(p.round as string) : null }) as Sim['shells'][number]);
   sim.smokes = s.smokes as Sim['smokes'];
+  sim.setWeather(parseWeather(s.weather as string | undefined));
+  sim.flares = (s.flares as Sim['flares'] | undefined) ?? [];
+  sim.mineFields = (s.mineFields as Sim['mineFields'] | undefined) ?? [];
+  sim.works = (s.works as Sim['works'] | undefined) ?? [];
   if (Array.isArray(s.radarWarnAt)) {
     sim.radarWarnAt = [Number(s.radarWarnAt[0] ?? -100), Number(s.radarWarnAt[1] ?? -100)];
   }

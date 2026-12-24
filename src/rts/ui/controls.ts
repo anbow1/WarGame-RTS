@@ -11,9 +11,11 @@ import { DRONE, isIndirectWeapon, type Side } from '../config';
 import { callAirstrike } from '../sim/air';
 import { type DepotState, segmentVsDepot } from '../sim/depots';
 import { callReconMission, launchFpvDrone, launchReconDrone } from '../sim/drones';
+import { type FieldOrder, groundForWork, orderFieldWork } from '../sim/engineers';
 import { buildingCapacity, canGarrison, raycastBuildings } from '../sim/garrison';
 import { type Formation } from '../sim/groups';
 import { disbandSelection, formGroup, orderAttack, orderAttackDepot, orderEmbark, orderExitBuilding, orderFireMission, orderFront, orderGarrison, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
+import { toggleJamming } from '../sim/jamming';
 import { popSmoke } from '../sim/support';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
@@ -109,7 +111,7 @@ export function listCommandGroups(
     .map(([n, ids]) => ({ n, ids, count: ids.length }));
 }
 
-export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'airstrike2' | 'reconMission' | 'droneRecon' | 'droneFpv' | 'rally' | 'fireMission' | 'fireSmoke';
+export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'airstrike2' | 'reconMission' | 'droneRecon' | 'droneFpv' | 'rally' | 'fireMission' | 'fireSmoke' | 'fireLight' | 'layMines' | 'digIn';
 
 export interface Marker {
   x: number;
@@ -117,6 +119,15 @@ export interface Marker {
   time: number;
   kind: 'move' | 'run' | 'attack' | 'strike' | 'rally' | 'smoke' | 'drone';
 }
+
+/** One gun is enough for one flare: the first of the selection that has a shell and the range. */
+function lightGun(sel: Unit[], x: number, z: number): Unit[] {
+  return sel.filter((u) =>
+    u.weapons.some((w) => (w.spec.kind === 'mortar' || w.spec.kind === 'howitzer') && w.ammo > 0 && inReach(w.spec, Math.hypot(u.x - x, u.z - z))),
+  ).slice(0, 1);
+}
+
+const inReach = (w: { range: number; minRange?: number }, d: number) => d <= w.range && d >= (w.minRange ?? 0);
 
 export class Controls {
   selected = new Set<number>();
@@ -136,6 +147,10 @@ export class Controls {
   /** Esc with nothing to cancel: the in-game menu */
   onMenu: () => void = () => {};
   onSpeed: (delta: number) => void = () => {};
+  /** an order was given and marked on the map (the crew answers over the radio) */
+  onOrderMark: ((kind: Marker['kind']) => void) | null = null;
+  /** go and look at what the last radio report was about */
+  onLastReport: (() => void) | null = null;
   private readonly keys = new Set<string>();
   private readonly hotkeys = new Map<number, number[]>();
   private lastHotkey = { n: -1, time: 0 };
@@ -183,7 +198,7 @@ export class Controls {
 
   /** True when at least one selected unit can carry out `order` (the HUD uses the same rules). */
   can(order: OrderId): boolean {
-    return availableOrders(this.selection()).has(order);
+    return availableOrders(this.selection(), this.sim.wx.night).has(order);
   }
 
   /** Camera keys and screen-edge panning. */
@@ -251,7 +266,7 @@ export class Controls {
    * 'indirect' for a fire mission (mortars, guns, rockets), 'direct' for attack-move or right after "Ogień".
    */
   showRanges(): 'direct' | 'indirect' | null {
-    if (this.mode === 'fireMission' || this.mode === 'fireSmoke') return 'indirect';
+    if (this.mode === 'fireMission' || this.mode === 'fireSmoke' || this.mode === 'fireLight') return 'indirect';
     if (this.mode === 'attackMove' || performance.now() < this.showRangesUntil) return 'direct';
     return null;
   }
@@ -284,6 +299,36 @@ export class Controls {
       return;
     }
     this.setMode(smoke ? 'fireSmoke' : 'fireMission');
+  }
+
+  /** Night: an illumination round over a point. */
+  lightMode(): void {
+    if (this.can('fire-light')) this.setMode('fireLight');
+  }
+
+  /** Engineers: mines or a prepared position at a point. */
+  workMode(kind: FieldOrder): void {
+    if (this.can(kind)) this.setMode(kind === 'mine' ? 'layMines' : 'digIn');
+  }
+
+  toggleJam(): void {
+    const sel = this.selection().filter((u) => u.spec.jammer);
+    if (sel.length === 0) return;
+    this.sim.message(this.side, toggleJamming(sel) ? 'Zakłócanie: włączone (działa na postoju)' : 'Zakłócanie: wyłączone');
+  }
+
+  /** Where the mines or the position would go with the cursor at (x, y), facing away from the squad. */
+  workPreview(x: number, y: number): { kind: FieldOrder; x: number; z: number; heading: number; ok: boolean } | null {
+    if (this.mode !== 'layMines' && this.mode !== 'digIn') return null;
+    const g = this.groundAt(x, y);
+    if (!g) return null;
+    const kind: FieldOrder = this.mode === 'layMines' ? 'mine' : 'dig';
+    const squads = this.selection().filter((u) => (kind === 'mine' ? u.minesLeft : u.worksLeft) > 0);
+    if (squads.length === 0) return null;
+    const near = squads.reduce((a, b) => (Math.hypot(b.x - g[0], b.z - g[1]) < Math.hypot(a.x - g[0], a.z - g[1]) ? b : a));
+    // close to the squad its direction says little: then face away from home
+    const from = Math.hypot(g[0] - near.x, g[1] - near.z) > 40 ? near : this.sim.pads[this.side];
+    return { kind, x: g[0], z: g[1], heading: Math.atan2(g[0] - from.x, g[1] - from.z), ok: groundForWork(this.sim, kind, g[0], g[1]) };
   }
 
   rearm(): void {
@@ -809,6 +854,20 @@ export class Controls {
         if (orderFireMission(this.sim, sel, g[0], g[1], smoke, undefined, { scoot: true }) > 0) this.marker(g[0], g[1], smoke ? 'smoke' : 'attack');
         break;
       }
+      case 'fireLight':
+        if (orderFireMission(this.sim, lightGun(sel, g[0], g[1]), g[0], g[1], false, 1, { light: true }) > 0) this.marker(g[0], g[1], 'smoke');
+        else this.sim.message(this.side, 'Cel poza zasięgiem pocisków oświetlających');
+        break;
+      case 'layMines':
+      case 'digIn': {
+        const p = this.workPreview(x, y);
+        if (p && !p.ok) {
+          this.sim.message(this.side, 'Tu nie da się pracować: woda, stromizna, dom albo inne pole');
+          return false;
+        }
+        if (p && orderFieldWork(this.sim, sel, p.kind, p.x, p.z, p.heading, keep)) this.marker(p.x, p.z, 'move');
+        break;
+      }
       case 'rally':
         this.sim.sides[this.side].rally = { x: g[0], z: g[1] };
         this.marker(g[0], g[1], 'rally');
@@ -823,6 +882,7 @@ export class Controls {
 
   private marker(x: number, z: number, kind: Marker['kind']): void {
     this.markers.push({ x, z, time: performance.now() / 1000, kind });
+    this.onOrderMark?.(kind);
   }
 
   // --- keyboard ---------------------------------------------------------------------------------
@@ -855,13 +915,20 @@ export class Controls {
         else this.onMenu();
         break;
       case 'KeyH': case 'KeyX': if (this.can('stop')) this.stop(); break;
-      case 'KeyO': if (this.can('hold')) this.toggleHoldFire(); break;
+      case 'KeyO':
+        if (e.shiftKey) this.toggleJam();
+        else if (this.can('hold')) this.toggleHoldFire();
+        break;
+      case 'KeyY': this.workMode(e.shiftKey ? 'dig' : 'mine'); break;
       case 'KeyB': this.togglePace(); break;
       case 'KeyN': this.airSupportMode(); break;
       case 'KeyP': this.airSupportMode2(); break;
       case 'KeyK': this.reconMissionMode(); break;
       case 'KeyI': if (this.can('drone-recon')) this.droneReconMode(); break;
-      case 'KeyL': if (this.can('drone-fpv')) this.droneFpvMode(); break;
+      case 'KeyL':
+        if (e.shiftKey) this.lightMode();
+        else if (this.can('drone-fpv')) this.droneFpvMode();
+        break;
       case 'KeyJ': if (this.can(e.shiftKey ? 'fire-smoke' : 'fire')) this.fireMode(e.shiftKey); break;
       case 'KeyM':
         if (e.shiftKey) {
@@ -884,6 +951,7 @@ export class Controls {
       case 'KeyR': if (this.can('rearm')) this.rearm(); break;
       case 'KeyT': this.setMode('rally'); break;
       case 'Home': this.centreOnSelection(); break;
+      case 'Backspace': e.preventDefault(); this.onLastReport?.(); break;
       case 'Space': e.preventDefault(); this.onPause(); break;
       case 'Equal': case 'NumpadAdd': this.cam.zoom(-2, null); break;
       case 'Minus': case 'NumpadSubtract': this.cam.zoom(2, null); break;

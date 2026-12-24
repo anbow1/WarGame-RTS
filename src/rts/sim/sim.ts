@@ -6,7 +6,7 @@ import { Rng } from '../../core/rng';
 import { missionObjectiveSiteNames, type MissionState, updateMissionAirSupport } from '../campaign/mission';
 import { updateConvoy } from '../campaign/convoy';
 import type { Area, DepotKind, MissionDef } from '../campaign/types';
-import { DRONE, ECONOMY, type Faction, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
+import { DRONE, ECONOMY, type Faction, FIELD, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
 import { type GameMap, type NavClass, COVER } from '../map/gameMap';
 import type { Settlement } from '../map/mapgen';
 import { type Airstrike, updateAirstrikes } from './air';
@@ -29,6 +29,10 @@ import { type PathRole, pathRole, ThreatMap } from './threat';
 import { type Shell, type SmokeCloud, smokeBlocks, updateSupport } from './support';
 import { updateSpotting } from './spotting';
 import { Unit } from './unit';
+import { avoidMines, type MineField, updateEngineers, type Work, workAt } from './engineers';
+import { updateJamming } from './jamming';
+import type { Siege } from './siege';
+import { type Flare, WEATHER_RULES, type WeatherId, type WeatherRules } from './weatherRules';
 
 export type SimEvent =
   | { t: 'shot'; x: number; y: number; z: number; kind: WeaponKind; side: number; unitId: number }
@@ -88,6 +92,13 @@ export class Sim {
   droneFire: Record<string, { shots: number; hits: number }> = {};
   shells: Shell[] = [];
   smokes: SmokeCloud[] = [];
+  /** illumination rounds burning, minefields and prepared positions */
+  flares: Flare[] = [];
+  mineFields: MineField[] = [];
+  works: Work[] = [];
+  /** weather and hour of the battle, and what they do; always clear daylight in the campaign */
+  weather: WeatherId = 'storm';
+  wx: WeatherRules = WEATHER_RULES.storm;
   readonly hash = new SpatialHash(100);
   /** known enemy guns per side (cached, rebuilt every few seconds; not saved) */
   readonly threat = new ThreatMap();
@@ -108,6 +119,8 @@ export class Sim {
   events: SimEvent[] = [];
   winner = -1;
   mission: MissionState | null = null;
+  /** attack and defence in a skirmish (siege.ts); null in a meeting battle and in missions */
+  siege: Siege | null = null;
   area: Area | null = null;
   /** battle.ts clocks: whole seconds and the 10 s income period */
   secondAcc = 0;
@@ -146,6 +159,11 @@ export class Sim {
       const maxHp = buildingMaxHp(b);
       return { hp: maxHp, maxHp, wrecked: false };
     });
+  }
+
+  setWeather(id: WeatherId): void {
+    this.weather = id;
+    this.wx = WEATHER_RULES[id];
   }
 
   spawn(key: UnitKey, side: Side, x: number, z: number, heading: number): Unit {
@@ -211,7 +229,9 @@ export class Sim {
     for (const u of this.unitList) if (u.alive) updateCombat(this, u, dt);
     updateProjectiles(this, dt);
     updateAirstrikes(this, dt);
+    updateJamming(this, dt);
     updateDrones(this, dt);
+    updateEngineers(this, dt);
     updateSupport(this, dt);
     updateDepots(this);
     updateBattle(this, dt);
@@ -240,11 +260,13 @@ export class Sim {
   }
 
   coverProtectionAt(x: number, z: number): number {
+    if (this.works.length > 0 && workAt(this, x, z)) return FIELD.workProt;
     if (this.isRubbleAt(x, z)) return RUBBLE_COVER_PROT;
     return coverProtection(this.map.coverAt(x, z));
   }
 
   infantryCoverAt(x: number, z: number): number {
+    if (this.works.length > 0 && workAt(this, x, z)) return 0.95;
     if (this.isRubbleAt(x, z)) return RUBBLE_INFANTRY_COVER;
     return this.map.infantryCoverAt(x, z);
   }
@@ -371,11 +393,14 @@ export class Sim {
       if (role === 'logistic') cost = this.threat.costFor(this, side, cls, false);
       else if (!fast && this.threat.nearRoute(this, side, ax, az, bx, bz, TACTICAL_RANGE_M)) cost = this.threat.costFor(this, side, cls, true);
     }
+    const plain = this.navCostFor(cls);
+    const guarded = cost !== plain;
+    if (cls !== 'foot' && this.mineFields.length > 0) cost = avoidMines(this, side, cost);
     // vehicles do not cut corners through houses: a shortcut is only taken when the line clears every footprint
     const clear = cls === 'foot' ? undefined : (px: number, pz: number, qx: number, qz: number) => this.map.segmentClearOfBuildings(px, pz, qx, qz, 4);
     let path = this.map.nav.find(cost, ax, az, bx, bz, clear);
     // the guns' reach can shut every way to a goal inside it: then go the plain way rather than not at all
-    if (!path && cost !== this.navCostFor(cls)) path = this.map.nav.find(this.navCostFor(cls), ax, az, bx, bz, clear);
+    if (!path && guarded) path = this.map.nav.find(plain, ax, az, bx, bz, clear);
     return path && cls !== 'amphib' ? this.routeOverBridges(ax, az, path) : path;
   }
 
@@ -464,7 +489,7 @@ export class Sim {
       u.path = null;
       return;
     }
-    if (o.kind === 'move' || o.kind === 'unload' || o.kind === 'rearm' || o.kind === 'garrison') {
+    if (o.kind === 'move' || o.kind === 'unload' || o.kind === 'rearm' || o.kind === 'garrison' || o.kind === 'mine' || o.kind === 'dig') {
       if (u.garrison >= 0 && (o.kind !== 'garrison' || o.targetId !== u.garrison)) exitBuilding(this, u, o.x, o.z);
       if (!this.setPath(u, o.x, o.z) && u.side === 0) this.message(u.side, `${u.spec.short}: brak przejazdu`);
     }

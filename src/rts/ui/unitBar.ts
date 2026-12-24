@@ -9,7 +9,7 @@ import type { Unit } from '../sim/unit';
 import type { RtsCamera } from './camera';
 import type { Controls } from './controls';
 
-export const CLASS_ORDER: readonly UnitClass[] = ['tank', 'ifv', 'infantry', 'truck', 'supply', 'aa', 'mortar', 'artillery', 'heli'];
+export const CLASS_ORDER: readonly UnitClass[] = ['tank', 'ifv', 'infantry', 'truck', 'supply', 'ew', 'aa', 'mortar', 'artillery', 'heli'];
 
 export interface BarUnit {
   id: number;
@@ -64,6 +64,7 @@ const SYMBOL: Record<UnitClass, string> = {
   aa: '<path d="M8 12A5 5 0 0 1 18 12"/>',
   mortar: '<path d="M13 13V4.5M11 7L13 4.5L15 7"/><circle cx="13" cy="12.5" r="1.8"/>',
   artillery: '<circle cx="13" cy="9" r="2.6" fill="#0c2a44"/>',
+  ew: '<path d="M13 14V7M10 14H16"/><path d="M9.8 8.2A4.2 4.2 0 0 1 9.8 3.4M16.2 8.2A4.2 4.2 0 0 0 16.2 3.4M7.6 9.6A7 7 0 0 1 7.6 2M18.4 9.6A7 7 0 0 0 18.4 2"/>',
   supply: '<path d="M8 12.5H18M11.5 11V6.5L13 4.5L14.5 6.5V11Z"/>',
   heli: '<path d="M8 5L18 13V5L8 13Z"/>',
 };
