@@ -137,7 +137,7 @@ export function pathRole(units: Unit[]): PathRole {
     switch (u.spec.cls) {
       case 'tank': case 'ifv': case 'aa': case 'artillery': case 'mortar':
         return 'combat';
-      case 'truck': case 'supply':
+      case 'truck': case 'supply': case 'ew':
         role = 'logistic';
     }
   }

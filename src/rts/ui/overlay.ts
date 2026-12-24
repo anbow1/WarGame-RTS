@@ -5,11 +5,13 @@
 import * as THREE from 'three';
 import { clipSegmentNearZ, sampleAreaPerimeter, type Vec3Plain } from '../campaign/missionUi';
 import type { Area } from '../campaign/types';
-import { ECONOMY, type Side, type UnitClass } from '../config';
+import { ECONOMY, FIELD, type Side, type UnitClass } from '../config';
 import { readViewportSize } from '../render/scene';
 import { detectDeviceInfo, isIosDevice } from '../render/textureBudget';
 import type { GameMap } from '../map/gameMap';
+import { fieldCorners } from '../sim/engineers';
 import { buildingCapacity } from '../sim/garrison';
+import { isJamming } from '../sim/jamming';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import type { Controls } from './controls';
@@ -137,6 +139,7 @@ export class Overlay {
     this.drawObjectives(sim, camera);
     this.drawDepots(sim, camera, camDist);
     this.drawGarrisons(sim, camera);
+    this.drawFields(sim, camera);
     this.drawGhosts(sim, camera);
     const sel = new Set(controls.selection().map((u) => u.id));
     for (const id of sel) this.drawOrders(sim, sim.units.get(id)!, camera);
@@ -152,6 +155,7 @@ export class Overlay {
       this.drawSymbol(u, p, sel.has(u.id), scale, sim.time);
     }
     this.drawDrones(sim, camera, scale);
+    this.drawJammers(sim, camera, sel);
     for (const m of controls.markers) {
       const s = this.project(camera, m.x, sim.map.heightAt(m.x, m.z), m.z);
       if (!s) continue;
@@ -172,7 +176,10 @@ export class Overlay {
       ctx.strokeRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0);
     }
     if (controls.front) this.drawFront(sim, camera, controls.front, sel.size, controls.run);
-    if (controls.mode !== 'none' && controls.mouseX >= 0) this.drawModeCursor(controls);
+    if (controls.mode !== 'none' && controls.mouseX >= 0) {
+      this.drawWorkPreview(sim, camera, controls);
+      this.drawModeCursor(controls);
+    }
     else {
       const hover = controls.hoveredGarrison();
       if (hover) this.drawGarrisonCursor(controls, hover);
@@ -539,6 +546,89 @@ export class Overlay {
     ctx.globalAlpha = 1;
   }
 
+  /** Outline of a minefield on the ground with a few mine signs in it. */
+  private fieldShape(sim: Sim, camera: THREE.Camera, f: { x: number; z: number; heading: number }, rgb: string, alpha: number): void {
+    const ctx = this.ctx;
+    const px = (x: number, z: number) => this.project(camera, x, sim.map.groundY(x, z) + 0.8, z);
+    const c = fieldCorners(f).map(([x, z]) => px(x, z));
+    if (c.some((p) => !p)) return;
+    const pts = c as [number, number][];
+    ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
+    ctx.fillStyle = `rgba(${rgb}, ${alpha * 0.12})`;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    pts.forEach((p, k) => (k === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1])));
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const wide = Math.hypot(pts[1]![0] - pts[0]![0], pts[1]![1] - pts[0]![1]);
+    if (wide < 26) return;
+    const s = Math.sin(f.heading);
+    const k = Math.cos(f.heading);
+    const r = Math.min(5, wide / 22);
+    ctx.fillStyle = `rgba(${rgb}, ${alpha})`;
+    for (const a of [-28, 0, 28]) {
+      const p = px(f.x + a * k, f.z - a * s);
+      if (!p) continue;
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], r, 0, Math.PI * 2);
+      ctx.moveTo(p[0] - r * 1.2, p[1] - r * 0.6);
+      ctx.lineTo(p[0] - r * 1.7, p[1] - r * 2);
+      ctx.moveTo(p[0] + r * 1.2, p[1] - r * 0.6);
+      ctx.lineTo(p[0] + r * 1.7, p[1] - r * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  private drawFields(sim: Sim, camera: THREE.Camera): void {
+    for (const f of sim.mineFields) {
+      if (f.mines <= 0 || !f.knownTo[this.side]) continue;
+      this.fieldShape(sim, camera, f, f.side === this.side ? '143, 208, 255' : '255, 106, 90', 0.75);
+    }
+    // jobs ordered but not finished yet
+    for (const u of sim.unitList) {
+      if (!u.onMap || u.side !== this.side || !u.spec.engineer) continue;
+      for (const o of u.orders) {
+        if (o.kind === 'mine') this.fieldShape(sim, camera, { x: o.x, z: o.z, heading: o.facing ?? 0 }, '190, 255, 170', 0.5);
+        else if (o.kind === 'dig') this.workShape(sim, camera, o.x, o.z, '190, 255, 170', 0.6);
+      }
+    }
+  }
+
+  private workShape(sim: Sim, camera: THREE.Camera, x: number, z: number, rgb: string, alpha: number): void {
+    this.ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
+    this.ctx.lineWidth = 1.4;
+    this.ctx.setLineDash([5, 4]);
+    this.ring(sim, camera, x, z, FIELD.workRadius);
+    this.ctx.setLineDash([]);
+  }
+
+  private drawWorkPreview(sim: Sim, camera: THREE.Camera, controls: Controls): void {
+    const p = controls.workPreview(controls.mouseX, controls.mouseY);
+    if (!p) return;
+    const rgb = p.ok ? '190, 255, 170' : '255, 110, 90';
+    if (p.kind === 'mine') this.fieldShape(sim, camera, p, rgb, 0.9);
+    else this.workShape(sim, camera, p.x, p.z, rgb, 0.9);
+  }
+
+  /** Reach of the selected jammers, and of an enemy one in sight that is transmitting. */
+  private drawJammers(sim: Sim, camera: THREE.Camera, sel: Set<number>): void {
+    for (const u of sim.unitList) {
+      const j = u.spec.jammer;
+      if (!j || !u.onMap) continue;
+      const own = u.side === this.side;
+      if (own ? !sel.has(u.id) : !u.visibleTo[this.side] || !isJamming(sim, u)) continue;
+      this.ctx.strokeStyle = own ? `rgba(215, 170, 255, ${isJamming(sim, u) ? 0.75 : 0.3})` : 'rgba(255, 130, 200, 0.5)';
+      this.ctx.lineWidth = 1.4;
+      this.ctx.setLineDash([9, 6]);
+      this.ring(sim, camera, u.x, u.z, j.radius);
+      this.ctx.setLineDash([]);
+    }
+  }
+
   private drawGhosts(sim: Sim, camera: THREE.Camera): void {
     const ctx = this.ctx;
     for (const u of sim.unitList) {
@@ -824,6 +914,18 @@ export class Overlay {
         ctx.arc(x, y, Math.min(iw, ih) * 0.55, 0, Math.PI * 2);
         ctx.fill();
         return;
+      case 'ew':
+        // a mast with waves to both sides
+        ctx.moveTo(x, y + ih * 0.8);
+        ctx.lineTo(x, y - ih * 0.2);
+        for (const s of [-1, 1]) {
+          for (const r of [0.42, 0.78]) {
+            const a0 = s > 0 ? -0.8 : Math.PI - 0.8;
+            ctx.moveTo(x + Math.cos(a0) * iw * r, y - ih * 0.2 + Math.sin(a0) * iw * r);
+            ctx.arc(x, y - ih * 0.2, iw * r, a0, a0 + 1.6);
+          }
+        }
+        break;
       case 'supply':
         // supply bar and an ammunition round
         ctx.moveTo(x - iw, y + ih * 0.55);
@@ -921,7 +1023,8 @@ export class Overlay {
         ctx.font = `600 ${Math.round(9 * scale)}px system-ui`;
         ctx.textAlign = 'center';
         const tag = d.kind === 'fpv' ? 'FPV' : d.kind === 'lancet' ? 'LANCET' : d.kind === 'mission' ? 'UAV' : 'DRON';
-        ctx.fillText(tag, ix, iy - r - 3);
+        if (d.jammed) ctx.fillStyle = '#e0b8ff';
+        ctx.fillText(d.jammed ? `${tag} ZAKŁÓCONY` : tag, ix, iy - r - 3);
       }
     }
   }
@@ -932,6 +1035,7 @@ export class Overlay {
       attackMove: 'ATAK W RUCHU', unloadAt: 'WYSADŹ TUTAJ', airstrike: 'CEL NALOTU', airstrike2: 'CEL UDERZENIA F-35A',
       reconMission: 'ROZPOZNANIE DRONEM', droneRecon: 'DRON ROZPOZNAWCZY (3 km)', droneFpv: 'DRON FPV (5 km)',
       rally: 'PUNKT ZBIÓRKI', fireMission: 'OSTRZAŁ POŚREDNI', fireSmoke: 'ZASŁONA DYMNA',
+      fireLight: 'POCISK OŚWIETLAJĄCY', layMines: 'POLE MINOWE', digIn: 'STANOWISKO Z WORKÓW',
     };
     const label = LABEL[controls.mode] ?? '';
     const support = controls.mode === 'airstrike' || controls.mode === 'airstrike2';

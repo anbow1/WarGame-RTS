@@ -111,6 +111,7 @@ export class TerrainView {
       shader.uniforms.tkCrops = uniforms.tkCrops;
       shader.uniforms.tkArea = this.areaUniform;
       shader.uniforms.tkWet = { value: weather().wet };
+      shader.uniforms.tkRain = { value: weather().rain ?? 0 };
       if (photo) Object.assign(shader.uniforms, { tkReady: uniforms.tkReady, tkSplat: uniforms.tkSplat, tkColA: uniforms.tkColA, tkMean: uniforms.tkMean });
       if (full) shader.uniforms.tkNrmA = uniforms.tkNrmA;
       shader.vertexShader = shader.vertexShader
@@ -128,6 +129,8 @@ export class TerrainView {
             diffuseColor *= texture2D(map, vMapUv + tkWp * ${(8 / MAP_SIZE_M).toFixed(7)});
           }
           ${groundBody(photo, full)}
+          // rain soaks the ground dark
+          diffuseColor.rgb *= 1.0 - 0.3 * tkRain;
           // wet, dark banks just above the water line
           diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(${(WATER_LEVEL_M + 0.2).toFixed(2)}, ${(WATER_LEVEL_M + 1.6).toFixed(2)}, vWorldXZ.y));
           // darken ground outside the active mission area without screen-space clipping artifacts
@@ -143,7 +146,8 @@ export class TerrainView {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, mix(0.6, 0.42, smoothstep(0.35, 0.7, dA)), tkWet * tkRoadW * tkStreet);`,
+        roughnessFactor = mix(roughnessFactor, mix(0.6, 0.42, smoothstep(0.35, 0.7, dA)), tkWet * tkRoadW * tkStreet);
+        roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.72, tkRain);`,
       );
       if (full) {
         shader.fragmentShader = shader.fragmentShader.replace(
@@ -343,6 +347,7 @@ function makeAuxTexture(map: GameMap, field: Uint8Array, ground: GroundMode): TH
 function fieldDecl(): string {
   return `uniform sampler2D tkAux;
 uniform float tkWet;
+uniform float tkRain;
 ${FIELD_GLSL}`;
 }
 

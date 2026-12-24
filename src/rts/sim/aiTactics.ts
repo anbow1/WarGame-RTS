@@ -30,7 +30,7 @@ const THREAT_RANGE_M = 1300;
 /** A lost enemy contact is still reckoned with for this long (s). */
 const MEMORY_S = 40;
 
-const POWER: Record<string, number> = { tank: 3, ifv: 2, aa: 1, infantry: 1.1, heli: 2.5, mortar: 0.5, artillery: 0.5, truck: 0.2, supply: 0 };
+const POWER: Record<string, number> = { tank: 3, ifv: 2, aa: 1, infantry: 1.1, heli: 2.5, mortar: 0.5, artillery: 0.5, truck: 0.2, supply: 0, ew: 0 };
 
 /** Rough fighting value of a unit in its present state. */
 export function combatPower(u: Unit): number {

@@ -10,11 +10,12 @@ import { coverSpeedFactor, COVER, type NavClass } from '../map/gameMap';
 import { isEngaging } from './combat';
 import { cannotMove } from './fuel';
 import { MARCH_PACE, wrapPi } from './movement';
+import { mud } from './weatherRules';
 
 export type Formation = 'column' | 'line' | 'wedge';
 export const FORMATION_LABEL: Record<Formation, string> = { column: 'Kolumna', line: 'Linia', wedge: 'Klin' };
 
-const CLASS_ORDER: Record<string, number> = { tank: 0, ifv: 1, aa: 2, infantry: 3, mortar: 4, artillery: 5, truck: 6, supply: 7, heli: 8 };
+const CLASS_ORDER: Record<string, number> = { tank: 0, ifv: 1, aa: 2, infantry: 3, mortar: 4, artillery: 5, truck: 6, supply: 7, ew: 7, heli: 8 };
 const TRAIL_STEP_M = 5;
 const TRAIL_MAX = 600;
 /** The group stops when a member is this far (m) from its place, and waits for it this long (s). */
@@ -178,7 +179,7 @@ export function updateGroup(sim: Sim, g: BattleGroup, dt: number): void {
   for (const u of units) {
     if (cannotMove(u)) continue;
     const f = road ? 1 : coverSpeedFactor(u.spec.mobility, u.spec.amphibious, cover, slope);
-    v = Math.min(v, road ? u.spec.roadSpeed : u.spec.offSpeed * Math.max(0.2, f));
+    v = Math.min(v, road ? u.spec.roadSpeed : u.spec.offSpeed * mud(sim, u) * Math.max(0.2, f));
   }
   if (!Number.isFinite(v)) v = 0;
   // wait for stragglers

@@ -289,6 +289,13 @@ export function unitModel(key: UnitKey, side: Side): UnitModel {
     case 'bmp3':
       m = ifv(side);
       break;
+    case 'plEw':
+    case 'ruEw':
+      m = mortarCarrier(side);
+      break;
+    case 'usEw':
+      m = truck(side);
+      break;
     case 'rosomak':
       m = wheeledIfv(side);
       break;

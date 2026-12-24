@@ -5,6 +5,7 @@
 import { AIRSTRIKE, DRONE, isIndirectWeapon, MAP_HALF_M, type Package, packagesFor, type Side, SPEC } from '../config';
 import { airstrikeReadyIn, callAirstrike } from './air';
 import { canReach, Tactics, type TacticsState } from './aiTactics';
+import { Specialists, type SpecialState } from './aiSpecial';
 import { buyPackage } from './battle';
 import { callReconMission, launchFpvDrone, launchReconDrone } from './drones';
 import { buildingCapacity, canGarrison, garrisonWindow } from './garrison';
@@ -75,6 +76,8 @@ export class AiCommander {
   private ambushOpts?: AiAmbushOptions;
   /** withdrawal and massed assaults, used in a skirmish only */
   readonly tactics: Tactics;
+  /** engineers, jammers and illumination, used in a skirmish only */
+  private readonly special: Specialists;
 
   constructor(
     readonly side: Side,
@@ -88,6 +91,7 @@ export class AiCommander {
     this.ambushOpts = opts?.ambush ? structuredClone(opts.ambush) : undefined;
     if (this.posture === 'ambush') this.nextThink = 0;
     this.tactics = new Tactics(side);
+    this.special = new Specialists(side);
   }
 
   /** Plain state for a saved game. */
@@ -103,6 +107,7 @@ export class AiCommander {
     buy?: boolean;
     defendSites?: string[];
     tactics?: TacticsState;
+    special?: SpecialState;
   } {
     return {
       nextThink: this.nextThink,
@@ -116,6 +121,7 @@ export class AiCommander {
       buy: this.allowBuy,
       defendSites: [...this.defendSites],
       tactics: this.tactics.saveState(),
+      special: this.special.saveState(),
     };
   }
 
@@ -128,6 +134,7 @@ export class AiCommander {
     this.defendSites = s.defendSites ? [...s.defendSites] : [];
     this.ambushOpts = s.ambushOpts;
     if (s.tactics) this.tactics.loadState(s.tactics);
+    if (s.special) this.special.loadState(s.special);
     this.groupTasks.clear();
     for (const [k, v] of s.groupTasks) this.groupTasks.set(k, v);
     this.truckTasks.clear();
@@ -144,6 +151,7 @@ export class AiCommander {
       sim.sides[this.side].points += (this.difficulty - 1) * 3;
       this.buy(sim);
     }
+    if (!sim.mission) this.special.update(sim, this.allowBuy);
     if (this.posture === 'defend') {
       this.runDefence(sim);
       // scripted waves (e.g. a phase-2 relief attack) march even while the garrison holds its site
@@ -423,7 +431,7 @@ export class AiCommander {
   }
 
   private buy(sim: Sim): void {
-    const pkgs = packagesFor(sim.factions[this.side]);
+    const pkgs = packagesFor(sim.factions[this.side]).filter((p) => !p.special);
     const units = this.own(sim);
     const queued = sim.sides[this.side].queue.map((q) => q.pkg);
     const count = (cls: string) => units.filter((u) => u.spec.cls === cls).length + queued.filter((p) => kindOf(p) === cls).length;
@@ -617,7 +625,7 @@ export class AiCommander {
     // idle squads (dismounted from groups or survivors) garrison held objectives or advance to take new ones
     for (const sq of this.own(sim)) {
       if (sim.mission?.isManagedEnemyUnit(sq.id)) continue;
-      if (!sq.isInfantry || !sq.onMap || sq.garrison >= 0 || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
+      if (!sq.isInfantry || sq.spec.engineer || !sq.onMap || sq.garrison >= 0 || sq.groupId >= 0 || sq.orders.length > 0 || sq.path) continue;
       if (sim.tick % 4 !== 0) continue;
       if (canGarrison(sq)) {
         const held = sim.objectives.find((ob) => ob.owner === this.side && Math.hypot(ob.site.x - sq.x, ob.site.z - sq.z) <= ob.site.r + 120);

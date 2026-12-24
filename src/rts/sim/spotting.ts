@@ -2,12 +2,14 @@
 // of them it can actually make out: range scales with the target's signature, its cover, whether
 // it moves and whether it has just fired. A side sees what any of its units sees.
 
-import { DEPOT, isIndirectWeapon, type Side } from '../config';
+import { DEPOT, FIELD, isIndirectWeapon, type Side } from '../config';
 import { COVER } from '../map/gameMap';
 import { garrisonWindow, RUBBLE_INFANTRY_SIG } from './garrison';
 import type { Sim } from './sim';
 import { smokeBlocks } from './support';
 import type { Unit } from './unit';
+import { droneSight, sightInWeather } from './weatherRules';
+import { workAt } from './engineers';
 
 /** Observers are refreshed over this many ticks (about 0.4 s at 30 Hz). */
 export const SPOT_SLICES = 12;
@@ -53,6 +55,7 @@ export function signatureOf(sim: Sim, t: Unit, observer?: SpotObserver): number 
       else if (c === COVER.TOWN) sig *= t.isInfantry ? (thermal ? 0.45 : 0.3) : 0.6;
     }
     if (t.dugIn) sig *= 0.8;
+    if (t.isInfantry && sim.works.length > 0 && workAt(sim, t.x, t.z)) sig *= FIELD.workSignature;
   }
   if (t.moving) sig *= t.marching ? (t.isInfantry ? 1.25 : 1.12) : t.isInfantry ? 1.6 : 1.3;
   if (thermal && !t.isInfantry && sim.time - t.movedAt < HOT_VEHICLE_S) sig *= 1.15;
@@ -62,7 +65,7 @@ export function signatureOf(sim: Sim, t: Unit, observer?: SpotObserver): number 
 }
 
 export function detectionRange(sim: Sim, o: Unit, t: Unit): number {
-  return Math.max(POINT_BLANK_M, o.spec.optics * signatureOf(sim, t, o));
+  return Math.max(POINT_BLANK_M, sightInWeather(sim, o, t, o.spec.optics * signatureOf(sim, t, o)));
 }
 
 /** Longest distance at which `o` cares about line of sight: its optics or its longest weapon. */
@@ -124,12 +127,12 @@ export function updateSpotting(sim: Sim, tick: number): void {
   }
   // recon and mission drones act as high-optics overhead observers
   for (const dr of sim.drones) {
-    if (dr.done || dr.shotDown || dr.visionRadius <= 0 || dr.id % SPOT_SLICES !== slice) continue;
+    if (dr.done || dr.shotDown || dr.jammed || dr.visionRadius <= 0 || dr.id % SPOT_SLICES !== slice) continue;
     const r = dr.visionRadius;
     for (const t of sim.unitList) {
       if (t.side === dr.side || !t.onMap) continue;
       const dist = Math.hypot(t.x - dr.x, t.z - dr.z);
-      if (dist > r) continue;
+      if (dist > r || (sim.wx.on && dist > droneSight(sim, r, dr.thermal, t.x, t.z))) continue;
       // high overhead optics: vehicles seen out to full radius even in light cover; infantry in deep woods closer
       const effRange = Math.min(r, Math.max(200, r * 2.2 * signatureOf(sim, t, dr)));
       if (dist > effRange) continue;

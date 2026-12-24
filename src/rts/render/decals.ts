@@ -244,7 +244,8 @@ export class Decals {
     this.clearGrass(x, z, width * 0.36);
   }
 
-  private clearGrass(x: number, z: number, r: number): void {
+  /** No grass grows within `r` m of (x, z) any more. */
+  clearGrass(x: number, z: number, r: number): void {
     this.bare.push({ x, z, r });
     if (this.bare.length > 600) this.bare.shift();
     this.bareVersion++;

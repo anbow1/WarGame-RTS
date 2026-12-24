@@ -8,6 +8,7 @@ import { PINNED } from './cover';
 import { clampFuel, FUEL_PER_M, isOutOfFuel, usesFuel } from './fuel';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
+import { mud } from './weatherRules';
 
 const DECEL = 4;
 /** speed of the march pace against full speed ("bieg") */
@@ -164,7 +165,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     ? u.marching
     : order?.kind === 'move' && (order.fast === false || (explicitScale !== undefined && explicitScale < 0.85));
   const paceScale = explicitScale !== undefined && !u.formationTarget ? explicitScale : u.marching && !u.formationTarget ? MARCH_PACE : 1;
-  const maxV = (onRoad ? u.spec.roadSpeed : u.spec.offSpeed * Math.max(factor, 0.15)) * paceScale;
+  const maxV = (onRoad ? u.spec.roadSpeed : u.spec.offSpeed * mud(sim, u) * Math.max(factor, 0.15)) * paceScale;
 
   if (backingUp && goal) {
     u.detourBackT = Math.max(0, u.detourBackT - dt);

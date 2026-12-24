@@ -1,4 +1,4 @@
-# Notatka dla następnej sesji (stan na 2026-12-15)
+# Notatka dla następnej sesji (stan na 2026-12-24)
 
 Ta notatka przenosi wiedzę z sesji na Windows do sesji na Ubuntu. Przeczytaj ją przed pracą nad grą.
 
@@ -126,7 +126,7 @@ Porównanie ze zwiastunem gry Armata. Zmiany:
 
 ## Niebo, światło i pogoda
 
-- `render/weather.ts`: dwa zestawy, "front burzowy" (domyślny) i "pogodnie", wybór w menu. Tylko grafika, symulacja pogody nie zna.
+- `render/weather.ts`: wygląd pogody, wybór w menu (domyślnie "front burzowy"). Zasady walki w deszczu, mgle i nocą: niżej, pakiet B.
 - `render/atmosphere.ts` (z `anbow1/tanks`): chmury na niebie, ich cienie sunące po ziemi i mgła gęstsza w dolinach. Wpięte w shadery three.js (`ShaderChunk`), bez dodatkowych przebiegów. `installAtmosphere` musi być wołane przed pierwszym materiałem.
 - Tolerancja cieni słońca rośnie z wielkością teksla (`shadowBias`). Stała wartość 0,6 kasowała z bliska cień czołgu.
 - Obróbka obrazu (`render/post.ts`), tylko "wysoka" i nie na iPadzie: cienie w zagłębieniach, poświata jasnych miejsc, bez drugiego rysowania sceny. Gdy gra przez 150 klatek ma średnio ponad 45 ms, sama się wyłącza. Adres z `?post` blokuje to wyłączanie (do zrzutów w chmurze). Cząstki piszą gotowe kolory ekranu, więc cofają mapowanie tonów (`HDR_OUTPUT`).
@@ -148,7 +148,22 @@ Porównanie ze zwiastunem gry Armata. Zmiany:
 - Naprawione stare błędy ruchu: na części map potyczki (np. 3, 8, 9, 10, 77) ukośne mosty były zamknięte dla czołgów i kół (`linkBridge` w `gameMap.ts`), pojazd zepchnięty do rzeki zostawał tam na zawsze (`wayOut` w `movement.ts`), a grupa stała bez końca, gdy jeden pojazd utknął (`LAG_PATIENCE_S` w `groups.ts`).
 - Wyjazd z zaułka między domami po wielu nieudanych próbach (`WEDGED_TRIES` w `movement.ts`) działa tylko w potyczce. W misji 4 pojazd, który dawniej utknął, wyjeżdżał pod ostrzał i test balansu przegrywał.
 
-Następne: pakiet B (noc i pogoda wpływająca na walkę, zagłuszanie dronów, saperzy), potem C (nagrane dźwięki, meldunki, nowe tryby). Lista assetów: `docs/ASSETY.md`.
+## Noc, pogoda, zakłócanie i saperzy (2026-12-24, pakiet B)
+
+Wszystko działa tylko w potyczce. Misje mają zawsze zasady czystego dnia (`sim.mission !== null` albo pogoda `storm`), żeby nie ruszyć ich balansu.
+
+- Zasady pogody: `sim/weatherRules.ts` (deszcz, mgła, noc; `storm`, `fair` i `dusk` niczego nie zmieniają). Wzrok, termowizja, drony, celność FPV, błoto. Zapis gry pamięta pogodę. Misja włączona przy pogodzie z zasadami wraca do frontu burzowego.
+- Noc: strzał zdradza strzelca, moździerze i haubice mają pocisk oświetlający (`Order.light`, `sim.flares`). Oświetlony teren widać jak za dnia.
+- Grafika: `render/weather.ts` (6 zestawów), `atmosphere.ts` (gwiazdy, księżyc, światła walki), `lightPools.ts` (pożary, wybuchy i flary świecą na ziemię: 10 / 6 / 4 światła na wysoka / niska / minimalna, wpięte w shader, bez świateł three.js), `rain.ts` (jedno wywołanie rysowania).
+- Zakłócanie: `sim/jamming.ts`, klasa `ew`, jednostki `plEw`, `usEw`, `ruEw`. Działa po 6 s postoju. FPV traci łączność i spada (20% leci na światłowodzie i jest odporne), dron drużyny wraca, dron ze wsparcia nie widzi. Co 40 s wróg dostaje przybliżony namiar na nadajnik.
+- Saperzy: `sim/engineers.ts`, jednostki `plSap`, `usSap`, `ruSap`. Pola minowe (tylko pojazdy), stanowiska z worków, naprawa gąsienic i działa stojących pojazdów, zdejmowanie min. Piechota i saperzy wykrywają cudze miny, znane pola są omijane przy wyznaczaniu drogi.
+- Przeciwnik używa tego przez `sim/aiSpecial.ts` (zakup pakietów `special`, miny i stanowiska przy celach, naprawa, zakłócanie, ostrzał namierzonych nadajników, oświetlanie nocą).
+- Widok min i worków: `render/fieldWorksView.ts`, modele w `public/models/rts/field/`. Cudze stanowisko widać dopiero, gdy ktoś z naszych miał je w polu widzenia.
+- Wozy zakłócania: `ew_mtlb.glb` (Polska i Rosja) i `ew_hmmwv.glb` (USA). Węzeł `mast` to wysuwany maszt, gra skaluje go w pionie. Węzeł z siatką musi być jego dzieckiem, bo kwantyzacja zapisuje własną skalę w węźle siatki.
+- Sprawdzone 2026-12-24: wszystkie testy, balans misji 1-7 i kampania, 5 bitew SI kontra SI (Polska 4, Rosja 1; 18-24 min).
+- Naprawiony stary błąd: przy średnim oddaleniu znikał środek lasu (`forestView.ts`).
+
+Następne: pakiet C (nagrane dźwięki, meldunki radiowe, nowe tryby). Lista assetów: `docs/ASSETY.md`.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

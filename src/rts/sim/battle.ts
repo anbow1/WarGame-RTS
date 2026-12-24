@@ -35,7 +35,7 @@ export function updateBattle(sim: Sim, dt: number): void {
 
 /** Units that can hold ground: everything on the ground except unarmed trucks. */
 function holdsGround(cls: string): boolean {
-  return cls !== 'truck' && cls !== 'heli' && cls !== 'supply' && cls !== 'mortar' && cls !== 'artillery';
+  return cls !== 'truck' && cls !== 'heli' && cls !== 'supply' && cls !== 'mortar' && cls !== 'artillery' && cls !== 'ew';
 }
 
 function updateObjectives(sim: Sim): void {

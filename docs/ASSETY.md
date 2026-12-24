@@ -8,11 +8,13 @@ Modele ze zbioru Objaverse (Sketchfab, CC BY). Liczba w nawiasie to trójkąty p
 
 | Do czego | Model |
 | --- | --- |
-| Zagłuszarka rosyjska, podwozie | [MT-LB](https://sketchfab.com/3d-models/369d8a7eb1ed4daeaa52843ba7563beb) (89 tys.) |
-| Zagłuszarka polska / NATO, podwozie | [Humvee](https://sketchfab.com/3d-models/a6936c219966427c8f444d39ce87410e) (7,5 tys.) |
+| Zakłócarka polska i rosyjska (w grze) | [MT-LB](https://sketchfab.com/3d-models/369d8a7eb1ed4daeaa52843ba7563beb) (89 tys.) |
+| Zakłócarka NATO (w grze) | [Humvee](https://sketchfab.com/3d-models/a6936c219966427c8f444d39ce87410e) (7,5 tys.) |
 | Wóz dowodzenia i łączności | [GAZ Tigr](https://sketchfab.com/3d-models/b5820299afc6429385d1662137db4f43) (8,2 tys.) |
-| Miny przeciwpancerne | [mina](https://sketchfab.com/3d-models/b087652da1b6446c856494df7804503c) (6,3 tys.) |
-| Zapory przeciwczołgowe | [Tank Trap](https://sketchfab.com/3d-models/483a5b9634b541c18180936ef434a522) |
+| Miny przeciwpancerne (w grze) | [mina](https://sketchfab.com/3d-models/b087652da1b6446c856494df7804503c) (6,3 tys.) |
+| Worki z piaskiem (w grze) | [worek](https://sketchfab.com/3d-models/7d52600a15c747749d845d9f906045cf) (0,7 tys.) |
+| Maszt zakłócarek (w grze) | [antena](https://sketchfab.com/3d-models/59d8e7e0dc7d40f381c90c5873ab9638) (3 tys.) |
+| Zapory przeciwczołgowe (niewykorzystane) | [Tank Trap](https://sketchfab.com/3d-models/483a5b9634b541c18180936ef434a522) |
 
 W zbiorze są też: maszt kratowy ("Old antenna", semarumov), worki z piaskiem (Evanz), drut kolczasty, ciężarówka z dźwigiem
 (PeterChen456), Ural-4320 (davidbroutian), Gaz-66 (Ashkelon), drzewa ("Realistic Tree" Vol. 1 i 2, aliyeredon),

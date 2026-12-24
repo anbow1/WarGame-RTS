@@ -69,6 +69,8 @@ export interface GlbInstance {
   tailRotor: THREE.Object3D | null;
   /** axis the tail rotor turns about */
   tailAxis: Axis;
+  /** telescopic antenna mast of a jammer, its foot at the node's origin */
+  mast: THREE.Object3D | null;
   /** cloned track map textures for per-unit UV scrolling */
   tracks: THREE.Texture[];
   trackAxis: 'u' | 'v';
@@ -702,6 +704,7 @@ export function glbInstance(key: string): GlbInstance | null {
     rotor: byName(root, 'rotor_pivot') ?? named(n.rotor) ?? findNode(root, ['rotor', 'wirnik'], ['tail', 'ogon']),
     tailRotor: byName(root, 'tail_rotor_pivot') ?? named(n.tailRotor) ?? findNode(root, ['tail_rotor', 'tailrotor', 'tail rotor', 'tail_blades', 'ogon']),
     tailAxis: n.tailAxis ?? 'x',
+    mast: byName(root, 'mast'),
     tracks,
     trackAxis: t.entry.trackAxis ?? 'v',
     trackScroll: t.entry.trackScroll ?? 0.25,

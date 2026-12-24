@@ -361,7 +361,9 @@ export class ForestView {
     for (const c of this.far) {
       if (c.total === 0) continue;
       const d = boxDist(cam, c.cx, c.cz, FAR_M / 2, c.y0 - 2, c.y1 + TREE_TOP_M);
-      const visible = d > q.treeLite - Math.max(20, q.treeLite * 0.12) && d < q.treeDistance + 60;
+      // judged by its far corner: a chunk that reaches the camera still has trees beyond the lite range
+      const reach = Math.hypot(Math.abs(cam.x - c.cx) + FAR_M / 2, Math.abs(cam.z - c.cz) + FAR_M / 2, Math.max(Math.abs(cam.y - c.y0), Math.abs(cam.y - c.y1 - TREE_TOP_M)));
+      const visible = reach > q.treeLite - f1 && d < q.treeDistance + 60;
       const cast = visible && d < shadowReach;
       for (const im of c.meshes) {
         im.visible = visible;

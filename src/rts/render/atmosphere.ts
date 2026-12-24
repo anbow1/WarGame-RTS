@@ -24,7 +24,34 @@ const ATMO = {
   cloudP: new Float32Array([0, 0, 1400, 1 / 650]),
 };
 
+/** Lights of fires, flashes and flares (lightPools.ts): xyz + radius, rgb + softness; at most 12. */
+export const POOLS = { pos: new Float32Array(12 * 4), col: new Float32Array(12 * 4) };
+let poolSlots = 0;
+
+/** GLSL of the light pools for custom materials, or '' by day: `tk_pools(world point, normal)`. */
+export function poolGlsl(): string {
+  if (poolSlots === 0) return '';
+  return /* glsl */ `
+${POOL_DECL()}
+vec3 tk_pools(vec3 wp, vec3 n) {
+  vec3 sum = vec3(0.0);
+  for (int i = 0; i < ${poolSlots}; i++) {
+    vec3 l = tkPoolP[i].xyz - wp;
+    float d2 = dot(l, l);
+    float r2 = tkPoolP[i].w * tkPoolP[i].w;
+    if (d2 >= r2) continue;
+    float k = 1.0 - d2 / r2;
+    sum += tkPoolC[i].rgb * (k * k / (1.0 + d2 * tkPoolC[i].w)) * max(dot(n, l) / sqrt(d2 + 0.01), 0.0);
+  }
+  return sum;
+}`;
+}
+
+const POOL_DECL = () => `uniform vec4 tkPoolP[${poolSlots}];\nuniform vec4 tkPoolC[${poolSlots}];`;
+
 const UNIFORMS = {
+  tkPoolP: { value: POOLS.pos },
+  tkPoolC: { value: POOLS.col },
   tkFog: { value: ATMO.fog },
   tkFogCol: { value: ATMO.fogCol },
   tkFogSun: { value: ATMO.fogSun },
@@ -127,12 +154,30 @@ const FOG_FRAGMENT = /* glsl */ `
 }
 #endif`;
 
+/** Lights a built-in material by every pool that reaches the fragment. */
+const POOL_LIGHTS = (n: number) => /* glsl */ `
+#if defined( RE_Direct )
+for (int tkI = 0; tkI < ${n}; tkI++) {
+  vec3 tkL = tkPoolP[tkI].xyz - tkWp;
+  float tkD2 = dot(tkL, tkL);
+  float tkR2 = tkPoolP[tkI].w * tkPoolP[tkI].w;
+  if (tkD2 < tkR2) {
+    float tkK = 1.0 - tkD2 / tkR2;
+    directLight.direction = normalize((viewMatrix * vec4(tkL, 0.0)).xyz);
+    directLight.color = tkPoolC[tkI].rgb * (tkK * tkK / (1.0 + tkD2 * tkPoolC[tkI].w));
+    directLight.visible = true;
+    RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  }
+}
+#endif`;
+
 let installed = false;
 
 /** Patches three's shader chunks. Must run before the first material compiles. */
-export function installAtmosphere(octaves: number): void {
+export function installAtmosphere(octaves: number, pools = 0): void {
   if (installed) return;
   installed = true;
+  poolSlots = pools;
   const C = THREE.ShaderChunk as Record<string, string>;
   C.fog_pars_vertex = FOG_PARS_VERTEX;
   C.fog_vertex = FOG_VERTEX;
@@ -140,12 +185,15 @@ export function installAtmosphere(octaves: number): void {
   C.fog_fragment = FOG_FRAGMENT;
 
   // cloud shadow on the sun (the only directional light): computed once per fragment
-  C.lights_pars_begin = `${C.lights_pars_begin}\n${cloudGlsl(octaves)}`;
+  C.lights_pars_begin = `${C.lights_pars_begin}\n${cloudGlsl(octaves)}\n${pools > 0 ? POOL_DECL() : ''}`;
   const anchor = 'getDirectionalLightInfo( directionalLight, directLight );';
   const block = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )';
   if (!C.lights_fragment_begin!.includes(anchor) || !C.lights_fragment_begin!.includes(block)) throw new Error('lights_fragment_begin anchor missing');
   C.lights_fragment_begin = C.lights_fragment_begin!
-    .replace(block, `float tkCloudSh = tk_cloudShadow(cameraPosition + transpose(mat3(viewMatrix)) * (-vViewPosition));\n${block}`)
+    .replace(block, `vec3 tkWp = cameraPosition + transpose(mat3(viewMatrix)) * (-vViewPosition);
+float tkCloudSh = tk_cloudShadow(tkWp);
+${pools > 0 ? POOL_LIGHTS(pools) : ''}
+${block}`)
     .replace(anchor, `${anchor}\n\t\tdirectLight.color *= tkCloudSh;`);
 
   for (const lib of Object.values(THREE.ShaderLib)) {
@@ -158,6 +206,7 @@ export function applyAtmosphere(w: Weather, sunDir: THREE.Vector3): void {
   const glow = sunGlow(w);
   const sy = Math.max(sunDir.y, 0.12);
   ATMO.fog[0] = w.fogDensity;
+  ATMO.fog[1] = 1 / (w.fogHeight ?? 260);
   const haze = new THREE.Color(w.horizon);
   ATMO.fogCol.set([haze.r, haze.g, haze.b, 1]);
   ATMO.fogSun.set([glow.r, glow.g, glow.b, 0.76 - 0.16 * w.haze]);
@@ -165,6 +214,11 @@ export function applyAtmosphere(w: Weather, sunDir: THREE.Vector3): void {
   ATMO.cloud[2] = w.cover;
   ATMO.cloud[3] = w.cloudShadow;
   ATMO.cloudP.set([sunDir.x / sy, sunDir.z / sy, 1400, 1 / w.cloudSize]);
+}
+
+/** Thins a thick ground fog as the camera zooms out. */
+export function thinFog(w: Weather, viewDist: number): void {
+  if (w.fogNear) ATMO.fog[0] = w.fogDensity * Math.min(1, (w.fogNear / Math.max(1, viewDist)) ** 0.9);
 }
 
 /** Drifts the clouds with the wind; `t` in seconds. */
@@ -188,7 +242,7 @@ void main() {
 const SKY_FRAG = /* glsl */ `
 uniform vec3 uSun; uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uGround;
 uniform vec3 uSunDisk; uniform vec3 uGlow; uniform float uHaze;
-uniform float uCloudOn; uniform vec3 uCloudLit; uniform vec3 uCloudDark;
+uniform float uCloudOn; uniform vec3 uCloudLit; uniform vec3 uCloudDark; uniform float uStars; uniform vec2 uDisk;
 varying vec3 vDir;
 ${cloudGlsl(3)}
 // the sky gets extra octaves on top of the shadow field, so outlines stay crisp
@@ -207,6 +261,13 @@ void main() {
   float g = mix(0.76, 0.6, uHaze);
   float mie = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * mu, 1.5) * 0.08;
   col += uGlow * mie * (0.35 + exp(-abs(h) * mix(9.0, 3.0, uHaze)));
+  if (uStars > 0.0 && h > 0.0) {
+    vec3 sp = d * 190.0;
+    vec3 sc = floor(sp);
+    float sr = fract(sin(dot(sc, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    float sd = length(fract(sp) - 0.5);
+    col += uStars * step(0.985, sr) * smoothstep(0.32, 0.05, sd) * (0.25 + 0.75 * fract(sr * 913.0)) * smoothstep(0.02, 0.25, h);
+  }
   float cloud = 0.0;
   if (uCloudOn > 0.5 && h > 0.0) {
     // intersect the view ray with the cloud deck; the ground shadows use the same field
@@ -223,7 +284,7 @@ void main() {
       col = mix(col, cc, cloud * 0.96);
     }
   }
-  col += uSunDisk * smoothstep(0.99992, 0.99996, mu) * step(-0.01, h) * (1.0 - cloud);
+  col += uSunDisk * smoothstep(uDisk.x, uDisk.y, mu) * step(-0.01, h) * (1.0 - cloud);
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -238,10 +299,13 @@ export function makeSky(w: Weather, sunDir: THREE.Vector3, clouds: boolean): THR
       uSun: { value: sunDir.clone() },
       uZenith: { value: new THREE.Color(w.zenith) },
       uHorizon: { value: new THREE.Color(w.horizon) },
-      uGround: { value: new THREE.Color(0.32, 0.31, 0.27).multiplyScalar(clouds ? 0.6 : 1) },
-      uSunDisk: { value: clouds ? new THREE.Color(w.sunColor).multiplyScalar(20) : new THREE.Color(0, 0, 0) },
+      uGround: { value: new THREE.Color(0.32, 0.31, 0.27).multiplyScalar((clouds ? 0.6 : 1) * (w.night ? 0.05 : 1)) },
+      uSunDisk: { value: clouds ? new THREE.Color(w.sunColor).multiplyScalar(w.night ? 1.6 : 20) : new THREE.Color(0, 0, 0) },
       uGlow: { value: sunGlow(w) },
       uHaze: { value: w.haze },
+      uStars: { value: clouds && w.night ? 0.9 : 0 },
+      // the moon is drawn a little larger than life
+      uDisk: { value: w.night ? new THREE.Vector2(0.99984, 0.99989) : new THREE.Vector2(0.99992, 0.99996) },
       uCloudOn: { value: clouds ? 1 : 0 },
       uCloudLit: { value: new THREE.Color(w.cloudLit) },
       uCloudDark: { value: new THREE.Color(w.cloudDark) },

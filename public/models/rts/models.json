@@ -254,6 +254,21 @@
   "rotY": 180,
   "scale": 1
  },
+ "plEw": {
+  "file": "ew_mtlb.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "ruEw": {
+  "file": "ew_mtlb.glb",
+  "rotY": 180,
+  "scale": 1
+ },
+ "usEw": {
+  "file": "ew_hmmwv.glb",
+  "rotY": 180,
+  "scale": 1
+ },
  "depot_ammo": {
   "file": "depot_ammo.glb",
   "scale": 1

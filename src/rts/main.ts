@@ -31,6 +31,7 @@ import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
 import { Decals, decalBudget } from './render/decals';
 import { FarmProps } from './render/farmProps';
+import { FieldWorksView } from './render/fieldWorksView';
 import { FrameWatch } from './render/post';
 import { RoadMarks } from './render/roadMarks';
 import { carDensity, carDistance, ParkedCars } from './render/parkedCars';
@@ -39,7 +40,10 @@ import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } f
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
 import { qualityForDevice, readViewportSize, resetIosPageZoom, resolveInitialQuality, RtsScene } from './render/scene';
-import { parseWeather, setWeather } from './render/weather';
+import { LightPools } from './render/lightPools';
+import { Rain } from './render/rain';
+import { parseWeather, setWeather, weather } from './render/weather';
+import { WEATHER_RULES } from './sim/weatherRules';
 import { computeTextureBudget, logTextureMemory } from './render/textureBudget';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
@@ -715,7 +719,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   setStatus('Wczytywanie modeli…');
   await nextFrame();
   // every material and light below reads the weather, so it is fixed before the scene exists
-  setWeather(parseWeather(weatherSel.value));
+  // battles with their own rules for night, rain or fog are skirmishes; a save keeps its weather
+  let weatherId = parseWeather(weatherSel.value);
+  if (saved?.sim.weather) weatherId = parseWeather(saved.sim.weather as string);
+  else if ((saved || missionDef) && WEATHER_RULES[weatherId].on) weatherId = 'storm';
+  setWeather(weatherId);
   const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
   // glTF models from public/models/rts, fitted to the length of the box models; the renderer
   // picks the KTX2 texture format, so this runs once the scene exists and before units are drawn
@@ -747,14 +755,19 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   const effects = new Effects(preset === 'high');
   const decals = new Decals(map, decalBudget(preset));
   effects.decals = decals;
+  if (view.poolSlots > 0) effects.pools = new LightPools(view.poolSlots);
+  const rain = weather().rain ? new Rain(preset === 'high' ? 5000 : preset === 'low' ? 2800 : 1400, weather().smokeLight) : null;
+  if (rain) view.scene.add(rain.lines);
   world.onCollapse = (x, y, z, w, d, h) => effects.collapse(x, y, z, w, d, h);
   const units = new UnitView(side, effects);
   const cars = new ParkedCars(map, carDensity(preset), quality.shadows, carDistance(preset));
   const marks = new RoadMarks(map, preset === 'high' ? 450 : 220);
   const farm = new FarmProps(map, preset, quality.shadows);
-  view.scene.add(terrain.group, decals.group, world.group, cars.group, farm.group, marks.group, units.group, effects.group);
+  const fieldWorks = new FieldWorksView(map, preset, quality.shadows, decals);
+  view.scene.add(terrain.group, decals.group, world.group, cars.group, farm.group, fieldWorks.group, marks.group, units.group, effects.group);
   void cars.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('auta', e));
   void farm.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('wieś', e));
+  if (!missionDef) void fieldWorks.load(Boolean(view.scene.environment)).catch((e) => console.warn('saperzy', e));
   if (grass) view.scene.add(grass.group);
 
   const enemy = (1 - side) as Side;
@@ -792,6 +805,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     sim.playerSide = side;
     for (const s of [0, 1] as Side[]) START_FORCE[factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
     ai = new AiCommander(enemy, difficulty);
+    sim.setWeather(weatherId);
   }
   for (const b of sim.bridges) world.setBridgeState(b.index, b.state);
   terrain.setMissionArea(sim.area);
@@ -958,6 +972,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     hud.log(`${missionDef.title}. Wykonaj cele misji.`);
   } else {
     hud.log(`Dowodzisz siłami: ${FACTION_NAME[factions[side]]}. Zdobądź i utrzymaj punkty kontrolne.`);
+    if (sim.wx.hint) hud.log(sim.wx.hint);
   }
 
   let last = performance.now();
@@ -1001,6 +1016,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     world.update(view.camera.position, cam.dist);
     cars.cull(view.camera.position);
     farm.cull(view.camera.position);
+    fieldWorks.update(sim, side, view.camera.position, dt);
     marks.cull(view.camera.position);
     world.syncBuildings(sim);
     world.syncDepots(sim, side);
@@ -1008,7 +1024,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     decals.setFocus(cam.tx, cam.tz);
     units.update(sim, alpha, now / 1000, view.camera.position, view.camera, view.renderer.shadowMap.enabled);
     decals.update();
+    effects.pools?.focus(cam.tx, cam.tz);
     effects.update(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!, alpha);
+    rain?.update(paused || menuOpen ? 0 : dt);
     view.render();
     // too slow for the extra passes: go on without them rather than stutter
     if (view.postOn && !paused && !menuOpen && autoPost && postWatch.add(frameMs)) view.dropPost();

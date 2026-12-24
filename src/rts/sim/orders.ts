@@ -3,6 +3,7 @@
 
 import { isIndirectWeapon, type Side } from '../config';
 import type { DepotState } from './depots';
+import { updateFieldOrder } from './engineers';
 import { isOutOfFuel } from './fuel';
 import { canGarrison, distToBuildingFootprint, enterBuilding, exitBuilding, nearestDoorPoint } from './garrison';
 import { type BattleGroup, createGroup, disband, groupMove, joinGroup, leaveGroup } from './groups';
@@ -293,15 +294,15 @@ export function orderFireMission(
   z: number,
   smoke: boolean,
   salvos?: number,
-  opts: { scoot?: boolean } = {},
+  opts: { scoot?: boolean; light?: boolean } = {},
 ): number {
   let n = 0;
   for (const u of units) {
-    const w = u.weapons.find((ws) => (smoke ? ws.spec.kind === 'mortar' || ws.spec.kind === 'howitzer' : isIndirectWeapon(ws.spec.kind)));
+    const w = u.weapons.find((ws) => (smoke || opts.light ? ws.spec.kind === 'mortar' || ws.spec.kind === 'howitzer' : isIndirectWeapon(ws.spec.kind)));
     if (!w || !u.onMap) continue;
     if (u.groupId >= 0) leaveGroup(sim, u);
     const count = salvos ?? (w.spec.kind === 'mlrs' ? 1 : 3);
-    u.orders = [{ kind: 'fire', x, z, smoke, rounds: count * w.spec.burst, ...(opts.scoot ? { scoot: true } : {}) }];
+    u.orders = [{ kind: 'fire', x, z, smoke, rounds: count * w.spec.burst, ...(opts.scoot ? { scoot: true } : {}), ...(opts.light ? { light: true } : {}) }];
     u.path = null;
     n++;
   }
@@ -428,6 +429,7 @@ export function updateOrders(sim: Sim, dt: number): void {
     else if (o.kind === 'embark') updateEmbark(sim, u);
     else if (o.kind === 'unload') updateUnload(sim, u);
     else if (o.kind === 'garrison') updateGarrison(sim, u);
+    else if (o.kind === 'mine' || o.kind === 'dig') updateFieldOrder(sim, u, dt);
   }
 }
 
@@ -486,7 +488,7 @@ function updateFireMission(sim: Sim, u: Unit): void {
     scoot(sim, u, o.x, o.z);
     return;
   }
-  const w = u.weapons.find((ws) => (o.smoke ? ws.spec.kind === 'mortar' || ws.spec.kind === 'howitzer' : isIndirectWeapon(ws.spec.kind)));
+  const w = u.weapons.find((ws) => (o.smoke || o.light ? ws.spec.kind === 'mortar' || ws.spec.kind === 'howitzer' : isIndirectWeapon(ws.spec.kind)));
   const minAmmo = w?.spec.kind === 'mlrs' ? w.spec.burst : 1;
   if (!w || w.ammo < minAmmo) {
     u.orders.shift();

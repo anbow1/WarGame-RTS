@@ -3,6 +3,7 @@
 import { isIndirectWeapon, type UnitSpec } from '../config';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
+import type { WeatherRules } from '../sim/weatherRules';
 
 export interface UnitRanges {
   /** longest direct-fire weapon range against ground (m), 0 = none */
@@ -31,9 +32,14 @@ export function unitRanges(u: Unit): UnitRanges {
   return { direct, indirectMax, indirectMin };
 }
 
-/** Unit card optics line, noting thermal sights when fitted. */
-export function unitOpticsLabel(spec: Pick<UnitSpec, 'optics' | 'thermal'>): string {
-  return `Optyka: ${spec.optics} m${spec.thermal ? ' · Termowizja' : ''}`;
+/** Unit card optics line, noting thermal sights when fitted and what the weather leaves of the range. */
+export function unitOpticsLabel(spec: Pick<UnitSpec, 'optics' | 'thermal'>, wx?: WeatherRules): string {
+  let left = '';
+  if (wx?.on) {
+    const m = spec.thermal ? Math.min(spec.optics * wx.thermal, wx.thermalCap) : Math.min(spec.optics * wx.optic, wx.opticCap);
+    left = ` (${wx.name.toLowerCase()}: ${Math.round(m / 50) * 50} m)`;
+  }
+  return `Optyka: ${spec.optics} m${left}${spec.thermal ? ' · Termowizja' : ''}`;
 }
 
 /** Direction (heading convention: forward = (sin a, cos a)) the unit is aiming or about to face, or null. */

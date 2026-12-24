@@ -23,12 +23,17 @@ export type OrderId =
   | 'smoke-auto'
   | 'fire'
   | 'fire-smoke'
+  | 'fire-light'
+  | 'mine'
+  | 'dig'
+  | 'jam'
   | 'drone-recon'
   | 'drone-fpv';
 
 export const ALL_ORDERS: readonly OrderId[] = [
   'deselect', 'stop', 'pace', 'attack', 'unload', 'unload-at', 'exit', 'group', 'disband',
-  'column', 'line', 'wedge', 'hold', 'rearm', 'smoke', 'smoke-auto', 'fire', 'fire-smoke', 'drone-recon', 'drone-fpv',
+  'column', 'line', 'wedge', 'hold', 'rearm', 'smoke', 'smoke-auto', 'fire', 'fire-smoke', 'fire-light',
+  'mine', 'dig', 'jam', 'drone-recon', 'drone-fpv',
 ];
 
 /** The parts of a Unit the rules read (so tests can pass plain objects). */
@@ -45,13 +50,17 @@ export interface OrderUnit {
   autoSmoke?: boolean;
   reconDrones: number;
   fpvDrones: number;
+  /** engineers: minefields and prepared positions left to make */
+  minesLeft?: number;
+  worksLeft?: number;
+  spec?: { jammer?: unknown };
   weapons: ReadonlyArray<{ spec: { kind: WeaponKind }; ammo: number }>;
 }
 
 const hasAmmoWeapon = (u: OrderUnit, pred: (k: WeaponKind) => boolean) => u.weapons.some((w) => w.ammo > 0 && pred(w.spec.kind));
 
 /** Orders that at least one of the (own, on-map) selected units can carry out. */
-export function availableOrders(units: ReadonlyArray<OrderUnit>): Set<OrderId> {
+export function availableOrders(units: ReadonlyArray<OrderUnit>, night = false): Set<OrderId> {
   const out = new Set<OrderId>();
   const sel = units.filter((u) => u.onMap);
   if (sel.length === 0) return out;
@@ -80,7 +89,13 @@ export function availableOrders(units: ReadonlyArray<OrderUnit>): Set<OrderId> {
   if (sel.some((u) => u.smokeLeft > 0)) out.add('smoke');
   if (sel.some((u) => u.hasSmoke ?? u.smokeLeft > 0)) out.add('smoke-auto');
   if (sel.some((u) => hasAmmoWeapon(u, isIndirectWeapon))) out.add('fire');
-  if (sel.some((u) => hasAmmoWeapon(u, (k) => k === 'mortar' || k === 'howitzer'))) out.add('fire-smoke');
+  if (sel.some((u) => hasAmmoWeapon(u, (k) => k === 'mortar' || k === 'howitzer'))) {
+    out.add('fire-smoke');
+    if (night) out.add('fire-light');
+  }
+  if (sel.some((u) => (u.minesLeft ?? 0) > 0)) out.add('mine');
+  if (sel.some((u) => (u.worksLeft ?? 0) > 0)) out.add('dig');
+  if (sel.some((u) => u.spec?.jammer)) out.add('jam');
   if (sel.some((u) => u.isInfantry && u.reconDrones > 0)) out.add('drone-recon');
   if (sel.some((u) => u.isInfantry && u.fpvDrones > 0)) out.add('drone-fpv');
   return out;
@@ -92,6 +107,9 @@ export const MODE_ORDER: Readonly<Record<string, OrderId | undefined>> = {
   unloadAt: 'unload-at',
   fireMission: 'fire',
   fireSmoke: 'fire-smoke',
+  fireLight: 'fire-light',
+  layMines: 'mine',
+  digIn: 'dig',
   droneRecon: 'drone-recon',
   droneFpv: 'drone-fpv',
 };

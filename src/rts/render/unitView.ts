@@ -31,6 +31,10 @@ import type { Drone } from '../sim/drones';
 /** Seconds between two dust bursts behind a moving ground vehicle. */
 const DUST_INTERVAL_S = 0.2;
 
+/** Seconds a jammer's telescopic mast takes to rise, and the share of its height it loses when down. */
+const MAST_S = 6;
+const MAST_DOWN = 0.74;
+
 interface View {
   root: THREE.Group;
   body: THREE.Mesh;
@@ -71,6 +75,8 @@ interface View {
   recoilPeak: number;
   ramp: RampState;
   lastPassengers: number;
+  /** jammer antenna: 0 up, 1 down */
+  mast: number;
   /** rotor speed as a fraction of full, and its angle */
   rotorRate: number;
   rotorAngle: number;
@@ -227,7 +233,7 @@ export class UnitView {
       stanceInit: false, pitch: 0, roll: 0,
       suspPitch: { pos: 0, vel: 0 }, suspRoll: { pos: 0, vel: 0 },
       dustTimer: (u.id % 5) * 0.05, trackAcc: 0, wasHidden: false, blown: false,
-      elev: 0, missionAt: -100, missionRange: 3000, recoilT: 1, recoilPeak: 0,
+      elev: 0, missionAt: -100, missionRange: 3000, recoilT: 1, recoilPeak: 0, mast: 1,
       ramp: { t: 0, hold: 0 }, lastPassengers: u.passengers.length,
       rotorRate: u.altitude > 0.5 || u.speed > 0.5 ? 1 : 0.3, rotorAngle: (u.id * 1.7) % 6.28,
     };
@@ -425,6 +431,11 @@ export class UnitView {
     } else if (glb.turret) {
       if (this.launcherRaises(u, glb) && view.elev !== 0) poseTurret(glb.turret, turretYaw, view.elev);
       else turnNode(glb.turret, 'y', turretYaw);
+    }
+    if (glb.mast) {
+      // the telescopic antenna goes up while the vehicle sets up and is down on the move
+      view.mast = stepToward(view.mast, u.spec.jammer && u.jamOn && !u.moving ? 0 : 1, dt / MAST_S);
+      glb.mast.scale.y = 1 - view.mast * MAST_DOWN;
     }
     const a = glb.anim;
     if (!a) return;

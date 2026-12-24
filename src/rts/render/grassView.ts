@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { G } from '../../render/shaderPatch';
 import { CELL_M, GRID_N, MAP_HALF_M, MAP_SIZE_M } from '../config';
 import { COVER, type GameMap } from '../map/gameMap';
-import { atmosphereUniforms, cloudGlsl } from './atmosphere';
+import { poolGlsl, atmosphereUniforms, cloudGlsl } from './atmosphere';
 import { ROAD_MAX_D } from './groundRoads';
 import { SUN_DIR } from './scene';
 import { weather } from './weather';
@@ -161,6 +161,7 @@ const FRAG = /* glsl */ `
 uniform vec3 uSunDir;
 uniform vec3 uSunCol;
 uniform vec3 uAmbient;
+//POOLS
 varying vec3 vN;
 varying vec3 vCol;
 varying float vT;
@@ -175,6 +176,7 @@ void main() {
   vec3 view = normalize(vWorld - cameraPosition);
   float back = pow(max(dot(view, uSunDir), 0.0), 3.0);
   vec3 light = uSunCol * vCloud * (0.12 + 0.88 * ndl + 0.55 * back * vT) + uAmbient;
+  //POOLSUM
   gl_FragColor = vec4(vCol * light, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -229,7 +231,7 @@ export class GrassField {
       const band = q.radius * BAND;
       const mat = new THREE.ShaderMaterial({
         vertexShader: VERT,
-        fragmentShader: FRAG,
+        fragmentShader: poolGlsl() ? FRAG.replace('//POOLS', poolGlsl()).replace('//POOLSUM', 'light += tk_pools(vWorld, n) * 0.3183;') : FRAG,
         side: THREE.DoubleSide,
         uniforms: {
           uHeight: { value: height },
