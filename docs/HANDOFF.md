@@ -163,7 +163,24 @@ Wszystko działa tylko w potyczce. Misje mają zawsze zasady czystego dnia (`sim
 - Sprawdzone 2026-12-24: wszystkie testy, balans misji 1-7 i kampania, 5 bitew SI kontra SI (Polska 4, Rosja 1; 18-24 min).
 - Naprawiony stary błąd: przy średnim oddaleniu znikał środek lasu (`forestView.ts`).
 
-Następne: pakiet C (nagrane dźwięki, meldunki radiowe, nowe tryby). Lista assetów: `docs/ASSETY.md`.
+## Dźwięki, radio i nowe tryby (2026-12-24, pakiet C)
+
+- Dźwięki: 53 nagrania ze zbioru FSD50K (CC0 i CC BY 3.0) w `public/sounds/`, razem 0,9 MB. Robi je `tools/sounds/make_sounds.py`, autorzy są w `public/sounds/CREDITS.md` i w tabeli w `index.html`. Co kiedy gra: `render/soundBank.ts`. Odtwarzanie: `render/sound.ts` (najwyżej 30 głosów naraz, daleki dźwięk jest cichszy i stłumiony). Gdy nagranie się nie wczyta, gra dawny dźwięk z syntezy.
+- Meldunki radiowe: `ui/radio.ts` decyduje, co zameldować (kontakt, ostrzał, straty, brak amunicji i paliwa, trafienie celu), `render/radioSound.ts` robi szum i głos. Stuknięcie w meldunek albo Backspace przenosi kamerę na miejsce. W menu gry są cztery ustawienia. Głos polski pochodzi z urządzenia, a miejsce na prawdziwe nagrania to `RADIO_CLIPS`.
+- Dźwięki i radio tylko patrzą na bitwę, niczego w niej nie zmieniają (pilnują tego testy).
+- Tryby potyczki: `sim/siege.ts`, wybór w menu ("Rodzaj bitwy"). `sim.siege === null` to bój spotkaniowy i wszystkie misje.
+  - Obrona: gracz trzyma trzy miejscowości, ma 3 min na przygotowanie, potem wróg naciera falami.
+  - Natarcie: gracz ma 25 min na zdobycie trzech umocnionych miejscowości. Każda zdobyta pierwszy raz dodaje 7 min. Walka o punkt daje do 2 min dogrywki.
+  - Punkt przejmuje też strona, która ma w nim dwukrotną przewagę, tylko wolniej. W boju spotkaniowym i misjach obecność wroga dalej blokuje przejęcie.
+  - Liczby do strojenia są w `SIEGE`.
+- Przeciwnik nacierający: `sim/aiSiege.ts` (zbiórka, ostrzał, szturm całością, odskok i ponowna próba). Broniący się używa zwykłej taktyki, ale liczą się dla niego tylko jego trzy punkty (`holdScore` w `ai.ts`).
+- Naprawione stare błędy ruchu, w całej grze (`movement.ts`, testy w `rts-vehicle-stuck.test.ts`):
+  - pojazd stawał na zawsze na krótkim stromym zboczu, bo wyznaczanie drogi uważało je za przejezdne, a ruch nie (`passable`),
+  - kolumna posiłków blokowała się na krawędzi mapy, gdy punkt trasy leżał za pasem, do którego można wjechać (`steerGoal`),
+  - dwa wozy obok siebie na moście blokowały się nawzajem, a wcięcia ukośnego pokładu liczyły się jako woda (`onDeck` w `gameMap.ts`),
+  - rozkaz jazdy w miejsce zbyt strome nigdy się nie kończył (teraz pojazd staje obok i melduje koniec).
+- Sprawdzone 2026-12-24: wszystkie testy, balans misji 1-7 i kampania. SI kontra SI: 8 bitew o miejscowości (atak 4, obrona 4; 32-44 min) i 3 boje spotkaniowe (Polska 2, Rosja 1; około 20 min). Nikt nie sprawdził jeszcze dźwięku na iPadzie.
+- Do szukania takich zatorów: zapisz bitwę SI kontra SI (`saveGame`) i wypisz pojazdy, które mają trasę, a nie ruszają się przez 40 s.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

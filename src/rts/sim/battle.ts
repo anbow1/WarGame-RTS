@@ -5,6 +5,7 @@ import { updateMission } from '../campaign/mission';
 import { missionById } from '../campaign/missions';
 import { ECONOMY, type Package, packagesFor, type Side } from '../config';
 import { orderMove } from './orders';
+import { SIEGE, updateSiege } from './siege';
 import type { Sim } from './sim';
 
 export function updateBattle(sim: Sim, dt: number): void {
@@ -24,13 +25,20 @@ export function updateBattle(sim: Sim, dt: number): void {
     updateMission(sim);
     return;
   }
-  for (const s of [0, 1] as const) sim.sides[s].victory += sim.objectives.filter((o) => o.owner === s).length;
+  if (sim.siege) updateSiege(sim);
+  else for (const s of [0, 1] as const) sim.sides[s].victory += sim.objectives.filter((o) => o.owner === s).length;
   sim.incomeAcc += 1;
   if (sim.incomeAcc >= 10) {
     sim.incomeAcc = 0;
-    for (const s of [0, 1] as const) sim.sides[s].points += ECONOMY.baseIncome + ECONOMY.perObjective * sim.objectives.filter((o) => o.owner === s).length;
+    for (const s of [0, 1] as const) sim.sides[s].points += incomeOf(sim, s);
   }
   checkVictory(sim);
+}
+
+/** Command points a side gets every 10 s in a skirmish. */
+export function incomeOf(sim: Sim, side: Side): number {
+  if (sim.siege) return side === sim.siege.attacker ? SIEGE.attackerIncome : SIEGE.defenderIncome;
+  return ECONOMY.baseIncome + ECONOMY.perObjective * sim.objectives.filter((o) => o.owner === side).length;
 }
 
 /** Units that can hold ground: everything on the ground except unarmed trucks. */
@@ -47,9 +55,12 @@ function updateObjectives(sim: Sim): void {
       if (Math.hypot(u.x - o.site.x, u.z - o.site.z) < r) present[u.side]! += u.isInfantry ? 1.5 : 1;
     }
     o.contested = present[0]! > 0 && present[1]! > 0;
-    if (o.contested || (present[0] === 0 && present[1] === 0)) continue;
-    const dir = present[0]! > 0 ? 1 : -1;
-    const strength = Math.min(1, Math.max(present[0]!, present[1]!) / 2);
+    if (present[0] === 0 && present[1] === 0) continue;
+    // an attack does not have to clear every last house: a crushing majority takes the place, only slower
+    const crushed = sim.siege !== null && Math.max(present[0]!, present[1]!) >= SIEGE.majority * Math.min(present[0]!, present[1]!);
+    if (o.contested && !crushed) continue;
+    const dir = present[0]! > present[1]! ? 1 : -1;
+    const strength = Math.min(1, Math.abs(present[0]! - present[1]!) / 2) * (o.contested ? 0.5 : 1);
     const before = o.owner;
     o.control = Math.max(-1, Math.min(1, o.control + (dir * strength) / ECONOMY.captureSeconds));
     if (o.control >= 1) o.owner = 0;
@@ -63,8 +74,11 @@ function updateObjectives(sim: Sim): void {
 }
 
 function checkVictory(sim: Sim): void {
+  if (sim.winner >= 0) return;
   for (const s of [0, 1] as const) {
     const enemy = (1 - s) as Side;
+    // an attack goes on while there are waves to come
+    if (sim.siege?.attacker === enemy && sim.siege.wave < SIEGE.wavesS.length) continue;
     if (sim.sides[s].victory >= ECONOMY.victoryPoints) sim.winner = s;
     // an enemy with nothing left on the map and nothing on the way has lost
     const alive = sim.unitList.some((u) => u.alive && u.side === enemy);

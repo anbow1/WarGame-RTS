@@ -147,6 +147,10 @@ export class Controls {
   /** Esc with nothing to cancel: the in-game menu */
   onMenu: () => void = () => {};
   onSpeed: (delta: number) => void = () => {};
+  /** an order was given and marked on the map (the crew answers over the radio) */
+  onOrderMark: ((kind: Marker['kind']) => void) | null = null;
+  /** go and look at what the last radio report was about */
+  onLastReport: (() => void) | null = null;
   private readonly keys = new Set<string>();
   private readonly hotkeys = new Map<number, number[]>();
   private lastHotkey = { n: -1, time: 0 };
@@ -878,6 +882,7 @@ export class Controls {
 
   private marker(x: number, z: number, kind: Marker['kind']): void {
     this.markers.push({ x, z, time: performance.now() / 1000, kind });
+    this.onOrderMark?.(kind);
   }
 
   // --- keyboard ---------------------------------------------------------------------------------
@@ -946,6 +951,7 @@ export class Controls {
       case 'KeyR': if (this.can('rearm')) this.rearm(); break;
       case 'KeyT': this.setMode('rally'); break;
       case 'Home': this.centreOnSelection(); break;
+      case 'Backspace': e.preventDefault(); this.onLastReport?.(); break;
       case 'Space': e.preventDefault(); this.onPause(); break;
       case 'Equal': case 'NumpadAdd': this.cam.zoom(-2, null); break;
       case 'Minus': case 'NumpadSubtract': this.cam.zoom(2, null); break;

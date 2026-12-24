@@ -3,6 +3,7 @@
 
 import { EDGE_MARGIN_M, MAP_HALF_M, WATER_LEVEL_M } from '../config';
 import { COVER, coverSpeedFactor } from '../map/gameMap';
+import { isOnDestroyedBridgeSpan } from './bridges';
 import { isEngaging } from './combat';
 import { PINNED } from './cover';
 import { clampFuel, FUEL_PER_M, isOutOfFuel, usesFuel } from './fuel';
@@ -53,12 +54,18 @@ function steerGoal(sim: Sim, u: Unit): { x: number; z: number; final: boolean; c
   }
   const path = u.path;
   if (!path) return null;
+  // the path finder's cells reach past the edge strip no vehicle may enter: a point in there counts
+  // as reached at the strip, or the vehicle would push against the edge for ever
+  const lim = MAP_HALF_M - EDGE_MARGIN_M;
+  const inside = (v: number) => Math.max(-lim, Math.min(lim, v));
   while (u.pathIdx < path.length - 1) {
-    const [wx, wz] = path[u.pathIdx]!;
+    const wx = inside(path[u.pathIdx]![0]);
+    const wz = inside(path[u.pathIdx]![1]);
     if (Math.hypot(wx - u.x, wz - u.z) > (u.isInfantry ? 4 : 14)) break;
     u.pathIdx++;
   }
-  const [x, z] = path[u.pathIdx]!;
+  const x = inside(path[u.pathIdx]![0]);
+  const z = inside(path[u.pathIdx]![1]);
   const final = u.pathIdx === path.length - 1;
   if (final && Math.hypot(x - u.x, z - u.z) < (u.isInfantry ? 2.5 : u.isAir ? 25 : 6)) {
     u.path = null;
@@ -71,7 +78,12 @@ function steerGoal(sim: Sim, u: Unit): { x: number; z: number; final: boolean; c
 /** Whether the unit can stand and drive on the ground at (x, z). */
 function passable(sim: Sim, u: Unit, x: number, z: number): boolean {
   const c = sim.effectiveCoverAt(x, z);
-  return c === COVER.ROAD || c === COVER.BRIDGE || coverSpeedFactor(u.spec.mobility, u.spec.amphibious, c, sim.map.slopeAt(x, z)) > 0;
+  const { mobility, amphibious } = u.spec;
+  if (c === COVER.WATER && sim.map.onDeck(x, z) && !isOnDestroyedBridgeSpan(sim, x, z)) return true;
+  if (c === COVER.ROAD || c === COVER.BRIDGE || coverSpeedFactor(mobility, amphibious, c, sim.map.slopeAt(x, z)) > 0) return true;
+  // a short steep bit where the path finder leads across (it looks at the middle of a cell only) is
+  // slow going, not a wall: a vehicle stopped there would be sent the same way for ever
+  return coverSpeedFactor(mobility, amphibious, c, 0) > 0 && Number.isFinite(sim.map.navCost[sim.map.navClass(mobility, amphibious)][sim.map.nav.cellOf(x, z)]!);
 }
 
 /** Nearest ground the unit can drive on, for one that ended up in a river or on a steep bank. */
@@ -177,7 +189,8 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     const dist = Math.hypot(dx, dz);
     // own vehicles close by: steer away from them and keep a gap behind the one in front
     const sep = u.isInfantry ? null : separation(sim, u, goal.final ? dist : Infinity, dt);
-    const want = sep && !detouring && dist > 1e-3 ? Math.atan2(dx / dist + sep.sx * 1.5, dz / dist + sep.sz * 1.5) : Math.atan2(dx, dz);
+    // (not on a bridge: two side by side would steer into the railings and stand there for ever)
+    const want = sep && !detouring && dist > 1e-3 && cover !== COVER.BRIDGE ? Math.atan2(dx / dist + sep.sx * 1.5, dz / dist + sep.sz * 1.5) : Math.atan2(dx, dz);
     const err = wrapPi(want - u.heading);
     // wheeled vehicles steer with their speed, tracks and feet pivot
     const pivot = u.spec.mobility === 'wheeled' ? Math.min(1, 0.25 + Math.abs(u.speed) / 5) : 1;
@@ -212,8 +225,14 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     nz = u.z;
     u.speed = 0;
     u.detourBackT = 0;
-    if (u.path || u.formationTarget) sim.requestRepath(u);
+    if (u.path && goal?.final && order?.kind === 'move' && !u.formationTarget && Math.hypot(goal.x - u.x, goal.z - u.z) < 45) {
+      // the place itself is on ground it cannot drive on: this is as near as it gets
+      u.path = null;
+      sim.pathArrived(u);
+    } else if (u.path || u.formationTarget) sim.requestRepath(u);
   }
+  const ownX = nx;
+  const ownZ = nz;
   if (!u.isInfantry) {
     sim.hash.query(nx, nz, 24, (o) => {
       if (o === u || o.isAir || o.isInfantry) return;
@@ -321,8 +340,10 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   }
   // a neighbour or a wall must not shove the unit off a bridge or a bank
   if (!stranded && !passable(sim, u, nx, nz)) {
-    nx = startX;
-    nz = startZ;
+    // on a bridge it drives on as if nobody pushed
+    const drive = cover === COVER.BRIDGE && passable(sim, u, ownX, ownZ);
+    nx = drive ? ownX : startX;
+    nz = drive ? ownZ : startZ;
   }
   const lim = MAP_HALF_M - EDGE_MARGIN_M;
   u.x = Math.max(-lim, Math.min(lim, nx));

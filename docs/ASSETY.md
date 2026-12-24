@@ -21,7 +21,7 @@ W zbiorze są też: maszt kratowy ("Old antenna", semarumov), worki z piaskiem (
 słupy energetyczne (bumstrum, kuuttisiitonen).
 
 Dźwięki ze zbioru FSD50K (tylko pliki CC0 i CC BY): działa i haubice, moździerz, karabiny maszynowe, śmigłowiec,
-silnik czołgu i diesla, odrzutowiec, ogień, deszcz, grzmoty, wiatr. Zapasowo: Freesound, Kenney, OpenGameArt
+silnik czołgu i diesla, odrzutowiec, ogień, deszcz, grzmoty, wiatr. Są już w grze (`public/sounds/`). Zapasowo: Freesound, Kenney, OpenGameArt
 (te strony są zablokowane w środowisku, trzeba je dopuścić).
 
 ## Może pobrać użytkownik (nieobowiązkowe)
@@ -33,7 +33,7 @@ Pliki wrzuć do `tools/import/` w repozytorium albo do rozmowy.
 | --- | --- | --- |
 | Wóz zabezpieczenia technicznego (naprawy w polu) | "armored recovery vehicle", "BREM-1", "Bergepanzer" | ciężarówka z dźwigiem |
 | Gotowa zagłuszarka | "Krasukha", "Borisoglebsk", "electronic warfare vehicle" | podwozie MT-LB / Humvee z masztem |
-| Głosy przez radio po polsku | 15 do 20 krótkich nagrań, MP3 lub WAV | same napisy i szum radia |
+| Głosy przez radio po polsku | 15 do 20 krótkich nagrań, MP3 lub WAV | napisy, szum radia i ewentualnie głos z urządzenia; miejsce na nagrania to `RADIO_CLIPS` w `render/radioSound.ts` |
 
 Sprawdzone i odrzucone: [M88 Hercules](https://sketchfab.com/3d-models/m88-hercules-24ceafedccc04cc59316fae27d423604) i
 [Type-80 ARV](https://sketchfab.com/3d-models/odtype-80-armor-recovery-vehicle-5db035cdd33b4eb58582fa44b2eb966b)

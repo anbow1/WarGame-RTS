@@ -502,7 +502,7 @@ export class Overlay {
       ctx.fillRect(t.x - t.w / 2, t.y, t.w, t.h);
       ctx.fillStyle = o.owner < 0 ? '#e8e4d0' : o.owner === this.side ? '#80c8ff' : '#ff8080';
       ctx.font = `600 ${(12 * t.k).toFixed(1)}px system-ui, sans-serif`;
-      ctx.fillText(`${o.contested ? '⚔ ' : ''}${o.site.name}`, t.x, t.y + 14 * t.k);
+      ctx.fillText(`${o.contested ? '⚔ ' : ''}${sim.siege?.defended.includes(sim.objectives.indexOf(o)) ? '★ ' : ''}${o.site.name}`, t.x, t.y + 14 * t.k);
       const c = this.side === 0 ? o.control : -o.control;
       ctx.fillStyle = 'rgba(255,255,255,0.15)';
       ctx.fillRect(t.x - 46 * t.k, t.y + 19 * t.k, 92 * t.k, 4 * t.k);

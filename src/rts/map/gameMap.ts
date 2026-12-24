@@ -25,6 +25,8 @@ const smoothstep = (a: number, b: number, x: number) => {
 
 /** Length (m) of the road before a bridge that has to join it for the path finder. */
 const BRIDGE_APPROACH_M = 20;
+/** Half the width (m) of a bridge deck. */
+const DECK_HALF_M = 5;
 
 /** Reference speeds (m/s) behind the navigation costs: road, cross-country. */
 const NAV_SPEED: Record<NavClass, [number, number]> = {
@@ -217,7 +219,21 @@ export class GameMap {
   /** Height a ground vehicle stands on: the bridge deck on bridges, else the terrain. */
   groundY(x: number, z: number): number {
     const h = this.heightAt(x, z);
-    return this.coverAt(x, z) === COVER.BRIDGE ? Math.max(h, WATER_LEVEL_M + 2.6) : h;
+    return this.onDeck(x, z) ? Math.max(h, WATER_LEVEL_M + 2.6) : h;
+  }
+
+  /** On a bridge: the 8 m cells of a slanting deck leave notches at its sides, which belong to it too. */
+  onDeck(x: number, z: number): boolean {
+    const c = this.coverAt(x, z);
+    if (c === COVER.BRIDGE) return true;
+    if (c !== COVER.WATER && c !== COVER.SHALLOW) return false;
+    for (const b of this.bridges) {
+      const dx = b.bx - b.ax;
+      const dz = b.bz - b.az;
+      const t = Math.max(0, Math.min(1, ((x - b.ax) * dx + (z - b.az) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(x - b.ax - dx * t, z - b.az - dz * t) < DECK_HALF_M) return true;
+    }
+    return false;
   }
 
   coverAt(x: number, z: number): number {
@@ -701,7 +717,7 @@ export class GameMap {
     for (const b of this.buildings) this.stampBuilding(b);
     // roads, then bridges over the water
     for (const road of this.roads) this.stampLine(road, 5, (c) => (c === COVER.WATER || c === COVER.SHALLOW ? c : COVER.ROAD));
-    for (const b of this.bridges) this.stampLine([[b.ax, b.az], [b.bx, b.bz]], 5, () => COVER.BRIDGE);
+    for (const b of this.bridges) this.stampLine([[b.ax, b.az], [b.bx, b.bz]], DECK_HALF_M, () => COVER.BRIDGE);
     // forest on what is left, never on a road's shoulder, at the river or in a village
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {

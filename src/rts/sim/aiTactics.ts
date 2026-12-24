@@ -8,6 +8,7 @@ import { cannotMove } from './fuel';
 import { type BattleGroup, disband, groupMove, groupNavClass, joinGroup, leaveGroup } from './groups';
 import { orderEmbark, orderFireMission, orderMove } from './orders';
 import type { Objective, Sim } from './sim';
+import { wants } from './siege';
 import { popSmoke } from './support';
 import type { Unit } from './unit';
 
@@ -295,7 +296,7 @@ export class Tactics {
     // the likeliest objectives first, until one is found that enough groups can drive to
     const targets = sim.objectives
       .map((o, i) => ({ o, i }))
-      .filter(({ o }) => o.owner === 1 - this.side)
+      .filter(({ o, i }) => o.owner === 1 - this.side && wants(sim, this.side, i))
       .map(({ o, i }) => {
         const d = Math.min(...ready.map((g) => Math.hypot(o.site.x - g.ax, o.site.z - g.az)));
         // (a gap in the list comes back from a save as null)

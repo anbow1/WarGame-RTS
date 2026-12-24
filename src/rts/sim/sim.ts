@@ -31,6 +31,7 @@ import { updateSpotting } from './spotting';
 import { Unit } from './unit';
 import { avoidMines, type MineField, updateEngineers, type Work, workAt } from './engineers';
 import { updateJamming } from './jamming';
+import type { Siege } from './siege';
 import { type Flare, WEATHER_RULES, type WeatherId, type WeatherRules } from './weatherRules';
 
 export type SimEvent =
@@ -118,6 +119,8 @@ export class Sim {
   events: SimEvent[] = [];
   winner = -1;
   mission: MissionState | null = null;
+  /** attack and defence in a skirmish (siege.ts); null in a meeting battle and in missions */
+  siege: Siege | null = null;
   area: Area | null = null;
   /** battle.ts clocks: whole seconds and the 10 s income period */
   secondAcc = 0;

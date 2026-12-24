@@ -16,6 +16,7 @@ import type { DepotState } from './depots';
 import { clampFuel } from './fuel';
 import { BattleGroup } from './groups';
 import { Projectile } from './projectiles';
+import type { Siege } from './siege';
 import { Sim } from './sim';
 import { Unit } from './unit';
 import { parseWeather } from './weatherRules';
@@ -107,6 +108,7 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
   if (sim.mineFields.length > 0) s.mineFields = sim.mineFields;
   if (sim.works.length > 0) s.works = sim.works;
   if (sim.mission) s.mission = sim.mission.toPlain();
+  if (sim.siege) s.siege = sim.siege;
   if (sim.area) s.area = sim.area;
   const buildings = sim.buildings
     .map((b, i) => (b.wrecked || b.hp < b.maxHp || b.garrisonMask ? { i, hp: b.hp, wrecked: b.wrecked, ...(b.garrisonMask ? { garrisonMask: b.garrisonMask } : {}) } : null))
@@ -138,6 +140,7 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   if (s.mission) sim.mission = MissionState.fromPlain(s.mission as MissionSaveData);
   if (s.area) sim.area = s.area as Area;
   else if (missionDef) sim.area = { ...missionDef.area };
+  if (s.siege) sim.siege = structuredClone(s.siege) as Siege;
   sim.rng.state = s.rng as number;
   sim.time = s.time as number;
   sim.tick = s.tick as number;
