@@ -259,6 +259,7 @@ export function migrateCampaignSave(raw: unknown): CampaignSave | null {
               },
             }
           : {}),
+        ...(Number(ls.supplyDropPct ?? 0) > 0 ? { supplyDropPct: Number(ls.supplyDropPct) } : {}),
       };
     }
   }
@@ -449,6 +450,8 @@ export function recordMissionVictory(
   const { survivors, nextSeq } = extractSurvivors(sim, def.playerSide, save.nextUnitSeq, convoyExclude, MISSION_XP);
   save.nextUnitSeq = nextSeq;
   save.points += pointsEarned.total;
+  // those who sat this one out come back (they carry nobody, and the places in the list before them stay the same)
+  survivors.push(...splitLeftBehind(def, save.survivors).behind);
   save.survivors = survivors;
   if (!save.completedMissions.includes(def.id)) {
     save.completedMissions.push(def.id);
@@ -460,6 +463,15 @@ export function recordMissionVictory(
     if (!d.destroyed) continue;
     if (!(d.campaignSupply || supplyDefById.get(d.id)?.campaignSupply)) continue;
     nextSupply = applyDestroyedDepotSupply(nextSupply, d.kind);
+  }
+  // trucks that got through feed the enemy in the missions to come
+  const column = sim.mission?.enemyColumn;
+  const share = def.enemyColumn?.supply;
+  let supplyDropPct: number | undefined;
+  if (column && share) {
+    const level = Math.min(1, share.none + ((1 - share.none) * column.through) / share.fullAt);
+    nextSupply = { ammo: Number((prevSupply.ammo * level).toFixed(6)), fuel: Number((prevSupply.fuel * level).toFixed(6)) };
+    supplyDropPct = Math.round((1 - level) * 100);
   }
   save.enemySupply = nextSupply;
   const ammoChanged = nextSupply.ammo < prevSupply.ammo;
@@ -475,6 +487,7 @@ export function recordMissionVictory(
     ...(ammoChanged || fuelChanged
       ? { supplyChanged: { ...(ammoChanged ? { ammo: true } : {}), ...(fuelChanged ? { fuel: true } : {}) } }
       : {}),
+    ...(supplyDropPct ? { supplyDropPct } : {}),
   };
   return { save, pointsEarned, survivors, supplyChanged };
 }
@@ -640,6 +653,28 @@ function floorUnitKeyForRole(role: FloorRole, faction: Faction): UnitKey {
  * Ensures the player force entering `def` satisfies `def.player.minFloor` by topping up any
  * under-strength role with fresh units. Does not mutate the input array.
  */
+/** Survivors that take part in `def`, and those its `leaveBehind` keeps out of it. */
+export function splitLeftBehind(def: MissionDef, units: readonly CarriedUnit[]): { taken: CarriedUnit[]; behind: CarriedUnit[] } {
+  const classes = def.player.leaveBehind;
+  if (!classes || classes.length === 0) return { taken: units.map(cloneCarriedUnit), behind: [] };
+  const stays = units.map((u) => classes.includes(SPEC[u.key].cls));
+  const place = new Map<number, number>();
+  units.forEach((_, i) => {
+    if (!stays[i]) place.set(i, place.size);
+  });
+  const taken: CarriedUnit[] = [];
+  const behind: CarriedUnit[] = [];
+  units.forEach((u, i) => {
+    const { carrierIndex, ...rest } = cloneCarriedUnit(u);
+    if (stays[i]) behind.push(rest);
+    else {
+      const carrier = carrierIndex !== undefined ? place.get(carrierIndex) : undefined;
+      taken.push({ ...rest, ...(carrier !== undefined ? { carrierIndex: carrier } : {}) });
+    }
+  });
+  return { taken, behind };
+}
+
 export function applyMissionFloor(
   def: MissionDef,
   units: readonly CarriedUnit[],

@@ -13,6 +13,7 @@ import {
   rearmAllUnits,
   rearmUnit,
   recordMissionVictory,
+  splitLeftBehind,
   refillUnit,
   refitPackagesForMission,
   repairUnit,
@@ -580,7 +581,8 @@ function openBriefing(
   const forcesList = $('briefing-forces');
   forcesList.replaceChildren();
   if (campaign && def.index > 1) {
-    const floorRes = applyMissionFloor(def, campaign.survivors, faction);
+    const split = splitLeftBehind(def, campaign.survivors);
+    const floorRes = applyMissionFloor(def, split.taken, faction);
     if (floorRes.toppedUp) {
       noteEl.style.display = '';
       noteEl.textContent = 'Dowództwo przysłało uzupełnienia';
@@ -596,6 +598,11 @@ function openBriefing(
     for (const line of describeFixedForces(def, faction)) {
       const li = document.createElement('li');
       li.textContent = `${line} (dołączy na miejscu)`;
+      forcesList.append(li);
+    }
+    for (const line of describeCarriedForces(split.behind)) {
+      const li = document.createElement('li');
+      li.textContent = `${line} (nie bierze udziału, wróci w następnej misji)`;
       forcesList.append(li);
     }
     for (const line of describeConvoyForces(def, faction)) {
@@ -877,7 +884,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     activeDifficulty = missionOpt.difficulty;
     const isCampaign = Boolean(missionOpt.campaign);
     const camp = isCampaign ? currentCampaign(missionDef) : null;
-    const carriedUnits = isCampaign && camp && missionDef.index > 1 ? camp.survivors : undefined;
+    const carriedUnits = isCampaign && camp && missionDef.index > 1 ? splitLeftBehind(missionDef, camp.survivors).taken : undefined;
     setupMission(sim, missionDef, missionOpt.faction, missionOpt.difficulty, {
       campaign: isCampaign,
       carriedUnits,
@@ -1270,7 +1277,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
                 addLine(`Dodatkowe ciężarówki (${pointsEarned.escortExtraCount ?? 0}): +${pointsEarned.escortBonus} pkt`);
               }
               addLine(`Razem zdobyto: +${pointsEarned.total} pkt (saldo: ${camp.points} pkt)`);
-              for (const line of formatEnemySupplyChanges(Boolean(supplyChanged?.ammo), Boolean(supplyChanged?.fuel))) {
+              for (const line of formatEnemySupplyChanges(Boolean(supplyChanged?.ammo), Boolean(supplyChanged?.fuel), camp.lastSummary?.supplyDropPct)) {
                 addLine(line);
               }
               ptsBox.append(h, list);

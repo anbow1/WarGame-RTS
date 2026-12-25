@@ -1,14 +1,15 @@
 // The Russian campaign: same map as the western one, attacked from the east. The opponent is Poland
 // or NATO, so everything the enemy brings is given for both (`unitsFor`).
 
-import type { CampaignCatalogEntry, MissionDef } from './types';
+import type { UnitKey } from '../config';
+import type { CampaignCatalogEntry, MissionDef, WestFaction } from './types';
 
 export const CAMPAIGN_CATALOG_EAST: CampaignCatalogEntry[] = [
   { index: 1, id: 'r1-olszyny', title: 'Misja 1: Punkt oporu Olszyny', available: true },
   { index: 2, id: 'r2-bateria', title: 'Misja 2: Bateria pod Zalesiem', available: true },
   { index: 3, id: 'r3-most', title: 'Misja 3: Most w Mostkach', available: true },
-  { index: 4, id: 'r4-przyczolek', title: 'Misja 4: Przyczółek', available: false },
-  { index: 5, id: 'r5-konwoj', title: 'Misja 5: Zasadzka na konwój', available: false },
+  { index: 4, id: 'r4-przyczolek', title: 'Misja 4: Przyczółek', available: true },
+  { index: 5, id: 'r5-konwoj', title: 'Misja 5: Zasadzka na konwój', available: true },
   { index: 6, id: 'r6-lipnik', title: 'Misja 6: Lipnik', available: false },
 ];
 
@@ -19,6 +20,7 @@ const WEST = -Math.PI / 2;
 
 const INF = { pl: ['plInf'], nato: ['usInf'] } as const;
 const IFV = { pl: ['borsuk'], nato: ['m2a4'] } as const;
+const TRUCK: Record<WestFaction, UnitKey[]> = { pl: ['jelcz'], nato: ['fmtv'] };
 
 /** Mission 2: heading from Olszyny up the road to Zalesie, and what its howitzers have in common. */
 const TO_ZALESIE = -0.2;
@@ -313,5 +315,247 @@ export const MISSIONS_EAST: MissionDef[] = [
       },
     ],
     fail: { timeLimit: 3000, maxLossFraction: 0.7 },
+  },
+  {
+    id: 'r4-przyczolek',
+    index: 4,
+    title: 'Misja 4: Przyczółek',
+    briefing: [
+      'Trzymamy zachodni brzeg i cały most. Obrońca ściąga odwody, żeby zepchnąć nas do rzeki, zanim przeprawią się główne siły.',
+      'Rozpoznanie zapowiada trzy uderzenia: najpierw bojowe wozy z piechotą od strony Kamionki, potem czołgi od strony Lipnika, na końcu najsilniejsza grupa od Grabowa. Od połowy walki nadlatują śmigłowce AH-64E.',
+      'Pierwsza fala rusza po czterech minutach. Obsadź piechotą zachodnie domy, okop saperami stanowiska, postaw czołgi tak, by strzelały zza budynków. Pancyra trzymaj z tyłu, ale nie za rzeką.',
+      'Za rzeką stoi haubica Msta-S. Nie strzela sama: wskaż jej cel. Utrzymaj Mostki przez 18 minut.',
+    ],
+    briefingHard: {
+      1: 'Rozpoznanie zapowiada trzy silne uderzenia: najpierw bojowe wozy z piechotą od strony Kamionki, potem czołgi od strony Lipnika, na końcu najsilniejsza grupa od Grabowa. Każda fala ma dodatkowe wozy. Od połowy walki nadlatują śmigłowce AH-64E.',
+    },
+    debriefWin: 'Przyczółek stoi. Główne siły przechodzą przez most, a obrońca stracił odwody.',
+    debriefLose: 'Przeciwnik zepchnął nas za rzekę. Cała droga od Olszyn poszła na marne.',
+    playerSide: 1,
+    area: { x0: -2700, x1: 1900, z0: -1700, z1: 1900 },
+    player: {
+      forces: [
+        { role: 'tank', at: { x: -470, z: 190 }, heading: WEST, spacing: 35 },
+        { role: 'ifv', at: { x: -440, z: -170 }, heading: WEST },
+        { role: 'ifv', at: { x: -420, z: 290 }, heading: WEST },
+        { role: 'truck', at: { x: -290, z: 30 }, heading: WEST },
+        { role: 'mortar', at: { x: -60, z: 60 }, heading: WEST, spacing: 40 },
+        { role: 'supply', at: { x: -20, z: 90 }, heading: WEST },
+        { role: 'aa', at: { x: -290, z: -60 }, heading: WEST },
+        // behind the river, and time to dig in: also in the campaign
+        { units: ['msta'], at: { x: 1450, z: 160 }, heading: WEST, fixed: true },
+        { role: 'supply', at: { x: 1490, z: 200 }, heading: WEST, fixed: true },
+        { role: 'engineers', at: { x: -300, z: -120 }, heading: WEST, fixed: true },
+      ],
+      points: 200,
+      income: false,
+      roles: ['tank', 'ifv', 'truck', 'engineers', 'supply', 'aa', 'aaTeam', 'mortar'],
+      minFloor: { tank: 3, ifv: 2, infantry: 4, mortar: 1, supply: 1, aa: 1 },
+      carryOverAt: { x: -330, z: 30 },
+    },
+    enemy: {
+      faction: 'pl',
+      posture: 'waves',
+      buy: false,
+      points: 0,
+      defendSites: [],
+      forces: [],
+    },
+    objectives: [
+      { id: 'hold-mostki', kind: 'hold', site: 'Mostki', seconds: 1080, label: 'Utrzymaj Mostki przez 18 minut', primary: true },
+      { id: 'heli-kills', kind: 'heliKills', required: 2, label: 'Strąć 2 śmigłowce', primary: false },
+    ],
+    events: [
+      {
+        id: 'r4-wave1',
+        when: { kind: 'time', seconds: 240 },
+        actions: [
+          { kind: 'message', text: 'Pierwsza fala rusza od strony Kamionki: bojowe wozy z piechotą!' },
+          {
+            kind: 'wave',
+            wave: {
+              forces: [
+                { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { x: -1650, z: 1120 }, heading: EAST },
+                { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { x: -1690, z: 1040 }, heading: EAST },
+                { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { x: -1730, z: 1160 }, heading: EAST },
+              ],
+              hardForces: [
+                { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { x: -1770, z: 1080 }, heading: EAST },
+              ],
+              route: [{ x: -1050, z: 420 }],
+              target: { x: -340, z: 60 },
+            },
+          },
+        ],
+      },
+      {
+        id: 'r4-mortars',
+        when: { kind: 'time', seconds: 450 },
+        actions: [
+          { kind: 'message', text: 'Moździerze wroga ostrzeliwują zachodni skraj Mostek!' },
+          { kind: 'bombardment', weapon: 'mortar', at: { x: -470, z: 60 }, radius: 230, duration: 90 },
+        ],
+      },
+      {
+        id: 'r4-wave2',
+        when: { kind: 'time', seconds: 510 },
+        actions: [
+          { kind: 'message', text: 'Druga fala naciera od strony Lipnika. Na czele czołgi!' },
+          {
+            kind: 'wave',
+            wave: {
+              forces: [
+                { unitsFor: { pl: ['k2', 'k2'], nato: ['m1a2', 'm1a2'] }, at: { x: -2150, z: 170 }, heading: EAST, spacing: 40 },
+                { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { x: -2230, z: 230 }, heading: EAST },
+                { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { x: -2230, z: 120 }, heading: EAST },
+              ],
+              hardForces: [{ unitsFor: { pl: ['k2'], nato: ['m1a2'] }, at: { x: -2190, z: 280 }, heading: EAST }],
+              route: [{ x: -1150, z: 150 }],
+              target: { x: -340, z: 60 },
+            },
+          },
+        ],
+      },
+      {
+        id: 'r4-raid1',
+        when: { kind: 'time', seconds: 600 },
+        actions: [
+          { kind: 'message', text: 'AH-64E od zachodu! Osłoń Pancyra i trzymaj wozy przy domach.' },
+          { kind: 'heliRaid', at: { x: -560, z: 60 }, count: 1, hardCount: 2 },
+        ],
+      },
+      {
+        id: 'r4-wave3',
+        when: { kind: 'time', seconds: 780 },
+        actions: [
+          { kind: 'message', text: 'Trzecia fala od strony Grabowa. To ich główne siły!' },
+          {
+            kind: 'wave',
+            wave: {
+              forces: [
+                { unitsFor: { pl: ['k2', 'k2', 'k2'], nato: ['m1a2', 'm1a2', 'm1a2'] }, at: { x: -1480, z: -1080 }, heading: EAST, spacing: 40 },
+                { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { x: -1560, z: -1020 }, heading: EAST },
+                { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { x: -1560, z: -1140 }, heading: EAST },
+              ],
+              hardForces: [
+                { unitsFor: { pl: ['k2'], nato: ['m1a2'] }, at: { x: -1620, z: -1080 }, heading: EAST },
+                { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { x: -1640, z: -980 }, heading: EAST },
+              ],
+              route: [{ x: -900, z: -520 }],
+              target: { x: -340, z: 0 },
+            },
+          },
+        ],
+      },
+      {
+        id: 'r4-raid2',
+        when: { kind: 'time', seconds: 850 },
+        actions: [
+          { kind: 'message', text: 'Klucz śmigłowców AH-64E od zachodu!' },
+          { kind: 'heliRaid', at: { x: -560, z: 0 }, count: 2, hardCount: 3 },
+        ],
+      },
+    ],
+    fail: { maxLossFraction: 0.7 },
+  },
+  {
+    id: 'r5-konwoj',
+    index: 5,
+    title: 'Misja 5: Zasadzka na konwój',
+    briefing: [
+      'Ze Starej Wsi do Lipnika jedzie kolumna: osiem ciężarówek z amunicją i paliwem. Każda, która dojedzie, wzmocni obronę w ostatniej bitwie.',
+      'Kolumna wyjedzie po czterech minutach. Na czele jedzie zwiad, około 400 metrów przed resztą. Dalej ciężarówki na zmianę z bojowymi wozami i pojazdem przeciwlotniczym. Trasa jest zaznaczona na mapie.',
+      'Ukryj drużyny na skraju lasu przy drodze (z głębi lasu nic nie widać) i wstrzymaj im ogień. Przepuść zwiad: jeśli wykryje zasadzkę, kolumna stanie, a na las spadną pociski z moździerzy. Zniszczony wóz zatrzyma na chwilę ciężarówki, które jadą tuż za nim.',
+      'Masz cztery drony Lancet, drony FPV w drużynach i saperów z minami. Czołgi zostają w Mostkach. Nie przepuść więcej niż trzech ciężarówek.',
+    ],
+    debriefWin: 'Kolumna nie dotarła w całości. Obrońcy Lipnika będą liczyć każdy pocisk.',
+    debriefLose: 'Za dużo ciężarówek dojechało do Lipnika. Obrońca ma pełne składy i czeka na nas.',
+    playerSide: 1,
+    area: { x0: -3800, x1: -900, z0: -2750, z1: 900 },
+    player: {
+      forces: [
+        { role: 'ifv', at: { x: -1700, z: -1860 }, heading: WEST },
+        { role: 'ifv', at: { x: -1690, z: -1920 }, heading: WEST },
+        { role: 'ifv', at: { x: -1680, z: -1800 }, heading: WEST },
+        { role: 'supply', at: { x: -1610, z: -1850 }, heading: WEST },
+        { units: ['kamaz'], passengers: ['ruAtgm', 'ruAtgm'], at: { x: -1730, z: -1900 }, heading: WEST, fixed: true },
+        { role: 'engineers', at: { x: -1740, z: -1860 }, heading: WEST, fixed: true },
+      ],
+      points: 150,
+      income: false,
+      roles: ['ifv', 'truck', 'engineers', 'supply', 'aa', 'aaTeam'],
+      minFloor: { ifv: 3, infantry: 3, supply: 1 },
+      leaveBehind: ['tank', 'artillery'],
+      carryOverAt: { x: -1680, z: -1860 },
+    },
+    enemy: {
+      faction: 'pl',
+      posture: 'defend',
+      buy: false,
+      points: 0,
+      defendSites: ['Lipnik'],
+      forces: [
+        { unitsFor: { pl: ['plSap'], nato: ['usSap'] }, at: { site: 'Lipnik', dx: -40, dz: -160 }, heading: Math.PI },
+        { unitsFor: { pl: ['plSap'], nato: ['usSap'] }, at: { site: 'Lipnik', dx: 90, dz: -110 }, heading: Math.PI },
+      ],
+    },
+    enemyColumn: {
+      departAt: 240,
+      cruise: 9,
+      haltSeconds: 25,
+      hardHaltSeconds: 14,
+      heading: 0,
+      route: [
+        { x: -2244, z: -3090 },
+        { x: -2236, z: -2713 },
+        { x: -2226, z: -2278 },
+        { x: -2487, z: -1961 },
+        { x: -2790, z: -1690 },
+        { x: -2972, z: -1444 },
+        { x: -3165, z: -1230 },
+        { x: -3300, z: -1120 },
+        { x: -3420, z: -1060 },
+        { x: -3600, z: -1000 },
+        { x: -3600, z: -900 },
+        { x: -3480, z: -800 },
+        { x: -3400, z: -680 },
+        { x: -3350, z: -560 },
+        { x: -3300, z: -320 },
+        { x: -3190, z: -120 },
+        { x: -3120, z: 30 },
+        { site: 'Lipnik', dx: 0, dz: 0 },
+      ],
+      destination: { site: 'Lipnik', radius: 260 },
+      vehicles: [
+        { role: 'scout', unitsFor: { pl: ['rosomak'], nato: ['m2a4'] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] }, gap: 400 },
+        { role: 'escort', unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] } },
+        { role: 'truck', unitsFor: TRUCK },
+        { role: 'truck', unitsFor: TRUCK },
+        { role: 'truck', unitsFor: TRUCK },
+        { role: 'escort', unitsFor: { pl: ['poprad'], nato: ['mshorad'] } },
+        { role: 'truck', unitsFor: TRUCK },
+        { role: 'truck', unitsFor: TRUCK },
+        { role: 'escort', unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] } },
+        { role: 'escort', unitsFor: { pl: ['k2'], nato: ['m1a2'] }, hardOnly: true },
+        { role: 'truck', unitsFor: TRUCK },
+        { role: 'truck', unitsFor: TRUCK },
+        { role: 'truck', unitsFor: TRUCK },
+        { role: 'escort', unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, passengersFor: { pl: [...INF.pl], nato: [...INF.nato] } },
+      ],
+      supply: { none: 0.55, fullAt: 3 },
+    },
+    support: { air: { kind: 'lancet', uses: 4, hardUses: 3, cooldown: 45 } },
+    objectives: [
+      { id: 'stop-column', kind: 'interdict', maxThrough: 3, label: 'Nie przepuść więcej niż 3 ciężarówek', primary: true },
+      { id: 'whole-column', kind: 'interdict', maxThrough: 0, label: 'Zatrzymaj wszystkie 8 ciężarówek', primary: false },
+    ],
+    events: [
+      {
+        id: 'r5-ready',
+        when: { kind: 'time', seconds: 190 },
+        actions: [{ kind: 'message', text: 'Kolumna rusza za chwilę. Drużyny do lasu i wstrzymać ogień!' }],
+      },
+    ],
+    fail: { timeLimit: 1500, maxLossFraction: 0.85 },
   },
 ];

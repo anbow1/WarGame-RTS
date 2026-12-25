@@ -716,7 +716,7 @@ export class AiCommander {
 
   private runHelicopters(sim: Sim): void {
     for (const h of this.own(sim)) {
-      if (!h.isAir || !h.onMap || h.rearmLeft > 0 || h.orders.length > 0) continue;
+      if (!h.isAir || !h.onMap || h.rearmLeft > 0 || h.orders.length > 0 || sim.mission?.isManagedEnemyUnit(h.id)) continue;
       // the nearest armour the side can see, preferring tanks
       let best: Unit | null = null;
       let bestScore = 0;

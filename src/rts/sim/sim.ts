@@ -3,7 +3,7 @@
 // orders.ts. Events (shots, impacts, deaths) are queued for the renderer and the HUD.
 
 import { Rng } from '../../core/rng';
-import { missionObjectiveSiteNames, type MissionState, updateMissionAirSupport } from '../campaign/mission';
+import { missionObjectiveSiteNames, type MissionState, updateMissionAirSupport, updateMissionColumn } from '../campaign/mission';
 import { updateConvoy } from '../campaign/convoy';
 import type { Area, DepotKind, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, FIELD, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
@@ -221,6 +221,7 @@ export class Sim {
     updateOrders(this, dt);
     if (this.mission?.activeHeliSupports.length) updateMissionAirSupport(this);
     if (this.mission?.convoy && this.tick % 10 === 0) updateConvoy(this, dt * 10);
+    if (this.mission?.enemyColumn && this.tick % 10 === 0) updateMissionColumn(this, dt * 10);
     updateInfantryCover(this);
     for (const id of this.repath) {
       const u = this.units.get(id);

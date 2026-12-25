@@ -17,6 +17,7 @@ import { type BatteryGun, cloneBatteryGun, updateBatteries } from './battery';
 import { applyMissionFloor, unitFloorRole } from './campaignSave';
 import { type BreakoutUnitState, updateBreakout } from './breakout';
 import { type ConvoyPlain, ConvoyState } from './convoy';
+import { columnTrucksLeft, EnemyColumn, type EnemyColumnPlain, updateEnemyColumn } from './enemyColumn';
 import { cloneDemolition, type DemolitionState, endDemolition, updateDemolition } from './demolition';
 import { missionById } from './missions';
 import { clampMorale, DEFAULT_START_MORALE, updateMorale } from './morale';
@@ -90,7 +91,7 @@ export interface JetSupportSlotState {
 }
 
 export interface AirSupportState {
-  kind: 'apache' | 'jets';
+  kind: 'apache' | 'lancet' | 'jets';
   usesLeft?: number;
   aircraft?: JetSupportSlotState[];
   cooldown: number;
@@ -148,6 +149,7 @@ export interface MissionSaveData {
   enemyAmmoScale?: number;
   enemyFuelScale?: number;
   convoy?: ConvoyPlain | null;
+  enemyColumn?: EnemyColumnPlain | null;
   alarmAt?: number | null;
   alarmDepotId?: string | null;
   prisoners?: number;
@@ -157,6 +159,7 @@ export interface MissionSaveData {
   breakoutFired?: number[];
   breakoutUnits?: BreakoutUnitState[];
   airKillsByKey?: Record<string, number>;
+  heliKills?: number;
   batteries?: BatteryGun[];
   demolition?: DemolitionState;
   heldUnitIds?: number[];
@@ -196,6 +199,7 @@ export class MissionState {
   enemyAmmoScale = 1;
   enemyFuelScale = 1;
   convoy: ConvoyState | null = null;
+  enemyColumn: EnemyColumn | null = null;
   /** Sim time when an enemy depot first took damage or spotted an intruder, and which depot triggered it (for AI reserve reaction). */
   alarmAt: number | null = null;
   alarmDepotId: string | null = null;
@@ -207,6 +211,8 @@ export class MissionState {
   breakoutUnits: BreakoutUnitState[] = [];
   /** Enemy aircraft and drones brought down by player units, counted per shooter unit key (`airKills` objectives). */
   airKillsByKey: Record<string, number> = {};
+  /** Enemy helicopters shot down by player units (`heliKills` objectives). */
+  heliKills = 0;
   batteries: BatteryGun[] = [];
   demolition: DemolitionState | null = null;
   /** enemy units that stay where the mission puts them */
@@ -238,6 +244,8 @@ export class MissionState {
   isManagedEnemyUnit(unitId: number): boolean {
     if (this.retreatingUnitIds.has(unitId) || this.heldUnitIds.includes(unitId)) return true;
     if (this.batteries.some((g) => g.unitId === unitId)) return true;
+    if (this.activeHeliSupports.some((h) => h.unitId === unitId)) return true;
+    if (this.enemyColumn?.has(unitId)) return true;
     for (const b of this.breakoutUnits) {
       if (b.unitId === unitId) return true;
     }
@@ -253,12 +261,13 @@ export class MissionState {
     return false;
   }
 
-  /** Credits the player's unit `shooter` with bringing down an enemy drone or aircraft. */
-  creditAirKill(shooter: Unit | undefined): void {
+  /** Credits the player's unit `shooter` with bringing down an enemy drone or aircraft (`heli`: a helicopter). */
+  creditAirKill(shooter: Unit | undefined, heli = false): void {
     if (!shooter) return;
     const def = this.def ?? missionById(this.defId);
     if (!def || shooter.side !== def.playerSide) return;
     this.airKillsByKey[shooter.key] = (this.airKillsByKey[shooter.key] ?? 0) + 1;
+    if (heli) this.heliKills++;
   }
 
   /** Total air kills credited to units whose key is in `unitKeys`. */
@@ -309,6 +318,7 @@ export class MissionState {
       ...(this.enemyAmmoScale !== 1 ? { enemyAmmoScale: this.enemyAmmoScale } : {}),
       ...(this.enemyFuelScale !== 1 ? { enemyFuelScale: this.enemyFuelScale } : {}),
       ...(this.convoy ? { convoy: this.convoy.toPlain() } : {}),
+      ...(this.enemyColumn ? { enemyColumn: this.enemyColumn.toPlain() } : {}),
       ...(this.alarmAt !== null ? { alarmAt: this.alarmAt } : {}),
       ...(this.alarmDepotId !== null ? { alarmDepotId: this.alarmDepotId } : {}),
       ...(this.prisoners > 0 ? { prisoners: this.prisoners } : {}),
@@ -318,6 +328,7 @@ export class MissionState {
       ...(this.breakoutFired.length > 0 ? { breakoutFired: [...this.breakoutFired] } : {}),
       ...(this.breakoutUnits.length > 0 ? { breakoutUnits: this.breakoutUnits.map((b) => ({ ...b })) } : {}),
       ...(Object.keys(this.airKillsByKey).length > 0 ? { airKillsByKey: { ...this.airKillsByKey } } : {}),
+      ...(this.heliKills > 0 ? { heliKills: this.heliKills } : {}),
       ...(this.batteries.length > 0 ? { batteries: this.batteries.map(cloneBatteryGun) } : {}),
       ...(this.demolition ? { demolition: cloneDemolition(this.demolition) } : {}),
       ...(this.heldUnitIds.length > 0 ? { heldUnitIds: [...this.heldUnitIds] } : {}),
@@ -365,6 +376,7 @@ export class MissionState {
     st.enemyAmmoScale = data.enemyAmmoScale ?? 1;
     st.enemyFuelScale = data.enemyFuelScale ?? 1;
     st.convoy = data.convoy ? ConvoyState.fromPlain(data.convoy) : null;
+    st.enemyColumn = data.enemyColumn ? EnemyColumn.fromPlain(data.enemyColumn) : null;
     st.alarmAt = data.alarmAt ?? null;
     st.alarmDepotId = data.alarmDepotId ?? null;
     st.prisoners = data.prisoners ?? 0;
@@ -374,6 +386,7 @@ export class MissionState {
     st.breakoutFired = [...(data.breakoutFired ?? [])];
     st.breakoutUnits = (data.breakoutUnits ?? []).map((b) => ({ ...b }));
     st.airKillsByKey = { ...(data.airKillsByKey ?? {}) };
+    st.heliKills = data.heliKills ?? 0;
     st.batteries = (data.batteries ?? []).map(cloneBatteryGun);
     st.demolition = data.demolition ? cloneDemolition(data.demolition) : null;
     st.heldUnitIds = [...(data.heldUnitIds ?? [])];
@@ -698,6 +711,44 @@ function spawnConvoyUnits(sim: Sim, def: MissionDef, playerSide: Side, west: Wes
     normalScale: convDef.normalScale,
     bonusPerExtra: convDef.bonusPerExtra,
   });
+}
+
+function makeEnemyColumn(sim: Sim, def: MissionDef, enemySide: Side, hard: boolean): EnemyColumn | null {
+  const c = def.enemyColumn;
+  if (!c) return null;
+  const route = c.route.map((p) => resolvePlace(sim, p, enemySide));
+  const dest = resolvePlace(sim, { site: c.destination.site, dx: c.destination.dx ?? 0, dz: c.destination.dz ?? 0 }, enemySide);
+  return new EnemyColumn({
+    queue: c.vehicles
+      .filter((v) => hard || !v.hardOnly)
+      .map((v) => ({
+        role: v.role,
+        gap: v.gap ?? 45,
+        force: { unitsFor: v.unitsFor, ...(v.passengersFor ? { passengersFor: v.passengersFor } : {}), at: route[0]!, heading: c.heading },
+      })),
+    departAt: c.departAt,
+    convoy: new ConvoyState({ truckIds: [], route, detourRoute: [], destination: { ...dest, radius: c.destination.radius } }),
+    cruise: c.cruise,
+    haltSeconds: (hard ? c.hardHaltSeconds : undefined) ?? c.haltSeconds ?? 25,
+  });
+}
+
+/** Runs the enemy column; called three times per second. */
+export function updateMissionColumn(sim: Sim, dt: number): void {
+  const state = sim.mission;
+  const col = state?.enemyColumn;
+  if (!state || !col || sim.winner >= 0) return;
+  const def = state.def ?? missionById(state.defId);
+  if (!def) return;
+  const enemySide = (1 - def.playerSide) as Side;
+  updateEnemyColumn(
+    sim,
+    col,
+    dt,
+    def.playerSide,
+    (f) => spawnForce(sim, f, enemySide, state.playerFaction),
+    (x, z) => state.bombardments.push({ weapon: 'mortar', side: enemySide, x, z, radius: 110, until: sim.time + 45, nextShotAt: sim.time + 12 }),
+  );
 }
 
 /** Collects unique settlement names tracked as objectives for a mission. */
@@ -1070,6 +1121,7 @@ export function setupMission(
   state.campaign = isCampaign;
   state.toppedUp = toppedUp;
   state.convoy = convoy;
+  state.enemyColumn = makeEnemyColumn(sim, def, enemySide, enemyHard);
   state.pendingAmbushes = pendingAmbushes;
   state.reserves = reserves;
   state.patrols = patrols;
@@ -1099,12 +1151,12 @@ export function setupMission(
   state.enemyAmmoScale = enemyAmmoScale;
   state.enemyFuelScale = enemyFuelScale;
   if (def.support?.air) {
-    if (def.support.air.kind === 'apache') {
+    if (def.support.air.kind !== 'jets') {
       const uses = difficulty === 'hard' && def.support.air.hardUses !== undefined
         ? def.support.air.hardUses
         : def.support.air.uses;
       state.airSupport = {
-        kind: 'apache',
+        kind: def.support.air.kind,
         usesLeft: uses,
         cooldown: def.support.air.cooldown,
         readyAt: 0,
@@ -1366,6 +1418,31 @@ export function updateMission(sim: Sim): void {
         prog.status = 'done';
         sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
       }
+    } else if (objDef.kind === 'interdict') {
+      const col = state.enemyColumn;
+      if (col) {
+        if (col.through > objDef.maxThrough) {
+          if (prog.status !== 'failed') {
+            prog.status = 'failed';
+            sim.message(playerSide, `Cel nieudany: ${objDef.label}`);
+          }
+          if (objDef.primary) {
+            state.result = 0;
+            state.failReason = `Przedarło się za dużo ciężarówek (${col.through}).`;
+            sim.winner = enemySide;
+            sim.message(playerSide, `Misja nieudana: ${state.failReason}`);
+            return;
+          }
+        } else if (prog.status !== 'done' && col.through + columnTrucksLeft(sim, col) <= objDef.maxThrough) {
+          prog.status = 'done';
+          sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+        }
+      }
+    } else if (objDef.kind === 'heliKills') {
+      if (prog.status !== 'done' && state.heliKills >= objDef.required) {
+        prog.status = 'done';
+        sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
+      }
     } else if (objDef.kind === 'protect') {
       if (prog.status === 'active') {
         const br = resolveBridgeForObjective(sim, objDef.bridge, playerSide);
@@ -1431,7 +1508,7 @@ export function updateMission(sim: Sim): void {
         const u = sim.units.get(id);
         return Boolean(u && u.alive && !cannotMove(u));
       }),
-  );
+  ) || Boolean(state.enemyColumn && columnTrucksLeft(sim, state.enemyColumn) > 0);
   const waitingForMoreDepots =
     def.fail.timeLimit !== undefined &&
     def.objectives.some(
@@ -1673,6 +1750,10 @@ function runTriggers(sim: Sim, def: MissionDef, state: MissionState, playerSide:
             launchOffmapFpvDrone(sim, enemySide, fromX, fromZ + (i - (wave.fpvDrones - 1) / 2) * 30, tx, tz, pick?.id ?? -1);
           }
         }
+      } else if (action.kind === 'heliRaid') {
+        const count = state.enemyHard ? action.hardCount ?? action.count : action.count;
+        const at = resolvePlace(sim, action.at, enemySide);
+        for (let i = 0; i < count; i++) launchHeliSortie(sim, state, enemySide, at.x, at.z + (i - (count - 1) / 2) * (action.spacing ?? 260));
       } else if (action.kind === 'fpvWave') {
         const count = state.enemyHard && action.hardCount !== undefined ? action.hardCount : action.count;
         const from = resolvePlace(sim, action.from, enemySide);
@@ -2049,7 +2130,12 @@ export const SUPPORT_HELI: Record<Side, { key: UnitKey; name: string }> = {
   1: { key: 'mi28', name: 'Mi-28NM' },
 };
 
-/** Calls mission-defined on-demand helicopter support (AH-64E or Mi-28NM) onto `(x, z)` if uses and cooldown allow. */
+/** Loitering munitions come from launchers this far behind the target (m), out of the player's sight. */
+const LANCET_FROM_M = 2300;
+/** A Lancet called near a spotted vehicle goes for that one (m). */
+const LANCET_PICK_M = 260;
+
+/** Calls mission-defined on-demand support (AH-64E or Mi-28NM helicopter, or a Lancet) onto `(x, z)` if uses and cooldown allow. */
 export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number): boolean {
   const state = sim.mission;
   if (!state || sim.winner >= 0 || state.result !== -1) return false;
@@ -2057,11 +2143,30 @@ export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number
   const playerSide = def?.playerSide ?? sim.playerSide ?? 0;
   if (side !== playerSide) return false;
   const air = state.airSupport;
-  if (!air || air.kind !== 'apache' || (air.usesLeft ?? 0) <= 0 || sim.time < air.readyAt) return false;
+  if (!air || air.kind === 'jets' || (air.usesLeft ?? 0) <= 0 || sim.time < air.readyAt) return false;
 
   air.usesLeft = (air.usesLeft ?? 0) - 1;
   air.readyAt = sim.time + air.cooldown;
 
+  if (air.kind === 'lancet') {
+    const target = sim.unitList
+      .filter((u) => u.side !== side && u.onMap && u.alive && !u.isInfantry && !u.isAir && u.visibleTo[side])
+      .map((u) => ({ u, d: Math.hypot(u.x - x, u.z - z) }))
+      .filter((c) => c.d < LANCET_PICK_M)
+      .sort((a, b) => a.d - b.d)[0]?.u;
+    const lim = MAP_HALF_M - EDGE_MARGIN_M;
+    const fromX = Math.max(-lim, Math.min(lim, x + (side === 0 ? -LANCET_FROM_M : LANCET_FROM_M)));
+    launchLancetDrone(sim, side, fromX, z, x, z, target?.id ?? -1);
+    sim.message(side, target ? `Lancet leci na cel: ${target.spec.short}` : 'Lancet leci w ten rejon i sam poszuka celu');
+    return true;
+  }
+  launchHeliSortie(sim, state, side, x, z);
+  sim.message(side, `Śmigłowiec ${SUPPORT_HELI[side].name} w drodze`);
+  return true;
+}
+
+/** A helicopter of `side` flies in from its own map edge, fights around `(x, z)` and goes home. */
+function launchHeliSortie(sim: Sim, state: MissionState, side: Side, x: number, z: number): void {
   const lim = MAP_HALF_M - EDGE_MARGIN_M;
   const tx = Math.max(-lim, Math.min(lim, x));
   const tz = Math.max(-lim, Math.min(lim, z));
@@ -2089,8 +2194,6 @@ export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number
     phase: 'inbound',
     stationUntil: -1,
   });
-  sim.message(side, `Śmigłowiec ${SUPPORT_HELI[side].name} w drodze`);
-  return true;
 }
 
 /** Calls mission-defined on-demand fixed-wing jet air support (`'f16' | 'f35'`) onto `(x, z)`. */

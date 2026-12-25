@@ -6,7 +6,7 @@
 
 import * as THREE from 'three';
 import { callMissionAirSupport, callMissionJet } from '../campaign/mission';
-import { getAirSupportPanelState } from '../campaign/missionUi';
+import { getAirSupportPanelState, supportName } from '../campaign/missionUi';
 import { DRONE, isIndirectWeapon, type Side } from '../config';
 import { callAirstrike } from '../sim/air';
 import { type DepotState, segmentVsDepot } from '../sim/depots';
@@ -354,11 +354,9 @@ export class Controls {
   airSupportMode(): void {
     const state = getAirSupportPanelState(this.sim, this.side);
     if (!state.offered) return;
-    if (state.kind === 'apache' && state.disabled) {
-      this.sim.message(
-        this.side,
-        state.usesLeft <= 0 ? 'Brak dostępnych śmigłowców AH-64E' : `Śmigłowce AH-64E gotowe za ${Math.ceil(state.cooldownLeft)} s`,
-      );
+    if ((state.kind === 'apache' || state.kind === 'lancet') && state.disabled) {
+      const name = supportName(state.kind, this.side);
+      this.sim.message(this.side, state.usesLeft <= 0 ? `${name}: brak` : `${name}: gotowe za ${Math.ceil(state.cooldownLeft)} s`);
       return;
     }
     if (state.kind === 'jets' && state.f16.disabled) {
@@ -804,7 +802,7 @@ export class Controls {
             else this.sim.message(this.side, 'Nalot F-16C niedostępny');
           } else {
             if (callMissionAirSupport(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
-            else this.sim.message(this.side, 'Wsparcie śmigłowców niedostępne');
+            else this.sim.message(this.side, 'Wsparcie niedostępne');
           }
         } else {
           if (callAirstrike(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');

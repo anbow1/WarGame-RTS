@@ -93,7 +93,8 @@ export function playFpv(sim: Sim, marks: Marks): void {
   for (const sq of mine(sim, (u) => u.isInfantry && u.fpvDrones > 0)) {
     const target = [...marks]
       .map(([id, p]) => ({ e: sim.units.get(id)!, p }))
-      .filter(({ e, p }) => !e.isInfantry && sim.time - p.at < 60 && Math.hypot(p.x - sq.x, p.z - sq.z) < DRONE.fpvRange * 0.9)
+      // trucks that got through are off the map
+      .filter(({ e, p }) => e && !e.isInfantry && sim.time - p.at < 60 && Math.hypot(p.x - sq.x, p.z - sq.z) < DRONE.fpvRange * 0.9)
       .filter(({ e }) => !sim.drones.some((d) => d.kind === 'fpv' && d.side === ME && d.targetId === e.id))
       .sort((a, b) => (a.e.spec.cls === 'tank' ? 1 : 0) - (b.e.spec.cls === 'tank' ? 1 : 0))[0];
     if (target) launchFpvDrone(sim, sq, target.p.x, target.p.z, target.e.id);
@@ -148,16 +149,18 @@ export function runBattle(
   everySecond: (sim: Sim, state: MissionState) => void,
 ): EastResult {
   const { sim, state, ai } = b;
-  const all = [...sim.unitList];
+  // waves and reinforcements come later
+  const all = new Set(sim.unitList);
   const limit = (def.fail.timeLimit ?? 2400) + 5;
   for (let i = 0; i < limit * 30 && sim.winner < 0; i++) {
     sim.step();
     ai.update(sim);
     sim.events.length = 0;
+    for (const u of sim.unitList) all.add(u);
     if (i % 30 === 0) everySecond(sim, state);
     if (i % 150 === 0 && mine(sim, (u) => isFighter(u) || isRifle(u)).length === 0) break;
   }
-  const dead = (side: number, inf: boolean) => all.filter((u) => u.side === side && !u.alive && u.isInfantry === inf && !u.isAir);
+  const dead = (side: number, inf: boolean) => [...all].filter((u) => u.side === side && !u.alive && u.isInfantry === inf && !u.isAir);
   const byKey = new Map<string, number>();
   for (const u of [...dead(FOE, false), ...dead(FOE, true)]) byKey.set(u.key, (byKey.get(u.key) ?? 0) + 1);
   return {

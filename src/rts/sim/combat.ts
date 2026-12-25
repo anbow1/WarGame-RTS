@@ -558,7 +558,7 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
     t.hp -= hits * (t.isAir ? 0.004 : 0.012) * (t.dugIn ? 0.8 : 1);
     if (t.hp <= 0) {
       asAttacker(sim, u.id, () => sim.destroy(t, sim.rng.next() < 0.3, u.side));
-      if (t.isAir) sim.mission?.creditAirKill(u);
+      if (t.isAir) sim.mission?.creditAirKill(u, t.spec.cls === 'heli');
     }
   }
   const tracers = Math.min(6, 1 + Math.floor(rounds / 6));

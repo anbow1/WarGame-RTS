@@ -6,6 +6,7 @@ import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
 import { isUnitLiving, type MissionState, type ObjectiveStatus, resolveBridgeForObjective, SUPPORT_HELI } from './mission';
 import { demolitionLeft } from './demolition';
+import { columnDepartsIn, columnTrucksLeft } from './enemyColumn';
 import { missionById } from './missions';
 import { factionOnSide, resolveForceSpec } from './roles';
 import type { Area, CampaignDifficulty, CampaignId, CarriedUnit, ForceDef, MissionDef, WestFaction } from './types';
@@ -238,6 +239,14 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
       suffix = ` (${state.prisoners}/${objDef.required})`;
     } else if (objDef.kind === 'airKills') {
       suffix = ` (${Math.min(state.airKillCount(objDef.unitKeys), objDef.required)}/${objDef.required})`;
+    } else if (objDef.kind === 'interdict' && state.enemyColumn) {
+      const col = state.enemyColumn;
+      const waits = columnDepartsIn(sim, col);
+      if (waits > 0) suffix = objDef.primary ? ` (kolumna rusza za ${formatClock(Math.ceil(waits))})` : '';
+      else if (objDef.primary) suffix = ` (przedarło się ${col.through}, w drodze ${columnTrucksLeft(sim, col)})`;
+      else if (status === 'active') suffix = ` (zatrzymane ${col.trucks - col.through - columnTrucksLeft(sim, col)}/${col.trucks})`;
+    } else if (objDef.kind === 'heliKills') {
+      suffix = ` (${Math.min(state.heliKills, objDef.required)}/${objDef.required})`;
     } else if (objDef.kind === 'protect') {
       const br = resolveBridgeForObjective(sim, objDef.bridge, def.playerSide);
       if (br && br.maxHp > 0) {
@@ -305,7 +314,7 @@ export interface JetSupportButtonState {
 export type AirSupportPanelState =
   | { offered: false; kind: 'none' }
   | { offered: true; kind: 'skirmish'; text: string; cooldownLeft: number; disabled: boolean }
-  | { offered: true; kind: 'apache'; text: string; usesLeft: number; cooldownLeft: number; disabled: boolean }
+  | { offered: true; kind: 'apache' | 'lancet'; text: string; usesLeft: number; cooldownLeft: number; disabled: boolean }
   | {
       offered: true;
       kind: 'jets';
@@ -313,6 +322,11 @@ export type AirSupportPanelState =
       f16: JetSupportButtonState;
       f35: JetSupportButtonState;
     };
+
+/** What the player calls for: helicopters or loitering munitions. */
+export function supportName(kind: 'apache' | 'lancet', side: Side): string {
+  return kind === 'lancet' ? 'Drony Lancet' : `Śmigłowce ${SUPPORT_HELI[side].name}`;
+}
 
 /**
  * Decides what the support panel's air-support button(s) show:
@@ -350,14 +364,11 @@ export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelSt
       };
     }
     const usesLeft = air.usesLeft ?? 0;
-    const heli = SUPPORT_HELI[side].name;
-    const text =
-      usesLeft > 0 && cooldownLeft > 0
-        ? `Śmigłowce ${heli} (${usesLeft}) — ${Math.ceil(cooldownLeft)} s`
-        : `Śmigłowce ${heli} (${usesLeft}) [N]`;
+    const name = supportName(air.kind, side);
+    const text = usesLeft > 0 && cooldownLeft > 0 ? `${name} (${usesLeft}) — ${Math.ceil(cooldownLeft)} s` : `${name} (${usesLeft}) [N]`;
     return {
       offered: true,
-      kind: 'apache',
+      kind: air.kind,
       text,
       usesLeft,
       cooldownLeft,
@@ -378,10 +389,10 @@ export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelSt
 }
 
 /** Polish debrief lines describing enemy campaign supply reductions from destroyed depots. */
-export function formatEnemySupplyChanges(ammoChanged: boolean, fuelChanged: boolean): string[] {
+export function formatEnemySupplyChanges(ammoChanged: boolean, fuelChanged: boolean, dropPct = 40): string[] {
   const lines: string[] = [];
-  if (ammoChanged) lines.push('Zapasy amunicji wroga spadły o 40%');
-  if (fuelChanged) lines.push('Zapasy paliwa wroga spadły o 40%');
+  if (ammoChanged) lines.push(`Zapasy amunicji wroga spadły o ${dropPct}%`);
+  if (fuelChanged) lines.push(`Zapasy paliwa wroga spadły o ${dropPct}%`);
   return lines;
 }
 

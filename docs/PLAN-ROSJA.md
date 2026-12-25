@@ -1,6 +1,6 @@
 # Plan kampanii rosyjskiej
 
-Stan na 25 grudnia 2026. Gotowe są etapy 1 i 2: strona rosyjska i misje R1, R2, R3. Misje R4 do R6 są jeszcze planem. Decyzje wyjściowe są w [KAMPANIA.md](KAMPANIA.md), rozdział 7, punkt 2: ta sama mapa, Rosja atakuje ze wschodu, Polska i NATO bronią punktów oporu, misje nie są lustrzanym odbiciem.
+Stan na 25 grudnia 2026. Gotowe są etapy 1, 2 i 3: strona rosyjska i misje R1 do R5. Misja R6 jest jeszcze planem. Decyzje wyjściowe są w [KAMPANIA.md](KAMPANIA.md), rozdział 7, punkt 2: ta sama mapa, Rosja atakuje ze wschodu, Polska i NATO bronią punktów oporu, misje nie są lustrzanym odbiciem.
 
 ## 1. Pomysł
 
@@ -70,8 +70,9 @@ Stan na 25 grudnia 2026. Gotowe są etapy 1 i 2: strona rosyjska i misje R1, R2,
 | Rosyjskie wsparcie na żądanie: Mi-28NM (gotowe) i Su-25 (modele już są) | R2, R6 | mała |
 | Haubice wroga zmieniające stanowisko po strzale (gotowe) | R2 | mała |
 | Wysadzenie mostu przez obrońcę z licznikiem (gotowe) | R3 | średnia |
-| Śmigłowce w falach wroga | R4 | mała |
-| Konwój wroga i cel „nie przepuść” | R5 | średnia |
+| Śmigłowce w falach wroga (gotowe) | R4 | mała |
+| Konwój wroga i cel „nie przepuść” (gotowe) | R5 | średnia |
+| Drony Lancet na żądanie, czołgi pomijane w misji (gotowe) | R5 | mała |
 
 Silnik misji od początku ma pole „strona gracza”, a przeciwnik umie bronić miejscowości, kontratakować i atakować falami. Nowych modeli nie potrzeba.
 
@@ -79,7 +80,7 @@ Silnik misji od początku ma pole „strona gracza”, a przeciwnik umie bronić
 
 1. Kampania po stronie Rosji i misja R1 (gotowe).
 2. R2 i R3 (gotowe).
-3. R4 i R5.
+3. R4 i R5 (gotowe).
 4. R6, przejście całej kampanii przeciw Polsce i NATO na obu poziomach.
 
 Każda misja dostaje skrypt rozsądnego gracza i test balansu na 4 ziarnach przeciw Polsce i NATO, tak jak misje 1 do 7.

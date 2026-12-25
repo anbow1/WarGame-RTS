@@ -70,7 +70,9 @@ describe('Russian campaign data', () => {
         const own = sim.unitList.filter((u) => u.side === 1);
         const foe = sim.unitList.filter((u) => u.side === 0);
         expect(own.length).toBeGreaterThan(5);
-        expect(foe.length).toBeGreaterThan(2);
+        // waves and the supply column only come later
+        const later = Boolean(def.enemyColumn) || (def.events ?? []).some((e) => e.actions.some((a) => a.kind === 'wave'));
+        if (!later) expect(foe.length).toBeGreaterThan(2);
         for (const u of sim.unitList) {
           expect(SPEC[u.key].side, u.key).toBe(u.side);
           if (!u.onMap) continue;
@@ -81,6 +83,9 @@ describe('Russian campaign data', () => {
         }
         const other = west === 'pl' ? ['usInf', 'm2a4', 'm1a2'] : ['plInf', 'borsuk', 'k2'];
         expect(foe.some((u) => other.includes(u.key))).toBe(false);
+        const all: string[] = [...missionUnitKeys(def, west)];
+        expect(all.some((k) => other.includes(k))).toBe(false);
+        expect(all).toContain(west === 'pl' ? 'borsuk' : 'm2a4');
       }
     }
   });

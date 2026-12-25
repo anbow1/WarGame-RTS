@@ -222,7 +222,7 @@ Przy okazji balansu na trudnym poziomie:
 - Skrypty testowe misji 4 i 5: na starcie sadzają pieszych do pustych wozów. Bez tego ocalałe drużyny szły na front pieszo.
 - Skrypt misji 5 dodatkowo: zamawia posiłki za punkty z misji (BWP z drużyną dla słabszej grupy), po zdobyciu węzła obsadza domy, szuka drużyny ukrytej w domu. Przedtem NATO wygrywało tę misję, graną osobno na zwykłym, w około 7 grach na 10 i test przechodził tylko dzięki szczęśliwym ziarnom. Teraz 10 na 10. Wniosek: nowy test balansu sprawdzaj raz na 10 ziarnach, nie tylko na 4 z testu.
 
-## Kampania rosyjska (2026-12-25, etapy 1 i 2 z 4: strona rosyjska, misje R1, R2, R3)
+## Kampania rosyjska (2026-12-25, etapy 1, 2 i 3 z 4: strona rosyjska, misje R1 do R5)
 
 - Plan i podział na etapy: `docs/PLAN-ROSJA.md`. Misje są w `src/rts/campaign/missionsEast.ts` (`MISSIONS_EAST`), spis z zablokowanymi w `CAMPAIGN_CATALOG_EAST`. Dodanie misji: dane plus `available: true`, resztę menu robi samo.
 - Pole `faction` w zapisie, w starcie misji i w `MissionState.playerFaction` to zawsze strona ZACHODNIA (`WestFaction`): gracz w kampanii zachodniej, przeciwnik w rosyjskiej. Prawdziwą frakcję strony daje `factionOnSide(side, west)` z `roles.ts`. Siły wroga w misjach rosyjskich podaje się przez `unitsFor: { pl, nato }`.
@@ -239,6 +239,15 @@ Przy okazji balansu na trudnym poziomie:
 - Ciężarówka z amunicją musi stać blisko moździerzy. W R3 stała 90 do 110 m od nich, moździerze szybko zostawały bez pocisków i rozsądny gracz przegrywał co czwartą grę.
 - R2, wynik na 10 ziarnach (zwykły): przeciw Polsce 10, przeciw NATO 9. Trudny: 6 na 8. Postój na obserwowanej drodze przegrywa 3 gry na 4.
 - R3, wynik na 8 ziarnach (zwykły): 8 i 8. Trudny: 3 na 8. Jedna kolumna główną drogą zawsze traci most.
+- Nalot śmigłowców wroga (R4): akcja zdarzenia `heliRaid` (`at`, `count`, `hardCount`). Korzysta z tych samych przelotów co śmigłowce gracza (`launchHeliSortie`, `activeHeliSupports`), a SI ich nie przejmuje. Cel `heliKills` liczy tylko śmigłowce, nie drony.
+- Kolumna wroga (R5): `enemyColumn` w misji, kod w `campaign/enemyColumn.ts`. Jazdę prowadzi wspólne `driveColumn` z `convoy.ts` (to samo co konwój gracza). Wozy wyjeżdżają po kolei z pierwszego punktu trasy. Zwiad, który zobaczy naszych bliżej niż 380 m, zatrzymuje kolumnę, ściąga eskortę i moździerze. Zniszczony wóz zatrzymuje na 25 s ciężarówki tuż za nim, potem wszystkie jadą z pełną prędkością. Ciężarówka, która dojedzie, znika z mapy i jest liczona.
+- Cel `interdict` (`maxThrough`): najwyżej tyle ciężarówek może dojechać. Unieruchomiona ciężarówka liczy się jako zatrzymana. Misja trwa, dopóki jakaś ciężarówka jedzie.
+- Skutek dla R6: `enemyColumn.supply` ustawia `save.enemySupply`: 0 ciężarówek daje 55% zapasów wroga, 3 dają 100%. Misja R6 musi mieć `applyEnemySupply: true`.
+- Wsparcie `support.air.kind: 'lancet'`: dron leci na pojazd najbliżej wskazanego miejsca, a bez celu szuka sam.
+- `player.leaveBehind: ['tank', 'artillery']`: te jednostki nie biorą udziału w misji i wracają w następnej (`splitLeftBehind`). Odprawa je wymienia.
+- Przy strojeniu R5: z głębi lasu (dalej niż 30 m od skraju) nic nie widać, dlatego odprawa każe stanąć na skraju. Trasa ma punkty na prawdziwej drodze, inaczej ciężarówki skracały przez pola i jechały dwa razy wolniej.
+- R4, wynik na 8 ziarnach (zwykły): przeciw Polsce 7, przeciw NATO 8. Trudny: 4 na 4. Wyjazd w pole naprzeciw falom przegrywa zwykle.
+- R5, wynik na 8 ziarnach (zwykły): przeciw Polsce 8, przeciw NATO 7. Trudny: 4 na 4. Postój na drodze przed zwiadem przegrywa zawsze.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

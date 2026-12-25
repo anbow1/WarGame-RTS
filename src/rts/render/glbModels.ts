@@ -464,6 +464,7 @@ export function missionUnitKeys(
     for (const p of spec.passengers) keys.add(p);
   };
   for (const f of [...def.player.forces, ...(def.convoy?.forces ?? [])]) addForce(f, own);
+  for (const v of def.enemyColumn?.vehicles ?? []) addForce({ unitsFor: v.unitsFor, ...(v.passengersFor ? { passengersFor: v.passengersFor } : {}), at: { x: 0, z: 0 } }, foe);
   for (const f of [...def.enemy.forces, ...(def.enemy.hardForces ?? [])]) addForce(f, foe);
   for (const ev of def.events ?? []) {
     for (const act of ev.actions) {
@@ -472,6 +473,8 @@ export function missionUnitKeys(
       } else if (act.kind === 'wave') {
         for (const f of act.wave.forces) addForce(f, foe);
         for (const f of act.wave.hardForces ?? []) addForce(f, foe);
+      } else if (act.kind === 'heliRaid') {
+        keys.add(foe === 'ru' ? 'mi28' : 'ah64');
       }
     }
   }

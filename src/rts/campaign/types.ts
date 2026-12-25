@@ -1,6 +1,6 @@
 // Data definitions for scripted campaign missions and fixed map layouts.
 
-import type { Faction, MissionJetId, Side, UnitKey } from '../config';
+import type { Faction, MissionJetId, Side, UnitClass, UnitKey } from '../config';
 
 /** The side that comes from the west: Poland or NATO. The other one is always Russia. */
 export type WestFaction = 'pl' | 'nato';
@@ -118,6 +118,8 @@ export interface CampaignSave extends CampaignSnapshot {
     pointsEarned: CampaignPointsBreakdown;
     carriedCount: number;
     supplyChanged?: { ammo?: boolean; fuel?: boolean };
+    /** by how many percent the enemy's supplies fell, when it was not a depot that was destroyed */
+    supplyDropPct?: number;
   };
   preMissionSnapshot: CampaignSnapshot;
 }
@@ -225,6 +227,27 @@ export interface ConvoyDef {
   bonusPerExtra?: number;
 }
 
+export type ColumnRole = 'scout' | 'escort' | 'truck';
+
+/** The enemy's own supply column: it sets out on its own and tries to get to `destination`. */
+export interface EnemyColumnDef {
+  /** seconds from the start of the mission until the first vehicle leaves */
+  departAt: number;
+  /** in the order they drive in; `gap`: metres to the one behind (default 45) */
+  vehicles: { role: ColumnRole; unitsFor: Record<WestFaction, UnitKey[]>; passengersFor?: Record<WestFaction, UnitKey[]>; gap?: number; hardOnly?: boolean }[];
+  /** vehicles appear at the first point */
+  route: Place[];
+  heading: number;
+  destination: { site: string; dx?: number; dz?: number; radius: number };
+  /** m/s on the road before it is fired at */
+  cruise: number;
+  /** how long trucks stand behind a vehicle that has just been knocked out (default 25 s) */
+  haltSeconds?: number;
+  hardHaltSeconds?: number;
+  /** what is left of the enemy's supplies in the campaign if no truck gets through; each one adds a share, `fullAt` trucks make it whole */
+  supply?: { none: number; fullAt: number };
+}
+
 export type DepotKind = 'ammo' | 'fuel';
 
 export interface DepotDef {
@@ -246,7 +269,7 @@ export interface MissionJetSlotDef {
 
 export type MissionAirSupportDef =
   | {
-      kind: 'apache';
+      kind: 'apache' | 'lancet';
       uses: number;
       hardUses?: number;
       cooldown: number;
@@ -339,6 +362,10 @@ export type ObjectiveDef =
       primary: boolean;
       phase?: number;
     }
+  /** at most `maxThrough` trucks of the enemy column may reach their destination */
+  | { id: string; kind: 'interdict'; maxThrough: number; label: string; primary: boolean; phase?: number }
+  /** enemy helicopters shot down by any of the player's units */
+  | { id: string; kind: 'heliKills'; required: number; label: string; primary: boolean; phase?: number }
   | {
       id: string;
       kind: 'protect';
@@ -367,6 +394,8 @@ export type TriggerAction =
   | { kind: 'reinforce'; forces: ForceDef[]; rally?: Place }
   | { kind: 'wave'; wave: WaveDef }
   | { kind: 'fpvWave'; count: number; hardCount?: number; from: Place; target?: Place; preferConvoy?: boolean; lancet?: boolean }
+  /** enemy helicopters fly in from their map edge, attack around `at` for a while and go home */
+  | { kind: 'heliRaid'; at: Place; count: number; hardCount?: number; spacing?: number }
   | { kind: 'bombardment'; weapon: 'mortar' | 'howitzer' | 'mlrs'; at: Place; radius: number; duration: number };
 
 export interface TriggerDef {
@@ -391,6 +420,7 @@ export interface MissionDef {
   playerSide: Side;
   area: Area;
   convoy?: ConvoyDef;
+  enemyColumn?: EnemyColumnDef;
   /** roles = buyable package roles for the player */
   player: {
     forces: ForceDef[];
@@ -401,6 +431,8 @@ export interface MissionDef {
     roles: PlayerRole[];
     /** minimum starting force per role in campaign mode (topped up with fresh units if below) */
     minFloor?: Partial<Record<FloorRole, number>>;
+    /** campaign: survivors of these classes sit this mission out and are back for the next one */
+    leaveBehind?: UnitClass[];
     /** deployment anchor when starting with carried-over campaign survivors */
     carryOverAt?: Place;
     /** per-group deployment anchors when starting with carried-over campaign survivors */
