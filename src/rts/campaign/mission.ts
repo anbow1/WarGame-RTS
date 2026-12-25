@@ -165,6 +165,7 @@ export interface MissionSaveData {
   batteries?: BatteryGun[];
   demolition?: DemolitionState;
   heldUnitIds?: number[];
+  lesson?: number;
 }
 
 export class MissionState {
@@ -219,6 +220,8 @@ export class MissionState {
   demolition: DemolitionState | null = null;
   /** enemy units that stay where the mission puts them */
   heldUnitIds: number[] = [];
+  /** the training mission: index of the current lesson (campaign/training.ts) */
+  lesson = 0;
   /** In-memory definition reference so custom/test missions work even if not in global MISSIONS. */
   readonly def?: MissionDef;
 
@@ -334,6 +337,7 @@ export class MissionState {
       ...(this.batteries.length > 0 ? { batteries: this.batteries.map(cloneBatteryGun) } : {}),
       ...(this.demolition ? { demolition: cloneDemolition(this.demolition) } : {}),
       ...(this.heldUnitIds.length > 0 ? { heldUnitIds: [...this.heldUnitIds] } : {}),
+      ...(this.lesson > 0 ? { lesson: this.lesson } : {}),
     };
   }
 
@@ -392,6 +396,7 @@ export class MissionState {
     st.batteries = (data.batteries ?? []).map(cloneBatteryGun);
     st.demolition = data.demolition ? cloneDemolition(data.demolition) : null;
     st.heldUnitIds = [...(data.heldUnitIds ?? [])];
+    st.lesson = data.lesson ?? 0;
     return st;
   }
 }

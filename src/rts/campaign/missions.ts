@@ -1,6 +1,7 @@
 // Campaign mission definitions and campaign-level economy constants.
 
 import { CAMPAIGN_CATALOG_EAST, MISSIONS_EAST } from './missionsEast';
+import { TRAINING } from './trainingMission';
 import type { CampaignCatalogEntry, CampaignId, MissionDef, PlayerRole } from './types';
 
 export const CAMPAIGN_TOTAL_MISSIONS = 7;
@@ -1142,7 +1143,7 @@ export const MISSIONS: MissionDef[] = [
 
 /** A mission of either campaign. */
 export function missionById(id: string): MissionDef | undefined {
-  return MISSIONS.find((m) => m.id === id) ?? MISSIONS_EAST.find((m) => m.id === id);
+  return MISSIONS.find((m) => m.id === id) ?? MISSIONS_EAST.find((m) => m.id === id) ?? (id === TRAINING.id ? TRAINING : undefined);
 }
 
 export function campaignOf(def: Pick<MissionDef, 'playerSide'>): CampaignId {

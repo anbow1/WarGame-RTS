@@ -157,6 +157,7 @@ export class Overlay {
     }
     this.drawDrones(sim, camera, scale);
     this.drawJammers(sim, camera, sel);
+    if (controls.guide) this.drawGuide(sim, camera, controls.guide);
     for (const m of controls.markers) {
       const s = this.project(camera, m.x, sim.map.heightAt(m.x, m.z), m.z);
       if (!s) continue;
@@ -185,6 +186,58 @@ export class Overlay {
       const hover = controls.hoveredGarrison();
       if (hover) this.drawGarrisonCursor(controls, hover);
     }
+  }
+
+  /** Training: a circle on the ground with an arrow above it, or an arrow at the screen edge towards it. */
+  private drawGuide(sim: Sim, camera: THREE.Camera, g: { x: number; z: number; r: number }): void {
+    const ctx = this.ctx;
+    const beat = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+    ctx.save();
+    ctx.strokeStyle = `rgba(255, 210, 74, ${0.65 + 0.35 * beat})`;
+    ctx.fillStyle = '#ffd24a';
+    ctx.lineWidth = 3;
+    const at = this.project(camera, g.x, Math.max(0, sim.map.heightAt(g.x, g.z)) + 1, g.z);
+    const m = 46;
+    if (at && at[0] > m && at[0] < this.viewW - m && at[1] > m && at[1] < this.viewH - m) {
+      ctx.beginPath();
+      let open = false;
+      for (let i = 0; i <= 40; i++) {
+        const a = (i / 40) * Math.PI * 2;
+        const x = g.x + Math.cos(a) * g.r;
+        const z = g.z + Math.sin(a) * g.r;
+        const p = this.project(camera, x, Math.max(0, sim.map.heightAt(x, z)) + 0.6, z);
+        if (!p) open = false;
+        else if (open) ctx.lineTo(p[0], p[1]);
+        else {
+          ctx.moveTo(p[0], p[1]);
+          open = true;
+        }
+      }
+      ctx.stroke();
+      const tip = at[1] - 46 - beat * 10;
+      ctx.beginPath();
+      ctx.moveTo(at[0], tip + 14);
+      ctx.lineTo(at[0] - 10, tip);
+      ctx.lineTo(at[0] + 10, tip);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // out of view: where to turn, from the camera's own axes (a point behind it does not project)
+      this.v.set(g.x, sim.map.heightAt(g.x, g.z), g.z).applyMatrix4(camera.matrixWorldInverse);
+      const a = Math.atan2(-this.v.y + (this.v.z > 0 ? this.v.z : 0), this.v.x);
+      const cx = this.viewW / 2;
+      const cy = this.viewH / 2;
+      const k = Math.min((cx - 70) / Math.max(1e-3, Math.abs(Math.cos(a))), (cy - 70) / Math.max(1e-3, Math.abs(Math.sin(a))));
+      ctx.translate(cx + Math.cos(a) * k, cy + Math.sin(a) * k);
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(18 + beat * 6, 0);
+      ctx.lineTo(-8 + beat * 6, -14);
+      ctx.lineTo(-8 + beat * 6, 14);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawDepots(sim: Sim, camera: THREE.Camera, camDist: number): void {
