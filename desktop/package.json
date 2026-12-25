@@ -17,6 +17,7 @@
   },
   "build": {
     "appId": "io.github.anbow1.kurtyna",
+    "publish": null,
     "directories": { "output": "out" },
     "files": ["main.cjs", "preload.cjs", "gameFiles.cjs", "smoke.cjs"],
     "extraResources": [{ "from": "../dist", "to": "game", "filter": ["**/*", "!sw.js", "!**/*.map"] }],

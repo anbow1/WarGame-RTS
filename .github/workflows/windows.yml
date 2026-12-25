@@ -40,6 +40,8 @@ jobs:
 
       - name: Build the program
         working-directory: desktop
+        # PowerShell would split "-c.extra..." in two
+        shell: bash
         run: |
           npm ci
           npm run win -- -c.extraMetadata.version=0.1.${{ github.run_number }}
