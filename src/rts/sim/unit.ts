@@ -1,3 +1,4 @@
+import type { Rank } from './experience';
 import { hash2 } from '../../core/rng';
 import { isIndirectWeapon, type Side, type UnitKey, type UnitSpec, type WeaponSpec, SPEC } from '../config';
 
@@ -26,6 +27,8 @@ export interface Order {
   fast?: boolean;
   /** optional explicit speed multiplier (e.g. convoy slow vs normal speed) */
   speedScale?: number;
+  /** attack, embark, fire: no new search for a way before this time (s) */
+  retryAt?: number;
 }
 
 export interface WeaponState {
@@ -191,6 +194,11 @@ export class Unit {
   cutOff = false;
   /** morale fraction in 0..1 */
   morale = 1;
+  /** experience.ts: points, and the rank they gave it when the mission started */
+  xp = 0;
+  rank: Rank = 0;
+  /** who set it on fire (unit id, -1 = nobody), for the credit if it burns out */
+  burnedBy = -1;
   /** true when this unit has surrendered (removed from combat without burning/wrecking) */
   surrendered = false;
   /** true when this unit has escaped the battlefield (removed without death/wreck/kill credit) */

@@ -5,7 +5,7 @@ import { COVER, GameMap } from '../src/rts/map/gameMap';
 import { InfantryView } from '../src/rts/render/infantryView';
 import { AiCommander } from '../src/rts/sim/ai';
 import { applyBlast } from '../src/rts/sim/damage';
-import { buildingCapacity, garrisonEyeHeight, RUBBLE_COVER_PROT } from '../src/rts/sim/garrison';
+import { buildingCapacity, garrisonEyeHeight, garrisonWindow, RUBBLE_COVER_PROT } from '../src/rts/sim/garrison';
 import { orderExitBuilding, orderGarrison, orderMove } from '../src/rts/sim/orders';
 import { loadGame, saveGame } from '../src/rts/sim/save';
 import { Sim } from '../src/rts/sim/sim';
@@ -289,4 +289,84 @@ describe('building garrisons', () => {
     expect(loadedLegacy.sim.units.get(sq.id)!.garrison).toBe(-1);
     expect(loadedLegacy.sim.isBuildingWrecked(b2)).toBe(false);
   }, 30000);
+});
+
+describe('hidden squads in a contested town', () => {
+  /** A house in an objective town with a spot near by from which no window of it can be seen. */
+  function hiddenHouse(sim: Sim): { objective: number; bi: number; x: number; z: number } {
+    for (let i = 0; i < sim.objectives.length; i++) {
+      const { site } = sim.objectives[i]!;
+      for (let bi = 0; bi < map.buildings.length; bi++) {
+        const b = map.buildings[bi]!;
+        if (Math.hypot(b.x - site.x, b.z - site.z) > 150) continue;
+        for (let a = 0; a < 16; a++) {
+          const x = b.x + Math.sin((a / 16) * Math.PI * 2) * 90;
+          const z = b.z + Math.cos((a / 16) * Math.PI * 2) * 90;
+          if (Math.hypot(x - site.x, z - site.z) > 200 || map.buildingAt(x, z, 3) >= 0 || map.coverAt(x, z) === COVER.WATER) continue;
+          const win = garrisonWindow(sim, bi, x, z, 0.2);
+          const seen = sim.clearLine(x, map.groundY(x, z) + 1.6, z, win.x, win.y, win.z, -1, bi) || sim.clearLine(x, map.groundY(x, z) + 1.2, z, win.x, win.y, win.z, -1, bi);
+          if (!seen) return { objective: i, bi, x, z };
+        }
+      }
+    }
+    throw new Error('no hidden house');
+  }
+
+  it('are found by the troops next door after a while, and the search survives a save', () => {
+    let sim = new Sim(map, 71, ['pl', 'ru']);
+    const h = hiddenHouse(sim);
+    const b = map.buildings[h.bi]!;
+    const foe = sim.spawn('ruAtgm', 1, b.x, b.z, 0);
+    foe.garrison = h.bi;
+    foe.holdFire = true;
+    const own = sim.spawn('plInf', 0, h.x, h.z, 0);
+    own.holdFire = true;
+    // the squad would step into cover near by: keep it where neither side has a line of sight
+    const wait = (sm: Sim, seconds: number) => {
+      const u = sm.units.get(own.id)!;
+      for (let k = 0; k < seconds * 30; k++) {
+        u.x = h.x;
+        u.z = h.z;
+        sm.step();
+        sm.events.length = 0;
+      }
+    };
+    wait(sim, 30);
+    expect(sim.objectives[h.objective]!.contested).toBe(true);
+    expect(own.los.has(foe.id)).toBe(false);
+    expect(foe.visibleTo[0]).toBe(false);
+    const meta = {
+      seed: 2025, side: 0 as Side, factions: ['pl', 'ru'] as [Faction, Faction],
+      difficulty: 1, savedAt: 0, camera: { tx: 0, tz: 0, dist: 900, yaw: 0, tilt: 0 },
+    };
+    const copy = loadGame(JSON.parse(JSON.stringify(saveGame(sim, new AiCommander(1, 1), meta))), map).sim;
+    expect(copy.objectives[h.objective]!.searchT).toEqual(sim.objectives[h.objective]!.searchT);
+    for (sim of [sim, copy]) {
+      wait(sim, 20);
+      const e = sim.units.get(foe.id)!;
+      expect(e.visibleTo[0]).toBe(true);
+      expect(sim.units.get(own.id)!.visibleTo[1]).toBe(false);
+      wait(sim, 35);
+      expect(e.visibleTo[0]).toBe(false);
+    }
+  });
+
+  it('are not given away by troops at the far end of the town', () => {
+    const sim = new Sim(map, 72, ['pl', 'ru']);
+    const h = hiddenHouse(sim);
+    const b = map.buildings[h.bi]!;
+    const { site } = sim.objectives[h.objective]!;
+    const foe = sim.spawn('ruAtgm', 1, b.x, b.z, 0);
+    foe.garrison = h.bi;
+    const d = Math.hypot(site.x - b.x, site.z - b.z) || 1;
+    const own = sim.spawn('plInf', 0, site.x + ((site.x - b.x) / d) * 230, site.z + ((site.z - b.z) / d) * 230, 0);
+    own.garrison = -1;
+    own.holdFire = true;
+    foe.holdFire = true;
+    run(sim, 1);
+    const far = Math.hypot(own.x - foe.x, own.z - foe.z) > 150;
+    run(sim, 60);
+    if (far && !own.los.has(foe.id)) expect(foe.visibleTo[0]).toBe(false);
+    expect(far).toBe(true);
+  });
 });

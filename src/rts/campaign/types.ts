@@ -60,8 +60,10 @@ export interface CarriedUnit {
   carrierIndex?: number;
   /** reserved for fuel mechanic (later stage) */
   fuel: number | null;
-  /** reserved for unit experience (later stage) */
+  /** experience points (sim/experience.ts); null: fresh from the reserve */
   xp: number | null;
+  /** gained a rank in the last mission (for the debriefing) */
+  promoted?: boolean;
 }
 
 export interface CampaignCatalogEntry {

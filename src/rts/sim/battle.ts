@@ -6,7 +6,7 @@ import { missionById } from '../campaign/missions';
 import { ECONOMY, type Package, packagesFor, type Side } from '../config';
 import { orderMove } from './orders';
 import { SIEGE, updateSiege } from './siege';
-import type { Sim } from './sim';
+import type { Objective, Sim } from './sim';
 
 export function updateBattle(sim: Sim, dt: number): void {
   if (sim.winner >= 0) return;
@@ -55,6 +55,7 @@ function updateObjectives(sim: Sim): void {
       if (Math.hypot(u.x - o.site.x, u.z - o.site.z) < r) present[u.side]! += u.isInfantry ? 1.5 : 1;
     }
     o.contested = present[0]! > 0 && present[1]! > 0;
+    searchHouses(sim, o);
     if (present[0] === 0 && present[1] === 0) continue;
     // an attack does not have to clear every last house: a crushing majority takes the place, only slower
     const crushed = sim.siege !== null && Math.max(present[0]!, present[1]!) >= SIEGE.majority * Math.min(present[0]!, present[1]!);
@@ -70,6 +71,42 @@ function updateObjectives(sim: Sim): void {
       sim.message(o.owner, `Zdobyto: ${o.site.name}`);
       if (before >= 0) sim.message(before, `Utracono: ${o.site.name}`);
     }
+  }
+}
+
+/** A place fought over for this long (s) with no enemy in sight gets its houses searched, out to so far (m) from each unit. */
+const SEARCH_AFTER_S = 45;
+const SEARCH_RANGE_M = 150;
+/** Squads found that way stay on the map for this long (s). */
+const SEARCH_SHOWS_S = 30;
+
+/**
+ * Squads hiding in houses behind other houses could hold a town for ever against troops standing
+ * next door: after a while the troops in the place find the ones near them.
+ */
+function searchHouses(sim: Sim, o: Objective): void {
+  if (!o.contested) {
+    o.searchT = undefined;
+    return;
+  }
+  const inPlace = sim.unitList.filter((u) => u.onMap && holdsGround(u.spec.cls) && Math.hypot(u.x - o.site.x, u.z - o.site.z) < ECONOMY.captureRadius);
+  const t = (o.searchT ??= [0, 0]);
+  for (const s of [0, 1] as const) {
+    const foes = inPlace.filter((u) => u.side !== s);
+    if (foes.some((e) => e.visibleTo[s])) {
+      t[s] = 0;
+      continue;
+    }
+    if (++t[s] < SEARCH_AFTER_S) continue;
+    t[s] = 0;
+    const own = inPlace.filter((u) => u.side === s);
+    let found = false;
+    for (const e of foes) {
+      if (e.garrison < 0 || !own.some((u) => Math.hypot(u.x - e.x, u.z - e.z) < SEARCH_RANGE_M)) continue;
+      e.revealedUntil[s] = Math.max(e.revealedUntil[s], sim.time + SEARCH_SHOWS_S);
+      found = true;
+    }
+    if (found) sim.message(s, `Wróg w domach: ${o.site.name}`);
   }
 }
 

@@ -23,7 +23,7 @@ import {
   vehicleRepairCost,
 } from './campaign/campaignSave';
 import { setupMission } from './campaign/mission';
-import { describeCarriedForces, describeConvoyForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, formatCarriedUnitSummary, formatClock, formatEnemySupplyChanges, formatPocketCutOffLine, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel } from './campaign/missionUi';
+import { describeCarriedForces, describeConvoyForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, experienceLabel, formatCarriedUnitSummary, formatClock, formatEnemySupplyChanges, formatPocketCutOffLine, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, refillExperienceNote, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel } from './campaign/missionUi';
 import { CAMPAIGN_CATALOG, CAMPAIGN_TOTAL_MISSIONS, missionById, MISSIONS } from './campaign/missions';
 import type { CampaignDifficulty, CampaignSave, MissionDef } from './campaign/types';
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
@@ -43,6 +43,8 @@ import { qualityForDevice, readViewportSize, resetIosPageZoom, resolveInitialQua
 import { LightPools } from './render/lightPools';
 import { Rain } from './render/rain';
 import { parseWeather, setWeather, weather } from './render/weather';
+import { rankSvg } from './ui/unitBar';
+import { rankOf } from './sim/experience';
 import { WEATHER_RULES } from './sim/weatherRules';
 import { computeTextureBudget, isRich, logTextureMemory, type QualityPreset } from './render/textureBudget';
 import { parseRadioMode, polishVoice, RADIO_CLIP_NAMES, RadioSound } from './render/radioSound';
@@ -379,6 +381,10 @@ function openRefit(camp: CampaignSave): void {
         const badgeEl = document.createElement('span');
         badgeEl.className = 'refit-badge';
         badgeEl.textContent = u.carrierIndex !== undefined ? 'desant w pojeździe' : '';
+        const rankEl = document.createElement('span');
+        rankEl.className = 'rank-mark';
+        rankEl.innerHTML = rankSvg(rankOf(u.xp));
+        nameEl.append(rankEl);
         top.append(nameEl, badgeEl);
 
         const stats = document.createElement('div');
@@ -403,6 +409,11 @@ function openRefit(camp: CampaignSave): void {
         ammoSpan.className = ammoPct < 100 ? 'warn' : '';
         ammoSpan.textContent = `Amunicja: ${ammoPct}%`;
         stats.append(ammoSpan);
+        const expSpan = document.createElement('span');
+        expSpan.className = u.promoted ? 'good' : '';
+        expSpan.textContent = `${u.promoted ? 'Awans' : 'Załoga'}: ${experienceLabel(u.xp)}`;
+        if (spec.cls === 'infantry' && !u.promoted) expSpan.textContent = `Drużyna: ${experienceLabel(u.xp)}`;
+        stats.append(expSpan);
 
         const btns = document.createElement('div');
         btns.className = 'refit-unit-btns';
@@ -424,7 +435,8 @@ function openRefit(camp: CampaignSave): void {
         const refCost = infantryRefillCost(u);
         if (refCost > 0) {
           const b = document.createElement('button');
-          b.textContent = `Uzupełnij ludzi (${refCost} pkt)`;
+          const note = refillExperienceNote(u);
+          b.textContent = `Uzupełnij ludzi (${refCost} pkt${note ? `, ${note}` : ''})`;
           b.disabled = camp.points < refCost;
           b.onclick = () => {
             if (refillUnit(camp, u.id).ok) {

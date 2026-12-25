@@ -5,6 +5,7 @@ import { AIRSTRIKE, type AirstrikeSpec, type Faction, MISSION_JETS, type Mission
 import { PINNED } from './cover';
 import { applyBlast } from './damage';
 import { garrisonWindow } from './garrison';
+import { JET_XP } from './experience';
 import type { Sim } from './sim';
 
 export interface Airstrike {
@@ -169,6 +170,7 @@ function groundFire(sim: Sim, s: Airstrike, dt: number, spec: MissionJetSpec): v
       if (s.hp <= 0) {
         s.shotDown = true;
         sim.mission?.creditAirKill(u);
+        u.xp += JET_XP;
         sim.message(u.side, `Zestrzelono ${spec.aircraft}!`);
         sim.message(s.side, `${spec.aircraft} zestrzelony`);
         return;

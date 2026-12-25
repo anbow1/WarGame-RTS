@@ -106,10 +106,15 @@ export function runMission(
     return hasAcAmmo ? 2350 : 900;
   };
 
+  /** Vehicles waiting at the start for a squad that comes on foot (survivors of a campaign start beside empty vehicles). */
+  const waitsFor = new Map<number, Unit>();
+  const BOARDING_LIMIT_S = 60;
+
   // Keep AA and unarmed truck safely in the rear; mobile IFVs/tanks advance individually so one stalled unit never freezes others
   const orderMarch = (tx: number, tz: number, fast = true) => {
     const vehs = allCombatVehs.filter((u) => u.alive && u.onMap && !u.immobilized && !isGuiding(u));
     for (const u of vehs) {
+      if (waitsFor.has(u.id)) continue;
       const o = u.orders[0];
       if (o?.kind === 'move' && Math.hypot(o.x - tx, o.z - tz) < 80 && u.path) continue;
       orderMove(sim, [u], tx, tz, { fast, aggressive: true });
@@ -124,6 +129,17 @@ export function runMission(
         u.holdFire = true;
         if (u.passengers.length > 0) unloadNow(sim, u);
       }
+    }
+    for (const v of allStartIfvs) {
+      if (v.passengers.length > 0) continue;
+      const taken = new Set([...waitsFor.values()].map((q) => q.id));
+      const sq = sim.unitList
+        .filter((q) => q.side === 0 && q.onMap && q.isInfantry && q.key !== 'plAaInf' && q.key !== 'usAaInf' && !taken.has(q.id))
+        .sort((a, b) => Math.hypot(a.x - v.x, a.z - v.z) - Math.hypot(b.x - v.x, b.z - v.z))[0];
+      if (!sq) break;
+      waitsFor.set(v.id, sq);
+      carrierOf.set(sq.id, v);
+      orderEmbark(sim, [sq], v);
     }
     orderMarch(rudnikRally.x, rudnikRally.z);
   } else {
@@ -514,6 +530,7 @@ export function runMission(
         for (const v of allStartIfvs) {
           if (v.alive && v.onMap && v.immobilized && v.passengers.length > 0) unloadNow(sim, v);
         }
+        for (const [id, sq] of waitsFor) if (sq.carrierId === id || !sq.alive || sim.time > BOARDING_LIMIT_S) waitsFor.delete(id);
         const rudnikPhase = phase === 'toRudnikRally' || phase === 'rudnik';
         const reached = (pt: { x: number; z: number }, r: number, requireAll = false, timeout = 35) => {
           const alive = allCombatVehs.filter((u) => u.alive && u.onMap && !u.immobilized);

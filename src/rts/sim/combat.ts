@@ -7,6 +7,7 @@ import { isIndirectWeapon, type Round } from '../config';
 import { fireIndirect, noteThreat, popSmoke } from './support';
 import { PINNED } from './cover';
 import type { DepotState } from './depots';
+import { asAttacker, SKILL } from './experience';
 import { GARRISON_SMALLARMS_PROT, garrisonWindow } from './garrison';
 import { wrapPi } from './movement';
 import { Projectile } from './projectiles';
@@ -22,11 +23,12 @@ function findDepot(sim: Sim, id: string): DepotState | undefined {
 }
 
 export function updateCombat(sim: Sim, u: Unit, dt: number): void {
-  u.suppression = Math.max(0, u.suppression - dt * 0.12);
+  const skill = SKILL[u.rank];
+  u.suppression = Math.max(0, u.suppression - dt * 0.12 * skill.calm);
   if (u.burning > 0) {
     u.burning -= dt;
     u.hp -= dt * 0.012;
-    if (u.hp <= 0) sim.destroy(u, true, 1 - u.side);
+    if (u.hp <= 0) asAttacker(sim, u.burnedBy, () => sim.destroy(u, true, 1 - u.side));
   }
   if (!u.onMap || u.rearmLeft > 0) return;
   const pinnedGarrison = u.garrison >= 0 && u.suppression >= PINNED;
@@ -89,7 +91,7 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
       if (w.cooldown > 0 || w.ammo <= 0) continue;
       if (w.spec.movingFactor === 0 && (u.isAir ? u.speed > 4 : u.moving)) continue;
       if (!aligned(u, w, target)) continue;
-      w.cooldown = w.spec.reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
+      w.cooldown = w.spec.reload * skill.reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
       w.burstLeft = w.spec.burst - 1;
       w.burstTimer = w.spec.burstGap;
       fire(sim, u, w, target);
@@ -101,7 +103,7 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
     if (w.cooldown > 0 || w.ammo <= 0) continue;
     if (w.spec.movingFactor === 0 && (u.isAir ? u.speed > 4 : u.moving)) continue;
     if (!alignedPoint(u, w, depot.x, depot.z)) continue;
-    w.cooldown = w.spec.reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
+    w.cooldown = w.spec.reload * skill.reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
     w.burstLeft = w.spec.burst - 1;
     w.burstTimer = w.spec.burstGap;
     fireAtDepot(sim, u, w, depot);
@@ -185,7 +187,7 @@ function updateMortar(sim: Sim, u: Unit, w: WeaponState, dt: number, forced: num
       w.targetDepotId = depot.id;
     }
   }
-  w.cooldown = spec.reload * (1 + u.suppression);
+  w.cooldown = spec.reload * SKILL[u.rank].reload * (1 + u.suppression);
   w.burstLeft = light ? 0 : spec.burst - 1;
   w.burstTimer = spec.burstGap;
   w.aimX = x;
@@ -397,7 +399,7 @@ function fireAtDepot(sim: Sim, u: Unit, w: WeaponState, d: DepotState): void {
   }
   const dir = { x: 0, y: 0, z: 1 };
   aimDirection(round, from, { x: d.x, y: aimY, z: d.z }, dir);
-  const sdRad = (w.spec.dispersionMil / 1000) * (u.moving ? w.spec.movingFactor : 1) * (1 + u.suppression) * (u.gunDamaged ? 2 : 1);
+  const sdRad = (w.spec.dispersionMil / 1000) * SKILL[u.rank].scatter * (u.moving ? w.spec.movingFactor : 1) * (1 + u.suppression) * (u.gunDamaged ? 2 : 1);
   const yawErr = sim.rng.gauss() * sdRad;
   const pitchErr = sim.rng.gauss() * sdRad;
   const cy = Math.cos(yawErr);
@@ -490,9 +492,9 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
     return;
   }
 
-  // Lead: the gunner estimates the target's speed with a ~15 % error.
+  // Lead: the gunner estimates the target's speed with a ~15 % error, an old hand with less.
   const tof = timeOfFlight(round, dist, aimY - from.y);
-  const judged = t.speed * (1 + sim.rng.gauss() * 0.15);
+  const judged = t.speed * (1 + sim.rng.gauss() * SKILL[u.rank].leadError);
   const to = {
     x: tx + Math.sin(t.heading) * judged * tof,
     y: aimY,
@@ -501,7 +503,7 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   if (t.isAir) to.y = t.y;
   const dir = { x: 0, y: 0, z: 1 };
   aimDirection(round, from, to, dir);
-  const sdRad = (w.spec.dispersionMil / 1000) * (u.moving ? w.spec.movingFactor : 1) * (1 + u.suppression) * (u.gunDamaged ? 2 : 1);
+  const sdRad = (w.spec.dispersionMil / 1000) * SKILL[u.rank].scatter * (u.moving ? w.spec.movingFactor : 1) * (1 + u.suppression) * (u.gunDamaged ? 2 : 1);
   const yawErr = sim.rng.gauss() * sdRad;
   const pitchErr = sim.rng.gauss() * sdRad;
   const cy = Math.cos(yawErr);
@@ -531,7 +533,7 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   if (firers === 0) return;
   const d = Math.max(30, Math.hypot(t.x - u.x, t.z - u.z, t.y - u.y));
   const rounds = Math.round(firers * (spec.roundsPerSec ?? 1) * spec.reload);
-  let p = (spec.hitAt100 ?? 0.05) * Math.min(1.5, (100 / d) ** 1.2);
+  let p = (spec.hitAt100 ?? 0.05) * Math.min(1.5, (100 / d) ** 1.2) * SKILL[u.rank].smallArms;
   p *= u.moving ? 0.35 : 1;
   p *= 1 - u.suppression * 0.6;
   if (t.isInfantry) {
@@ -549,13 +551,13 @@ function fireSmallArms(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
       if (alive.length === 0) break;
       alive[Math.floor(sim.rng.next() * alive.length)]!.alive = false;
     }
-    if (t.men === 0) sim.destroy(t, false, u.side);
+    if (t.men === 0) asAttacker(sim, u.id, () => sim.destroy(t, false, u.side));
   } else if (!t.armoured || t.isAir) {
     t.hitAt = sim.time;
     noteThreat(sim, t, u.x, u.z);
     t.hp -= hits * (t.isAir ? 0.004 : 0.012) * (t.dugIn ? 0.8 : 1);
     if (t.hp <= 0) {
-      sim.destroy(t, sim.rng.next() < 0.3, u.side);
+      asAttacker(sim, u.id, () => sim.destroy(t, sim.rng.next() < 0.3, u.side));
       if (t.isAir) sim.mission?.creditAirKill(u);
     }
   }

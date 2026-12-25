@@ -243,7 +243,7 @@ Testy: każdy typ celu i każda mechanika dostaje test bez grafiki (jak obecne t
 ## 7. Decyzje do podjęcia
 
 1. ~~Jedna wspólna mapa dla całej kampanii czy osobne mapy dla misji?~~ Zdecydowane: jedna mapa.
-2. ~~Grywalne strony?~~ Zdecydowane: na razie gracz to Polska albo NATO, wróg to Rosja. Później może powstać kampania rosyjska na tej samej mapie. Nie będzie lustrzanym odbiciem misji: Rosja atakuje ze wschodu, a Polska i NATO bronią punktów oporu. Dlatego format misji od początku nie zakłada, która strona jest graczem (strona gracza to pole w danych misji, a AI umie zarówno atakować, jak i bronić).
+2. ~~Grywalne strony?~~ Zdecydowane: na razie gracz to Polska albo NATO, wróg to Rosja. Później może powstać kampania rosyjska na tej samej mapie. Nie będzie lustrzanym odbiciem misji: Rosja atakuje ze wschodu, a Polska i NATO bronią punktów oporu. Dlatego format misji od początku nie zakłada, która strona jest graczem (strona gracza to pole w danych misji, a AI umie zarówno atakować, jak i bronić). Plan kampanii rosyjskiej: [PLAN-ROSJA.md](PLAN-ROSJA.md).
 3. ~~Co po przegranej misji?~~ Zdecydowane: powtórka misji. Kampania zapisuje stan sprzed misji (ocalałe jednostki, punkty, skutki poprzednich misji), więc powtórka startuje dokładnie z tego samego miejsca.
-4. ~~Doświadczenie jednostek?~~ Zdecydowane: później, po etapie 6. Zapis jednostek w kampanii ma od początku miejsce na doświadczenie (pole zostaje puste), żeby dodanie go później nie psuło starych zapisów.
+4. ~~Doświadczenie jednostek?~~ Zrobione 25 grudnia 2026: trzy stopnie (nowi, doświadczeni, weterani), opis w `docs/HANDOFF.md`. Stare zapisy działają dalej.
 5. ~~Nazwy miejsc?~~ Zdecydowane: wymyślone, w polskim stylu (jak Mostki), stałe dla całej kampanii.

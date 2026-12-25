@@ -11,6 +11,7 @@ import { applyBlast, applyPenetration, resolveHit } from './damage';
 import { segmentVsDepot } from './depots';
 import { garrisonWindow, segmentVsBuilding } from './garrison';
 import { noteThreat, popSmoke } from './support';
+import { asAttacker } from './experience';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
 
@@ -80,7 +81,7 @@ export function updateProjectiles(sim: Sim, dt: number): void {
       p.alive = false;
       continue;
     }
-    collide(sim, p, seg);
+    asAttacker(sim, p.shooterId, () => collide(sim, p, seg));
   }
   sim.projectiles = sim.projectiles.filter((p) => p.alive);
 }

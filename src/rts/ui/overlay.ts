@@ -839,7 +839,26 @@ export class Overlay {
         ctx.fillStyle = '#ffe38a';
         ctx.fillRect(x - 2, y - 16 * scale, 4, 3);
       }
+      if (u.rank > 0) this.chevrons(x - 21 * scale, y - 2 * scale, scale, u.rank);
     }
+  }
+
+  /** Rank of an experienced crew: one gold chevron, veterans two. */
+  private chevrons(x: number, y: number, scale: number, rank: number): void {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    for (let i = 0; i < rank; i++) {
+      const cy = y + (i - (rank - 1) / 2) * 5 * scale;
+      ctx.moveTo(x - 4.5 * scale, cy + 3 * scale);
+      ctx.lineTo(x, cy);
+      ctx.lineTo(x + 4.5 * scale, cy + 3 * scale);
+    }
+    ctx.strokeStyle = '#1d1a12';
+    ctx.lineWidth = 3.6 * scale;
+    ctx.stroke();
+    ctx.strokeStyle = '#ffd24a';
+    ctx.lineWidth = 2 * scale;
+    ctx.stroke();
   }
 
   /** APP-6 frame and branch sign. */

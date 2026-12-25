@@ -4,6 +4,7 @@
 // only changed values touch the DOM.
 
 import type { UnitClass } from '../config';
+import { RANK_NAME, type Rank } from '../sim/experience';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import type { RtsCamera } from './camera';
@@ -68,6 +69,14 @@ const SYMBOL: Record<UnitClass, string> = {
   supply: '<path d="M8 12.5H18M11.5 11V6.5L13 4.5L14.5 6.5V11Z"/>',
   heli: '<path d="M8 5L18 13V5L8 13Z"/>',
 };
+
+/** Gold chevrons of an experienced unit (one) or a veteran one (two); empty for a fresh one. */
+export function rankSvg(rank: Rank): string {
+  if (rank === 0) return '';
+  const h = rank * 4 + 3;
+  const paths = Array.from({ length: rank }, (_, i) => `<path d="M1.5 ${4.5 + i * 4}L6 ${1.5 + i * 4}L10.5 ${4.5 + i * 4}"/>`).join('');
+  return `<svg viewBox="0 0 12 ${h}" width="12" height="${h}" role="img" aria-label="${RANK_NAME[rank]}" fill="none" stroke-linejoin="round"><g stroke="#1d1a12" stroke-width="3">${paths}</g><g stroke="#ffd24a" stroke-width="1.7">${paths}</g></svg>`;
+}
 
 function symbolSvg(cls: UnitClass): string {
   return `<svg viewBox="0 0 26 18" width="34" height="24" aria-hidden="true"><rect x="0.8" y="0.8" width="24.4" height="16.4" fill="rgba(128,200,255,0.9)" stroke="#0c2a44" stroke-width="1.4"/><g fill="none" stroke="#0c2a44" stroke-width="1.3">${SYMBOL[cls]}</g></svg>`;
@@ -190,6 +199,12 @@ export class UnitBar {
     bar.append(fill);
     el.insertAdjacentHTML('afterbegin', symbolSvg(u.spec.cls));
     el.append(state, name, bar);
+    if (u.rank > 0) {
+      const rank = document.createElement('span');
+      rank.className = 'ub-rank';
+      rank.innerHTML = rankSvg(u.rank);
+      el.append(rank);
+    }
     return { el, state, fill, sel: false, hp: -1, stateText: '', gap: false };
   }
 

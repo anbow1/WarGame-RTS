@@ -1,6 +1,7 @@
 // Pure UI helpers for campaign briefing, mission HUD panel, and area overlay geometry.
 
 import { AIRSTRIKE, MISSION_JETS, type MissionJetId, type Side, SPEC, type UnitKey } from '../config';
+import { dilutedXp, RANK_NAME, RANK_XP, rankOf } from '../sim/experience';
 import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
 import { isUnitLiving, type MissionState, type ObjectiveStatus, resolveBridgeForObjective } from './mission';
@@ -130,14 +131,34 @@ export function describeConvoyForces(def: MissionDef, faction: 'pl' | 'nato'): s
 
 /** Lists carried-over (and floor-topped-up) campaign forces grouped by unit name for the briefing screen. */
 export function describeCarriedForces(units: readonly CarriedUnit[]): string[] {
-  const counts = new Map<UnitKey, number>();
-  for (const u of units) counts.set(u.key, (counts.get(u.key) ?? 0) + 1);
+  const counts = new Map<UnitKey, [number, number, number]>();
+  for (const u of units) {
+    const c = counts.get(u.key) ?? [0, 0, 0];
+    c[rankOf(u.xp)]++;
+    counts.set(u.key, c);
+  }
   const out: string[] = [];
-  for (const [key, count] of counts) {
+  for (const [key, c] of counts) {
+    const count = c[0] + c[1] + c[2];
     const name = SPEC[key].name;
-    out.push(count > 1 ? `${count}× ${name}` : name);
+    const ranks = [2, 1].filter((r) => c[r]! > 0).map((r) => `${RANK_NAME[r]}: ${c[r]}`);
+    out.push((count > 1 ? `${count}× ${name}` : name) + (ranks.length > 0 ? ` (${ranks.join(', ')})` : ''));
   }
   return out;
+}
+
+/** Rank and progress to the next one, e.g. "doświadczeni 5/10". */
+export function experienceLabel(xp: number | null): string {
+  const rank = rankOf(xp);
+  return rank === 2 ? RANK_NAME[2] : `${RANK_NAME[rank]} ${Math.floor(xp ?? 0)}/${RANK_XP[rank + 1]}`;
+}
+
+/** What filling the squad up with new men does to its experience, or '' when nothing is lost. */
+export function refillExperienceNote(u: CarriedUnit): string {
+  const after = dilutedXp(u.xp, u.men, SPEC[u.key].hp);
+  const from = Math.floor(u.xp ?? 0);
+  const to = Math.floor(after ?? 0);
+  return to < from ? `dośw. ${from} → ${to}` : '';
 }
 
 /** Overall ammo fraction (0..1) across a carried unit's finite-ammo weapons. */
@@ -161,15 +182,17 @@ export function unitAmmoFraction(u: CarriedUnit): number {
 export function formatCarriedUnitSummary(u: CarriedUnit): string {
   const spec = SPEC[u.key];
   const ammoPct = Math.round(unitAmmoFraction(u) * 100);
+  const rank = rankOf(u.xp);
+  const exp = u.promoted ? `, awans: ${RANK_NAME[rank]}` : rank > 0 ? `, ${RANK_NAME[rank]}` : '';
   if (spec.cls === 'infantry') {
-    return `${spec.name} (${u.men}/${spec.hp} ludzi, amun. ${ammoPct}%)`;
+    return `${spec.name} (${u.men}/${spec.hp} ludzi, amun. ${ammoPct}%${exp})`;
   }
   const hpPct = Math.round((u.hp / spec.hp) * 100);
   const dmgFlags: string[] = [];
   if (u.immobilized) dmgFlags.push('unieruch.');
   if (u.gunDamaged) dmgFlags.push('uszk. działo');
   const extra = dmgFlags.length > 0 ? `, ${dmgFlags.join(', ')}` : '';
-  return `${spec.name} (stan ${hpPct}%, amun. ${ammoPct}%${extra})`;
+  return `${spec.name} (stan ${hpPct}%, amun. ${ammoPct}%${extra}${exp})`;
 }
 
 /** Builds the mission HUD panel state and a cache key so the DOM only updates when text changes. */

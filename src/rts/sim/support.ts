@@ -7,6 +7,7 @@
 
 import { FLARE, isIndirectWeapon, type Round, type Side, SMOKE, SUPPLY, type WeaponSpec } from '../config';
 import { applyBlast } from './damage';
+import { asAttacker, SKILL } from './experience';
 import { clampFuel, REFUEL_PER_S, REFUEL_SUPPLY_PER_TANK, usesFuel } from './fuel';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
@@ -27,6 +28,8 @@ export interface Shell {
   warned: boolean;
   /** an illumination round: bursts high and hangs under a parachute */
   light?: boolean;
+  /** the unit that fired it, for its experience */
+  shooterId?: number;
 }
 
 export interface SmokeCloud {
@@ -106,13 +109,13 @@ const COUNTER_BATTERY_DELAY_MAX_S = 15;
 /** Indirect shell/rocket: lands after a flight time that grows with range, scattered about (x, z). */
 export function fireIndirect(sim: Sim, u: Unit, w: WeaponSpec, x: number, z: number, smoke: boolean, light = false): void {
   const d = Math.hypot(x - u.x, z - u.z);
-  const sd = 8 + ((w.sdPerKm ?? 10) * d) / 1000;
+  const sd = (8 + ((w.sdPerKm ?? 10) * d) / 1000) * SKILL[u.rank].scatter;
   const t = sim.time + 6 + d / (w.shellSpeed ?? 250);
   const size = w.kind === 'mlrs' ? 1.8 : w.kind === 'howitzer' ? 1.5 : 0.9;
   const topPen = smoke || light ? 0 : w.kind === 'mortar' ? 25 : w.round?.pen0 ?? 65;
   sim.shells.push({
     x: x + sim.rng.gauss() * sd, z: z + sim.rng.gauss() * sd, t, side: u.side,
-    round: smoke || light ? null : w.round ?? null, topPen, size, warned: light, ...(light ? { light: true } : {}),
+    round: smoke || light ? null : w.round ?? null, topPen, size, warned: light, shooterId: u.id, ...(light ? { light: true } : {}),
   });
   u.firedAt = sim.time;
   // indirect shots give away the shooter's position to the enemy side as artillery radar would
@@ -153,7 +156,8 @@ export function updateSupport(sim: Sim, dt: number): void {
         sim.flares.push({ x: s.x, z: s.z, y: Math.max(g, 0), born: sim.time, until: sim.time + FLARE.life });
       } else if (s.round) {
         sim.emit({ t: 'impact', x: s.x, y: Math.max(g, 0), z: s.z, size: s.size * 1.3, water: g < 0 });
-        applyBlast(sim, s.x, Math.max(g, 0), s.z, s.round, s.side, s.topPen);
+        const round = s.round;
+        asAttacker(sim, s.shooterId ?? -1, () => applyBlast(sim, s.x, Math.max(g, 0), s.z, round, s.side, s.topPen));
       } else {
         addSmoke(sim, s.x, s.z, SMOKE.shellRadius, SMOKE.shellLife);
         sim.emit({ t: 'smoke', x: s.x, y: Math.max(g, 0), z: s.z, big: true });
@@ -190,7 +194,7 @@ function resupply(sim: Sim, dt: number): void {
       if (needsRearm) {
         const n = u.weapons.filter((w) => w.spec.ammo < 9999).length || 1;
         // percent points of the unit's loadout this second
-        const pts = Math.min(SUPPLY.ratePerSec * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0) + (apsMissing > 0 ? 5 : 0) + (reconMissing + fpvMissing) * 8);
+        const pts = Math.min(SUPPLY.ratePerSec * SKILL[s.rank].supply * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0) + (apsMissing > 0 ? 5 : 0) + (reconMissing + fpvMissing) * 8);
         if (pts > 0) {
           s.supplyLeft -= pts;
           for (const w of u.weapons) {
@@ -204,7 +208,7 @@ function resupply(sim: Sim, dt: number): void {
         }
       }
       if (fuelMissing > 1e-4 && s.supplyLeft > 0) {
-        const wantFuel = Math.min(fuelMissing, REFUEL_PER_S * dt);
+        const wantFuel = Math.min(fuelMissing, REFUEL_PER_S * SKILL[s.rank].supply * dt);
         const fuelPts = Math.min(wantFuel * REFUEL_SUPPLY_PER_TANK, s.supplyLeft);
         if (fuelPts > 0) {
           s.supplyLeft -= fuelPts;

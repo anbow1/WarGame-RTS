@@ -202,6 +202,26 @@ Wszystko działa tylko w potyczce. Misje mają zawsze zasady czystego dnia (`sim
 - Koszt (trójkąty na klatkę, wysoka → ultra): wieś z bliska 2,4 → 6,1 mln, rzeka 2,2 → 7,3 mln, miasteczko z góry 1,1 → 1,6 mln. Płynności na prawdziwej karcie graficznej nikt jeszcze nie zmierzył.
 - Testy mają teraz wspólny limit 30 s (`vite.config.ts`). Domyślne 5 s nie starczało, gdy komputer robił coś jeszcze.
 
+## Doświadczenie jednostek w kampanii (2026-12-25, pakiet E)
+
+- Zasady w `src/rts/sim/experience.ts`. Punkty: za zniszczony cel (czołg 3, śmigłowiec 4, BWP, plot i artyleria 2, reszta 1), dron 1, samolot 4, magazyn 3, przeżyta wygrana misja 2.
+- Stopnie: nowi, doświadczeni (4 punkty), weterani (10 punktów). Premie są małe (`SKILL`): rozrzut do 20% mniejszy, przeładowanie do 10% szybsze, lepsze wyprzedzenie, szybsze otrząśnięcie się z ognia, ciężarówki szybciej wydają zapas.
+- Stopień (`Unit.rank`) ustala się na początku misji i nie zmienia się w bitwie. Potyczka, pojedyncze misje i wróg mają stopień 0, czyli dokładnie dawne liczby.
+- Kto zadał cios: `Sim.attackerId`, ustawiane przez `asAttacker` wokół skutków pocisku, granatu, drona i serii. Pojazd, który się dopala, pamięta sprawcę (`burnedBy`). Nowy sposób zadawania obrażeń też trzeba tak owinąć.
+- Uzupełnienie drużyny nowymi ludźmi zmniejsza jej punkty proporcjonalnie (`dilutedXp`), naprawa pojazdu nie.
+- Widać to na znacznikach i pasku jednostek (jeden albo dwa złote szewrony), w panelu, w odprawie, na ekranie uzupełnień i po misji („awans”).
+- Stare zapisy kampanii działają, jednostki zaczynają w nich od zera.
+
+Przy okazji balansu na trudnym poziomie:
+
+- Trudny poziom nie przechodził już w wersji z `main`: misja 4 dawała 1 wygraną na 8, tak samo przed pakietem A. Doświadczenie samo nie zmienia szans (misja 2 na trudnym: 4 wygrane na 10 z doświadczeniem, 3 na 10 bez).
+- Misja 2 w kampanii: gracz dostaje co najmniej 3 czołgi (`minFloor.tank`), tyle samo co w pojedynczej misji.
+- Misja 4 na trudnym: bez drugiego patrolu i bez BMP-2M w odwodzie. Zostają dwa czołgi w odwodzie.
+- Nowa zasada wszędzie: gdy miejscowość jest sporna od 45 s, a nie widać w niej żadnego wroga, jednostki stojące do 150 m od zajętego domu znajdują ukrytą drużynę na 30 s (`searchHouses` w `src/rts/sim/battle.ts`). Bez tego jedna drużyna w domu za innymi domami blokowała zdobycie miasteczka bez końca.
+- Naprawiony błąd wydajności: rozkaz ataku na cel, do którego nie ma drogi, szukał jej po całej mapie co klatkę symulacji. Teraz co 3 s (`headFor` w `src/rts/sim/orders.ts`).
+- Skrypty testowe misji 4 i 5: na starcie sadzają pieszych do pustych wozów. Bez tego ocalałe drużyny szły na front pieszo.
+- Skrypt misji 5 dodatkowo: zamawia posiłki za punkty z misji (BWP z drużyną dla słabszej grupy), po zdobyciu węzła obsadza domy, szuka drużyny ukrytej w domu. Przedtem NATO wygrywało tę misję, graną osobno na zwykłym, w około 7 grach na 10 i test przechodził tylko dzięki szczęśliwym ziarnom. Teraz 10 na 10. Wniosek: nowy test balansu sprawdzaj raz na 10 ziarnach, nie tylko na 4 z testu.
+
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 
 - Gemini ma twardy limit 30 minut. Dłuższe strojenie balansu kończy się przekroczeniem czasu.

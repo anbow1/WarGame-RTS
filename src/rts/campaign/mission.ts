@@ -5,6 +5,7 @@ import { spawnAirstrike } from '../sim/air';
 import { type BridgeSimState, initDestructibleBridges } from '../sim/bridges';
 import { isEngaging } from '../sim/combat';
 import { launchLancetDrone, launchOffmapFpvDrone } from '../sim/drones';
+import { setExperience } from '../sim/experience';
 import { cannotMove, CARRY_MIN_FUEL, clampFuel, ENEMY_MIN_FUEL, usesFuel } from '../sim/fuel';
 import { createGroup } from '../sim/groups';
 import { checkDepotSpottingAlarm, type DepotState, depotRadius } from '../sim/depots';
@@ -472,6 +473,7 @@ function scaleUnitFuel(u: Unit, fuelScale: number): void {
 }
 
 function applyCarriedState(u: Unit, cu: CarriedUnit): void {
+  setExperience(u, cu.xp);
   if (!u.isInfantry) {
     u.hp = Math.max(0.05, Math.min(u.spec.hp, cu.hp));
     u.immobilized = Boolean(cu.immobilized);

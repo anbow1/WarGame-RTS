@@ -19,6 +19,7 @@ import { type Drone, updateDrones } from './drones';
 import {
   buildingMaxHp, type BuildingState, exitBuilding, RUBBLE_COVER_PROT, RUBBLE_INFANTRY_COVER, segmentVsBuilding,
 } from './garrison';
+import { creditAttacker, killXp } from './experience';
 import { type BattleGroup, createGroup, leaveGroup, updateGroup } from './groups';
 import { updateMovement, updateDigIn } from './movement';
 import { updateOrders } from './orders';
@@ -75,6 +76,8 @@ export interface Objective {
   /** +1 fully NATO, -1 fully Russia */
   control: number;
   contested: boolean;
+  /** seconds each side has fought for the place without seeing any of the enemies holding on in it */
+  searchT?: [number, number];
 }
 
 export class Sim {
@@ -104,6 +107,8 @@ export class Sim {
   readonly threat = new ThreatMap();
   /** the human player's side (not saved; set by the game screen). Its idle squads only shuffle a short way to cover. */
   playerSide: Side | null = null;
+  /** the unit whose fire is doing damage right now (experience.ts; -1 between shots, not saved) */
+  attackerId = -1;
   /** last sim time each side received the counter-battery radar warning */
   radarWarnAt: [number, number] = [-100, -100];
   readonly sides: [SideState, SideState];
@@ -505,7 +510,10 @@ export class Sim {
     u.path = null;
     u.orders = [];
     this.sides[u.side as Side].losses++;
-    if (killerSide !== u.side && (killerSide === 0 || killerSide === 1)) this.sides[killerSide].kills++;
+    if (killerSide !== u.side && (killerSide === 0 || killerSide === 1)) {
+      this.sides[killerSide].kills++;
+      creditAttacker(this, u.side, killXp(u.spec.cls));
+    }
     if (u.groupId >= 0) leaveGroup(this, u);
     for (const w of u.weapons) w.guiding = -1;
     // survivors bail out of a dead carrier

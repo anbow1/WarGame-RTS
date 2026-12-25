@@ -95,7 +95,7 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
     units: sim.unitList.map(saveUnit),
     groups: [...sim.groups.values()].map((g) => ({ ...g })),
     sides: sim.sides.map((st) => ({ ...st, queue: st.queue.map((q) => ({ pkg: q.pkg.id, eta: q.eta, entry: q.entry })) })),
-    objectives: sim.objectives.map((o) => ({ owner: o.owner, control: o.control, contested: o.contested })),
+    objectives: sim.objectives.map((o) => ({ owner: o.owner, control: o.control, contested: o.contested, ...(o.searchT ? { searchT: [...o.searchT] } : {}) })),
     projectiles: sim.projectiles.filter((p) => p.alive).map((p) => ({ ...p, round: p.round.label })),
     airstrikes: sim.airstrikes,
     drones: sim.drones,

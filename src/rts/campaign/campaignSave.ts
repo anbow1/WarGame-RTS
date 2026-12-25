@@ -1,6 +1,7 @@
 // Campaign persistence, survivor extraction, scoring, refit economy, and minimum-force floors.
 
 import { PACKAGES, type Package, type Side, SPEC, type UnitKey } from '../config';
+import { dilutedXp, MISSION_XP, rankOf } from '../sim/experience';
 import { clampFuel, specUsesFuel, usesFuel } from '../sim/fuel';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
@@ -141,8 +142,9 @@ function migrateCarriedUnit(raw: unknown, fallbackId: string): CarriedUnit | nul
     men,
     ammo,
     fuel: specUsesFuel(spec) && typeof r.fuel === 'number' && Number.isFinite(r.fuel) ? clampFuel(r.fuel) : null,
-    xp: typeof r.xp === 'number' && Number.isFinite(r.xp) ? r.xp : null,
+    xp: typeof r.xp === 'number' && Number.isFinite(r.xp) ? Math.max(0, r.xp) : null,
   };
+  if (r.promoted === true) out.promoted = true;
   if (!isInf) {
     out.immobilized = Boolean(r.immobilized);
     out.gunDamaged = Boolean(r.gunDamaged);
@@ -325,12 +327,13 @@ export function restorePreMissionSnapshot(save: CampaignSave): CampaignSave {
   return save;
 }
 
-/** Extracts surviving player units from `sim`, preserving hp, ammo, men, carrier links, and reserved fields. */
+/** Extracts surviving player units from `sim`, preserving hp, ammo, men, carrier links and experience (`missionXp` added). */
 export function extractSurvivors(
   sim: Sim,
   side: Side,
   startSeq = 1,
   excludeIds?: ReadonlySet<number>,
+  missionXp = 0,
 ): { survivors: CarriedUnit[]; nextSeq: number } {
   const alive = sim.unitList.filter((u) => u.alive && u.side === side && !u.aiControlled && (!excludeIds || !excludeIds.has(u.id)));
   const indexByUnitId = new Map<number, number>();
@@ -339,6 +342,7 @@ export function extractSurvivors(
   let seq = startSeq;
   const survivors: CarriedUnit[] = alive.map((u: Unit) => {
     const isInf = u.isInfantry;
+    const xp = Number((u.xp + missionXp).toFixed(2));
     const cu: CarriedUnit = {
       id: `u${seq++}`,
       key: u.key,
@@ -346,7 +350,8 @@ export function extractSurvivors(
       men: isInf ? Math.max(1, u.men) : 1,
       ammo: u.weapons.map((w) => w.ammo),
       fuel: usesFuel(u) ? clampFuel(Number(u.fuel.toFixed(4))) : null,
-      xp: null,
+      xp: xp > 0 ? xp : null,
+      ...(rankOf(xp) > u.rank ? { promoted: true } : {}),
     };
     if (!isInf) {
       cu.immobilized = u.immobilized;
@@ -431,7 +436,7 @@ export function recordMissionVictory(
   const bonusPerExtra = def.convoy?.bonusPerExtra ?? 0;
   const pointsEarned = computeMissionPoints(def, objectives, 1, vehicleLosses, extraEscortCount, bonusPerExtra);
   const convoyExclude = sim.mission?.convoy ? new Set(sim.mission.convoy.truckIds) : undefined;
-  const { survivors, nextSeq } = extractSurvivors(sim, def.playerSide, save.nextUnitSeq, convoyExclude);
+  const { survivors, nextSeq } = extractSurvivors(sim, def.playerSide, save.nextUnitSeq, convoyExclude, MISSION_XP);
   save.nextUnitSeq = nextSeq;
   save.points += pointsEarned.total;
   save.survivors = survivors;
@@ -519,6 +524,7 @@ export function refillUnit(save: CampaignSave, unitId: string): { ok: boolean; c
   const cost = infantryRefillCost(u);
   if (cost <= 0 || save.points < cost) return { ok: false, cost };
   save.points -= cost;
+  u.xp = dilutedXp(u.xp, u.men, SPEC[u.key].hp);
   u.men = SPEC[u.key].hp;
   return { ok: true, cost };
 }

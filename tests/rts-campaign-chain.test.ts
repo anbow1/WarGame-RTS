@@ -17,6 +17,7 @@ import {
 import type { MissionState } from '../src/rts/campaign/mission';
 import { MISSIONS } from '../src/rts/campaign/missions';
 import type { CampaignSave, FloorRole, MissionDef, PlayerRole } from '../src/rts/campaign/types';
+import { rankOf } from '../src/rts/sim/experience';
 import type { Sim } from '../src/rts/sim/sim';
 import { runMission as runMission1 } from './scripts/mission1';
 import { runMission as runMission2 } from './scripts/mission2';
@@ -160,12 +161,15 @@ async function runCampaignChain(faction: 'pl' | 'nato', difficulty: 'normal' | '
     recordMissionVictory(camp, def, r.sim, r.state.objectives, r.state.startVehicleIds);
     missionsWon++;
 
+    const promoted = camp.survivors.filter((u) => u.promoted).length;
+    const ranks = [0, 0, 0];
+    for (const u of camp.survivors) ranks[rankOf(u.xp)]!++;
     const nextDef = orderedMissions[idx + 1];
     spendPointsSensibly(camp, nextDef);
 
     // eslint-disable-next-line no-console
     console.log(
-      `[${faction}${difficulty === 'hard' ? '/hard' : ''}] ${def.id} result=${r.result} time=${r.time}s lost=${ownLost}/${startUnits} survivors=${camp.survivors.length} points=${camp.points} enemySupply=${JSON.stringify(camp.enemySupply)} enemyHard=${r.state.enemyHard} carried=${carriedStr}`,
+      `[${faction}${difficulty === 'hard' ? '/hard' : ''}] ${def.id} result=${r.result} time=${r.time}s lost=${ownLost}/${startUnits} survivors=${camp.survivors.length} points=${camp.points} enemySupply=${JSON.stringify(camp.enemySupply)} enemyHard=${r.state.enemyHard} carried=${carriedStr} ranks=${ranks.join('/')} promoted=${promoted}`,
     );
   }
 
