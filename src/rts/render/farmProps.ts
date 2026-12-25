@@ -7,6 +7,7 @@ import { MAP_HALF_M } from '../config';
 import { COVER, type GameMap } from '../map/gameMap';
 import { fieldInfo } from './groundField';
 import { type Prop, PropField, type PropModel } from './propField';
+import type { QualityPreset } from './textureBudget';
 
 export const FARM = { tractorRed: 0, tractorBlue: 1, picket: 2, rail: 3, concrete: 4, bale: 5 } as const;
 
@@ -29,7 +30,8 @@ export const FENCE_ROAD_M = 5.7;
 type Seg = [number, number, number, number];
 
 /** Share of the possible spots that get something, and the draw distance (m), per preset. */
-export function farmQuality(preset: 'high' | 'low' | 'minimal'): { density: number; distance: number } {
+export function farmQuality(preset: QualityPreset): { density: number; distance: number } {
+  if (preset === 'ultra') return { density: 1, distance: 1500 };
   if (preset === 'high') return { density: 1, distance: 700 };
   if (preset === 'low') return { density: 0.7, distance: 450 };
   return { density: 0.35, distance: 260 };
@@ -204,7 +206,7 @@ export function placeFarmProps(map: GameMap, density: number): Prop[] {
 }
 
 export class FarmProps extends PropField {
-  constructor(map: GameMap, preset: 'high' | 'low' | 'minimal', shadows: boolean) {
+  constructor(map: GameMap, preset: QualityPreset, shadows: boolean) {
     const q = farmQuality(preset);
     super(map, placeFarmProps(map, q.density), MODELS, shadows, q.distance);
   }

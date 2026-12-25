@@ -171,10 +171,56 @@ for (int tkI = 0; tkI < ${n}; tkI++) {
 }
 #endif`;
 
+/**
+ * The sun's shadow from two maps (ultra preset): the sharp one inside its box, the wide one of the
+ * black second light beyond it, with a soft change between them and a fade at the outer edge.
+ */
+const TWO_MAPS = /* glsl */ `
+#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
+float tkSunShadow() {
+  vec2 a = abs(vDirectionalShadowCoord[0].xy / vDirectionalShadowCoord[0].w - 0.5) * 2.0;
+  float k = smoothstep(0.84, 0.97, max(a.x, a.y));
+  float sharp = 1.0;
+  float wide = 1.0;
+  DirectionalLightShadow s;
+  if (k < 1.0) {
+    s = directionalLightShadows[0];
+    sharp = getShadow(directionalShadowMap[0], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[0]);
+  }
+  if (k > 0.0) {
+    s = directionalLightShadows[1];
+    wide = getShadow(directionalShadowMap[1], s.shadowMapSize, s.shadowIntensity, s.shadowBias, s.shadowRadius, vDirectionalShadowCoord[1]);
+    vec2 b = abs(vDirectionalShadowCoord[1].xy / vDirectionalShadowCoord[1].w - 0.5) * 2.0;
+    wide = mix(wide, 1.0, smoothstep(0.85, 0.99, max(b.x, b.y)));
+  }
+  return mix(sharp, wide, k);
+}
+#endif`;
+
+/** Makes the first directional light read both maps and skips the lighting of the second one. */
+function twoShadowMaps(C: Record<string, string>): void {
+  const lights = C.lights_fragment_begin!;
+  const from = lights.indexOf('DirectionalLight directionalLight;');
+  const loopEnd = lights.indexOf('#pragma unroll_loop_end', from);
+  const loop = lights.slice(from, loopEnd);
+  const shadow = /directLight\.color \*= \( directLight\.visible && receiveShadow \) \? (getShadow\( directionalShadowMap[^;]*vDirectionalShadowCoord\[ i \] \)) : 1\.0;/;
+  const direct = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  if (from < 0 || !shadow.test(loop) || !loop.includes(direct)) throw new Error('directional shadow anchor missing');
+  const patched = loop
+    .replace(shadow, `#if NUM_DIR_LIGHT_SHADOWS > 1
+		directLight.color *= ( UNROLLED_LOOP_INDEX == 0 && directLight.visible && receiveShadow ) ? tkSunShadow() : 1.0;
+		#else
+		$&
+		#endif`)
+    .replace(direct, `#if UNROLLED_LOOP_INDEX == 0\n\t\t${direct}\n\t\t#endif`);
+  C.lights_fragment_begin = lights.slice(0, from) + patched + lights.slice(loopEnd);
+  C.shadowmap_pars_fragment = `${C.shadowmap_pars_fragment}\n${TWO_MAPS}`;
+}
+
 let installed = false;
 
 /** Patches three's shader chunks. Must run before the first material compiles. */
-export function installAtmosphere(octaves: number, pools = 0): void {
+export function installAtmosphere(octaves: number, pools = 0, farShadows = false): void {
   if (installed) return;
   installed = true;
   poolSlots = pools;
@@ -195,6 +241,7 @@ float tkCloudSh = tk_cloudShadow(tkWp);
 ${pools > 0 ? POOL_LIGHTS(pools) : ''}
 ${block}`)
     .replace(anchor, `${anchor}\n\t\tdirectLight.color *= tkCloudSh;`);
+  if (farShadows) twoShadowMaps(C);
 
   for (const lib of Object.values(THREE.ShaderLib)) {
     if ('fogColor' in lib.uniforms || 'directionalLights' in lib.uniforms) Object.assign(lib.uniforms, UNIFORMS);

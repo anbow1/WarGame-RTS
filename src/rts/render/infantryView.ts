@@ -20,6 +20,8 @@ export const INFANTRY_RANGE_LOD = 1200;
 export const INFANTRY_RANGE = 450;
 /** beyond this distance a model with a far mesh draws that one */
 export const INFANTRY_LOD_DISTANCE = 120;
+/** the same on the ultra preset */
+export const INFANTRY_LOD_DISTANCE_ULTRA = 320;
 const CAPACITY = 2000;
 /** a fallen man lies on the ground this long (seconds) before he is removed */
 const CORPSE_TIME = 12;
@@ -109,6 +111,7 @@ export class InfantryView {
   readonly stats = { drawn: 0, culled: 0 };
   /** the frustum test can be switched off to compare */
   cull = true;
+  lodDistance = INFANTRY_LOD_DISTANCE;
   private readonly batches = new Map<InfantryModel, Batch>();
   private readonly states = new Map<number, ManState[]>();
   private readonly frustum = new THREE.Frustum();
@@ -216,7 +219,7 @@ export class InfantryView {
       return;
     }
     const batch = this.batch(model);
-    const far = d2 > INFANTRY_LOD_DISTANCE * INFANTRY_LOD_DISTANCE;
+    const far = d2 > this.lodDistance * this.lodDistance;
     let states = this.states.get(u.id);
     if (!states) {
       states = [];

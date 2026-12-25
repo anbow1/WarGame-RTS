@@ -3,8 +3,9 @@
 
 import * as THREE from 'three';
 import { applyAtmosphere, driftClouds, installAtmosphere, makeSky, thinFog } from './atmosphere';
-import { type DeviceInfo, detectDeviceInfo, isIosDevice, type QualityPreset } from './textureBudget';
+import { type DeviceInfo, detectDeviceInfo, isIosDevice, isRich, type QualityPreset } from './textureBudget';
 import { HDR_OUTPUT, PostProcess } from './post';
+import type { WaterMirror } from './waterMirror';
 import { weather } from './weather';
 
 export interface RtsQuality {
@@ -28,9 +29,22 @@ export interface RtsQuality {
   bushes: { distance: number; density: number };
   /** villages beyond this are drawn as simple houses (m) */
   houseDistance: number;
+  /** a second shadow map, for everything beyond the sharp one around the camera's target */
+  farShadows?: boolean;
+  /** the river mirrors its banks (waterMirror.ts) */
+  mirror?: boolean;
+  /** share of forest cells that also get a young tree between the big ones (looks only) */
+  treeFill?: number;
+  /** the picture is drawn at least this many times larger than the window, then scaled down (small screens only) */
+  supersample?: number;
 }
 
-export const RTS_QUALITY: Record<'high' | 'low' | 'minimal', RtsQuality> = {
+export const RTS_QUALITY: Record<QualityPreset, RtsQuality> = {
+  ultra: {
+    shadows: true, shadowMapSize: 6144, farShadows: true, pixelRatioCap: 2, supersample: 1.4, antialias: true, post: true, mirror: true,
+    treeFull: 240, treeLite: 480, treeDistance: 7000, treeFill: 0.8, ground: 'full', grass: { radius: 130, density: 46 },
+    bushes: { distance: 2600, density: 1 }, houseDistance: 2600,
+  },
   high: { shadows: true, shadowMapSize: 4096, pixelRatioCap: 2, antialias: true, post: true, treeFull: 100, treeLite: 380, treeDistance: 4200, ground: 'full', grass: { radius: 75, density: 34 }, bushes: { distance: 1500, density: 1 }, houseDistance: 1100 },
   low: { shadows: false, shadowMapSize: 2048, pixelRatioCap: 1, antialias: false, treeFull: 50, treeLite: 220, treeDistance: 2600, ground: 'lite', grass: { radius: 38, density: 15 }, bushes: { distance: 800, density: 0.7 }, houseDistance: 350 },
   minimal: { shadows: false, shadowMapSize: 1024, pixelRatioCap: 0.75, antialias: false, treeFull: 25, treeLite: 120, treeDistance: 1500, ground: 'flat', grass: null, bushes: { distance: 400, density: 0.35 }, houseDistance: 90 },
@@ -38,13 +52,13 @@ export const RTS_QUALITY: Record<'high' | 'low' | 'minimal', RtsQuality> = {
 
 /** Applies iOS/iPadOS renderer caps (pixel ratio, shadow map size, antialias) for a quality preset. */
 export function qualityForDevice(preset: QualityPreset, device: DeviceInfo = detectDeviceInfo()): RtsQuality {
-  const base = RTS_QUALITY[preset];
-  if (!isIosDevice(device)) return base;
+  if (!isIosDevice(device)) return RTS_QUALITY[preset];
+  const base = RTS_QUALITY[preset === 'ultra' ? 'high' : preset];
   return {
     ...base,
     shadowMapSize: Math.min(base.shadowMapSize, 1024),
-    pixelRatioCap: Math.min(base.pixelRatioCap, preset === 'high' ? 1.5 : 1),
-    antialias: preset === 'high',
+    pixelRatioCap: Math.min(base.pixelRatioCap, isRich(preset) ? 1.5 : 1),
+    antialias: isRich(preset),
     post: false,
   };
 }
@@ -66,18 +80,26 @@ export interface CanvasMetrics {
   bufferHeight: number;
 }
 
+/** Supersampling stops at this many pixels (4K): beyond it the screen is fine enough by itself. */
+const SUPERSAMPLE_MAX_PIXELS = 3840 * 2160;
+
 /** Computes CSS size, effective pixel ratio, and integer WebGL backing-buffer dimensions. */
 export function computeCanvasMetrics(
   viewportWidth: number,
   viewportHeight: number,
   devicePixelRatio: number,
   pixelRatioCap: number,
+  supersample = 0,
 ): CanvasMetrics {
   const cssWidth = Math.max(1, Math.round(viewportWidth));
   const cssHeight = Math.max(1, Math.round(viewportHeight));
   const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
   const cap = Number.isFinite(pixelRatioCap) && pixelRatioCap > 0 ? pixelRatioCap : 1;
-  const pixelRatio = Math.min(dpr, cap);
+  let pixelRatio = Math.min(dpr, cap);
+  if (supersample > pixelRatio) {
+    const most = Math.sqrt(SUPERSAMPLE_MAX_PIXELS / (cssWidth * cssHeight));
+    pixelRatio = Math.max(pixelRatio, Math.min(supersample, cap, most));
+  }
   return {
     cssWidth,
     cssHeight,
@@ -97,6 +119,11 @@ export function isCoarseTouchDevice(): boolean {
   return coarse && !fine;
 }
 
+/** Tablets and phones are not offered the ultra preset at all. */
+export function ultraAllowed(device: DeviceInfo = detectDeviceInfo(), coarseNoFine: boolean = isCoarseTouchDevice()): boolean {
+  return !isIosDevice(device) && !coarseNoFine;
+}
+
 /** Chooses the initial graphics preset: stored choice wins, else 'minimal' on iOS/coarse-touch tablets. */
 export function resolveInitialQuality(
   stored: string | null | undefined,
@@ -104,6 +131,7 @@ export function resolveInitialQuality(
   coarseNoFine: boolean = isCoarseTouchDevice(),
 ): QualityPreset {
   if (stored === 'high' || stored === 'low' || stored === 'minimal') return stored;
+  if (stored === 'ultra' && ultraAllowed(device, coarseNoFine)) return stored;
   return isIosDevice(device) || coarseNoFine ? 'minimal' : 'high';
 }
 
@@ -190,13 +218,28 @@ export const SUN_DIR = new THREE.Vector3(-0.45, 0.72, 0.52).normalize();
 /** depth range of the sun's shadow camera (m) */
 const SHADOW_NEAR = 10;
 const SHADOW_FAR = 6000;
+/** size of the ultra preset's wide map */
+const FAR_SHADOW_MAP = 4096;
 
 /**
  * Shadow offsets for a given texel size (m). They must follow the texel: too large and a vehicle's
  * shadow disappears close up, too small and flat ground shadows itself when zoomed out.
  */
-export function shadowBias(texel: number): { bias: number; normalBias: number } {
-  return { bias: -(0.03 + texel * 0.6) / (SHADOW_FAR - SHADOW_NEAR), normalBias: 0.02 + texel * 0.8 };
+export function shadowBias(texel: number, range = SHADOW_FAR - SHADOW_NEAR): { bias: number; normalBias: number } {
+  return { bias: -(0.03 + texel * 0.6) / range, normalBias: 0.02 + texel * 0.8 };
+}
+
+/** Half side (m) of the shadow box around the camera's target: small shadows (vehicles, men) exist only in it. */
+function nearShadowBox(viewDist: number): number {
+  return Math.min(2600, Math.max(160, viewDist * 1.1));
+}
+
+/** Half sides of the ultra preset's two shadow boxes and how far the wide one is pushed ahead (m). */
+export function shadowBoxes(viewDist: number): { near: number; far: number; ahead: number } {
+  const near = nearShadowBox(viewDist);
+  const far = Math.min(4200, Math.max(1300, viewDist * 2.6));
+  // pushed ahead, it must still hold all of the near box, which it takes over from
+  return { near, far, ahead: Math.min(far * 0.55, far - near) };
 }
 
 export class RtsScene {
@@ -208,6 +251,11 @@ export class RtsScene {
   readonly hemi = new THREE.HemisphereLight(this.weather.hemiSky, this.weather.hemiGround, this.weather.hemiIntensity);
   /** sun direction (towards the sun) */
   readonly sunDir = (this.weather.sun ? SUN_DIR.set(...this.weather.sun).normalize() : SUN_DIR).clone();
+
+  private sunFar: THREE.DirectionalLight | null = null;
+  private frame = 0;
+  /** the river's mirror image, on the ultra preset (set by main.ts) */
+  mirror: WaterMirror | null = null;
 
   onContextLost?: () => void;
   onContextRestored?: () => void;
@@ -226,7 +274,7 @@ export class RtsScene {
   ) {
     this.quality = capIosQuality(quality, this.isIos);
     const vp = readViewportSize();
-    const initial = computeCanvasMetrics(vp.width, vp.height, vp.dpr, this.quality.pixelRatioCap);
+    const initial = computeCanvasMetrics(vp.width, vp.height, vp.dpr, this.quality.pixelRatioCap, this.quality.supersample);
     // Size the canvas before WebGL context creation so Safari does not lock a 300x150 backing store;
     // keep CSS layout driven by #view { position: fixed; inset: 0; width: 100%; height: 100% }.
     canvas.width = initial.bufferWidth;
@@ -235,9 +283,9 @@ export class RtsScene {
     canvas.style.height = '';
 
     // patches three's shader chunks, so it must come before the first material compiles
-    installAtmosphere(this.quality.ground === 'full' ? 3 : this.quality.ground === 'lite' ? 2 : 1, this.poolSlots);
+    installAtmosphere(this.quality.ground === 'full' ? 3 : this.quality.ground === 'lite' ? 2 : 1, this.poolSlots, this.quality.farShadows);
     applyAtmosphere(this.weather, this.sunDir);
-    if (this.quality.post && !this.isIos) this.post = new PostProcess();
+    if (this.quality.post && !this.isIos) this.post = new PostProcess(this.quality.farShadows === true);
     // with post-processing the scene target is the multisampled one
     const antialias = !this.post && (this.quality.antialias ?? this.quality.shadows);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
@@ -283,9 +331,19 @@ export class RtsScene {
 
     this.sun.castShadow = this.quality.shadows;
     if (this.quality.shadows) {
-      this.sun.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
+      const size = Math.min(this.quality.shadowMapSize, this.renderer.capabilities.maxTextureSize);
+      this.sun.shadow.mapSize.set(size, size);
     }
     this.scene.add(this.sun, this.sun.target, this.hemi);
+    if (this.quality.shadows && this.quality.farShadows) {
+      // black: it only carries the second shadow map, which the sun's own light reads (atmosphere.ts)
+      const far = new THREE.DirectionalLight(0x000000, 0);
+      far.castShadow = true;
+      far.shadow.mapSize.set(FAR_SHADOW_MAP, FAR_SHADOW_MAP);
+      far.shadow.autoUpdate = false;
+      this.sunFar = far;
+      this.scene.add(far, far.target);
+    }
   }
 
   setQuality(q: RtsQuality): void {
@@ -304,7 +362,7 @@ export class RtsScene {
 
   resize(): void {
     const { width, height, dpr } = readViewportSize();
-    const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap);
+    const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap, this.quality.supersample);
     this.lastViewportW = m.cssWidth;
     this.lastViewportH = m.cssHeight;
     this.lastDpr = dpr;
@@ -312,6 +370,7 @@ export class RtsScene {
     // Update size and pixelRatio in one step without overriding CSS width/height 100%.
     this.renderer.setDrawingBufferSize(m.cssWidth, m.cssHeight, m.pixelRatio);
     this.post?.setSize(this.canvas.width, this.canvas.height);
+    this.mirror?.setSize(this.canvas.width, this.canvas.height);
     this.renderer.setScissor(0, 0, m.cssWidth, m.cssHeight);
     this.renderer.setScissorTest(false);
     this.camera.aspect = m.cssWidth / m.cssHeight;
@@ -325,28 +384,58 @@ export class RtsScene {
       this.sun.castShadow = false;
       return;
     }
-    const extent = Math.min(2600, Math.max(160, viewDist * 1.1));
-    const cam = this.sun.shadow.camera;
+    const cast = viewDist < 3500;
+    this.sun.castShadow = cast;
+    if (!this.sunFar) {
+      this.placeShadowBox(this.sun, x, y, z, nearShadowBox(viewDist));
+      return;
+    }
+    // two maps: a sharp one around the target and a wide, coarse one ahead of the camera
+    const boxes = shadowBoxes(viewDist);
+    this.placeShadowBox(this.sun, x, y, z, boxes.near);
+    this.sunFar.castShadow = cast;
+    // the wide map moves little from frame to frame: a third of the frames is enough
+    if (this.frame++ % 3 !== 0) return;
+    const ahead = new THREE.Vector2(x - this.camera.position.x, z - this.camera.position.z);
+    const len = ahead.length();
+    // looking straight down there is no "ahead"
+    const push = len > 1 ? (boxes.ahead * Math.min(1, len / Math.max(1, viewDist))) / len : 0;
+    this.placeShadowBox(this.sunFar, x + ahead.x * push, y, z + ahead.y * push, boxes.far, 7000);
+    this.sunFar.shadow.needsUpdate = true;
+  }
+
+  /** Centres a light's square shadow box (half side `extent`) on a ground point, seen from `dist` metres towards the sun. */
+  private placeShadowBox(light: THREE.DirectionalLight, x: number, y: number, z: number, extent: number, dist = SHADOW_FAR / 2): void {
+    const cam = light.shadow.camera;
     cam.left = -extent;
     cam.right = extent;
     cam.top = extent;
     cam.bottom = -extent;
     cam.near = SHADOW_NEAR;
-    cam.far = SHADOW_FAR;
+    cam.far = dist * 2;
     cam.updateProjectionMatrix();
     // snap to shadow texels so the shadows do not shimmer while panning
-    const texel = (extent * 2) / this.quality.shadowMapSize;
-    Object.assign(this.sun.shadow, shadowBias(texel));
+    const texel = (extent * 2) / light.shadow.mapSize.x;
+    Object.assign(light.shadow, shadowBias(texel, dist * 2 - SHADOW_NEAR));
     const sx = Math.round(x / texel) * texel;
     const sz = Math.round(z / texel) * texel;
-    this.sun.target.position.set(sx, y, sz);
-    this.sun.position.set(sx + this.sunDir.x * 3000, y + this.sunDir.y * 3000, sz + this.sunDir.z * 3000);
-    this.sun.castShadow = viewDist < 3500;
+    light.target.position.set(sx, y, sz);
+    light.position.set(sx + this.sunDir.x * dist, y + this.sunDir.y * dist, sz + this.sunDir.z * dist);
   }
 
   /** Night lights (fires, flashes, flares) this preset can afford; none by day. */
   get poolSlots(): number {
     return !this.weather.night ? 0 : this.quality.ground === 'full' ? 10 : this.quality.ground === 'lite' ? 6 : 4;
+  }
+
+  /** Leaves out the dearest parts of the ultra preset; false when there is nothing left to leave out. */
+  easeUltra(): boolean {
+    if (!this.quality.supersample && !this.mirror) return false;
+    this.quality = { ...this.quality, supersample: 0 };
+    this.mirror?.dispose();
+    this.mirror = null;
+    this.resize();
+    return true;
   }
 
   /** True while ambient occlusion and glow are on. */
@@ -373,7 +462,7 @@ export class RtsScene {
   render(): void {
     if (this.contextLost || this.renderer.getContext().isContextLost()) return;
     const { width, height, dpr } = readViewportSize();
-    const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap);
+    const m = computeCanvasMetrics(width, height, dpr, this.quality.pixelRatioCap, this.quality.supersample);
     if (
       m.cssWidth !== this.lastViewportW ||
       m.cssHeight !== this.lastViewportH ||
@@ -386,6 +475,7 @@ export class RtsScene {
     }
     driftClouds(performance.now() / 1000);
     this.renderer.info.reset();
+    this.mirror?.render(this.renderer, this.scene, this.camera);
     if (this.post) this.post.render(this.renderer, this.scene, this.camera);
     else this.renderer.render(this.scene, this.camera);
   }

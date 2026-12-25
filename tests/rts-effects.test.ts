@@ -3,16 +3,16 @@ import { impactCloud, isRocketRound, particleDepthAlpha, smokeScreenAlphaFade, s
 
 describe('effects helpers', () => {
   it('small rounds leave no lingering cloud', () => {
-    expect(impactCloud(0.6, true).puffs).toBe(0);
-    expect(impactCloud(1.15, true).puffs).toBe(0);
+    expect(impactCloud(0.6, 1).puffs).toBe(0);
+    expect(impactCloud(1.15, 1).puffs).toBe(0);
   });
   it('heavy rounds leave a long cloud that scales and is halved on low quality', () => {
-    const hi = impactCloud(5, true);
-    const lo = impactCloud(5, false);
+    const hi = impactCloud(5, 1);
+    const lo = impactCloud(5, 0.5);
     expect(hi.life).toBeGreaterThanOrEqual(18);
     expect(hi.life).toBeLessThanOrEqual(28);
     expect(lo.puffs).toBeLessThan(hi.puffs);
-    expect(impactCloud(8, true).radius).toBeGreaterThan(impactCloud(3, true).radius);
+    expect(impactCloud(8, 1).radius).toBeGreaterThan(impactCloud(3, 1).radius);
   });
   it('trail spacing is longer on low quality', () => {
     expect(trailSpacing(false)).toBeGreaterThan(trailSpacing(true));

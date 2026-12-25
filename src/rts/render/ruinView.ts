@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { hash2 } from '../../core/rng';
 import type { Building } from '../map/mapgen';
-import { applyTextureBudget, type TextureBudget } from './textureBudget';
+import { applyTextureBudget, type QualityPreset, type TextureBudget } from './textureBudget';
 
 const URL_RUINS = `${import.meta.env.BASE_URL}models/rts/ruins/ruins.glb`;
 
@@ -39,8 +39,8 @@ export interface RuinPiece {
 }
 
 /** How many loose brick heaps lie around a ruin on each preset. */
-export function ruinHeaps(preset: 'high' | 'low' | 'minimal'): number {
-  return preset === 'high' ? 5 : preset === 'low' ? 3 : 1;
+export function ruinHeaps(preset: QualityPreset): number {
+  return preset === 'ultra' ? 9 : preset === 'high' ? 5 : preset === 'low' ? 3 : 1;
 }
 
 /** Rubble, timber and wall pieces of the ruin of building `b`, `height` m tall before it fell. */

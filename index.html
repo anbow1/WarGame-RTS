@@ -126,6 +126,7 @@
               </label>
               <label>Grafika
                 <select id="set-quality">
+                  <option value="ultra">ultra (mocny komputer)</option>
                   <option value="high">wysoka (cienie)</option>
                   <option value="low">niska</option>
                   <option value="minimal">minimalna</option>
@@ -154,6 +155,8 @@
             </div>
             <button id="btn-start">Rozpocznij</button>
             <button id="btn-load-start" style="display: none">Wczytaj grę</button>
+            <button type="button" class="desktop-only" data-desktop="fullscreen" title="Pełny ekran albo okno [F11]">Pełny ekran / okno</button>
+            <button type="button" class="desktop-only" data-desktop="quit">Wyjdź z gry</button>
           </div>
           <div class="menu-campaign">
             <h2>Kampania</h2>
@@ -298,6 +301,9 @@
           <button id="ig-save">Zapisz grę</button>
           <button id="ig-load">Wczytaj grę</button>
           <button id="ig-restart">Od nowa</button>
+          <button type="button" class="desktop-only" data-desktop="fullscreen" title="Pełny ekran albo okno [F11]">Pełny ekran / okno</button>
+          <button id="ig-save-quit" type="button" class="desktop-only">Zapisz i wyjdź</button>
+          <button type="button" class="desktop-only" data-desktop="quit">Wyjdź bez zapisu</button>
         </div>
         <div class="row ig-speed">
           <span>Prędkość gry</span>

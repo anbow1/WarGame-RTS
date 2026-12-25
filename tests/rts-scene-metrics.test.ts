@@ -67,8 +67,8 @@ describe('RtsScene canvas metrics and initial quality', () => {
     expect(resolveInitialQuality('minimal', desktop, false)).toBe('minimal');
 
     // Invalid stored value falls back to device default
-    expect(resolveInitialQuality('ultra', ipad, false)).toBe('minimal');
-    expect(resolveInitialQuality('ultra', desktop, false)).toBe('high');
+    expect(resolveInitialQuality('nonsense', ipad, false)).toBe('minimal');
+    expect(resolveInitialQuality('nonsense', desktop, false)).toBe('high');
   });
 
   it('detects coarse-touch-only devices without fine pointers', () => {

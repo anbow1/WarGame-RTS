@@ -7,6 +7,7 @@ import { tileableFbm } from '../../core/noise';
 import { G } from '../../render/shaderPatch';
 import { CELL_M, GRID_N, MAP_HALF_M, MAP_SIZE_M, WATER_LEVEL_M } from '../config';
 import type { GameMap } from '../map/gameMap';
+import { MIRROR } from './waterMirror';
 
 /** depth (m) that maps to the top of the depth texture's range */
 const MAX_DEPTH_M = 4;
@@ -44,7 +45,8 @@ function rippleTexture(): THREE.DataTexture {
   return t;
 }
 
-export function buildWater(map: GameMap): THREE.Mesh {
+/** `mirror`: the shader also reads the reflection of the banks (waterMirror.ts). */
+export function buildWater(map: GameMap, mirror = false): THREE.Mesh {
   const depth = new THREE.DataTexture(waterDepths(map.heights), GRID_N, GRID_N, THREE.RedFormat, THREE.UnsignedByteType);
   depth.unpackAlignment = 1;
   depth.magFilter = depth.minFilter = THREE.LinearFilter;
@@ -80,7 +82,25 @@ export function buildWater(map: GameMap): THREE.Mesh {
           wS *= mix(0.35, 1.0, wDeep) / (1.0 + length(vViewPosition) * 0.006);
           normal = normalize((viewMatrix * vec4(-wS.x, 1.0, -wS.y, 0.0)).xyz);
         }`);
+    if (mirror) {
+      Object.assign(shader.uniforms, { wMirror: MIRROR.map, wMirrorM: MIRROR.matrix, wMirrorOn: MIRROR.on });
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform sampler2D wMirror;\nuniform mat4 wMirrorM;\nuniform float wMirrorOn;')
+        .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        if (wMirrorOn > 0.0) {
+          vec4 wM = wMirrorM * vec4(vWp.x, ${WATER_LEVEL_M.toFixed(3)}, vWp.y, 1.0);
+          // the ripples bend the picture, less so far away where they are smaller than a pixel
+          vec2 wBend = ((wA.xy - 0.5) * 0.9 + (wB.yx - 0.5) * 0.7) * 0.09 / (1.0 + length(vViewPosition) * 0.01);
+          vec3 wSeen = min(texture2D(wMirror, clamp(wM.xy / wM.w + wBend, 0.002, 0.998)).rgb, vec3(8.0));
+          float wFr = 0.05 + 0.95 * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 4.0);
+          wFr *= 1.0 - wF * 0.8;
+          reflectedLight.indirectSpecular = mix(reflectedLight.indirectSpecular, wSeen * wFr, wMirrorOn);
+          // a shallow edge seen at a flat angle is a mirror too, not a window
+          diffuseColor.a = max(diffuseColor.a, wFr * wMirrorOn * smoothstep(0.0, 0.12, wD));
+        }`);
+    }
   };
+  if (mirror) mat.customProgramCacheKey = () => 'rts-water-mirror';
   mat.userData.__extraUniforms = [{ value: depth }, { value: ripple }];
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(MAP_SIZE_M, MAP_SIZE_M).rotateX(-Math.PI / 2), mat);
   mesh.position.y = WATER_LEVEL_M;

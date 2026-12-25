@@ -1,0 +1,41 @@
+{
+  "name": "zelazna-kurtyna",
+  "productName": "Żelazna Kurtyna",
+  "description": "Współczesna strategia czasu rzeczywistego",
+  "author": "anbow1",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "smoke": "electron . --smoke=smoke",
+    "win": "electron-builder --win --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.1"
+  },
+  "build": {
+    "appId": "io.github.anbow1.kurtyna",
+    "directories": { "output": "out" },
+    "files": ["main.cjs", "preload.cjs", "gameFiles.cjs", "smoke.cjs"],
+    "extraResources": [{ "from": "../dist", "to": "game", "filter": ["**/*", "!sw.js", "!**/*.map"] }],
+    "electronLanguages": ["pl", "en-US"],
+    "win": {
+      "target": [{ "target": "nsis", "arch": "x64" }, { "target": "zip", "arch": "x64" }],
+      "icon": "../public/icons/icon-512.png",
+      "executableName": "ZelaznaKurtyna"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Żelazna Kurtyna",
+      "installerLanguages": ["pl_PL"],
+      "language": "1045",
+      "artifactName": "ZelaznaKurtyna-instalator.exe"
+    },
+    "artifactName": "ZelaznaKurtyna-bez-instalacji.zip"
+  }
+}
