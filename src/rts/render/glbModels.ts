@@ -29,8 +29,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
-import { PLAYER_PKG, resolveForceSpec } from '../campaign/roles';
-import type { DepotKind, ForceDef, MissionDef } from '../campaign/types';
+import { SUPPORT_HELI } from '../campaign/mission';
+import { factionOnSide, PLAYER_PKG, resolveForceSpec } from '../campaign/roles';
+import type { DepotKind, ForceDef, MissionDef, WestFaction } from '../campaign/types';
 import { AIRSTRIKE, type Faction, factionSide, type MissionJetId, PACKAGES, packagesFor, type Side, START_FORCE } from '../config';
 import {
   applyTextureBudget,
@@ -445,7 +446,7 @@ export function matchUnitKeys(factions: readonly Faction[], extraKeys: Iterable<
  */
 export function missionUnitKeys(
   def: MissionDef,
-  playerFaction: 'pl' | 'nato',
+  west: WestFaction,
   extraKeys: Iterable<string> = [],
 ): string[] {
   const keys = new Set<string>(extraKeys);
@@ -455,45 +456,45 @@ export function missionUnitKeys(
     for (const u of pkg.units) keys.add(u);
     for (const p of pkg.passengers) keys.add(p);
   };
-  const addForce = (f: ForceDef) => {
-    const spec = resolveForceSpec(f, playerFaction);
+  const own = factionOnSide(def.playerSide, west);
+  const foe = factionOnSide((1 - def.playerSide) as Side, west);
+  const addForce = (f: ForceDef, faction: Faction) => {
+    const spec = resolveForceSpec(f, west, faction);
     for (const u of spec.units) keys.add(u);
     for (const p of spec.passengers) keys.add(p);
   };
-  for (const f of [...def.player.forces, ...(def.convoy?.forces ?? []), ...def.enemy.forces, ...(def.enemy.hardForces ?? [])]) {
-    addForce(f);
-  }
+  for (const f of [...def.player.forces, ...(def.convoy?.forces ?? [])]) addForce(f, own);
+  for (const f of [...def.enemy.forces, ...(def.enemy.hardForces ?? [])]) addForce(f, foe);
   for (const ev of def.events ?? []) {
     for (const act of ev.actions) {
       if (act.kind === 'reinforce') {
-        for (const f of act.forces) addForce(f);
+        for (const f of act.forces) addForce(f, own);
       } else if (act.kind === 'wave') {
-        for (const f of act.wave.forces) addForce(f);
-        for (const f of act.wave.hardForces ?? []) addForce(f);
+        for (const f of act.wave.forces) addForce(f, foe);
+        for (const f of act.wave.hardForces ?? []) addForce(f, foe);
       }
     }
   }
   for (const role of def.player.roles) {
-    addPkg(PLAYER_PKG[role][playerFaction]);
+    addPkg(PLAYER_PKG[role][own]);
   }
   if (def.enemy.buy !== false) {
-    for (const pkg of packagesFor(def.enemy.faction)) addPkg(pkg.id);
-    for (const pkg of START_FORCE[def.enemy.faction]) addPkg(pkg.id);
+    for (const pkg of packagesFor(foe)) addPkg(pkg.id);
+    for (const pkg of START_FORCE[foe]) addPkg(pkg.id);
   }
-  keys.add('jet_west');
-  if (def.enemy.buy !== false || def.enemy.points >= AIRSTRIKE[def.enemy.faction].cost) {
-    keys.add(factionSide(def.enemy.faction) === 0 ? 'jet_west' : 'jet_east');
+  keys.add(def.playerSide === 0 ? 'jet_west' : 'jet_east');
+  if (def.enemy.buy !== false || def.enemy.points >= AIRSTRIKE[foe].cost) {
+    keys.add(factionSide(foe) === 0 ? 'jet_west' : 'jet_east');
   }
+  // one side of every battle is Russia, which brings its own drones
   keys.add('drone_fpv');
-  if (def.enemy.faction === 'ru') {
-    keys.add('drone_orlan');
-    keys.add('drone_lancet');
-  }
+  keys.add('drone_orlan');
+  keys.add('drone_lancet');
   for (const d of def.depots ?? []) {
     keys.add(d.kind === 'ammo' ? 'depot_ammo' : 'depot_fuel');
   }
   if (def.support?.air?.kind === 'apache') {
-    keys.add('ah64');
+    keys.add(SUPPORT_HELI[def.playerSide].key);
   } else if (def.support?.air?.kind === 'jets') {
     if (def.support.air.aircraft.some((a) => a.id === 'f35')) keys.add('jet_f35');
   }

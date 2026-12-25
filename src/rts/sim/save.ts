@@ -7,7 +7,7 @@ import { CAMPAIGN_LAYOUT } from '../campaign/campaignMap';
 import { type MissionSaveData, MissionState } from '../campaign/mission';
 import { campaignAiDifficulty } from '../campaign/missionUi';
 import { missionById } from '../campaign/missions';
-import type { Area } from '../campaign/types';
+import type { Area, WestFaction } from '../campaign/types';
 import { type Faction, packagesFor, type Round, type Side, SPEC, type UnitKey } from '../config';
 import { GameMap } from '../map/gameMap';
 import { AiCommander } from './ai';
@@ -32,7 +32,7 @@ export interface SaveMeta {
   /** wall-clock time of the save (ms) */
   savedAt: number;
   camera: { tx: number; tz: number; dist: number; yaw: number; tilt: number };
-  mission?: { id: string; faction: 'pl' | 'nato'; difficulty?: 'normal' | 'hard'; timeLimit?: number; campaign?: boolean };
+  mission?: { id: string; faction: WestFaction; difficulty?: 'normal' | 'hard'; timeLimit?: number; campaign?: boolean };
 }
 
 /** Builds the map matching a saved game (campaign layout for missions, else random seed). */

@@ -1,6 +1,6 @@
 # Plan kampanii rosyjskiej
 
-Stan na 25 grudnia 2026. Propozycja, jeszcze nie zbudowana. Decyzje wyjściowe są w [KAMPANIA.md](KAMPANIA.md), rozdział 7, punkt 2: ta sama mapa, Rosja atakuje ze wschodu, Polska i NATO bronią punktów oporu, misje nie są lustrzanym odbiciem.
+Stan na 25 grudnia 2026. Gotowy jest etap 1: strona rosyjska i misja R1. Misje R2 do R6 są jeszcze planem. Decyzje wyjściowe są w [KAMPANIA.md](KAMPANIA.md), rozdział 7, punkt 2: ta sama mapa, Rosja atakuje ze wschodu, Polska i NATO bronią punktów oporu, misje nie są lustrzanym odbiciem.
 
 ## 1. Pomysł
 
@@ -25,7 +25,8 @@ Stan na 25 grudnia 2026. Propozycja, jeszcze nie zbudowana. Decyzje wyjściowe s
 ### R1: Punkt oporu Olszyny
 - **Sytuacja:** pierwsza linia obrony na wschodnim brzegu. Obrońca siedzi w domach, ma ppk i miny na głównej drodze.
 - **Gracz:** pluton T-72B3M, 2 BMP-2M z piechotą, 2 Chosty, saperzy, KAMAZ z amunicją, Pancyr.
-- **Wróg:** 2 drużyny w domach, zespół ppk, 1 BWP, w odwodzie 1 czołg.
+- **Wróg:** 2 drużyny w domach, drużyna z ppk w lesie nad drogą, 1 BWP, w odwodzie 1 czołg. Na trudnym jeszcze drużyna, BWP, drugie pole minowe i okop w lesie.
+- **Punkty na posiłki:** 300, czyli na przykład dwa BMP-2M z piechotą.
 - **Cele:** zdobądź i oczyść Olszyny w 30 minut. Dodatkowy: strać mniej niż 3 pojazdy.
 - **Nauka:** najpierw rozpoznanie i moździerze, potem saperzy, na końcu czołgi.
 
@@ -64,9 +65,9 @@ Stan na 25 grudnia 2026. Propozycja, jeszcze nie zbudowana. Decyzje wyjściowe s
 
 | Element | Misja | Wielkość |
 |---|---|---|
-| Kampania po stronie Rosji: wybór strony i przeciwnika, osobny zapis, paczki uzupełnień | wszystkie | średnia |
-| Pola minowe i okopy w danych misji (zasady już są w potyczce) | R1, R6 | mała |
-| Rosyjskie wsparcie na żądanie: Mi-28NM i Su-25 (modele już są) | R2, R6 | mała |
+| Kampania po stronie Rosji: wybór strony i przeciwnika, osobny zapis, paczki uzupełnień (gotowe) | wszystkie | średnia |
+| Pola minowe i okopy w danych misji (gotowe) | R1, R6 | mała |
+| Rosyjskie wsparcie na żądanie: Mi-28NM (gotowe) i Su-25 (modele już są) | R2, R6 | mała |
 | Haubice wroga zmieniające stanowisko po strzale | R2 | mała |
 | Wysadzenie mostu przez obrońcę z licznikiem | R3 | średnia |
 | Śmigłowce w falach wroga | R4 | mała |
@@ -76,7 +77,7 @@ Silnik misji od początku ma pole „strona gracza”, a przeciwnik umie bronić
 
 ## 4. Kolejność
 
-1. Kampania po stronie Rosji i misja R1.
+1. Kampania po stronie Rosji i misja R1 (gotowe).
 2. R2 i R3.
 3. R4 i R5.
 4. R6, przejście całej kampanii przeciw Polsce i NATO na obu poziomach.

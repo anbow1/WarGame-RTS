@@ -222,6 +222,17 @@ Przy okazji balansu na trudnym poziomie:
 - Skrypty testowe misji 4 i 5: na starcie sadzają pieszych do pustych wozów. Bez tego ocalałe drużyny szły na front pieszo.
 - Skrypt misji 5 dodatkowo: zamawia posiłki za punkty z misji (BWP z drużyną dla słabszej grupy), po zdobyciu węzła obsadza domy, szuka drużyny ukrytej w domu. Przedtem NATO wygrywało tę misję, graną osobno na zwykłym, w około 7 grach na 10 i test przechodził tylko dzięki szczęśliwym ziarnom. Teraz 10 na 10. Wniosek: nowy test balansu sprawdzaj raz na 10 ziarnach, nie tylko na 4 z testu.
 
+## Kampania rosyjska (2026-12-25, etap 1 z 4: strona rosyjska i misja R1)
+
+- Plan i podział na etapy: `docs/PLAN-ROSJA.md`. Misje są w `src/rts/campaign/missionsEast.ts` (`MISSIONS_EAST`), spis z zablokowanymi w `CAMPAIGN_CATALOG_EAST`. Dodanie misji: dane plus `available: true`, resztę menu robi samo.
+- Pole `faction` w zapisie, w starcie misji i w `MissionState.playerFaction` to zawsze strona ZACHODNIA (`WestFaction`): gracz w kampanii zachodniej, przeciwnik w rosyjskiej. Prawdziwą frakcję strony daje `factionOnSide(side, west)` z `roles.ts`. Siły wroga w misjach rosyjskich podaje się przez `unitsFor: { pl, nato }`.
+- Kampania ma swój identyfikator (`CampaignId`: `west`, `east`) i osobny zapis (`CAMPAIGN_SAVE_KEYS`). Stare zapisy bez identyfikatora to kampania zachodnia. Która kampania, mówi `campaignOf(def)`.
+- Nowe w danych misji: `fieldWorks` (pola minowe i okopy wroga, `hardOnly` tylko na trudnym) i rola `engineers`. Śmigłowiec na żądanie dla Rosji to Mi-28NM (`SUPPORT_HELI`).
+- Pojazd zaklinowany między domami wydostaje się sam także w misjach rosyjskich (`planDetour`). W zachodnich ta zasada jest dalej wyłączona, bo ich balans był strojony bez niej.
+- Skrypty testowe: wspólne części w `tests/scripts/east.ts` (moździerze z pamięcią celów, drony FPV, zakupy), misja w `tests/scripts/missionR1.ts`.
+- R1, wynik na 10 ziarnach (zwykły): przeciw Polsce 9 wygranych, przeciw NATO 10. Trudny: 3 na 8. Jazda wszystkim naraz po zaminowanej drodze przegrywa zawsze.
+- Przy strojeniu: okopana drużyna w lesie nad drogą była za mocna na zwykłym (moździerze zużywały na nią cały zapas), dlatego okop został tylko na trudnym.
+
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 
 - Gemini ma twardy limit 30 minut. Dłuższe strojenie balansu kończy się przekroczeniem czasu.

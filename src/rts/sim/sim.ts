@@ -496,7 +496,7 @@ export class Sim {
     }
     if (o.kind === 'move' || o.kind === 'unload' || o.kind === 'rearm' || o.kind === 'garrison' || o.kind === 'mine' || o.kind === 'dig') {
       if (u.garrison >= 0 && (o.kind !== 'garrison' || o.targetId !== u.garrison)) exitBuilding(this, u, o.x, o.z);
-      if (!this.setPath(u, o.x, o.z) && u.side === 0) this.message(u.side, `${u.spec.short}: brak przejazdu`);
+      if (!this.setPath(u, o.x, o.z) && u.side === (this.playerSide ?? 0)) this.message(u.side, `${u.spec.short}: brak przejazdu`);
     }
     // attack and embark re-plan as their targets move (orders.ts)
   }

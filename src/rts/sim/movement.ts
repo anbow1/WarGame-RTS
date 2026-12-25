@@ -369,9 +369,10 @@ function planDetour(sim: Sim, u: Unit, x: number, z: number, gx: number, gz: num
   const r = hullRadius(u) * 0.8 + 0.15;
   const start = map.pushOutOfBuildings(x, z, r) ?? { x, z };
   const sameSpot = u.wedgedN > 0 && Math.hypot(u.wedgedX - x, u.wedgedZ - z) < 15;
-  // after many vain tries at one spot any way out that leads closer will do (missions are balanced
-  // without it: there it would send vehicles out of a dead end straight into the enemy's fire)
-  const route = map.routeAroundBuildings(start.x, start.z, gx, gz, r, !sim.mission && sameSpot && u.wedgedN >= WEDGED_TRIES);
+  // after many vain tries at one spot any way out that leads closer will do (the western campaign is
+  // balanced without it: there it would send vehicles out of a dead end straight into the enemy's fire)
+  const anyWayOut = !sim.mission || sim.playerSide === 1;
+  const route = map.routeAroundBuildings(start.x, start.z, gx, gz, r, anyWayOut && sameSpot && u.wedgedN >= WEDGED_TRIES);
   if (!route || route.length === 0) {
     if (sameSpot) u.wedgedN++;
     else {

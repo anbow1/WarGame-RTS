@@ -1,8 +1,10 @@
 // Campaign mission definitions and campaign-level economy constants.
 
-import type { CampaignCatalogEntry, MissionDef, PlayerRole } from './types';
+import { CAMPAIGN_CATALOG_EAST, MISSIONS_EAST } from './missionsEast';
+import type { CampaignCatalogEntry, CampaignId, MissionDef, PlayerRole } from './types';
 
 export const CAMPAIGN_TOTAL_MISSIONS = 7;
+export const CAMPAIGN_TOTAL_MISSIONS_EAST = CAMPAIGN_CATALOG_EAST.length;
 
 export const CAMPAIGN_POINTS = {
   win: 60,
@@ -21,6 +23,7 @@ export const CAMPAIGN_ROLE_COST: Record<PlayerRole, number> = {
   aaTeam: 35,
   supply: 40,
   aa: 60,
+  engineers: 60,
   truck: 65,
   mortar: 90,
   ifv: 95,
@@ -1137,6 +1140,23 @@ export const MISSIONS: MissionDef[] = [
   },
 ];
 
+/** A mission of either campaign. */
 export function missionById(id: string): MissionDef | undefined {
-  return MISSIONS.find((m) => m.id === id);
+  return MISSIONS.find((m) => m.id === id) ?? MISSIONS_EAST.find((m) => m.id === id);
+}
+
+export function campaignOf(def: Pick<MissionDef, 'playerSide'>): CampaignId {
+  return def.playerSide === 1 ? 'east' : 'west';
+}
+
+export function campaignMissions(id: CampaignId): MissionDef[] {
+  return id === 'east' ? MISSIONS_EAST : MISSIONS;
+}
+
+export function campaignTotal(id: CampaignId): number {
+  return id === 'east' ? CAMPAIGN_TOTAL_MISSIONS_EAST : CAMPAIGN_TOTAL_MISSIONS;
+}
+
+export function campaignCatalog(id: CampaignId): CampaignCatalogEntry[] {
+  return id === 'east' ? CAMPAIGN_CATALOG_EAST : CAMPAIGN_CATALOG;
 }

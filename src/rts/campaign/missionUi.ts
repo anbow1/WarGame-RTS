@@ -1,13 +1,13 @@
 // Pure UI helpers for campaign briefing, mission HUD panel, and area overlay geometry.
 
-import { AIRSTRIKE, MISSION_JETS, type MissionJetId, type Side, SPEC, type UnitKey } from '../config';
+import { AIRSTRIKE, type Faction, FACTION_NAME, MISSION_JETS, type MissionJetId, type Side, SPEC, type UnitKey } from '../config';
 import { dilutedXp, RANK_NAME, RANK_XP, rankOf } from '../sim/experience';
 import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
-import { isUnitLiving, type MissionState, type ObjectiveStatus, resolveBridgeForObjective } from './mission';
+import { isUnitLiving, type MissionState, type ObjectiveStatus, resolveBridgeForObjective, SUPPORT_HELI } from './mission';
 import { missionById } from './missions';
-import { resolveForceSpec } from './roles';
-import type { Area, CampaignDifficulty, CarriedUnit, MissionDef } from './types';
+import { factionOnSide, resolveForceSpec } from './roles';
+import type { Area, CampaignDifficulty, CampaignId, CarriedUnit, MissionDef, WestFaction } from './types';
 
 /** Normalises a stored value (select, localStorage, old save) to a campaign difficulty. */
 export function parseCampaignDifficulty(v: unknown): CampaignDifficulty {
@@ -30,7 +30,7 @@ export function missionBriefing(def: MissionDef, d: CampaignDifficulty): string[
 
 export interface RetryInfo {
   missionId: string;
-  faction: 'pl' | 'nato';
+  faction: WestFaction;
   difficulty: CampaignDifficulty;
   campaign?: boolean;
 }
@@ -92,13 +92,27 @@ export function objectiveStatusMark(status: ObjectiveStatus): string {
   return '☐';
 }
 
+/** The faction chosen for the campaign, and the western side of a battle, from a stored or menu value. */
+export function parseCampFaction(v: unknown): Faction {
+  return v === 'nato' || v === 'ru' ? v : 'pl';
+}
+
+export function parseWest(v: unknown): WestFaction {
+  return v === 'nato' ? 'nato' : 'pl';
+}
+
+/** Who plays whom: "Polska", or "Rosja przeciw Polsce" in the Russian campaign. */
+export function campaignSides(id: CampaignId, west: WestFaction): string {
+  return id === 'east' ? `${FACTION_NAME.ru} przeciw ${west === 'pl' ? 'Polsce' : FACTION_NAME[west]}` : FACTION_NAME[west];
+}
+
 /** Lists the player's starting units in a mission for the briefing screen. */
-export function describeMissionForces(def: MissionDef, faction: 'pl' | 'nato'): string[] {
+export function describeMissionForces(def: MissionDef, west: WestFaction): string[] {
   const counts = new Map<UnitKey, number>();
   const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
 
   for (const force of [...def.player.forces, ...(def.convoy?.forces ?? [])]) {
-    const { units, passengers } = resolveForceSpec(force, faction);
+    const { units, passengers } = resolveForceSpec(force, west, factionOnSide(def.playerSide, west));
     for (const k of units) add(k);
     for (const k of passengers) add(k);
   }
@@ -112,12 +126,12 @@ export function describeMissionForces(def: MissionDef, faction: 'pl' | 'nato'): 
 }
 
 /** Lists fresh convoy units from `def.convoy` (used alongside carried-over escort forces on the briefing screen). */
-export function describeConvoyForces(def: MissionDef, faction: 'pl' | 'nato'): string[] {
+export function describeConvoyForces(def: MissionDef, west: WestFaction): string[] {
   if (!def.convoy) return [];
   const counts = new Map<UnitKey, number>();
   const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
   for (const force of def.convoy.forces) {
-    const { units, passengers } = resolveForceSpec(force, faction);
+    const { units, passengers } = resolveForceSpec(force, west, factionOnSide(def.playerSide, west));
     for (const k of units) add(k);
     for (const k of passengers) add(k);
   }
@@ -311,7 +325,7 @@ export type AirSupportPanelState =
 /**
  * Decides what the support panel's air-support button(s) show:
  * - skirmish: existing point-bought airstrike ("Nalot F-16C" / "Nalot Su-25SM3")
- * - campaign mission with `support.air`: AH-64E or fixed-wing F-16C / F-35A support with uses and cooldown
+ * - campaign mission with `support.air`: AH-64E (Mi-28NM for Russia) or fixed-wing F-16C / F-35A support with uses and cooldown
  * - campaign mission without `support.air`: not offered
  */
 export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelState {
@@ -344,10 +358,11 @@ export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelSt
       };
     }
     const usesLeft = air.usesLeft ?? 0;
+    const heli = SUPPORT_HELI[side].name;
     const text =
       usesLeft > 0 && cooldownLeft > 0
-        ? `Śmigłowce AH-64E (${usesLeft}) — ${Math.ceil(cooldownLeft)} s`
-        : `Śmigłowce AH-64E (${usesLeft}) [N]`;
+        ? `Śmigłowce ${heli} (${usesLeft}) — ${Math.ceil(cooldownLeft)} s`
+        : `Śmigłowce ${heli} (${usesLeft}) [N]`;
     return {
       offered: true,
       kind: 'apache',

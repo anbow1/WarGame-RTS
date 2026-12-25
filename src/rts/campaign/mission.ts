@@ -1,6 +1,6 @@
 // Campaign mission runtime: force spawning, objective tracking, win/loss rules and save state.
 
-import { BRIDGE, EDGE_MARGIN_M, MAP_HALF_M, MISSION_JETS, type MissionJetId, PACKAGES, packagesFor, type Package, type Side, SPEC, type UnitKey, WATER_LEVEL_M } from '../config';
+import { BRIDGE, EDGE_MARGIN_M, FIELD, MAP_HALF_M, MISSION_JETS, type MissionJetId, PACKAGES, packagesFor, type Package, type Side, SPEC, type UnitKey, WATER_LEVEL_M } from '../config';
 import { spawnAirstrike } from '../sim/air';
 import { type BridgeSimState, initDestructibleBridges } from '../sim/bridges';
 import { isEngaging } from '../sim/combat';
@@ -19,8 +19,8 @@ import { type ConvoyPlain, ConvoyState } from './convoy';
 import { missionById } from './missions';
 import { clampMorale, DEFAULT_START_MORALE, updateMorale } from './morale';
 import { findFreeSpot } from './placement';
-import { PLAYER_PKG, resolveForceSpec } from './roles';
-import type { CampaignDifficulty, CarriedUnit, EnemySupply, ForceDef, MissionDef, ObjectiveDef, Place } from './types';
+import { factionOnSide, PLAYER_PKG, resolveForceSpec } from './roles';
+import type { CampaignDifficulty, CarriedUnit, EnemySupply, ForceDef, MissionDef, ObjectiveDef, Place, WestFaction } from './types';
 
 export type ObjectiveStatus = 'active' | 'done' | 'failed';
 
@@ -115,7 +115,8 @@ export interface ActiveHeliSupport {
 
 export interface MissionSaveData {
   defId: string;
-  playerFaction: 'pl' | 'nato';
+  /** the western faction of the battle: the player's own, or the opponent when the player is Russia */
+  playerFaction: WestFaction;
   difficulty?: CampaignDifficulty;
   enemyHard?: boolean;
   campaign?: boolean;
@@ -158,7 +159,8 @@ export interface MissionSaveData {
 
 export class MissionState {
   defId: string;
-  playerFaction: 'pl' | 'nato';
+  /** the western faction of the battle: the player's own, or the opponent when the player is Russia */
+  playerFaction: WestFaction;
   difficulty: CampaignDifficulty;
   enemyHard: boolean;
   campaign = false;
@@ -205,7 +207,7 @@ export class MissionState {
 
   constructor(
     defId: string,
-    playerFaction: 'pl' | 'nato',
+    playerFaction: WestFaction,
     objectives: ObjectiveProgress[],
     startIds: number[],
     startVehicleIds: number[],
@@ -378,9 +380,9 @@ export function resolvePlace(sim: Sim, place: Place, side: Side = 0): { x: numbe
   return { x: place.x, z: place.z };
 }
 
-function spawnForce(sim: Sim, force: ForceDef, side: Side, playerFaction: 'pl' | 'nato'): Unit[] {
+function spawnForce(sim: Sim, force: ForceDef, side: Side, west: WestFaction): Unit[] {
   const before = sim.unitList.length;
-  const spec = resolveForceSpec(force, playerFaction);
+  const spec = resolveForceSpec(force, west, factionOnSide(side, west));
   const pkg = spec.pkg;
   const place = force.at;
 
@@ -624,7 +626,7 @@ function pickEntryRoadToward(sim: Sim, entry: { x: number; z: number }, towards:
   return bestRoad;
 }
 
-function spawnConvoyUnits(sim: Sim, def: MissionDef, playerSide: Side, playerFaction: 'pl' | 'nato'): ConvoyState | null {
+function spawnConvoyUnits(sim: Sim, def: MissionDef, playerSide: Side, west: WestFaction): ConvoyState | null {
   const convDef = def.convoy;
   if (!convDef) return null;
   const route = convDef.route.map((p) => resolvePlace(sim, p, playerSide));
@@ -642,7 +644,7 @@ function spawnConvoyUnits(sim: Sim, def: MissionDef, playerSide: Side, playerFac
   let cargoIdx = 0;
 
   for (const f of convDef.forces) {
-    const spec = resolveForceSpec(f, playerFaction);
+    const spec = resolveForceSpec(f, west, factionOnSide(playerSide, west));
     if ('entry' in f.at) {
       const entries = sim.map.entries.filter((e) => e.side === playerSide);
       const entry = entries[f.at.entry % entries.length]!;
@@ -659,7 +661,7 @@ function spawnConvoyUnits(sim: Sim, def: MissionDef, playerSide: Side, playerFac
         truckIds.push(u.id);
       }
     } else {
-      const spawned = spawnForce(sim, f, playerSide, playerFaction);
+      const spawned = spawnForce(sim, f, playerSide, west);
       for (const u of spawned) {
         if (u.isInfantry) continue;
         u.cargo = convDef.cargo?.[cargoIdx] ?? (cargoIdx % 2 === 0 ? 'fuel' : 'ammo');
@@ -782,7 +784,7 @@ export function forceStrength(keys: readonly UnitKey[]): number {
 export function setupMission(
   sim: Sim,
   def: MissionDef,
-  playerFaction: 'pl' | 'nato',
+  west: WestFaction,
   difficulty: CampaignDifficulty = 'normal',
   options?: SetupMissionOptions,
 ): MissionState {
@@ -832,7 +834,7 @@ export function setupMission(
   if (options?.carriedUnits !== undefined) {
     const floorResult = options.skipFloor
       ? { units: [...options.carriedUnits], toppedUp: false }
-      : applyMissionFloor(def, options.carriedUnits, playerFaction);
+      : applyMissionFloor(def, options.carriedUnits, west);
     toppedUp = floorResult.toppedUp;
     const groupEntries = def.player.groupAnchors ? Object.entries(def.player.groupAnchors) : [];
     if (groupEntries.length > 0) {
@@ -858,19 +860,19 @@ export function setupMission(
     }
     for (const f of def.player.forces) {
       if (!f.fixed) continue;
-      const spawned = spawnForce(sim, f, playerSide, playerFaction);
+      const spawned = spawnForce(sim, f, playerSide, west);
       const grp = f.group ?? null;
       for (const u of spawned) recordPlayerUnit(u, grp);
     }
   } else {
     for (const f of def.player.forces) {
-      const spawned = spawnForce(sim, f, playerSide, playerFaction);
+      const spawned = spawnForce(sim, f, playerSide, west);
       const grp = f.group ?? null;
       for (const u of spawned) recordPlayerUnit(u, grp);
     }
   }
 
-  const convoy = spawnConvoyUnits(sim, def, playerSide, playerFaction);
+  const convoy = spawnConvoyUnits(sim, def, playerSide, west);
 
   const isCampaign = Boolean(options?.campaign);
   let strengthTriggeredHard = false;
@@ -878,7 +880,7 @@ export function setupMission(
     const baseKeys: UnitKey[] = [];
     for (const f of def.player.forces) {
       if (f.fixed) continue;
-      const spec = resolveForceSpec(f, playerFaction);
+      const spec = resolveForceSpec(f, west, factionOnSide(playerSide, west));
       baseKeys.push(...spec.units, ...spec.passengers);
     }
     const base = forceStrength(baseKeys);
@@ -896,7 +898,7 @@ export function setupMission(
   const patrols: PatrolGroup[] = [];
   const counterattacks: CounterattackGroup[] = [];
   const spawnEnemyForce = (f: ForceDef) => {
-    const spawned = spawnForce(sim, f, enemySide, playerFaction);
+    const spawned = spawnForce(sim, f, enemySide, west);
     if (f.group !== undefined) {
       for (const u of spawned) u.missionGroup = f.group;
     }
@@ -1001,6 +1003,18 @@ export function setupMission(
     };
   });
 
+  const ownOnly: [boolean, boolean] = [enemySide === 0, enemySide === 1];
+  for (const f of def.fieldWorks?.mines ?? []) {
+    if (f.hardOnly && !enemyHard) continue;
+    const pt = resolvePlace(sim, f.at, enemySide);
+    sim.mineFields.push({ id: sim.nextId++, side: enemySide, x: pt.x, z: pt.z, heading: f.heading, mines: FIELD.mines, knownTo: [...ownOnly] });
+  }
+  for (const f of def.fieldWorks?.positions ?? []) {
+    if (f.hardOnly && !enemyHard) continue;
+    const pt = resolvePlace(sim, f.at, enemySide);
+    sim.works.push({ id: sim.nextId++, side: enemySide, x: pt.x, z: pt.z, heading: f.heading });
+  }
+
   if (def.bridges?.destructible) {
     initDestructibleBridges(sim, def.bridges.hp ?? BRIDGE.hp);
   }
@@ -1011,7 +1025,7 @@ export function setupMission(
     clearTimer: 0,
   }));
 
-  const state = new MissionState(def.id, playerFaction, objectives, startIds, startVehicleIds, difficulty, def, enemyHard);
+  const state = new MissionState(def.id, west, objectives, startIds, startVehicleIds, difficulty, def, enemyHard);
   state.campaign = isCampaign;
   state.toppedUp = toppedUp;
   state.convoy = convoy;
@@ -1057,7 +1071,7 @@ export function missionPackages(sim: Sim, side: Side): Package[] {
   if (!sim.mission) return packagesFor(sim.factions[side]);
   const def = missionById(sim.mission.defId);
   if (!def || side !== def.playerSide) return packagesFor(sim.factions[side]);
-  const faction = sim.mission.playerFaction;
+  const faction = factionOnSide(side, sim.mission.playerFaction);
   const out: Package[] = [];
   for (const role of def.player.roles) {
     const id = PLAYER_PKG[role][faction];
@@ -1962,7 +1976,13 @@ function updatePatrols(sim: Sim, state: MissionState): void {
   }
 }
 
-/** Calls mission-defined on-demand AH-64E air support onto `(x, z)` if uses and cooldown allow. */
+/** The helicopter each side gets as on-demand support. */
+export const SUPPORT_HELI: Record<Side, { key: UnitKey; name: string }> = {
+  0: { key: 'ah64', name: 'AH-64E' },
+  1: { key: 'mi28', name: 'Mi-28NM' },
+};
+
+/** Calls mission-defined on-demand helicopter support (AH-64E or Mi-28NM) onto `(x, z)` if uses and cooldown allow. */
 export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number): boolean {
   const state = sim.mission;
   if (!state || sim.winner >= 0 || state.result !== -1) return false;
@@ -1982,7 +2002,7 @@ export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number
   const edgeZ = tz;
   const heading = Math.atan2(tx - edgeX, tz - edgeZ);
 
-  const u = sim.spawn('ah64', side, edgeX, edgeZ, heading);
+  const u = sim.spawn(SUPPORT_HELI[side].key, side, edgeX, edgeZ, heading);
   u.aiControlled = true;
   u.holdFire = true;
   u.engageZone = { x: tx, z: tz, radius: MISSION_HELI_RADIUS_M };
@@ -2002,7 +2022,7 @@ export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number
     phase: 'inbound',
     stationUntil: -1,
   });
-  sim.message(side, 'Śmigłowiec AH-64E w drodze');
+  sim.message(side, `Śmigłowiec ${SUPPORT_HELI[side].name} w drodze`);
   return true;
 }
 
@@ -2065,7 +2085,7 @@ export function updateMissionAirSupport(sim: Sim): void {
         u.holdFire = true;
         u.orders = [{ kind: 'move', x: s.exitX, z: s.exitZ, fast: true }];
         sim.setPath(u, s.exitX, s.exitZ);
-        sim.message(s.side, 'Śmigłowiec AH-64E wraca do bazy');
+        sim.message(s.side, `Śmigłowiec ${SUPPORT_HELI[s.side].name} wraca do bazy`);
         kept.push(s);
         continue;
       }

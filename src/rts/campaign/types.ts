@@ -2,6 +2,12 @@
 
 import type { Faction, MissionJetId, Side, UnitKey } from '../config';
 
+/** The side that comes from the west: Poland or NATO. The other one is always Russia. */
+export type WestFaction = 'pl' | 'nato';
+
+/** The two campaigns: `west` is played as Poland or NATO, `east` as Russia against one of them. */
+export type CampaignId = 'west' | 'east';
+
 export interface SiteDef {
   name: string;
   z: number;
@@ -36,7 +42,7 @@ export type Place =
   | { site: string; dx: number; dz: number }
   | { x: number; z: number };
 
-export type PlayerRole = 'tank' | 'ifv' | 'truck' | 'mortar' | 'supply' | 'aa' | 'aaTeam';
+export type PlayerRole = 'tank' | 'ifv' | 'truck' | 'mortar' | 'supply' | 'aa' | 'aaTeam' | 'engineers';
 
 export type FloorRole = PlayerRole | 'infantry';
 
@@ -102,7 +108,9 @@ export interface CampaignSnapshot {
 
 export interface CampaignSave extends CampaignSnapshot {
   version: number;
-  faction: 'pl' | 'nato';
+  campaign: CampaignId;
+  /** the western side: the player in the west campaign, the opponent in the east one */
+  faction: WestFaction;
   difficulty: CampaignDifficulty;
   nextUnitSeq: number;
   lastSummary?: {
@@ -150,12 +158,12 @@ export interface CounterattackDef {
 
 export interface ForceDef {
   pkg?: string;
-  pkgFor?: Record<'pl' | 'nato', string>;
+  pkgFor?: Record<WestFaction, string>;
   role?: PlayerRole;
   units?: UnitKey[];
-  unitsFor?: Record<'pl' | 'nato', UnitKey[]>;
+  unitsFor?: Record<WestFaction, UnitKey[]>;
   passengers?: UnitKey[];
-  passengersFor?: Record<'pl' | 'nato', UnitKey[]>;
+  passengersFor?: Record<WestFaction, UnitKey[]>;
   at: Place;
   heading?: number;
   spacing?: number;
@@ -237,6 +245,13 @@ export interface BreakoutDef {
   ringRadius: number;
   escapeRadius: number;
   sectors?: number;
+}
+
+/** Minefields and prepared positions the enemy has had time to make. */
+export interface FieldWorksDef {
+  /** `heading`: the way the field or the position faces (rad), towards the attacker */
+  mines?: { at: Place; heading: number; hardOnly?: boolean }[];
+  positions?: { at: Place; heading: number; hardOnly?: boolean }[];
 }
 
 export interface MissionPhaseDef {
@@ -348,6 +363,7 @@ export interface MissionDef {
     groupNames?: Record<string, string>;
   };
   enemy: {
+    /** in the east campaign only a default: the player picks Poland or NATO as the opponent */
     faction: Faction;
     forces: ForceDef[];
     /** extra enemy forces spawned only on the 'hard' campaign difficulty */
@@ -365,6 +381,7 @@ export interface MissionDef {
   objectives: ObjectiveDef[];
   phases?: MissionPhaseDef[];
   depots?: DepotDef[];
+  fieldWorks?: FieldWorksDef;
   bridges?: { destructible: boolean; hp?: number };
   pocket?: PocketDef;
   breakout?: BreakoutDef;
