@@ -24,6 +24,20 @@ aktualizacje.
 - **iPad / iPhone:** otwórz adres w Safari z internetem → **Udostępnij** → **Do ekranu początkowego**.
   Uruchamiana z ikony działa na pełnym ekranie i offline.
 
+## Program na Windows
+
+Katalog `desktop/` pakuje tę samą grę jako program na Windows (Electron): własne okno, pełny ekran
+(F11 albo Alt+Enter), działa bez internetu. `.github/workflows/windows.yml` buduje go na GitHubie,
+instaluje na próbę, uruchamia bitwę i robi zdjęcie, a po pushu na `main` wkłada pliki do wydania
+**https://github.com/anbow1/WarGame-RTS/releases/tag/windows**.
+
+```bash
+npm run build                      # najpierw sama gra
+cd desktop && npm install
+npm start                          # uruchomienie na tym komputerze
+npm run win                        # instalator i zip w desktop/out/ (na Linuksie wymaga Wine)
+```
+
 ## Gra
 
 **Pole walki** — generowane z ziarna: wzgórza i grzbiety, rzeka z mostami i brodami, wsie i

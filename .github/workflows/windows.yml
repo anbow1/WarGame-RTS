@@ -1,0 +1,98 @@
+# Builds Żelazna Kurtyna as a Windows program (desktop/) and checks it on a real Windows: installs it,
+# starts a battle and takes a picture. From main it also puts the files on the "windows" release:
+#   https://github.com/anbow1/WarGame-RTS/releases/tag/windows
+# On other branches (only when the program itself changes) the files stay with the run, as artifacts.
+
+name: Żelazna Kurtyna for Windows
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['desktop/**', 'src/**', 'public/**', 'index.html', 'package-lock.json', 'vite.config.ts', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Build the game
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build the program
+        working-directory: desktop
+        # PowerShell would split "-c.extra..." in two
+        shell: bash
+        run: |
+          npm ci
+          npm run win -- -c.extraMetadata.version=0.1.${{ github.run_number }}
+
+      - name: Install it and start a battle
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath desktop/out/ZelaznaKurtyna-instalator.exe -ArgumentList '/S'
+          $exe = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter ZelaznaKurtyna.exe | Select-Object -First 1
+          if (-not $exe) { throw 'the installer left no program' }
+          $smoke = Join-Path (Get-Location) 'smoke'
+          $p = Start-Process -Wait -PassThru -FilePath $exe.FullName -ArgumentList "--smoke=$smoke"
+          Get-Content "$smoke/wynik.json"
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          # the ultra preset through Direct3D, as on a player's computer: do its shaders compile there?
+          $smoke = Join-Path (Get-Location) 'smoke-ultra'
+          $p = Start-Process -Wait -PassThru -FilePath $exe.FullName -ArgumentList "--smoke=$smoke", '--smoke-quality=ultra', '--smoke-angle=d3d11-warp'
+          Get-Content "$smoke/wynik.json"
+          exit $p.ExitCode
+
+      - name: Keep the pictures of the check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proba
+          path: |
+            smoke/*.png
+            smoke/wynik.json
+            smoke-ultra/*.png
+            smoke-ultra/wynik.json
+          if-no-files-found: ignore
+
+      - name: Keep the program with the run
+        if: github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: program
+          path: |
+            desktop/out/ZelaznaKurtyna-instalator.exe
+          compression-level: 0
+          retention-days: 7
+
+      - name: Put it on the release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view windows >/dev/null 2>&1 || gh release create windows --target main \
+            --title "Żelazna Kurtyna na Windows" \
+            --notes "Instalator: ZelaznaKurtyna-instalator.exe. Wersja bez instalacji: rozpakuj zip i uruchom ZelaznaKurtyna.exe. Windows może pokazać ostrzeżenie o nieznanym wydawcy: wybierz „Więcej informacji” i „Uruchom mimo to”."
+          gh release upload windows --clobber \
+            desktop/out/ZelaznaKurtyna-instalator.exe \
+            desktop/out/ZelaznaKurtyna-bez-instalacji.zip

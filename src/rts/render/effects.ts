@@ -14,7 +14,9 @@ import { flareGlow, type LightPools } from './lightPools';
 import { weather } from './weather';
 import { flareHeight } from '../sim/weatherRules';
 
+/** puffs of one kind at a time; the ultra preset holds more */
 const MAX_PARTICLES = 6000;
+const MAX_PARTICLES_ULTRA = 14000;
 const MAX_LINES = 1200;
 
 function smoothstep(edge0: number, edge1: number, x: number): number {
@@ -71,23 +73,23 @@ class Particles {
   private count = 0;
 
   get fill(): number {
-    return this.count / MAX_PARTICLES;
+    return this.count / this.most;
   }
 
-  constructor(additive: boolean, readonly scale: { value: number }) {
-    this.pos = new Float32Array(MAX_PARTICLES * 3);
-    this.col = new Float32Array(MAX_PARTICLES * 4);
-    this.size = new Float32Array(MAX_PARTICLES);
-    this.vel = new Float32Array(MAX_PARTICLES * 3);
-    this.life = new Float32Array(MAX_PARTICLES);
-    this.maxLife = new Float32Array(MAX_PARTICLES);
-    this.grow = new Float32Array(MAX_PARTICLES);
-    this.base = new Float32Array(MAX_PARTICLES * 4);
-    this.rise = new Float32Array(MAX_PARTICLES);
-    this.rnd = new Float32Array(MAX_PARTICLES);
-    this.baseY = new Float32Array(MAX_PARTICLES);
-    this.drift = new Float32Array(MAX_PARTICLES);
-    this.pale = new Float32Array(MAX_PARTICLES);
+  constructor(additive: boolean, readonly scale: { value: number }, private readonly most = MAX_PARTICLES) {
+    this.pos = new Float32Array(most * 3);
+    this.col = new Float32Array(most * 4);
+    this.size = new Float32Array(most);
+    this.vel = new Float32Array(most * 3);
+    this.life = new Float32Array(most);
+    this.maxLife = new Float32Array(most);
+    this.grow = new Float32Array(most);
+    this.base = new Float32Array(most * 4);
+    this.rise = new Float32Array(most);
+    this.rnd = new Float32Array(most);
+    this.baseY = new Float32Array(most);
+    this.drift = new Float32Array(most);
+    this.pale = new Float32Array(most);
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     g.setIndex([0, 1, 2, 0, 2, 3]);
@@ -197,7 +199,7 @@ class Particles {
   }
 
   spawn(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, size: number, grow: number, r: number, g: number, b: number, a: number, rise = 0, groundY = y, drift = 0, pale = 0): void {
-    if (this.count >= MAX_PARTICLES) return;
+    if (this.count >= this.most) return;
     const i = this.count++;
     this.pos.set([x, y, z], i * 3);
     this.vel.set([vx, vy, vz], i * 3);
@@ -309,10 +311,10 @@ interface Fire {
 }
 
 /** Lingering ground haze left by a heavy impact (howitzer, MLRS, bomb); none for small rounds. */
-export function impactCloud(size: number, highQuality: boolean): { puffs: number; life: number; radius: number } {
+export function impactCloud(size: number, amount: number): { puffs: number; life: number; radius: number } {
   if (size < 2.5) return { puffs: 0, life: 0, radius: 0 };
   const s = Math.min(size, 8);
-  const puffs = Math.round((3 + s * 1.2) * (highQuality ? 1 : 0.5));
+  const puffs = Math.round((3 + s * 1.2) * amount);
   return { puffs, life: 18 + Math.min(10, s * 1.5), radius: 5 + s * 2 };
 }
 
@@ -351,8 +353,6 @@ const TRACER_RGB: Record<Side, [number, number, number]> = { 0: [1.0, 0.35, 0.2]
 export class Effects {
   readonly group = new THREE.Group();
   readonly scale = { value: 600 };
-  private readonly fire = new Particles(true, this.scale);
-  private readonly smoke = new Particles(false, this.scale);
   private readonly lines: THREE.LineSegments;
   private readonly linePos = new Float32Array(MAX_LINES * 6);
   private readonly lineCol = new Float32Array(MAX_LINES * 6);
@@ -366,7 +366,15 @@ export class Effects {
   /** distance flown since the last trail puff, per projectile */
   private readonly trailAcc = new WeakMap<object, number>();
 
-  constructor(private readonly highQuality = true) {
+  /** how many puffs, sparks and clods an effect gets, 1 on the high preset */
+  private readonly amount: number;
+  private readonly smoke: Particles;
+  private readonly fire: Particles;
+
+  constructor(private readonly highQuality = true, private readonly ultra = false) {
+    this.amount = ultra ? 1.7 : highQuality ? 1 : 0.5;
+    this.smoke = new Particles(false, this.scale, ultra ? MAX_PARTICLES_ULTRA : MAX_PARTICLES);
+    this.fire = new Particles(true, this.scale, ultra ? MAX_PARTICLES_ULTRA : MAX_PARTICLES);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.linePos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('color', new THREE.BufferAttribute(this.lineCol, 3).setUsage(THREE.DynamicDrawUsage));
@@ -398,12 +406,12 @@ export class Effects {
     const half = width * 0.42;
     const [r, g, b] = road ? [0.72, 0.64, 0.5] : [0.66, 0.58, 0.45];
     for (let side = -1; side <= 1; side += 2) {
-      for (let i = 0; i < d.puffs; i++) {
+      for (let i = 0; i < d.puffs * (this.ultra ? 2 : 1); i++) {
         this.smoke.spawn(
           x + sx * half * side + rnd(0.8), y + 0.4, z + sz * half * side + rnd(0.8),
           vx * 0.8 + sx * side * d.spread + rnd(1.2), d.up * (0.6 + Math.random() * 0.8), vz * 0.8 + sz * side * d.spread + rnd(1.2),
           d.life * (0.8 + Math.random() * 0.4), d.size * (0.8 + Math.random() * 0.4), d.grow,
-          r, g, b, d.alpha, 0.08, y, 0.7,
+          r, g, b, d.alpha * (this.ultra ? 0.66 : 1), 0.08, y, 0.7,
         );
       }
     }
@@ -451,7 +459,7 @@ export class Effects {
       const fuelColumn = sc > 1.5;
       // the column thins out as the fire dies down
       const left = Math.min(1, (f.until - this.time) / 25);
-      if (Math.random() < dt * (f.big ? 7 : 4) * Math.min(2, sc) * (0.35 + 0.65 * left)) {
+      if (Math.random() < dt * (f.big ? 7 : 4) * (this.ultra ? 1.7 : 1) * Math.min(2, sc) * (0.35 + 0.65 * left)) {
         const grey = f.smoulder ? 0.34 : fuelColumn ? 0.055 : 0.1 + Math.random() * 0.07;
         this.smoke.spawn(
           f.x + rnd(0.7 * sc), f.y + 2 * Math.min(1.5, sc), f.z + rnd(0.7 * sc),
@@ -459,7 +467,7 @@ export class Effects {
           ((this.highQuality ? 15 : 11) + Math.random() * 7) * (fuelColumn ? 1.4 : 1),
           (2.2 + Math.random() * 1.2) * sc, (f.big ? 1.7 : 1.2) * Math.min(1.5, sc) * (0.7 + Math.random() * 0.6),
           grey, grey * 0.97, grey * 0.93,
-          (fuelColumn ? 0.66 : f.smoulder ? 0.3 : 0.5) * (0.75 + Math.random() * 0.4),
+          (fuelColumn ? 0.66 : f.smoulder ? 0.3 : 0.5) * (0.75 + Math.random() * 0.4) * (this.ultra ? 0.72 : 1),
           (f.big ? 4.6 : 3.4) * Math.min(1.6, sc) * (0.75 + Math.random() * 0.5), f.y,
           1, fuelColumn ? 0.35 : 0.75,
         );
@@ -622,7 +630,7 @@ export class Effects {
    * a dome, sparks that arc down under gravity, and a sooty core that rises and spreads.
    */
   private explosionCore(x: number, y: number, z: number, scale: number): void {
-    const q = this.highQuality ? 1 : 0.5;
+    const q = this.amount;
     const nFire = Math.round((16 * scale + 6) * q);
     for (let i = 0; i < nFire; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -650,7 +658,7 @@ export class Effects {
   /** Clods of earth or wreck fragments thrown up in arcs that fall back under gravity. */
   private debris(x: number, y: number, z: number, n: number, up: number, out: number, dark: boolean): void {
     if (this.smoke.fill > SOFT_LIMIT) return;
-    const count = Math.round(n * (this.highQuality ? 1 : 0.5));
+    const count = Math.round(n * this.amount);
     const [r, g, b] = dark ? [0.08, 0.08, 0.08] : [0.24, 0.19, 0.14];
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -688,7 +696,7 @@ export class Effects {
 
   /** Wide, low, slow dust haze that hangs over the impact area for 20 to 30 s. */
   private lingeringCloud(x: number, y: number, z: number, size: number): void {
-    const c = impactCloud(size, this.highQuality);
+    const c = impactCloud(size, this.amount);
     if (c.puffs === 0 || this.smoke.fill > SOFT_LIMIT) return;
     const puffSize = c.radius * 0.6;
     for (let i = 0; i < c.puffs; i++) {
@@ -716,7 +724,7 @@ export class Effects {
 
   /** A building comes down: dust billows out from its footprint, then the ruin smoulders for a while. */
   collapse(x: number, y: number, z: number, w: number, d: number, h: number): void {
-    const q = this.highQuality ? 1 : 0.5;
+    const q = this.amount;
     const r = Math.max(w, d) / 2;
     const n = Math.round(Math.min(34, 12 + r * 1.4) * q);
     for (let i = 0; i < n; i++) {

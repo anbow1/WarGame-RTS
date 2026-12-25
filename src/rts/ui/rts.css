@@ -263,3 +263,8 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
 }
 .shop-toggle::after { content: "▾"; }
 #shop.collapsed .shop-toggle::after { content: "▸"; margin-left: 8px; }
+
+/* buttons of the Windows program only (ui/desktop.ts) */
+/* Windows draws light scrollbars on the dark panels otherwise */
+html { scrollbar-color: #6d7a5c transparent; }
+.desktop-only { display: none !important; }

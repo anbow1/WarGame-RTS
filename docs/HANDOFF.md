@@ -1,4 +1,4 @@
-# Notatka dla następnej sesji (stan na 2026-12-24)
+# Notatka dla następnej sesji (stan na 2026-12-25)
 
 Ta notatka przenosi wiedzę z sesji na Windows do sesji na Ubuntu. Przeczytaj ją przed pracą nad grą.
 
@@ -181,6 +181,26 @@ Wszystko działa tylko w potyczce. Misje mają zawsze zasady czystego dnia (`sim
   - rozkaz jazdy w miejsce zbyt strome nigdy się nie kończył (teraz pojazd staje obok i melduje koniec).
 - Sprawdzone 2026-12-24: wszystkie testy, balans misji 1-7 i kampania. SI kontra SI: 8 bitew o miejscowości (atak 4, obrona 4; 32-44 min) i 3 boje spotkaniowe (Polska 2, Rosja 1; około 20 min). Nikt nie sprawdził jeszcze dźwięku na iPadzie.
 - Do szukania takich zatorów: zapisz bitwę SI kontra SI (`saveGame`) i wypisz pojazdy, które mają trasę, a nie ruszają się przez 40 s.
+
+## Program na Windows i grafika ultra (2026-12-25)
+
+- Decyzja: zostajemy przy obecnym kodzie, bez przenosin na Unity, Unreal ani Godot. PC dostaje program i ustawienie „ultra”, przeglądarka i iPad zostają bez zmian.
+- Program: katalog `desktop/` (Electron, osobny `package.json`, żeby nie obciążać budowy strony).
+  - `main.cjs`: okno i własny adres `kurtyna://gra`, pliki gry z `dist/` podaje `gameFiles.cjs`. Zapisy są w `%APPDATA%\ZelaznaKurtyna`.
+  - `preload.cjs` daje grze tylko dwie rzeczy: wyjście i pełny ekran. Używa ich `src/rts/ui/desktop.ts`, przyciski mają klasę `.desktop-only`.
+  - `smoke.cjs`: próba (`--smoke=katalog`), uruchamia bitwę, robi zdjęcia i zapisuje `wynik.json`.
+  - Próba przyjmuje też `--smoke-quality=ultra` i `--smoke-angle=d3d11-warp` (rysowanie przez Direct3D, jak u gracza).
+  - `.github/workflows/windows.yml` buduje i sprawdza program na prawdziwym Windowsie. Robi dwie próby: „minimalna” i „ultra” przez Direct3D. Z `main` wkłada go do wydania `windows`.
+  - Program nie ma podpisu, więc Windows ostrzega o nieznanym wydawcy.
+- Ultra (`RTS_QUALITY.ultra` w `scene.ts`), tylko do wyboru i tylko na komputerze (`ultraAllowed`):
+  - dwie mapy cieni: ostra przy celu kamery i szeroka przed nią (`shadowBoxes`, `twoShadowMaps` w `atmosphere.ts`). Szeroką niesie drugie, czarne światło,
+  - odbicia w rzece (`waterMirror.ts`): scena rysowana drugi raz spod wody, tylko gdy rzeka jest w kadrze i kamera jest nisko,
+  - młode drzewa między dużymi (`youngTreeInCell`), tylko dla oka, zasady gry ich nie znają,
+  - gęstsza i szersza trawa, dalej pełne drzewa, domy i żołnierze, więcej dymu i śladów,
+  - obraz rysowany 1,4 raza większy niż okno, najwyżej 4K.
+  - Gdy średnia klatka trwa ponad 33 ms, gra sama wyłącza odbicia i większy obraz (`easeUltra`), a potem w razie potrzeby obróbkę obrazu.
+- Koszt (trójkąty na klatkę, wysoka → ultra): wieś z bliska 2,4 → 6,1 mln, rzeka 2,2 → 7,3 mln, miasteczko z góry 1,1 → 1,6 mln. Płynności na prawdziwej karcie graficznej nikt jeszcze nie zmierzył.
+- Testy mają teraz wspólny limit 30 s (`vite.config.ts`). Domyślne 5 s nie starczało, gdy komputer robił coś jeszcze.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

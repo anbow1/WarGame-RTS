@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { Rng } from '../../core/rng';
 import type { GameMap } from '../map/gameMap';
+import type { QualityPreset } from './textureBudget';
 
 /** Decal capacity per quality preset; zero turns that kind off. */
 export interface DecalBudget {
@@ -16,7 +17,8 @@ export interface DecalBudget {
   relief: boolean;
 }
 
-export function decalBudget(preset: 'high' | 'low' | 'minimal'): DecalBudget {
+export function decalBudget(preset: QualityPreset): DecalBudget {
+  if (preset === 'ultra') return { tracks: 20000, scorch: 320, craters: 700, relief: true };
   if (preset === 'high') return { tracks: 8000, scorch: 160, craters: 360, relief: true };
   if (preset === 'low') return { tracks: 3000, scorch: 80, craters: 180, relief: true };
   return { tracks: 0, scorch: 40, craters: 80, relief: false };

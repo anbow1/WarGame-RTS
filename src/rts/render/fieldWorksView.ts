@@ -12,6 +12,7 @@ import type { MineField, Work } from '../sim/engineers';
 import type { Sim } from '../sim/sim';
 import type { Decals } from './decals';
 import { normaliseMaterials } from './glbModels';
+import { isRich, type QualityPreset } from './textureBudget';
 
 export interface Spot {
   x: number;
@@ -122,13 +123,13 @@ export class FieldWorksView {
 
   constructor(
     private readonly map: GameMap,
-    private readonly preset: 'high' | 'low' | 'minimal',
+    private readonly preset: QualityPreset,
     private readonly shadows: boolean,
     private readonly decals: Decals,
   ) {
-    this.maxMines = FIELD.mines * (preset === 'high' ? 24 : preset === 'low' ? 14 : 8);
-    this.mineRange = preset === 'high' ? 420 : preset === 'low' ? 300 : 220;
-    this.workRange = preset === 'high' ? 1500 : preset === 'low' ? 1000 : 700;
+    this.maxMines = FIELD.mines * (isRich(preset) ? 24 : preset === 'low' ? 14 : 8);
+    this.mineRange = preset === 'ultra' ? 700 : preset === 'high' ? 420 : preset === 'low' ? 300 : 220;
+    this.workRange = preset === 'ultra' ? 2600 : preset === 'high' ? 1500 : preset === 'low' ? 1000 : 700;
   }
 
   async load(hasEnv: boolean): Promise<void> {

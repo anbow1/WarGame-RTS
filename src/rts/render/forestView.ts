@@ -11,7 +11,7 @@ import { hash2, Rng } from '../../core/rng';
 import { G } from '../../render/shaderPatch';
 import { CELL_M, MAP_HALF_M, MAP_SIZE_M } from '../config';
 import { type GameMap } from '../map/gameMap';
-import { TreeBlocker, treeSitesInCell } from '../map/treePlacement';
+import { TreeBlocker, treeSitesInCell, youngTreeInCell } from '../map/treePlacement';
 import { alphaCoveragePatch, FOLIAGE, lodWindowPatch, translucencyPatch, windPatch } from './foliageShader';
 import { broadleafGeometry, coniferGeometry, makeBarkTexture, makeLeafTexture, makeNeedleTexture } from './treeModels';
 import { bakeAtlas, impostorGeometry, type TreeKind } from './treeImpostor';
@@ -34,6 +34,10 @@ export interface ForestQuality {
   /** no trees beyond this distance (m) */
   treeDistance: number;
   shadows: boolean;
+  /** share of forest cells with an extra young tree (0..1) */
+  fill?: number | undefined;
+  /** a wide second shadow map is there to fill (scene.ts) */
+  farShadows?: boolean | undefined;
 }
 
 /** Tree lists: two conifer sizes and a broadleaf. */
@@ -198,8 +202,12 @@ export class ForestView {
         for (let j = cj * cellsPerChunk; j < (cj + 1) * cellsPerChunk; j++) {
           for (let i = ci * cellsPerChunk; i < (ci + 1) * cellsPerChunk; i++) {
             // sites keep clear of buildings (footprint + 3 m) and road centrelines (+ half road width)
-            for (const { x, z, y, k, hx, hz, coniferous } of treeSitesInCell(map, i, j, blocker)) {
-              const size = 0.9 + hash2(i + k, j - k, seed + 7) * 0.5;
+            const sites = treeSitesInCell(map, i, j, blocker);
+            const young = this.q.fill ? youngTreeInCell(map, i, j, blocker, this.q.fill) : null;
+            if (young) sites.push(young);
+            for (const site of sites) {
+              const { x, z, y, k, hx, hz, coniferous } = site;
+              const size = (site === young ? 0.45 : 0.9) + hash2(i + k, j - k, seed + 7) * 0.5;
               const tint = hash2(i - k, j + k, seed + 8);
               const list = coniferous ? (hz < 0.5 ? 0 : 1) : 2;
               qt.setFromAxisAngle(up, hx * 6.28);
@@ -357,7 +365,7 @@ export class ForestView {
       if (showFull) full += c.total;
       lite += c.total;
     }
-    const shadowReach = q.shadows && viewDist < 3500 ? Math.min(1000, viewDist * 1.1 + 200) : -1;
+    const shadowReach = q.shadows && viewDist < 3500 ? (q.farShadows ? 2800 : Math.min(1000, viewDist * 1.1 + 200)) : -1;
     for (const c of this.far) {
       if (c.total === 0) continue;
       const d = boxDist(cam, c.cx, c.cz, FAR_M / 2, c.y0 - 2, c.y1 + TREE_TOP_M);

@@ -4,3 +4,11 @@ declare module 'node:fs' {
   export function existsSync(path: string | URL): boolean;
   export function readFileSync(path: string | URL, encoding: 'utf8'): string;
 }
+declare module 'node:module' {
+  export function createRequire(url: string): (id: string) => unknown;
+}
+declare module 'node:path' {
+  export function join(...parts: string[]): string;
+  export function resolve(...parts: string[]): string;
+  export const win32: unknown;
+}

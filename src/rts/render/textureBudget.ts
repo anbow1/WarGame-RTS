@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 
-export type QualityPreset = 'high' | 'low' | 'minimal';
+/** 'ultra' is for strong desktop graphics cards only. */
+export type QualityPreset = 'ultra' | 'high' | 'low' | 'minimal';
+
+/** The presets with every kind of effect; the other two leave whole kinds out. */
+export function isRich(preset: QualityPreset): boolean {
+  return preset === 'high' || preset === 'ultra';
+}
 
 export interface DeviceInfo {
   userAgent?: string;
@@ -25,6 +31,7 @@ export interface TargetTextureSize {
 }
 
 const BASE_MAX_TEXTURE: Record<QualityPreset, number> = {
+  ultra: 4096,
   high: 2048,
   low: 1024,
   minimal: 512,
@@ -54,10 +61,10 @@ export function computeTextureBudget(preset: QualityPreset, device: DeviceInfo =
   const lowMemory = typeof device.deviceMemory === 'number' && Number.isFinite(device.deviceMemory) && device.deviceMemory <= 4;
   const constrained = isIos || lowMemory;
   const base = BASE_MAX_TEXTURE[preset];
-  const cap = constrained ? (preset === 'high' ? 1024 : 512) : base;
+  const cap = constrained ? (isRich(preset) ? 1024 : 512) : base;
   const maxTextureSize = Math.min(base, cap);
-  const dropDetailMaps = preset !== 'high' || isIos;
-  const freeCpuImagesAfterUpload = preset !== 'high' || isIos;
+  const dropDetailMaps = !isRich(preset) || isIos;
+  const freeCpuImagesAfterUpload = !isRich(preset) || isIos;
   return {
     preset,
     isIos,

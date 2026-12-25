@@ -23,5 +23,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
+    // building a map takes 3-4 s, more on a busy machine: vitest's own 5 s limit fails sound tests
+    testTimeout: 30_000,
   },
 });

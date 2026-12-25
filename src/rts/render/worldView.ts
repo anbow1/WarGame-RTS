@@ -27,6 +27,8 @@ export class WorldView {
   private readonly houseCells: Map<string, HouseCell>;
   /** beyond this distance (m) a village is drawn as one simple mesh per cell */
   private houseDistance: number;
+  /** the river's surface */
+  readonly water: THREE.Mesh;
   private bridgePlaceholder: THREE.Group | null;
   private bridgeView: BridgeView | null = null;
   private readonly bridgeStates = new Map<number, BridgeState>();
@@ -46,8 +48,9 @@ export class WorldView {
     this.houseDistance = quality.houseDistance;
     ({ group: this.houses, cells: this.houseCells } = buildHouses(map, this.shadows));
     this.bridgePlaceholder = buildBridges(map);
-    this.group.add(this.forest.group, this.bushes.group, this.houses, this.bridgePlaceholder, buildWater(map), buildApron(map));
-    const preset = quality.ground === 'full' ? 'high' : quality.ground === 'lite' ? 'low' : 'minimal';
+    this.water = buildWater(map, quality.mirror);
+    this.group.add(this.forest.group, this.bushes.group, this.houses, this.bridgePlaceholder, this.water, buildApron(map));
+    const preset = quality.farShadows ? 'ultra' : quality.ground === 'full' ? 'high' : quality.ground === 'lite' ? 'low' : 'minimal';
     const effectiveBudget = budget ?? computeTextureBudget(preset);
     this.ruins = new RuinView((x, z) => map.heightAt(x, z), ruinHeaps(preset), quality.shadows);
     this.ready = Promise.all([
@@ -226,7 +229,7 @@ function setBuildingShadows(obj: THREE.Object3D, shadows: boolean): void {
 }
 
 function forestQuality(q: RtsQuality): ForestQuality {
-  return { treeFull: q.treeFull, treeLite: q.treeLite, treeDistance: q.treeDistance, shadows: q.shadows };
+  return { treeFull: q.treeFull, treeLite: q.treeLite, treeDistance: q.treeDistance, shadows: q.shadows, fill: q.treeFill, farShadows: q.farShadows };
 }
 
 const UP = new THREE.Vector3(0, 1, 0);

@@ -6,6 +6,7 @@
 import { hash2 } from '../../core/rng';
 import { COVER, type GameMap } from '../map/gameMap';
 import { type Prop, PropField } from './propField';
+import { isRich, type QualityPreset } from './textureBudget';
 
 export const CAR_MODELS = ['compact', 'hatchback', 'sedan', 'wagon', 'minivan', 'pickup', 'suv', 'offroad'] as const;
 export type CarModel = (typeof CAR_MODELS)[number];
@@ -13,13 +14,13 @@ export type CarModel = (typeof CAR_MODELS)[number];
 export type ParkedCar = Prop;
 
 /** Share of the possible kerb-side spots that get a car, per quality preset. */
-export function carDensity(preset: 'high' | 'low' | 'minimal'): number {
-  return preset === 'high' ? 0.32 : preset === 'low' ? 0.22 : 0.1;
+export function carDensity(preset: QualityPreset): number {
+  return isRich(preset) ? 0.32 : preset === 'low' ? 0.22 : 0.1;
 }
 
 /** Draw distance (m) of the cars, per quality preset. */
-export function carDistance(preset: 'high' | 'low' | 'minimal'): number {
-  return preset === 'high' ? 1400 : preset === 'low' ? 700 : 350;
+export function carDistance(preset: QualityPreset): number {
+  return preset === 'ultra' ? 2600 : preset === 'high' ? 1400 : preset === 'low' ? 700 : 350;
 }
 
 /** Distance (m) from a street's centre line to a parked car's centre. */

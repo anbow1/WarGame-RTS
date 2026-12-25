@@ -20,7 +20,7 @@ vec3 viewPos(vec2 uv) {
   return p.xyz / p.w;
 }`;
 
-const AO_FRAG = /* glsl */ `
+const AO_FRAG = (samples: number) => /* glsl */ `
 varying vec2 vUv; uniform vec2 uTexel; uniform float uProjY;
 ${DEPTH}
 void main() {
@@ -35,15 +35,15 @@ void main() {
   float px = min(uProjY * R / dist, 0.12); // radius on screen, share of the height
   float ang = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float occ = 0.0;
-  for (int i = 0; i < 10; i++) {
-    float f = (float(i) + 0.5) / 10.0;
+  for (int i = 0; i < ${samples}; i++) {
+    float f = (float(i) + 0.5) / ${samples.toFixed(1)};
     float a = ang + float(i) * 2.3999632;
     vec2 o = vec2(cos(a) * uTexel.x / uTexel.y, sin(a)) * px * f;
     vec3 v = viewPos(vUv + o) - p;
     float len = length(v);
     occ += max(0.0, dot(v / max(len, 1e-3), n) - 0.12) * (1.0 - smoothstep(R * 0.6, R * 1.4, len));
   }
-  float ao = clamp(1.0 - occ * 0.3, 0.0, 1.0);
+  float ao = clamp(1.0 - occ * ${(3 / samples).toFixed(4)}, 0.0, 1.0);
   gl_FragColor = vec4(mix(ao, 1.0, smoothstep(700.0, 1500.0, dist)), 0.0, 0.0, 1.0);
 }`;
 
@@ -125,9 +125,10 @@ export class PostProcess {
   private readonly blurMat: THREE.ShaderMaterial;
   private readonly outMat: THREE.ShaderMaterial;
 
-  constructor() {
+  /** `fine`: occlusion at full size with more samples, for the ultra preset */
+  constructor(private readonly fine = false) {
     const depth = { value: this.scene.depthTexture };
-    this.aoMat = pass(AO_FRAG, { tDepth: depth, uInvProj: this.invProj, uProjY: this.projY, uTexel: this.aoTexel });
+    this.aoMat = pass(AO_FRAG(fine ? 18 : 10), { tDepth: depth, uInvProj: this.invProj, uProjY: this.projY, uTexel: this.aoTexel });
     this.aoBlurMat = pass(AO_BLUR_FRAG, { tDepth: depth, uInvProj: this.invProj, tMap: { value: this.ao.texture }, uTexel: this.aoTexel });
     this.brightMat = pass(BRIGHT_FRAG, { tMap: { value: this.scene.texture }, uTexel: { value: new THREE.Vector2() } });
     this.blurMat = pass(BLUR_FRAG, { tMap: { value: null }, uDir: { value: new THREE.Vector2() } });
@@ -142,9 +143,10 @@ export class PostProcess {
   setSize(w: number, h: number): void {
     const s = (k: number) => [Math.max(1, Math.round(w / k)), Math.max(1, Math.round(h / k))] as const;
     this.scene.setSize(w, h);
-    this.ao.setSize(...s(2));
-    this.aoBlur.setSize(...s(2));
-    this.aoTexel.value.set(2 / w, 2 / h);
+    const k = this.fine ? 1 : 2;
+    this.ao.setSize(...s(k));
+    this.aoBlur.setSize(...s(k));
+    this.aoTexel.value.set(k / w, k / h);
     for (const t of [this.bright, ...this.half]) t.setSize(...s(4));
     for (const t of this.quarter) t.setSize(...s(8));
     (this.brightMat.uniforms.uTexel!.value as THREE.Vector2).set(1 / w, 1 / h);

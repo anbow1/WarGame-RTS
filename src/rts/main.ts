@@ -39,17 +39,19 @@ import { loadedUnitTemplateRoots, loadUnitModels, matchUnitKeys, missionUnitKeys
 import { loadedInfantryMaterials, loadedInfantryTextures, loadInfantryModels } from './render/infantryModels';
 import { GROUND_TEX, makeGroundCanvas } from './render/groundColor';
 import { makeMinimapCanvas } from './render/groundRoads';
-import { qualityForDevice, readViewportSize, resetIosPageZoom, resolveInitialQuality, RtsScene } from './render/scene';
+import { qualityForDevice, readViewportSize, resetIosPageZoom, resolveInitialQuality, RtsScene, ultraAllowed } from './render/scene';
 import { LightPools } from './render/lightPools';
 import { Rain } from './render/rain';
 import { parseWeather, setWeather, weather } from './render/weather';
 import { WEATHER_RULES } from './sim/weatherRules';
-import { computeTextureBudget, logTextureMemory } from './render/textureBudget';
+import { computeTextureBudget, isRich, logTextureMemory, type QualityPreset } from './render/textureBudget';
 import { parseRadioMode, polishVoice, RADIO_CLIP_NAMES, RadioSound } from './render/radioSound';
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
 import { TerrainView } from './render/terrainView';
+import { INFANTRY_LOD_DISTANCE_ULTRA } from './render/infantryView';
 import { UnitView } from './render/unitView';
+import { WaterMirror } from './render/waterMirror';
 import { unitModel } from './render/unitModels';
 import { WorldView } from './render/worldView';
 import { AiCommander } from './sim/ai';
@@ -62,6 +64,7 @@ import { Hud } from './ui/hud';
 import { Overlay, ScreenCache } from './ui/overlay';
 import { acknowledge, RadioNet } from './ui/radio';
 import { cycleSpeedIdx, DEFAULT_SPEED_IDX, drainSteps, SPEEDS, stepSpeedIdx } from './ui/speed';
+import { bindDesktopButtons, desktopApi } from './ui/desktop';
 import { startOffline } from './ui/offline';
 import { TouchInput } from './ui/touch';
 
@@ -137,7 +140,9 @@ document.addEventListener(
 const sound = new BattleSound(RADIO_CLIP_NAMES);
 window.addEventListener('pointerdown', () => sound.unlock());
 
-startOffline();
+// The Windows program has every file already.
+if (!desktopApi()) startOffline();
+bindDesktopButtons(document);
 const buildEl = document.getElementById('build-version');
 if (buildEl) buildEl.textContent = `wersja ${typeof __BUILD__ === 'string' ? __BUILD__ : 'dev'}`;
 
@@ -201,6 +206,7 @@ try {
 } catch {
   // storage unavailable: keep the device default
 }
+if (!ultraAllowed()) qualitySel.querySelector('option[value="ultra"]')?.remove();
 qualitySel.value = resolveInitialQuality(storedQuality);
 qualitySel.onchange = () => {
   try {
@@ -693,8 +699,8 @@ if (sessionStorage.getItem(LOAD_FLAG)) {
   }
 }
 
-function qualityKey(v: string): 'high' | 'low' | 'minimal' {
-  return v === 'low' || v === 'minimal' ? v : 'high';
+function qualityKey(v: string): QualityPreset {
+  return v === 'low' || v === 'minimal' || (v === 'ultra' && ultraAllowed()) ? v : 'high';
 }
 
 async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promise<void> {
@@ -783,16 +789,16 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     return g.boundingBox!.max.z - g.boundingBox!.min.z;
   }, keys, view.scene, budget);
   if (models > 0) console.info(`modele glTF: ${models}`);
-  await loadInfantryModels(view.renderer, view.scene, preset === 'high', [...new Set(factions)], budget);
+  await loadInfantryModels(view.renderer, view.scene, isRich(preset), [...new Set(factions)], budget);
   const terrain = new TerrainView(map, ground, quality.ground, field);
   const world = new WorldView(map, quality, budget);
   // 3D grass needs the terrain's splat map, so it exists only on the photo-ground presets
   const grass = quality.grass && terrain.splatTexture ? new GrassField(map, terrain.splatTexture, terrain.colourTexture, terrain.auxTexture, quality.grass) : null;
-  const effects = new Effects(preset === 'high');
+  const effects = new Effects(isRich(preset), preset === 'ultra');
   const decals = new Decals(map, decalBudget(preset));
   effects.decals = decals;
   if (view.poolSlots > 0) effects.pools = new LightPools(view.poolSlots);
-  const rain = weather().rain ? new Rain(preset === 'high' ? 5000 : preset === 'low' ? 2800 : 1400, weather().smokeLight) : null;
+  const rain = weather().rain ? new Rain(preset === 'ultra' ? 9000 : preset === 'high' ? 5000 : preset === 'low' ? 2800 : 1400, weather().smokeLight) : null;
   if (rain) view.scene.add(rain.lines);
   const collapsed: [number, number][] = [];
   world.onCollapse = (x, y, z, w, d, h) => {
@@ -800,8 +806,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     collapsed.push([x, z]);
   };
   const units = new UnitView(side, effects);
+  if (preset === 'ultra') units.infantry.lodDistance = INFANTRY_LOD_DISTANCE_ULTRA;
   const cars = new ParkedCars(map, carDensity(preset), quality.shadows, carDistance(preset));
-  const marks = new RoadMarks(map, preset === 'high' ? 450 : 220);
+  const marks = new RoadMarks(map, preset === 'ultra' ? 900 : preset === 'high' ? 450 : 220);
   const farm = new FarmProps(map, preset, quality.shadows);
   const fieldWorks = new FieldWorksView(map, preset, quality.shadows, decals);
   view.scene.add(terrain.group, decals.group, world.group, cars.group, farm.group, fieldWorks.group, marks.group, units.group, effects.group);
@@ -809,6 +816,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   void farm.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('wieś', e));
   if (!missionDef) void fieldWorks.load(Boolean(view.scene.environment)).catch((e) => console.warn('saperzy', e));
   if (grass) view.scene.add(grass.group);
+  if (quality.mirror) view.mirror = new WaterMirror(map.heights, [world.water, marks.group, decals.group, ...(grass ? [grass.group] : []), ...(rain ? [rain.lines] : [])]);
 
   const enemy = (1 - side) as Side;
   let sim: Sim;
@@ -950,6 +958,10 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     $('ingame-info').textContent = save ? `Zapis: ${describeSave(save)}` : '';
     $<HTMLButtonElement>('ig-load').disabled = !save;
   };
+  $('ig-save-quit').onclick = () => {
+    if (storeSave(buildSaveData())) desktopApi()?.quit();
+    else igStatus.textContent = 'Nie udało się zapisać gry';
+  };
   $('ig-load').onclick = () => {
     sessionStorage.setItem(LOAD_FLAG, '1');
     location.reload();
@@ -1061,6 +1073,8 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   let ended = false;
   let firstFrameSettled = false;
   const postWatch = new FrameWatch();
+  // ultra sheds its dearest parts first, and earlier
+  let ultraWatch = view.mirror ? new FrameWatch(33) : null;
   const autoPost = !new URLSearchParams(location.search).has('post');
   const loop = (now: number) => {
     requestAnimationFrame(loop);
@@ -1120,7 +1134,13 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     rain?.update(paused || menuOpen ? 0 : dt);
     view.render();
     // too slow for the extra passes: go on without them rather than stutter
-    if (view.postOn && !paused && !menuOpen && autoPost && postWatch.add(frameMs)) view.dropPost();
+    if (view.postOn && !paused && !menuOpen && autoPost) {
+      if (ultraWatch?.add(frameMs)) {
+        view.easeUltra();
+        ultraWatch = null;
+        hud.log('Grafika ultra jest za ciężka dla tego komputera: gra wyłączyła odbicia i ostrzejszy obraz. W menu głównym możesz wybrać „wysoka”.');
+      } else if (postWatch.add(frameMs)) view.dropPost();
+    }
 
     screen.update(sim, view.camera, alpha);
     overlay.draw(sim, view.camera, controls, cam.dist);

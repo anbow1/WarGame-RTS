@@ -110,6 +110,22 @@ export function treeSitesInCell(map: GameMap, i: number, j: number, blocker: Tre
   return out;
 }
 
+/**
+ * A young tree between the big ones, in about `share` of the forest cells: denser woods for the eye
+ * on the ultra preset. Cover, sight and the other presets know nothing of it.
+ */
+export function youngTreeInCell(map: GameMap, i: number, j: number, blocker: TreeBlocker, share: number): TreeSite | null {
+  const coverN = Math.round((MAP_HALF_M * 2) / CELL_M);
+  if (map.cover[j * coverN + i] !== COVER.FOREST || hash2(i, j, map.seed + 23) >= share) return null;
+  const hx = hash2(i, j, map.seed + 24);
+  const hz = hash2(i, j, map.seed + 25);
+  const x = -MAP_HALF_M + (i + hx) * CELL_M;
+  const z = -MAP_HALF_M + (j + hz) * CELL_M;
+  const y = map.heightAt(x, z);
+  if (y < WATER_LEVEL_M + 0.5 || blocker.blocked(x, z)) return null;
+  return { x, z, y, i, j, k: 1, hx, hz, coniferous: map.forestDensity(x, z) + (hx - 0.5) * 0.3 > 0.62 };
+}
+
 /** Every tree of the map (tests; the renderer walks the cells chunk by chunk). */
 export function allTreeSites(map: GameMap): TreeSite[] {
   const blocker = new TreeBlocker(map);
