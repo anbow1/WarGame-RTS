@@ -60,6 +60,7 @@ import { UnitView } from './render/unitView';
 import { WaterMirror } from './render/waterMirror';
 import { unitModel } from './render/unitModels';
 import { WorldView } from './render/worldView';
+import { nudgeViewport, ViewportGuard } from './ui/viewportGuard';
 import { AiCommander } from './sim/ai';
 import { attackerHolds, type BattleKind, isDefender, parseBattleKind, setupSiege, SIEGE } from './sim/siege';
 import { loadGame, mapForSave, readSave, type SaveData, saveGame, storeSave } from './sim/save';
@@ -1065,7 +1066,12 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   };
   controls.onLastReport = () => hud.goToLastReport();
   controls.onSpeed = (d) => setSpeed(stepSpeedIdx(speedIdx, d));
+  // only an app opened from the Home Screen gets such a window
+  const guard = (navigator as { standalone?: boolean }).standalone
+    ? new ViewportGuard(document.getElementById('rotate-hint')!, readViewportSize, nudgeViewport)
+    : null;
   const onResize = () => {
+    guard?.check();
     view.resize();
     overlay.resize();
     effects.setViewport(readViewportSize().height, view.camera.fov);

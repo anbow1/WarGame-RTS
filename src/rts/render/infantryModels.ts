@@ -11,6 +11,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import type { Faction } from '../config';
 import { type ClipName, ONE_SHOT } from './infantryAnim';
 import { normaliseMaterials } from './glbModels';
+import { HOLD_FIRST, holdRifle, measureGrip, palmOf, type RifleGrip, TWO_HANDED } from './rifleHold';
 import {
   applyTextureBudget,
   collectMaterialTextures,
@@ -164,6 +165,19 @@ function bake(scene: THREE.Group, mesh: THREE.SkinnedMesh, animations: THREE.Ani
   const post = new THREE.Matrix4();
   const tmp = new THREE.Matrix4();
   const boneM = new THREE.Matrix4();
+  const bone = (name: string) => skel.bones.find((b) => b.name === name);
+  const rifle = bone('Rifle');
+  const rightHand = bone('mixamorigRightHand');
+  const leftHand = bone('mixamorigLeftHand');
+  let grip: RifleGrip | null = null;
+  const aim = animations.find((a) => a.name === 'aim');
+  if (rifle && rightHand && leftHand && aim) {
+    mixer.clipAction(aim).play();
+    mixer.setTime(aim.duration * 0.4);
+    scene.updateMatrixWorld(true);
+    grip = measureGrip(rifle.matrixWorld, palmOf(rightHand), palmOf(leftHand));
+    mixer.clipAction(aim).stop();
+  }
   let row = 0;
   for (const p of plan) {
     clips[p.clip.name as ClipName] = { start: row, count: p.count, loop: p.loop, duration: p.clip.duration };
@@ -175,9 +189,18 @@ function bake(scene: THREE.Group, mesh: THREE.SkinnedMesh, animations: THREE.Ani
     const lastZ = new Map<THREE.Bone, number>();
     let travel = 0;
     let samples = 0;
+    /** rifle in the right hand's space, kept through a clip in which the left hand lets go */
+    let kept: THREE.Matrix4 | null = null;
     for (let f = 0; f < p.count; f++) {
       mixer.setTime(Math.min(f / BAKE_FPS, p.clip.duration));
       scene.updateMatrixWorld(true);
+      if (grip) {
+        const name = p.clip.name as ClipName;
+        if (TWO_HANDED.has(name) || (HOLD_FIRST.has(name) && f === 0)) {
+          rifle!.matrixWorld.copy(holdRifle(rifle!.matrixWorld, grip, palmOf(rightHand!), palmOf(leftHand!)));
+          if (HOLD_FIRST.has(name)) kept = rightHand!.matrixWorld.clone().invert().multiply(rifle!.matrixWorld);
+        } else if (kept) rifle!.matrixWorld.multiplyMatrices(rightHand!.matrixWorld, kept);
+      }
       skel.update();
       if (measure) {
         // the planted foot moves backwards under the hips at the ground speed the clip stands for

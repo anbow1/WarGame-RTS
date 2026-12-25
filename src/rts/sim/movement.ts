@@ -180,7 +180,8 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   const explicitScale = order?.kind === 'move' ? order.speedScale : undefined;
   u.marching = u.formationTarget
     ? u.marching
-    : order?.kind === 'move' && (order.fast === false || (explicitScale !== undefined && explicitScale < 0.85));
+    : (order?.kind === 'garrison' && order.fast === false) ||
+      (order?.kind === 'move' && (order.fast === false || (explicitScale !== undefined && explicitScale < 0.85)));
   const paceScale = explicitScale !== undefined && !u.formationTarget ? explicitScale : u.marching && !u.formationTarget ? MARCH_PACE : 1;
   const maxV = (onRoad ? u.spec.roadSpeed : u.spec.offSpeed * mud(sim, u) * Math.max(factor, 0.15)) * paceScale;
 

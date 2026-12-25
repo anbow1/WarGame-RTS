@@ -267,6 +267,13 @@ Przy okazji balansu na trudnym poziomie:
 - Nowe sterowanie w grze: dopisz krok w `LESSONS` i ruch w `DO` w `tests/rts-training.test.ts`.
 - Naprawione przy okazji: przycisk „+ Oddział” pojawiał się dopiero po utworzeniu grupy z klawiatury, więc na iPadzie nie dało się utworzyć żadnej (`lastGroupsStructKey` w `hud.ts`). Dotykiem nie dało się też załadować piechoty: teraz stuknięcie w wóz z wolnym miejscem przy zaznaczonej samej piechocie to rozkaz wsiadania (`tapBoards` w `controls.ts`), a 2× dalej zaznacza wozy.
 
+## Poprawki po próbie na iPadzie (2026-12-25)
+
+- Okno po zrzucie ekranu: iPadOS potrafi zostawić grze pionowe okno na poziomym ekranie (reszta czarna). Strona nie może powiększyć swojego okna. `src/rts/ui/viewportGuard.ts` prosi o nowy układ, a gdy to nie pomoże po 1,2 s, pokazuje wskazówkę „Obróć iPada do pionu i z powrotem” (`#rotate-hint`, tylko w aplikacji z ekranu początkowego). Nie sprawdzone na prawdziwym iPadzie.
+- Karabin w obu dłoniach: `src/rts/render/rifleHold.ts` poprawia kość `Rifle` przy wczytywaniu animacji (spoczynek, marsz, bieg, kucanie, obrót, przeładowanie). Punkty chwytu mierzy w animacji `aim`.
+- Na ustawieniach niska i minimalna drzewa i krzaki zmieniają poziom szczegółu od razu (`FOLIAGE.hardLod`). Kropkowane przejście wyglądało tam jak siatka.
+- Dom: jedno stuknięcie lub kliknięcie to marsz, dwa to bieg (`orderGarrison(..., fast)`). SI i skrypty bez tego parametru dalej biegną.
+
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 
 - Gemini ma twardy limit 30 minut. Dłuższe strojenie balansu kończy się przekroczeniem czasu.

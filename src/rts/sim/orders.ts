@@ -340,7 +340,8 @@ export function orderEmbark(sim: Sim, squads: Unit[], carrier: Unit): void {
 }
 
 /** Foot infantry walk to the building's nearest door and enter if there is room. */
-export function orderGarrison(sim: Sim, units: Unit[], buildingIndex: number, queue = false): void {
+/** Squads go to a house and occupy it; `fast: false` walks there at the march pace, otherwise they run. */
+export function orderGarrison(sim: Sim, units: Unit[], buildingIndex: number, queue = false, fast?: boolean): void {
   const b = sim.map.buildings[buildingIndex];
   if (!b || sim.isBuildingWrecked(buildingIndex)) return;
   for (const sq of units) {
@@ -348,7 +349,7 @@ export function orderGarrison(sim: Sim, units: Unit[], buildingIndex: number, qu
     if (sq.garrison === buildingIndex && !queue) continue;
     if (sq.groupId >= 0) leaveGroup(sim, sq);
     const [dx, dz] = nearestDoorPoint(sim.map, buildingIndex, sq.x, sq.z);
-    giveMove(sim, sq, { kind: 'garrison', x: dx, z: dz, targetId: buildingIndex }, queue);
+    giveMove(sim, sq, { kind: 'garrison', x: dx, z: dz, targetId: buildingIndex, ...(fast === undefined ? {} : { fast }) }, queue);
   }
 }
 

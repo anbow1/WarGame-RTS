@@ -11,6 +11,7 @@ import type { Sim } from '../sim/sim';
 import { type BridgeState, BridgeView, loadBridgeTemplate } from './bridgeView';
 import { buildGlbBuildings, buildingCell, type BuildingInstanceRef, type BuildingLook, gableRoof, paintGeometry } from './buildingModels';
 import { BushView } from './bushView';
+import { FOLIAGE } from './foliageShader';
 import { ForestView, type ForestQuality } from './forestView';
 import { glbDepot } from './glbModels';
 import { RuinView, ruinHeaps } from './ruinView';
@@ -43,6 +44,7 @@ export class WorldView {
 
   constructor(private readonly map: GameMap, quality: RtsQuality, budget?: TextureBudget) {
     this.shadows = quality.shadows;
+    FOLIAGE.hardLod.value = quality.pixelRatioCap <= 1 ? 1 : 0;
     this.forest = new ForestView(map, forestQuality(quality));
     this.bushes = new BushView(map, { ...quality.bushes, shadows: quality.shadows });
     this.houseDistance = quality.houseDistance;

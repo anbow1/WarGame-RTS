@@ -11,6 +11,8 @@ export const FOLIAGE = {
   cam: { value: new THREE.Vector3() },
   /** pre-multiplied sun colour for translucency */
   sunIrr: { value: new THREE.Color(1, 1, 1) },
+  /** 1: detail levels swap at once. At a low resolution the dither of the cross-fade shows as a mesh. */
+  hardLod: { value: 0 },
 };
 
 /** Wind sway: bends with height, phase from the instance position. */
@@ -83,7 +85,8 @@ export function translucencyPatch(strength: number): Patch {
 /**
  * Distance window per instance. `win` = (near, far, fadeNear, fadeFar) in metres from the camera:
  * the instance is fully drawn between near and far and dissolves over the fade bands. Two
- * materials whose windows touch cross-fade exactly (complementary dither), and instances outside
+ * materials whose windows touch cross-fade exactly (complementary dither; with `FOLIAGE.hardLod` they
+ * swap in the middle of the band instead), and instances outside
  * the window are collapsed in the vertex shader.
  */
 export function lodWindowPatch(win: THREE.IUniform<THREE.Vector4>): Patch {
@@ -92,7 +95,8 @@ export function lodWindowPatch(win: THREE.IUniform<THREE.Vector4>): Patch {
     apply(shader) {
       shader.uniforms.uFCam = FOLIAGE.cam;
       shader.uniforms.uLod = win;
-      inject(shader, 'vertex', '#include <common>', 'uniform vec3 uFCam; uniform vec4 uLod; varying float vLodIn; varying float vLodOut;', 'after');
+      shader.uniforms.uHardLod = FOLIAGE.hardLod;
+      inject(shader, 'vertex', '#include <common>', 'uniform vec3 uFCam; uniform vec4 uLod; uniform float uHardLod; varying float vLodIn; varying float vLodOut;', 'after');
       inject(shader, 'fragment', '#include <common>', 'varying float vLodIn; varying float vLodOut;', 'after');
       inject(
         shader,
@@ -103,6 +107,7 @@ export function lodWindowPatch(win: THREE.IUniform<THREE.Vector4>): Patch {
           float tkD = distance(instanceMatrix[3].xyz, uFCam);
           if (uLod.x > 0.0) vLodIn = smoothstep(uLod.x - uLod.z, uLod.x + uLod.z, tkD);
           if (uLod.y < 1e5) vLodOut = 1.0 - smoothstep(uLod.y - uLod.w, uLod.y + uLod.w, tkD);
+          if (uHardLod > 0.5) { vLodIn = step(0.5, vLodIn); vLodOut = 1.0 - step(0.5, 1.0 - vLodOut); }
         #endif`,
         'after',
       );

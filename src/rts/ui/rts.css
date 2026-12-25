@@ -29,6 +29,9 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 .cp-head small { font-weight: 400; font-size: 11px; color: #c8d0b8; }
 .cp-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .cp-btns button { min-height: 44px; min-width: 44px; padding: 6px 8px; font-size: 13px; font-weight: 600; }
+#rotate-hint { position: fixed; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 60; padding: 14px 20px; font-size: 16px; line-height: 1.4; text-align: center; pointer-events: auto; border-color: #c88a3a; }
+#rotate-hint[hidden] { display: none; }
+#rotate-hint small { display: block; margin-top: 6px; font-size: 12px; opacity: 0.7; }
 #training-panel { width: 290px; padding: 9px 12px; font-size: 13px; line-height: 1.35; pointer-events: auto; border-color: #c88a3a; }
 #training-panel.praise { border-color: #6fbf5f; }
 #training-panel.praise .tr-title { color: #9ae89a; }
