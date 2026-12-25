@@ -10,6 +10,7 @@ import { PINNED } from './cover';
 import { applyBlast, applyPenetration } from './damage';
 import { garrisonWindow } from './garrison';
 import { wrapPi } from './movement';
+import { asAttacker, DRONE_XP } from './experience';
 import type { Sim } from './sim';
 import { isCounterBatteryReady, isRevealedArtillery } from './spotting';
 import { smokeBlocks } from './support';
@@ -568,7 +569,7 @@ function updateFpv(sim: Sim, d: Drone, dt: number): void {
     d.x = d.tx;
     d.y = targetY;
     d.z = d.tz;
-    detonateFpv(sim, d, d.tx, targetY, d.tz, dirX, dirY, dirZ);
+    asAttacker(sim, d.ownerId, () => detonateFpv(sim, d, d.tx, targetY, d.tz, dirX, dirY, dirZ));
     d.done = true;
     return;
   }
@@ -627,7 +628,10 @@ function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number, dirX: 
           const r = sim.rng.next();
           if (r < 0.35) u.immobilized = true;
           else if (r < 0.65) u.gunDamaged = true;
-          else if (r < 0.8) u.burning = Math.max(u.burning, 25);
+          else if (r < 0.8) {
+            u.burning = Math.max(u.burning, 25);
+            u.burnedBy = d.ownerId;
+          }
         }
       } else {
         // top-attack HEAT into thin vehicle roof kills IFVs, trucks, artillery, AA and supply
@@ -783,6 +787,7 @@ function droneGroundFire(sim: Sim, d: Drone): void {
         sim.emit({ t: 'hit', x: d.x, y: d.y, z: d.z, pen: true });
         sim.emit({ t: 'impact', x: d.x, y: d.y, z: d.z, size: 0.7, water: false });
         sim.mission?.creditAirKill(u);
+        u.xp += DRONE_XP;
         sim.message(u.side, 'Zestrzelono dron nieprzyjaciela');
         sim.message(d.side, `${d.name} zestrzelony`);
         return;

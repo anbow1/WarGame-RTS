@@ -20,6 +20,11 @@ export const DIG_IN_SECONDS = 60;
 const slideAnchor = new WeakMap<Unit, { x: number; z: number; t: number }>();
 /** A vehicle that failed this often to find a way round the houses at one spot counts as wedged. */
 const WEDGED_TRIES = 6;
+/** Western campaign: about half a minute in one spot, so that only vehicles which would stay there for good are helped. */
+const WEDGED_TRIES_WEST = 30;
+/** A wedged vehicle with no other way out takes up less room between houses for a while. */
+const SQUEEZE_S = 20;
+const SQUEEZE = 0.75;
 
 export function updateDigIn(u: Unit, dt: number): void {
   if (!u.alive || !u.onMap || u.isAir || u.garrison >= 0 || Math.abs(u.speed) > 0.05) {
@@ -254,7 +259,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
   }
   if (!u.isInfantry) {
     // vehicles never overlap a house: slide along the wall and look for another way round
-    const r = hullRadius(u) * 0.8;
+    const r = houseRadius(sim, u);
     const nxBefore = nx;
     const nzBefore = nz;
     const out = map.pushOutOfBuildings(nx, nz, r);
@@ -366,12 +371,15 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
 /** Plans a short exact detour starting from a point pushed clear of buildings at the route radius. */
 function planDetour(sim: Sim, u: Unit, x: number, z: number, gx: number, gz: number, time: number): boolean {
   const map = sim.map;
-  const r = hullRadius(u) * 0.8 + 0.15;
+  const r = houseRadius(sim, u) + 0.15;
   const start = map.pushOutOfBuildings(x, z, r) ?? { x, z };
   const sameSpot = u.wedgedN > 0 && Math.hypot(u.wedgedX - x, u.wedgedZ - z) < 15;
-  // after many vain tries at one spot any way out that leads closer will do (missions are balanced
-  // without it: there it would send vehicles out of a dead end straight into the enemy's fire)
-  const route = map.routeAroundBuildings(start.x, start.z, gx, gz, r, !sim.mission && sameSpot && u.wedgedN >= WEDGED_TRIES);
+  // after many vain tries at one spot any way out that leads closer will do (the western campaign is
+  // balanced without it: there it would send vehicles out of a dead end straight into the enemy's fire,
+  // and a vehicle has to be stuck for longer before it looks for a way to the points after the next one)
+  const anyWayOut = !sim.mission || sim.playerSide === 1;
+  let route = map.routeAroundBuildings(start.x, start.z, gx, gz, r, anyWayOut && sameSpot && u.wedgedN >= WEDGED_TRIES);
+  if (sameSpot && !route?.length && (anyWayOut || u.wedgedN >= WEDGED_TRIES_WEST)) route = wayAhead(sim, u, x, z, gx, gz);
   if (!route || route.length === 0) {
     if (sameSpot) u.wedgedN++;
     else {
@@ -389,6 +397,37 @@ function planDetour(sim: Sim, u: Unit, x: number, z: number, gx: number, gz: num
   u.detourRefZ = z;
   u.detourCheckT = 0;
   return true;
+}
+
+/**
+ * Way out for a vehicle wedged between houses whose next point is walled in (the path finder's cells
+ * are coarse): a route to one of the points after it, and if there is none squeezing through.
+ */
+function wayAhead(sim: Sim, u: Unit, x: number, z: number, gx: number, gz: number): [number, number][] | null {
+  const way = (u.formationTarget ? u.slotPath : u.path) ?? [];
+  const at = u.formationTarget ? u.slotPathIdx : u.pathIdx;
+  for (const squeeze of [1, SQUEEZE]) {
+    const r = hullRadius(u) * 0.8 * squeeze + 0.15;
+    const start = sim.map.pushOutOfBuildings(x, z, r) ?? { x, z };
+    for (let k = at; k < Math.max(at + 1, Math.min(way.length, at + 6)); k++) {
+      const [tx, tz] = k === at ? [gx, gz] : way[k]!;
+      const route = sim.map.routeAroundBuildings(start.x, start.z, tx, tz, r);
+      if (!route?.length) continue;
+      u.squeezeUntil = sim.time + SQUEEZE_S;
+      u.squeeze = squeeze;
+      if (k > at && u.formationTarget) {
+        u.slotPathIdx = k;
+        u.slotPathAt = sim.time + SQUEEZE_S;
+      } else if (k > at) u.pathIdx = k;
+      return route;
+    }
+  }
+  return null;
+}
+
+/** Room a hull needs beside a house, m. */
+function houseRadius(sim: Sim, u: Unit): number {
+  return hullRadius(u) * 0.8 * (sim.time < u.squeezeUntil ? u.squeeze : 1);
 }
 
 /** Radius of the circle a hull takes up on the ground, m. */

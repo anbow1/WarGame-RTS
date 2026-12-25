@@ -4,6 +4,7 @@
 
 import * as THREE from 'three';
 import { clipSegmentNearZ, sampleAreaPerimeter, type Vec3Plain } from '../campaign/missionUi';
+import type { ConvoyState } from '../campaign/convoy';
 import type { Area } from '../campaign/types';
 import { ECONOMY, FIELD, type Side, type UnitClass } from '../config';
 import { readViewportSize } from '../render/scene';
@@ -396,16 +397,23 @@ export class Overlay {
   }
 
   private drawConvoyZone(sim: Sim, camera: THREE.Camera): void {
-    const c = sim.mission?.convoy;
-    if (!c) return;
+    const own = sim.mission?.convoy;
+    const foe = sim.mission?.enemyColumn;
+    if (own) {
+      this.drawColumnRoute(sim, camera, own, own.detour ? 'rgba(255, 200, 90, 0.45)' : 'rgba(120, 210, 255, 0.4)', '#80e0a8', '#9ae89a', `Strefa konwoju (${own.arrivedIds.length}/${own.truckIds.length})`);
+    }
+    if (foe) this.drawColumnRoute(sim, camera, foe.convoy, 'rgba(255, 130, 110, 0.55)', '#ff9080', '#ffb0a0', `Cel kolumny wroga (${foe.through}/${foe.trucks})`);
+  }
+
+  private drawColumnRoute(sim: Sim, camera: THREE.Camera, c: ConvoyState, line: string, ring: string, text: string, label: string): void {
     const ctx = this.ctx;
     const dest = c.destination;
 
-    // Subtle route guide along the active convoy route.
+    // Subtle guide along the route.
     const route = c.activeRoute();
     if (route.length >= 2) {
       ctx.save();
-      ctx.strokeStyle = c.detour ? 'rgba(255, 200, 90, 0.45)' : 'rgba(120, 210, 255, 0.4)';
+      ctx.strokeStyle = line;
       ctx.lineWidth = 2;
       ctx.setLineDash([8, 8]);
       ctx.beginPath();
@@ -428,9 +436,9 @@ export class Overlay {
       ctx.restore();
     }
 
-    // Destination assembly ring around Grabowo.
+    // Ring around the destination.
     ctx.save();
-    ctx.strokeStyle = '#80e0a8';
+    ctx.strokeStyle = ring;
     ctx.globalAlpha = 0.65;
     ctx.lineWidth = 2;
     ctx.setLineDash([7, 5]);
@@ -450,11 +458,11 @@ export class Overlay {
     const labelPt = this.project(camera, dest.x, Math.max(0, sim.map.heightAt(dest.x, dest.z)) + 28, dest.z);
     if (labelPt) {
       ctx.fillStyle = 'rgba(10, 14, 12, 0.72)';
-      ctx.fillRect(labelPt[0] - 66, labelPt[1] - 24, 132, 20);
-      ctx.fillStyle = '#9ae89a';
+      ctx.fillRect(labelPt[0] - 76, labelPt[1] - 42, 152, 20);
+      ctx.fillStyle = text;
       ctx.font = '600 11px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`Strefa konwoju (${c.arrivedIds.length}/${c.truckIds.length})`, labelPt[0], labelPt[1] - 10);
+      ctx.fillText(label, labelPt[0], labelPt[1] - 28);
     }
     ctx.restore();
   }
@@ -839,7 +847,26 @@ export class Overlay {
         ctx.fillStyle = '#ffe38a';
         ctx.fillRect(x - 2, y - 16 * scale, 4, 3);
       }
+      if (u.rank > 0) this.chevrons(x - 21 * scale, y - 2 * scale, scale, u.rank);
     }
+  }
+
+  /** Rank of an experienced crew: one gold chevron, veterans two. */
+  private chevrons(x: number, y: number, scale: number, rank: number): void {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    for (let i = 0; i < rank; i++) {
+      const cy = y + (i - (rank - 1) / 2) * 5 * scale;
+      ctx.moveTo(x - 4.5 * scale, cy + 3 * scale);
+      ctx.lineTo(x, cy);
+      ctx.lineTo(x + 4.5 * scale, cy + 3 * scale);
+    }
+    ctx.strokeStyle = '#1d1a12';
+    ctx.lineWidth = 3.6 * scale;
+    ctx.stroke();
+    ctx.strokeStyle = '#ffd24a';
+    ctx.lineWidth = 2 * scale;
+    ctx.stroke();
   }
 
   /** APP-6 frame and branch sign. */

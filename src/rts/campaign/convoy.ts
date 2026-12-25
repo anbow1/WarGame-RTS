@@ -169,22 +169,20 @@ export function sendConvoyDetour(sim: Sim, detour = true): boolean {
   return true;
 }
 
+export interface ColumnHooks {
+  speedScale: (u: Unit) => number;
+  /** 'stop': stands still on the road; 'free': does something else and is not in the way */
+  hold?: (u: Unit) => 'stop' | 'free' | null;
+  onArrive: (u: Unit) => void;
+}
+
+/** Drives the player's convoy. */
 export function updateConvoy(sim: Sim, dt: number): void {
   const c = sim.mission?.convoy;
   if (!c || sim.winner >= 0) return;
-
-  const arrived = new Set(c.arrivedIds);
-  const route = c.activeRoute();
-  if (route.length === 0) return;
-
-  // 1) Check destination arrivals and move arrived trucks slightly clear of the entry point.
-  for (const id of c.truckIds) {
-    if (arrived.has(id)) continue;
-    const u = sim.units.get(id);
-    if (!u || !u.alive || !u.onMap) continue;
-    if (Math.hypot(u.x - c.destination.x, u.z - c.destination.z) <= c.destination.radius) {
-      arrived.add(id);
-      c.arrivedIds.push(id);
+  driveColumn(sim, c, dt, {
+    speedScale: () => (c.slow ? c.slowScale : c.normalScale),
+    onArrive: (u) => {
       const slotIdx = c.arrivedIds.length - 1;
       const ang = (slotIdx / 8) * Math.PI * 2;
       const parkR = Math.min(85, c.destination.radius * 0.42);
@@ -200,6 +198,25 @@ export function updateConvoy(sim: Sim, dt: number): void {
       u.orders = [{ kind: 'move', x: spot.x, z: spot.z, fast: true, aggressive: false, speedScale: c.normalScale }];
       sim.startOrder(u);
       sim.message(u.side, `Ciężarówka dotarła do Grabowa (${c.arrivedIds.length}/${c.truckIds.length})`);
+    },
+  });
+}
+
+/** Moves the vehicles of `c` along its route, one behind the other, and finds a way round what blocks them. */
+export function driveColumn(sim: Sim, c: ConvoyState, dt: number, hooks: ColumnHooks): void {
+  const arrived = new Set(c.arrivedIds);
+  const route = c.activeRoute();
+  if (route.length === 0) return;
+
+  // 1) Check destination arrivals and move arrived trucks slightly clear of the entry point.
+  for (const id of c.truckIds) {
+    if (arrived.has(id)) continue;
+    const u = sim.units.get(id);
+    if (!u || !u.alive || !u.onMap) continue;
+    if (Math.hypot(u.x - c.destination.x, u.z - c.destination.z) <= c.destination.radius) {
+      arrived.add(id);
+      c.arrivedIds.push(id);
+      hooks.onArrive(u);
     }
   }
 
@@ -208,14 +225,13 @@ export function updateConvoy(sim: Sim, dt: number): void {
   for (const id of c.truckIds) {
     if (arrived.has(id)) continue;
     const u = sim.units.get(id);
-    if (!u || !u.alive || !u.onMap || cannotMove(u)) continue;
+    if (!u || !u.alive || !u.onMap || cannotMove(u) || hooks.hold?.(u) === 'free') continue;
     active.push(u);
   }
 
-  const speedScale = c.slow ? c.slowScale : c.normalScale;
-
   for (const u of active) {
-    if (c.stopped) {
+    const speedScale = hooks.speedScale(u);
+    if (c.stopped || hooks.hold?.(u) === 'stop') {
       if (u.orders.length > 0 || u.path) {
         u.orders = [];
         u.path = null;

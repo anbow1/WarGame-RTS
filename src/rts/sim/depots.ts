@@ -6,6 +6,7 @@ import { segmentBox } from '../../game/damage';
 import type { DepotKind } from '../campaign/types';
 import { DEPOT, DEPOT_SECONDARY_ROUND, type Round, type Side } from '../config';
 import { applyBlast } from './damage';
+import { creditAttacker, DEPOT_XP } from './experience';
 import type { Sim } from './sim';
 import { isVisuallySpotted } from './spotting';
 
@@ -115,7 +116,7 @@ export function checkDepotSpottingAlarm(sim: Sim): void {
 }
 
 /** Applies damage to `d`, records mission `alarmAt` on first hit, and handles destruction at 0 HP. */
-export function damageDepot(sim: Sim, d: DepotState, dmg: number, _shooterSide: number): void {
+export function damageDepot(sim: Sim, d: DepotState, dmg: number, shooterSide: number): void {
   if (d.destroyed || dmg <= 0) return;
   raiseDepotAlarm(sim, d);
   d.hp = Math.max(0, d.hp - dmg);
@@ -123,6 +124,7 @@ export function damageDepot(sim: Sim, d: DepotState, dmg: number, _shooterSide: 
 
   d.destroyed = true;
   d.destroyedAt = sim.time;
+  if (shooterSide !== d.side) creditAttacker(sim, d.side, DEPOT_XP);
   d.knownTo[0] = true;
   d.knownTo[1] = true;
   if (d.kind === 'ammo') {

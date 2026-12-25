@@ -1,11 +1,15 @@
 import { CAMPAIGN_LAYOUT } from '../../src/rts/campaign/campaignMap';
 import { type MissionState, setupMission } from '../../src/rts/campaign/mission';
 import { campaignAiDifficulty } from '../../src/rts/campaign/missionUi';
+import { PLAYER_PKG } from '../../src/rts/campaign/roles';
 import type { MissionDef } from '../../src/rts/campaign/types';
+import { PACKAGES } from '../../src/rts/config';
 import { GameMap } from '../../src/rts/map/gameMap';
 import { AiCommander } from '../../src/rts/sim/ai';
+import { buyPackage } from '../../src/rts/sim/battle';
 import { callReconMission, launchReconDrone } from '../../src/rts/sim/drones';
-import { orderFireMission, orderMove, unloadNow } from '../../src/rts/sim/orders';
+import { buildingCapacity, canGarrison } from '../../src/rts/sim/garrison';
+import { orderAttack, orderEmbark, orderFireMission, orderGarrison, orderMove, unloadNow } from '../../src/rts/sim/orders';
 import { Sim } from '../../src/rts/sim/sim';
 import type { Unit } from '../../src/rts/sim/unit';
 import type { Mode, RunMissionOptions } from './types';
@@ -63,10 +67,44 @@ export function runMission(
   const obNorth = sim.objectives.find((o) => o.site.name === 'Kamionka')!;
   const obSouth = sim.objectives.find((o) => o.site.name === 'Grabowo')!;
 
+  /** The group a unit fights with: reinforcements join the one at whose entry they arrive. */
+  const joined = new Map<number, 'north' | 'south'>();
+  const groupOf = (u: Unit): 'north' | 'south' => {
+    const own = u.missionGroup ?? joined.get(u.id);
+    if (own === 'north' || own === 'south') return own;
+    const grp = u.z > 0 ? 'north' : 'south';
+    joined.set(u.id, grp);
+    return grp;
+  };
   const groupUnits = (grp: 'north' | 'south') =>
-    sim.unitList.filter((u) => u.side === 0 && u.alive && u.onMap && u.missionGroup === grp);
+    sim.unitList.filter((u) => u.side === 0 && u.alive && u.onMap && groupOf(u) === grp);
+
+  /** Points go on IFVs with a squad for the group that has fewer fighting vehicles. */
+  const ifvPkg = PACKAGES.find((q) => q.id === PLAYER_PKG.ifv[faction])!;
+  const reinforce = () => {
+    if (sim.sides[0].points < ifvPkg.cost) return;
+    const armour = (grp: 'north' | 'south') => groupUnits(grp).filter((u) => (u.spec.cls === 'tank' || u.spec.cls === 'ifv') && !u.immobilized).length;
+    buyPackage(sim, 0, ifvPkg, armour('north') <= armour('south') ? 1 : 0);
+  };
 
   const isIdle = (u: Unit) => u.orders.length === 0 && !u.path;
+
+  /** Empty IFVs wait at the start for a squad of their group that comes on foot (survivors of a campaign start beside empty vehicles). */
+  const waitsFor = new Map<number, Unit>();
+  const BOARDING_LIMIT_S = 60;
+  if (mode === 'sensible') {
+    for (const grp of ['north', 'south'] as const) {
+      const squads = groupUnits(grp).filter((q) => q.isInfantry && q.key !== 'plAaInf' && q.key !== 'usAaInf');
+      for (const v of groupUnits(grp)) {
+        if (v.spec.cls !== 'ifv' || v.passengers.length > 0) continue;
+        squads.sort((a, b) => Math.hypot(b.x - v.x, b.z - v.z) - Math.hypot(a.x - v.x, a.z - v.z));
+        const sq = squads.pop();
+        if (!sq) break;
+        waitsFor.set(v.id, sq);
+        orderEmbark(sim, [sq], v);
+      }
+    }
+  }
 
   const groupPhase: Record<'north' | 'south', 'approach' | 'overwatch' | 'assault' | 'defend'> = {
     north: 'approach',
@@ -113,7 +151,8 @@ export function runMission(
     if (units.length === 0) return;
 
     const tanks = units.filter((u) => u.spec.cls === 'tank');
-    const ifvs = units.filter((u) => u.spec.cls === 'ifv');
+    for (const [id, sq] of waitsFor) if (sq.carrierId === id || !sq.alive || sim.time > BOARDING_LIMIT_S) waitsFor.delete(id);
+    const ifvs = units.filter((u) => u.spec.cls === 'ifv' && !waitsFor.has(u.id));
     const infs = units.filter((u) => u.isInfantry);
     const aas = units.filter((u) => u.spec.cls === 'aa');
     const mortars = units.filter((u) => u.spec.cls === 'mortar');
@@ -166,6 +205,12 @@ export function runMission(
       const idleMortars = mortars.filter((m) => isIdle(m) && Math.hypot(m.x - (site.x - 1600), m.z - site.z) > 300);
       if (idleMortars.length > 0) orderMove(sim, idleMortars, site.x - 1600, site.z, { fast: true, aggressive: false });
     } else if (phase === 'assault') {
+      // the assault is over but a squad still hides in a house of the node: go for it once it is found
+      const hiding = sim.time - assaultAt[grp] < 300 ? undefined : sim.unitList.find((e) => e.side === 1 && e.alive && e.onMap && e.garrison >= 0 && e.visibleTo[0] && Math.hypot(e.x - site.x, e.z - site.z) <= 300);
+      if (hiding) {
+        const free = [...tanks, ...ifvs, ...infs].filter((u) => u.onMap && isIdle(u) && !u.immobilized && u.canFireAt(hiding));
+        if (free.length > 0) orderAttack(sim, free, hiding);
+      }
       // IFVs unload infantry ~400 m short; tanks hold west edge (inside 260 m capture zone) while infantry clears
       for (const v of ifvs) {
         if (v.passengers.length > 0 && Math.hypot(v.x - site.x, v.z - site.z) <= 450) {
@@ -196,13 +241,22 @@ export function runMission(
       // Defend: hold tight within ~250 m of the node facing the pocket
       const spots = holdSpots[grp];
       for (const v of ifvs) {
-        if (v.passengers.length > 0) unloadNow(sim, v);
+        if (v.passengers.length > 0 && Math.hypot(v.x - site.x, v.z - site.z) <= 250) unloadNow(sim, v);
       }
       const idleTanks = tanks.filter((u) => isIdle(u) && Math.hypot(u.x - spots.tank.x, u.z - spots.tank.z) > 110);
       if (idleTanks.length > 0) orderMove(sim, idleTanks, spots.tank.x, spots.tank.z, { aggressive: true });
       const idleIfvs = ifvs.filter((u) => isIdle(u) && Math.hypot(u.x - spots.ifv.x, u.z - spots.ifv.z) > 110);
       if (idleIfvs.length > 0) orderMove(sim, idleIfvs, spots.ifv.x, spots.ifv.z, { aggressive: true });
-      const idleInfs = infs.filter((u) => isIdle(u) && Math.hypot(u.x - spots.inf.x, u.z - spots.inf.z) > 120);
+      // squads wait for the counter-attack in the houses, on the side of the pocket when there is room
+      for (const sq of infs) {
+        if (!sq.onMap || !isIdle(sq) || sq.garrison >= 0 || !canGarrison(sq) || Math.hypot(sq.x - site.x, sq.z - site.z) > 200) continue;
+        const house = map.buildings
+          .map((b, bi) => ({ bi, room: buildingCapacity(b.kind), d: Math.hypot(b.x - spots.ifv.x, b.z - spots.ifv.z) }))
+          .filter((b) => b.d < 150 && b.room > sim.buildingOccupants(b.bi).length && !sim.isBuildingWrecked(b.bi))
+          .sort((a, b) => a.d - b.d)[0];
+        if (house) orderGarrison(sim, [sq], house.bi);
+      }
+      const idleInfs = infs.filter((u) => isIdle(u) && u.garrison < 0 && Math.hypot(u.x - spots.inf.x, u.z - spots.inf.z) > 120);
       if (idleInfs.length > 0) orderMove(sim, idleInfs, spots.inf.x, spots.inf.z, { aggressive: true });
       const idleAas = aas.filter((u) => isIdle(u) && Math.hypot(u.x - spots.aa.x, u.z - spots.aa.z) > 110);
       if (idleAas.length > 0) orderMove(sim, idleAas, spots.aa.x, spots.aa.z, { aggressive: false });
@@ -267,6 +321,7 @@ export function runMission(
 
     if (i % 30 === 0) {
       if (mode === 'sensible') {
+        reinforce();
         stepGroupSensible('north');
         stepGroupSensible('south');
       } else {

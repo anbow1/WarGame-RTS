@@ -5,6 +5,7 @@ import { AIRSTRIKE, type AirstrikeSpec, type Faction, MISSION_JETS, type Mission
 import { PINNED } from './cover';
 import { applyBlast } from './damage';
 import { garrisonWindow } from './garrison';
+import { JET_XP } from './experience';
 import type { Sim } from './sim';
 
 export interface Airstrike {
@@ -26,7 +27,7 @@ export interface Airstrike {
   hp: number;
   shotDown: boolean;
   done: boolean;
-  /** optional mission jet identifier ('f16' | 'f35') for custom specs & rendering */
+  /** optional mission jet identifier for custom specs & rendering */
   aircraft?: MissionJetId;
 }
 
@@ -169,6 +170,7 @@ function groundFire(sim: Sim, s: Airstrike, dt: number, spec: MissionJetSpec): v
       if (s.hp <= 0) {
         s.shotDown = true;
         sim.mission?.creditAirKill(u);
+        u.xp += JET_XP;
         sim.message(u.side, `Zestrzelono ${spec.aircraft}!`);
         sim.message(s.side, `${spec.aircraft} zestrzelony`);
         return;
@@ -192,6 +194,7 @@ const FACTION_BOMBS: Record<Faction, Round> = {
 const JET_BOMBS: Record<MissionJetId, Round> = {
   f16: makeBomb(MISSION_JETS.f16, 'Mk 82'),
   f35: makeBomb(MISSION_JETS.f35, 'GBU-32'),
+  su25: makeBomb(MISSION_JETS.su25, 'OFAB-250'),
 };
 
 function strikeBombRound(sim: Sim, s: Airstrike): Round {

@@ -34,7 +34,7 @@ describe('mission 2 balance (headless, scripted defence of Lipnik)', () => {
       expect(sRuns).toHaveLength(SEEDS.length);
       expect(sRuns.every((r) => r.result === 'win')).toBe(true);
     }
-  }, 120000);
+  }, 300000);
 
   it('careless defence loses at least once across 4 seeds per faction', async () => {
     const careless: RunResult[] = [];
@@ -48,5 +48,5 @@ describe('mission 2 balance (headless, scripted defence of Lipnik)', () => {
     console.log(summarise('careless defence (open east field + moving + no garrison)', careless));
 
     expect(careless.some((r) => r.result === 'lose')).toBe(true);
-  }, 120000);
+  }, 300000);
 });

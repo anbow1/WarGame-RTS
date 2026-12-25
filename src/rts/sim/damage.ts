@@ -66,7 +66,10 @@ export function applyPenetration(sim: Sim, target: Unit, round: Round, shooterSi
   const r = rng.next();
   if (!target.isAir && r < 0.16) target.immobilized = true;
   else if (r < 0.32) target.gunDamaged = true;
-  else if (r < 0.42) target.burning = Math.max(target.burning, 25);
+  else if (r < 0.42) {
+    target.burning = Math.max(target.burning, 25);
+    target.burnedBy = sim.attackerId;
+  }
   if (target.isAir && target.hp < 0.35) {
     // a badly hit helicopter goes down
     sim.destroy(target, true, shooterSide);

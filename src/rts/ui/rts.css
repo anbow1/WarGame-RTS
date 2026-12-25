@@ -157,6 +157,10 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 .refit-badge { font-size: 11px; font-weight: 400; color: #9aa58c; }
 .refit-unit-stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 6px; font-size: 12px; color: #c8d0b8; }
 .refit-unit-stats .warn { color: #ffb37a; }
+.refit-unit-stats .good { color: #ffe38a; }
+.refit-note { margin: 0 0 8px; font-size: 12px; color: #9aa58c; }
+.rank-mark svg { display: inline-block; margin-left: 6px; vertical-align: -1px; }
+.ub-rank { position: absolute; top: 2px; left: 3px; pointer-events: none; }
 .refit-unit-btns { display: flex; flex-wrap: wrap; gap: 6px; }
 .refit-unit-btns button, .refit-shop-item button { min-height: 32px; padding: 4px 10px; font-size: 12px; }
 .refit-shop-item { display: flex; justify-content: space-between; align-items: center; gap: 10px; }

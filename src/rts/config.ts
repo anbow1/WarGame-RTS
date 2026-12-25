@@ -634,7 +634,7 @@ export const AIRSTRIKE: Record<Faction, AirstrikeSpec> = {
   ru: { label: 'Nalot Su-25SM3', aircraft: 'Su-25SM3', cost: 160, cooldown: 150, bombs: 6, spacing: 24, blastRadius: 14, lethalRadius: 28, pen: 180, speed: 215 },
 };
 
-export type MissionJetId = 'f16' | 'f35';
+export type MissionJetId = 'f16' | 'f35' | 'su25';
 
 export interface MissionJetSpec extends AirstrikeSpec {
   stealth?: boolean;
@@ -655,6 +655,7 @@ export const MISSION_JETS: Record<MissionJetId, MissionJetSpec> = {
     speed: 230,
     stealth: true,
   },
+  su25: { ...AIRSTRIKE.ru },
 };
 
 export interface DroneFactionNames {

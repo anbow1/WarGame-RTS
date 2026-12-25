@@ -1,6 +1,12 @@
 // Data definitions for scripted campaign missions and fixed map layouts.
 
-import type { Faction, MissionJetId, Side, UnitKey } from '../config';
+import type { Faction, MissionJetId, Side, UnitClass, UnitKey } from '../config';
+
+/** The side that comes from the west: Poland or NATO. The other one is always Russia. */
+export type WestFaction = 'pl' | 'nato';
+
+/** The two campaigns: `west` is played as Poland or NATO, `east` as Russia against one of them. */
+export type CampaignId = 'west' | 'east';
 
 export interface SiteDef {
   name: string;
@@ -36,9 +42,9 @@ export type Place =
   | { site: string; dx: number; dz: number }
   | { x: number; z: number };
 
-export type PlayerRole = 'tank' | 'ifv' | 'truck' | 'mortar' | 'supply' | 'aa' | 'aaTeam';
+export type PlayerRole = 'tank' | 'ifv' | 'truck' | 'mortar' | 'supply' | 'aa' | 'aaTeam' | 'engineers';
 
-export type FloorRole = PlayerRole | 'infantry';
+export type FloorRole = PlayerRole | 'infantry' | 'artillery';
 
 export interface CarriedUnit {
   id: string;
@@ -60,8 +66,10 @@ export interface CarriedUnit {
   carrierIndex?: number;
   /** reserved for fuel mechanic (later stage) */
   fuel: number | null;
-  /** reserved for unit experience (later stage) */
+  /** experience points (sim/experience.ts); null: fresh from the reserve */
   xp: number | null;
+  /** gained a rank in the last mission (for the debriefing) */
+  promoted?: boolean;
 }
 
 export interface CampaignCatalogEntry {
@@ -100,7 +108,9 @@ export interface CampaignSnapshot {
 
 export interface CampaignSave extends CampaignSnapshot {
   version: number;
-  faction: 'pl' | 'nato';
+  campaign: CampaignId;
+  /** the western side: the player in the west campaign, the opponent in the east one */
+  faction: WestFaction;
   difficulty: CampaignDifficulty;
   nextUnitSeq: number;
   lastSummary?: {
@@ -108,6 +118,8 @@ export interface CampaignSave extends CampaignSnapshot {
     pointsEarned: CampaignPointsBreakdown;
     carriedCount: number;
     supplyChanged?: { ammo?: boolean; fuel?: boolean };
+    /** by how many percent the enemy's supplies fell, when it was not a depot that was destroyed */
+    supplyDropPct?: number;
   };
   preMissionSnapshot: CampaignSnapshot;
 }
@@ -140,20 +152,51 @@ export interface PatrolDef {
 export interface CounterattackDef {
   /** Sites whose first capture by the player triggers this counter-attack. */
   sites: string[];
-  /** Seconds after capture before counter-attacking (default 30). */
+  /** also triggered by a player's ground unit this close (m) to the centre of one of the sites */
+  within?: number;
+  /** Seconds after that before counter-attacking (default 30). */
   delay?: number;
   /** Optional override on 'hard' campaign difficulty. */
   hardDelay?: number;
 }
 
+/** A howitzer that shells halted units in the watched area and changes position after every salvo. */
+export interface BatteryDef {
+  positions: Place[];
+  /** seconds between salvos */
+  interval: number;
+  hardInterval?: number;
+  /** the stretch its observers watch */
+  watch: { at: Place; radius: number };
+  /** seconds a unit has to stand still there before it draws fire (default 25) */
+  haltSeconds?: number;
+}
+
+/** Enemy engineers blow up a bridge if they get to work long enough (needs `bridges.destructible`). */
+export interface DemolitionDef {
+  bridge: BridgeRef;
+  /** `ForceDef.group` of the engineers; squads away from the bridge take over from fallen ones */
+  group: string;
+  /** where they work */
+  at: Place;
+  /** the clock starts when the player enters this circle or hits anyone in it */
+  town: { at: Place; radius: number };
+  seconds: number;
+  hardSeconds?: number;
+  /** it ends with this phase (default 1) */
+  phase?: number;
+}
+
+export type BridgeRef = { site: string; dx?: number; dz?: number } | number;
+
 export interface ForceDef {
   pkg?: string;
-  pkgFor?: Record<'pl' | 'nato', string>;
+  pkgFor?: Record<WestFaction, string>;
   role?: PlayerRole;
   units?: UnitKey[];
-  unitsFor?: Record<'pl' | 'nato', UnitKey[]>;
+  unitsFor?: Record<WestFaction, UnitKey[]>;
   passengers?: UnitKey[];
-  passengersFor?: Record<'pl' | 'nato', UnitKey[]>;
+  passengersFor?: Record<WestFaction, UnitKey[]>;
   at: Place;
   heading?: number;
   spacing?: number;
@@ -169,6 +212,9 @@ export interface ForceDef {
   reserve?: ReserveDef;
   patrol?: PatrolDef;
   counterattack?: CounterattackDef;
+  battery?: BatteryDef;
+  /** Enemy forces only: stays where it is put, whatever the enemy commander would like. */
+  hold?: boolean;
 }
 
 export interface ConvoyDef {
@@ -181,6 +227,27 @@ export interface ConvoyDef {
   slowScale?: number;
   normalScale?: number;
   bonusPerExtra?: number;
+}
+
+export type ColumnRole = 'scout' | 'escort' | 'truck';
+
+/** The enemy's own supply column: it sets out on its own and tries to get to `destination`. */
+export interface EnemyColumnDef {
+  /** seconds from the start of the mission until the first vehicle leaves */
+  departAt: number;
+  /** in the order they drive in; `gap`: metres to the one behind (default 45) */
+  vehicles: { role: ColumnRole; unitsFor: Record<WestFaction, UnitKey[]>; passengersFor?: Record<WestFaction, UnitKey[]>; gap?: number; hardOnly?: boolean }[];
+  /** vehicles appear at the first point */
+  route: Place[];
+  heading: number;
+  destination: { site: string; dx?: number; dz?: number; radius: number };
+  /** m/s on the road before it is fired at */
+  cruise: number;
+  /** how long trucks stand behind a vehicle that has just been knocked out (default 25 s) */
+  haltSeconds?: number;
+  hardHaltSeconds?: number;
+  /** what is left of the enemy's supplies in the campaign if no truck gets through; each one adds a share, `fullAt` trucks make it whole */
+  supply?: { none: number; fullAt: number };
 }
 
 export type DepotKind = 'ammo' | 'fuel';
@@ -204,7 +271,7 @@ export interface MissionJetSlotDef {
 
 export type MissionAirSupportDef =
   | {
-      kind: 'apache';
+      kind: 'apache' | 'lancet';
       uses: number;
       hardUses?: number;
       cooldown: number;
@@ -237,6 +304,13 @@ export interface BreakoutDef {
   sectors?: number;
 }
 
+/** Minefields and prepared positions the enemy has had time to make. */
+export interface FieldWorksDef {
+  /** `heading`: the way the field or the position faces (rad), towards the attacker */
+  mines?: { at: Place; heading: number; hardOnly?: boolean }[];
+  positions?: { at: Place; heading: number; hardOnly?: boolean }[];
+}
+
 export interface MissionPhaseDef {
   phase: number;
   title: string;
@@ -246,7 +320,21 @@ export interface MissionPhaseDef {
 
 export type ObjectiveDef =
   | { id: string; kind: 'capture'; site: string; label: string; primary: boolean; phase?: number }
-  | { id: string; kind: 'clear'; site: string; radius?: number; holdSeconds?: number; label: string; primary: boolean; phase?: number }
+  | {
+      id: string;
+      kind: 'clear';
+      site: string;
+      /** offset of the cleared circle from the centre of the site */
+      dx?: number;
+      dz?: number;
+      radius?: number;
+      holdSeconds?: number;
+      /** own ground units have to be inside as well */
+      occupy?: boolean;
+      label: string;
+      primary: boolean;
+      phase?: number;
+    }
   | { id: string; kind: 'hold'; site: string; seconds: number; label: string; primary: boolean; phase?: number }
   | { id: string; kind: 'encircle'; sites: string[]; seconds: number; label: string; primary: boolean; phase?: number }
   | { id: string; kind: 'buildings'; site: string; dx: number; dz: number; radius: number; label: string; primary: boolean; phase?: number }
@@ -276,10 +364,14 @@ export type ObjectiveDef =
       primary: boolean;
       phase?: number;
     }
+  /** at most `maxThrough` trucks of the enemy column may reach their destination */
+  | { id: string; kind: 'interdict'; maxThrough: number; label: string; primary: boolean; phase?: number }
+  /** enemy helicopters shot down by any of the player's units */
+  | { id: string; kind: 'heliKills'; required: number; label: string; primary: boolean; phase?: number }
   | {
       id: string;
       kind: 'protect';
-      bridge: { site: string; dx?: number; dz?: number } | number;
+      bridge: BridgeRef;
       label: string;
       primary: boolean;
       phase?: number;
@@ -304,6 +396,8 @@ export type TriggerAction =
   | { kind: 'reinforce'; forces: ForceDef[]; rally?: Place }
   | { kind: 'wave'; wave: WaveDef }
   | { kind: 'fpvWave'; count: number; hardCount?: number; from: Place; target?: Place; preferConvoy?: boolean; lancet?: boolean }
+  /** enemy helicopters fly in from their map edge, attack around `at` for a while and go home */
+  | { kind: 'heliRaid'; at: Place; count: number; hardCount?: number; spacing?: number }
   | { kind: 'bombardment'; weapon: 'mortar' | 'howitzer' | 'mlrs'; at: Place; radius: number; duration: number };
 
 export interface TriggerDef {
@@ -328,6 +422,7 @@ export interface MissionDef {
   playerSide: Side;
   area: Area;
   convoy?: ConvoyDef;
+  enemyColumn?: EnemyColumnDef;
   /** roles = buyable package roles for the player */
   player: {
     forces: ForceDef[];
@@ -338,14 +433,19 @@ export interface MissionDef {
     roles: PlayerRole[];
     /** minimum starting force per role in campaign mode (topped up with fresh units if below) */
     minFloor?: Partial<Record<FloorRole, number>>;
+    /** campaign: survivors of these classes sit this mission out and are back for the next one */
+    leaveBehind?: UnitClass[];
     /** deployment anchor when starting with carried-over campaign survivors */
     carryOverAt?: Place;
+    /** where howitzers and rocket launchers among the survivors stand: they cannot fire at anything near */
+    artilleryAt?: Place;
     /** per-group deployment anchors when starting with carried-over campaign survivors */
     groupAnchors?: Record<string, Place>;
     /** optional Polish display names for player groups (used in defeat messages) */
     groupNames?: Record<string, string>;
   };
   enemy: {
+    /** in the east campaign only a default: the player picks Poland or NATO as the opponent */
     faction: Faction;
     forces: ForceDef[];
     /** extra enemy forces spawned only on the 'hard' campaign difficulty */
@@ -363,7 +463,9 @@ export interface MissionDef {
   objectives: ObjectiveDef[];
   phases?: MissionPhaseDef[];
   depots?: DepotDef[];
+  fieldWorks?: FieldWorksDef;
   bridges?: { destructible: boolean; hp?: number };
+  demolition?: DemolitionDef;
   pocket?: PocketDef;
   breakout?: BreakoutDef;
   /** enemy morale: `start` value, and `cutOffScale` to slow (below 1) or speed up the loss while cut off */

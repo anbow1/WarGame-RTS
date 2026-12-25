@@ -500,13 +500,11 @@ function updateFireMission(sim: Sim, u: Unit): void {
     u.path = null;
     return;
   }
-  if (!u.path || sim.tick % 120 === u.id % 120) {
-    // the nearest point of the ring of ranges around the target
-    const want = d > w.spec.range ? w.spec.range * 0.85 : (w.spec.minRange ?? 0) * 1.3;
-    const ux = d > 1 ? (u.x - o.x) / d : 1;
-    const uz = d > 1 ? (u.z - o.z) / d : 0;
-    sim.setPath(u, o.x + ux * want, o.z + uz * want);
-  }
+  // the nearest point of the ring of ranges around the target
+  const want = d > w.spec.range ? w.spec.range * 0.85 : (w.spec.minRange ?? 0) * 1.3;
+  const ux = d > 1 ? (u.x - o.x) / d : 1;
+  const uz = d > 1 ? (u.z - o.z) / d : 0;
+  headFor(sim, u, o.x + ux * want, o.z + uz * want, 120);
 }
 
 /** Moves a gun that has just fired off to the side of its line of fire, so return fire lands on an empty spot. */
@@ -524,6 +522,20 @@ function scoot(sim: Sim, u: Unit, tx: number, tz: number): void {
   }
   u.orders = [];
   u.path = null;
+}
+
+/** A way that was not found is looked for again after this long (s), one that led nowhere new after the shorter time. */
+const NO_WAY_RETRY_S = 3;
+const ARRIVED_RETRY_S = 0.5;
+
+/**
+ * Drives after a target, planning again every `every` ticks. A search that finds no way goes over the
+ * whole map: repeated on every tick (a vehicle sent at a house it cannot reach) it would stall the game.
+ */
+function headFor(sim: Sim, u: Unit, x: number, z: number, every = 90): void {
+  const o = u.orders[0]!;
+  if (u.path ? sim.tick % every !== u.id % every : sim.time < (o.retryAt ?? 0)) return;
+  o.retryAt = sim.time + (sim.setPath(u, x, z) ? ARRIVED_RETRY_S : NO_WAY_RETRY_S);
 }
 
 function updateAttack(sim: Sim, u: Unit): void {
@@ -553,7 +565,7 @@ function updateAttack(sim: Sim, u: Unit): void {
       u.path = null;
       return;
     }
-    if (!u.path || sim.tick % 90 === u.id % 90) sim.setPath(u, depot.x, depot.z);
+    headFor(sim, u, depot.x, depot.z);
     return;
   }
   const t = sim.units.get(o.targetId ?? -1);
@@ -578,18 +590,16 @@ function updateAttack(sim: Sim, u: Unit): void {
     return;
   }
   if (indirect && d < minR) {
-    if (!u.path || sim.tick % 90 === u.id % 90) {
-      const ux = d > 1 ? (u.x - t.x) / d : 1;
-      const uz = d > 1 ? (u.z - t.z) / d : 0;
-      sim.setPath(u, t.x + ux * minR * 1.25, t.z + uz * minR * 1.25);
-    }
+    const ux = d > 1 ? (u.x - t.x) / d : 1;
+    const uz = d > 1 ? (u.z - t.z) / d : 0;
+    headFor(sim, u, t.x + ux * minR * 1.25, t.z + uz * minR * 1.25);
     return;
   }
   // close in on the last known position, re-planning every few seconds
   const g = t.ghost[u.side as Side];
   const gx = seen || !g ? t.x : g.x;
   const gz = seen || !g ? t.z : g.z;
-  if (!u.path || sim.tick % 90 === u.id % 90) sim.setPath(u, gx, gz);
+  headFor(sim, u, gx, gz);
 }
 
 function updateEmbark(sim: Sim, u: Unit): void {
@@ -611,7 +621,7 @@ function updateEmbark(sim: Sim, u: Unit): void {
     c.passengers.push(u.id);
     return;
   }
-  if (!u.path || sim.tick % 60 === u.id % 60) sim.setPath(u, c.x, c.z);
+  headFor(sim, u, c.x, c.z, 60);
 }
 
 function updateUnload(sim: Sim, u: Unit): void {

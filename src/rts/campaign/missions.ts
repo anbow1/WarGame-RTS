@@ -1,8 +1,10 @@
 // Campaign mission definitions and campaign-level economy constants.
 
-import type { CampaignCatalogEntry, MissionDef, PlayerRole } from './types';
+import { CAMPAIGN_CATALOG_EAST, MISSIONS_EAST } from './missionsEast';
+import type { CampaignCatalogEntry, CampaignId, MissionDef, PlayerRole } from './types';
 
 export const CAMPAIGN_TOTAL_MISSIONS = 7;
+export const CAMPAIGN_TOTAL_MISSIONS_EAST = CAMPAIGN_CATALOG_EAST.length;
 
 export const CAMPAIGN_POINTS = {
   win: 60,
@@ -21,6 +23,7 @@ export const CAMPAIGN_ROLE_COST: Record<PlayerRole, number> = {
   aaTeam: 35,
   supply: 40,
   aa: 60,
+  engineers: 60,
   truck: 65,
   mortar: 90,
   ifv: 95,
@@ -121,7 +124,7 @@ export const MISSIONS: MissionDef[] = [
       points: 100,
       income: false,
       roles: ['ifv', 'truck', 'supply', 'aa', 'aaTeam'],
-      minFloor: { tank: 2, ifv: 2, infantry: 2, mortar: 1, supply: 1 },
+      minFloor: { tank: 3, ifv: 2, infantry: 2, mortar: 1, supply: 1 },
       carryOverAt: { site: 'Lipnik', dx: 0, dz: 0 },
     },
     enemy: {
@@ -480,7 +483,7 @@ export const MISSIONS: MissionDef[] = [
       'Najpierw przeprowadź rozpoznanie dronem, zniszcz obronę przeciwlotniczą i osłonę z bezpiecznego dystansu, a potem uderz na składy. Masz dwa przeloty śmigłowców AH-64E Apache na żądanie — użyj ich rozważnie i dopiero po uciszeniu obrony przeciwlotniczej. Każdy zniszczony główny magazyn trwale osłabi zapasy wroga w kolejnych misjach.',
     ],
     briefingHard: {
-      1: 'Oba główne składy są chronione przez piechotę, wozy BMP-2M oraz obronę przeciwlotniczą: zestaw Pancyr-S1 pod Rudnikiem i zespół MANPADS Wierba pod Borową. Między magazynami krąży patrol wroga, a po alarmie ruszy silny odwód z dwoma czołgami T-72B3M i wozem BMP-2M.',
+      1: 'Oba główne składy są chronione przez piechotę, wozy BMP-2M oraz obronę przeciwlotniczą: zestaw Pancyr-S1 pod Rudnikiem i zespół MANPADS Wierba pod Borową. Między magazynami krąży patrol wroga, a po alarmie ruszy silny odwód z dwoma czołgami T-72B3M.',
     },
     debriefWin: 'Magazyny zaopatrzenia wroga zostały zniszczone. Siły nieprzyjaciela na zachodnim brzegu straciły zaplecze amunicyjne i paliwowe przed dalszym natarciem.',
     debriefLose: 'Nie udało się zniszczyć żadnego głównego magazynu w wyznaczonym czasie lub grupa rajdowa poniosła zbyt ciężkie straty.',
@@ -575,25 +578,7 @@ export const MISSIONS: MissionDef[] = [
         { units: ['t72b3m'], at: { site: 'Mostki', dx: -120, dz: -420 }, heading: -Math.PI / 2, reserve: { delay: 300 } },
       ],
       hardForces: [
-        {
-          units: ['bmp2m'],
-          at: { site: 'Kamionka', dx: 300, dz: 140 },
-          heading: -Math.PI,
-          spacing: 35,
-          patrol: {
-            route: [
-              { site: 'Grabowo', dx: 100, dz: 0 },
-              { site: 'Borowa', dx: 100, dz: 460 },
-              { site: 'Grabowo', dx: 100, dz: 0 },
-              { site: 'Kamionka', dx: 250, dz: 100 },
-              { site: 'Rudnik', dx: 850, dz: -450 },
-              { site: 'Kamionka', dx: 250, dz: 100 },
-            ],
-            divertOnAlarm: false,
-          },
-        },
         { units: ['t72b3m'], at: { site: 'Mostki', dx: -160, dz: -400 }, heading: -Math.PI / 2, reserve: { delay: 300 } },
-        { units: ['bmp2m'], at: { site: 'Mostki', dx: -160, dz: -480 }, heading: -Math.PI / 2, reserve: { delay: 300 } },
       ],
     },
     objectives: [
@@ -1155,6 +1140,23 @@ export const MISSIONS: MissionDef[] = [
   },
 ];
 
+/** A mission of either campaign. */
 export function missionById(id: string): MissionDef | undefined {
-  return MISSIONS.find((m) => m.id === id);
+  return MISSIONS.find((m) => m.id === id) ?? MISSIONS_EAST.find((m) => m.id === id);
+}
+
+export function campaignOf(def: Pick<MissionDef, 'playerSide'>): CampaignId {
+  return def.playerSide === 1 ? 'east' : 'west';
+}
+
+export function campaignMissions(id: CampaignId): MissionDef[] {
+  return id === 'east' ? MISSIONS_EAST : MISSIONS;
+}
+
+export function campaignTotal(id: CampaignId): number {
+  return id === 'east' ? CAMPAIGN_TOTAL_MISSIONS_EAST : CAMPAIGN_TOTAL_MISSIONS;
+}
+
+export function campaignCatalog(id: CampaignId): CampaignCatalogEntry[] {
+  return id === 'east' ? CAMPAIGN_CATALOG_EAST : CAMPAIGN_CATALOG;
 }

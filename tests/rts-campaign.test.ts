@@ -24,6 +24,7 @@ import {
 } from '../src/rts/campaign/campaignSave';
 import { setupMission } from '../src/rts/campaign/mission';
 import { CAMPAIGN_CATALOG, CAMPAIGN_POINTS, CAMPAIGN_ROLE_COST, MISSIONS } from '../src/rts/campaign/missions';
+import { MISSION_XP } from '../src/rts/sim/experience';
 import { describeCarriedForces } from '../src/rts/campaign/missionUi';
 import type { CarriedUnit, MissionDef } from '../src/rts/campaign/types';
 import { SPEC } from '../src/rts/config';
@@ -222,7 +223,8 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
         } else {
           expect(cu.fuel).toBeNull();
         }
-        expect(cu.xp).toBeNull();
+        // living through the mission is worth something by itself
+        expect(cu.xp).toBeGreaterThanOrEqual(MISSION_XP);
       }
 
       // Also inject custom damaged state on a survivor copy if needed to guarantee damaged values carry over
@@ -443,9 +445,9 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
       const weak: CarriedUnit[] = [weakTank, weakInf];
       const floorRes = applyMissionFloor(m2, weak, faction);
       expect(floorRes.toppedUp).toBe(true);
-      // m2.minFloor = { tank: 2, ifv: 2, infantry: 2, mortar: 1, supply: 1 } -> weak had 1 tank, 1 inf => +1 tank, +2 ifv, +1 inf, +1 mortar, +1 supply = 6 added, 8 total
-      expect(floorRes.added).toHaveLength(6);
-      expect(floorRes.units).toHaveLength(8);
+      // m2.minFloor = { tank: 3, ifv: 2, infantry: 2, mortar: 1, supply: 1 } -> weak had 1 tank, 1 inf => +2 tanks, +2 ifv, +1 inf, +1 mortar, +1 supply = 7 added, 9 total
+      expect(floorRes.added).toHaveLength(7);
+      expect(floorRes.units).toHaveLength(9);
       // Original survivors retain their exact damaged state
       expect(floorRes.units[0]!.hp).toBe(0.4);
       expect(floorRes.units[1]!.men).toBe(4);
@@ -455,7 +457,7 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
       const state = setupMission(sim2, m2, faction, 'normal', { carriedUnits: weak, campaign: true });
       expect(state.toppedUp).toBe(true);
       const pUnits = sim2.unitList.filter((u) => u.side === 0 && u.alive);
-      expect(pUnits).toHaveLength(8);
+      expect(pUnits).toHaveLength(9);
 
       // Strong force above floor gets zero top-ups
       const strong: CarriedUnit[] = [
@@ -467,12 +469,24 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
         makeFreshCarriedUnit('s6', infKey),
         makeFreshCarriedUnit('s7', faction === 'pl' ? 'rak' : 'm1129'),
         makeFreshCarriedUnit('s8', faction === 'pl' ? 'jelczS' : 'hemtt'),
+        makeFreshCarriedUnit('s9', tankKey),
       ];
       const noTopUp = applyMissionFloor(m2, strong, faction);
       expect(noTopUp.toppedUp).toBe(false);
       expect(noTopUp.added).toHaveLength(0);
-      expect(noTopUp.units).toHaveLength(8);
+      expect(noTopUp.units).toHaveLength(9);
     }
+  });
+
+  it('wrecks and squads shot to pieces come along but do not take the place of fresh units', () => {
+    const wreck = { ...makeFreshCarriedUnit('w1', 'k2'), hp: 0.2 };
+    const stuck = { ...makeFreshCarriedUnit('w2', 'k2'), immobilized: true };
+    const noGun = { ...makeFreshCarriedUnit('w3', 'k2'), gunDamaged: true };
+    const few = { ...makeFreshCarriedUnit('w4', 'plInf'), men: 3 };
+    const res = applyMissionFloor(m2, [wreck, stuck, noGun, few], 'pl');
+    expect(res.units.slice(0, 4).map((u) => u.id)).toEqual(['w1', 'w2', 'w3', 'w4']);
+    expect(res.added.filter((u) => u.key === 'k2')).toHaveLength(m2.player.minFloor!.tank!);
+    expect(res.added.filter((u) => u.key === 'plInf')).toHaveLength(m2.player.minFloor!.infantry!);
   });
 
   it('winning mission 2 advances to refit for mission 3, carries escort + fresh convoy into m3, and winning m3 completes campaign', () => {

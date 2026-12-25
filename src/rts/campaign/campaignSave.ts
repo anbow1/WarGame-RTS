@@ -1,13 +1,15 @@
 // Campaign persistence, survivor extraction, scoring, refit economy, and minimum-force floors.
 
-import { PACKAGES, type Package, type Side, SPEC, type UnitKey } from '../config';
+import { type Faction, PACKAGES, type Package, type Side, SPEC, type UnitKey } from '../config';
+import { dilutedXp, MISSION_XP, rankOf } from '../sim/experience';
 import { clampFuel, specUsesFuel, usesFuel } from '../sim/fuel';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
-import { CAMPAIGN_POINTS, CAMPAIGN_ROLE_COST, MISSIONS } from './missions';
-import { PLAYER_PKG } from './roles';
+import { CAMPAIGN_POINTS, CAMPAIGN_ROLE_COST, campaignMissions } from './missions';
+import { PLAYER_PKG, factionOnSide } from './roles';
 import type {
   CampaignDifficulty,
+  CampaignId,
   CampaignPhase,
   CampaignPointsBreakdown,
   CampaignSave,
@@ -18,6 +20,7 @@ import type {
   FloorRole,
   MissionDef,
   PlayerRole,
+  WestFaction,
 } from './types';
 
 export const ENEMY_SUPPLY_DROP_FACTOR = 0.6;
@@ -35,6 +38,8 @@ export function applyDestroyedDepotSupply(supply: EnemySupply, kind: DepotKind):
 }
 
 export const CAMPAIGN_SAVE_KEY = 'zelazna-kurtyna-campaign-save';
+/** Each campaign keeps its own save, so starting one does not wipe out the other. */
+export const CAMPAIGN_SAVE_KEYS: Record<CampaignId, string> = { west: CAMPAIGN_SAVE_KEY, east: 'zelazna-kurtyna-campaign-save-ru' };
 export const CAMPAIGN_SAVE_VERSION = 2;
 
 export interface StorageLike {
@@ -141,8 +146,9 @@ function migrateCarriedUnit(raw: unknown, fallbackId: string): CarriedUnit | nul
     men,
     ammo,
     fuel: specUsesFuel(spec) && typeof r.fuel === 'number' && Number.isFinite(r.fuel) ? clampFuel(r.fuel) : null,
-    xp: typeof r.xp === 'number' && Number.isFinite(r.xp) ? r.xp : null,
+    xp: typeof r.xp === 'number' && Number.isFinite(r.xp) ? Math.max(0, r.xp) : null,
   };
+  if (r.promoted === true) out.promoted = true;
   if (!isInf) {
     out.immobilized = Boolean(r.immobilized);
     out.gunDamaged = Boolean(r.gunDamaged);
@@ -202,13 +208,15 @@ export function migrateCampaignSave(raw: unknown): CampaignSave | null {
   if (r.version !== 1 && r.version !== CAMPAIGN_SAVE_VERSION) return null;
   const faction = r.faction === 'pl' || r.faction === 'nato' ? r.faction : null;
   if (!faction) return null;
+  const campaign: CampaignId = r.campaign === 'east' ? 'east' : 'west';
+  const missions = campaignMissions(campaign);
   const difficulty: CampaignDifficulty = r.difficulty === 'hard' ? 'hard' : 'normal';
   const missionIndex = typeof r.missionIndex === 'number' && Number.isInteger(r.missionIndex) && r.missionIndex >= 1 ? r.missionIndex : 1;
   const fallbackPhase: CampaignPhase =
-    missionIndex > MISSIONS.length ? 'complete' : missionIndex === 1 ? 'briefing' : 'refit';
+    missionIndex > missions.length ? 'complete' : missionIndex === 1 ? 'briefing' : 'refit';
   const snap = migrateSnapshot(r, fallbackPhase);
   if (!snap) return null;
-  if (snap.phase === 'complete' && MISSIONS.some((m) => m.index === snap.missionIndex)) {
+  if (snap.phase === 'complete' && missions.some((m) => m.index === snap.missionIndex)) {
     snap.phase = 'refit';
   }
   const preSnap = migrateSnapshot(r.preMissionSnapshot, 'briefing') ?? cloneSnapshot(snap);
@@ -219,6 +227,7 @@ export function migrateCampaignSave(raw: unknown): CampaignSave | null {
 
   const save: CampaignSave = {
     version: CAMPAIGN_SAVE_VERSION,
+    campaign,
     faction,
     difficulty,
     ...snap,
@@ -250,18 +259,20 @@ export function migrateCampaignSave(raw: unknown): CampaignSave | null {
               },
             }
           : {}),
+        ...(Number(ls.supplyDropPct ?? 0) > 0 ? { supplyDropPct: Number(ls.supplyDropPct) } : {}),
       };
     }
   }
   return save;
 }
 
-export function readCampaignSave(storage = defaultStorage()): CampaignSave | null {
+export function readCampaignSave(storage = defaultStorage(), id: CampaignId = 'west'): CampaignSave | null {
   if (!storage) return null;
   try {
-    const raw = storage.getItem(CAMPAIGN_SAVE_KEY);
+    const raw = storage.getItem(CAMPAIGN_SAVE_KEYS[id]);
     if (!raw) return null;
-    return migrateCampaignSave(JSON.parse(raw));
+    const save = migrateCampaignSave(JSON.parse(raw));
+    return save?.campaign === id ? save : null;
   } catch {
     return null;
   }
@@ -270,23 +281,24 @@ export function readCampaignSave(storage = defaultStorage()): CampaignSave | nul
 export function storeCampaignSave(save: CampaignSave, storage = defaultStorage()): boolean {
   if (!storage) return false;
   try {
-    storage.setItem(CAMPAIGN_SAVE_KEY, JSON.stringify({ ...save, version: CAMPAIGN_SAVE_VERSION }));
+    storage.setItem(CAMPAIGN_SAVE_KEYS[save.campaign], JSON.stringify({ ...save, version: CAMPAIGN_SAVE_VERSION }));
     return true;
   } catch {
     return false;
   }
 }
 
-export function clearCampaignSave(storage = defaultStorage()): void {
+export function clearCampaignSave(storage = defaultStorage(), id: CampaignId = 'west'): void {
   if (!storage || !storage.removeItem) return;
   try {
-    storage.removeItem(CAMPAIGN_SAVE_KEY);
+    storage.removeItem(CAMPAIGN_SAVE_KEYS[id]);
   } catch {
     // ignore storage errors
   }
 }
 
-export function createNewCampaign(faction: 'pl' | 'nato', difficulty: CampaignDifficulty): CampaignSave {
+/** `faction` is the western side: the player's own in the west campaign, the opponent in the east one. */
+export function createNewCampaign(faction: WestFaction, difficulty: CampaignDifficulty, campaign: CampaignId = 'west'): CampaignSave {
   const initial: CampaignSnapshot = {
     missionIndex: 1,
     points: 0,
@@ -298,6 +310,7 @@ export function createNewCampaign(faction: 'pl' | 'nato', difficulty: CampaignDi
   };
   return {
     version: CAMPAIGN_SAVE_VERSION,
+    campaign,
     faction,
     difficulty,
     ...cloneSnapshot(initial),
@@ -325,12 +338,13 @@ export function restorePreMissionSnapshot(save: CampaignSave): CampaignSave {
   return save;
 }
 
-/** Extracts surviving player units from `sim`, preserving hp, ammo, men, carrier links, and reserved fields. */
+/** Extracts surviving player units from `sim`, preserving hp, ammo, men, carrier links and experience (`missionXp` added). */
 export function extractSurvivors(
   sim: Sim,
   side: Side,
   startSeq = 1,
   excludeIds?: ReadonlySet<number>,
+  missionXp = 0,
 ): { survivors: CarriedUnit[]; nextSeq: number } {
   const alive = sim.unitList.filter((u) => u.alive && u.side === side && !u.aiControlled && (!excludeIds || !excludeIds.has(u.id)));
   const indexByUnitId = new Map<number, number>();
@@ -339,6 +353,7 @@ export function extractSurvivors(
   let seq = startSeq;
   const survivors: CarriedUnit[] = alive.map((u: Unit) => {
     const isInf = u.isInfantry;
+    const xp = Number((u.xp + missionXp).toFixed(2));
     const cu: CarriedUnit = {
       id: `u${seq++}`,
       key: u.key,
@@ -346,7 +361,8 @@ export function extractSurvivors(
       men: isInf ? Math.max(1, u.men) : 1,
       ammo: u.weapons.map((w) => w.ammo),
       fuel: usesFuel(u) ? clampFuel(Number(u.fuel.toFixed(4))) : null,
-      xp: null,
+      xp: xp > 0 ? xp : null,
+      ...(rankOf(xp) > u.rank ? { promoted: true } : {}),
     };
     if (!isInf) {
       cu.immobilized = u.immobilized;
@@ -431,9 +447,11 @@ export function recordMissionVictory(
   const bonusPerExtra = def.convoy?.bonusPerExtra ?? 0;
   const pointsEarned = computeMissionPoints(def, objectives, 1, vehicleLosses, extraEscortCount, bonusPerExtra);
   const convoyExclude = sim.mission?.convoy ? new Set(sim.mission.convoy.truckIds) : undefined;
-  const { survivors, nextSeq } = extractSurvivors(sim, def.playerSide, save.nextUnitSeq, convoyExclude);
+  const { survivors, nextSeq } = extractSurvivors(sim, def.playerSide, save.nextUnitSeq, convoyExclude, MISSION_XP);
   save.nextUnitSeq = nextSeq;
   save.points += pointsEarned.total;
+  // those who sat this one out come back (they carry nobody, and the places in the list before them stay the same)
+  survivors.push(...splitLeftBehind(def, save.survivors).behind);
   save.survivors = survivors;
   if (!save.completedMissions.includes(def.id)) {
     save.completedMissions.push(def.id);
@@ -446,12 +464,21 @@ export function recordMissionVictory(
     if (!(d.campaignSupply || supplyDefById.get(d.id)?.campaignSupply)) continue;
     nextSupply = applyDestroyedDepotSupply(nextSupply, d.kind);
   }
+  // trucks that got through feed the enemy in the missions to come
+  const column = sim.mission?.enemyColumn;
+  const share = def.enemyColumn?.supply;
+  let supplyDropPct: number | undefined;
+  if (column && share) {
+    const level = Math.min(1, share.none + ((1 - share.none) * column.through) / share.fullAt);
+    nextSupply = { ammo: Number((prevSupply.ammo * level).toFixed(6)), fuel: Number((prevSupply.fuel * level).toFixed(6)) };
+    supplyDropPct = Math.round((1 - level) * 100);
+  }
   save.enemySupply = nextSupply;
   const ammoChanged = nextSupply.ammo < prevSupply.ammo;
   const fuelChanged = nextSupply.fuel < prevSupply.fuel;
   const supplyChanged = { ammo: ammoChanged, fuel: fuelChanged };
   save.missionIndex = def.index + 1;
-  const hasNext = MISSIONS.some((m) => m.index === save.missionIndex);
+  const hasNext = campaignMissions(save.campaign).some((m) => m.index === save.missionIndex);
   save.phase = hasNext ? 'refit' : 'complete';
   save.lastSummary = {
     missionId: def.id,
@@ -460,6 +487,7 @@ export function recordMissionVictory(
     ...(ammoChanged || fuelChanged
       ? { supplyChanged: { ...(ammoChanged ? { ammo: true } : {}), ...(fuelChanged ? { fuel: true } : {}) } }
       : {}),
+    ...(supplyDropPct ? { supplyDropPct } : {}),
   };
   return { save, pointsEarned, survivors, supplyChanged };
 }
@@ -519,6 +547,7 @@ export function refillUnit(save: CampaignSave, unitId: string): { ok: boolean; c
   const cost = infantryRefillCost(u);
   if (cost <= 0 || save.points < cost) return { ok: false, cost };
   save.points -= cost;
+  u.xp = dilutedXp(u.xp, u.men, SPEC[u.key].hp);
   u.men = SPEC[u.key].hp;
   return { ok: true, cost };
 }
@@ -549,11 +578,11 @@ export function rearmAllUnits(save: CampaignSave): number {
 
 export function refitPackagesForMission(
   def: MissionDef,
-  faction: 'pl' | 'nato',
+  west: WestFaction,
 ): { role: PlayerRole; pkg: Package; cost: number }[] {
   const out: { role: PlayerRole; pkg: Package; cost: number }[] = [];
   for (const role of def.player.roles) {
-    const pkgId = PLAYER_PKG[role][faction];
+    const pkgId = PLAYER_PKG[role][factionOnSide(def.playerSide, west)];
     const pkg = PACKAGES.find((p) => p.id === pkgId);
     if (!pkg) continue;
     out.push({ role, pkg, cost: CAMPAIGN_ROLE_COST[role] });
@@ -567,7 +596,7 @@ export function buyRefitPackage(
   role: PlayerRole,
 ): { ok: boolean; cost: number; added: CarriedUnit[] } {
   if (!def.player.roles.includes(role)) return { ok: false, cost: 0, added: [] };
-  const pkgId = PLAYER_PKG[role][save.faction];
+  const pkgId = PLAYER_PKG[role][factionOnSide(def.playerSide, save.faction)];
   const pkg = PACKAGES.find((p) => p.id === pkgId);
   if (!pkg) return { ok: false, cost: 0, added: [] };
   const cost = CAMPAIGN_ROLE_COST[role];
@@ -602,20 +631,55 @@ export function buyRefitPackage(
 // --- Minimum-force floor ----------------------------------------------------------------------
 
 export function unitFloorRole(key: UnitKey): FloorRole | null {
-  if (key === 'plAaInf' || key === 'usAaInf') return 'aaTeam';
+  if (key === 'plAaInf' || key === 'usAaInf' || key === 'ruAaInf') return 'aaTeam';
+  if (SPEC[key].engineer) return 'engineers';
   const cls = SPEC[key].cls;
-  if (cls === 'tank' || cls === 'ifv' || cls === 'truck' || cls === 'mortar' || cls === 'supply' || cls === 'aa' || cls === 'infantry') {
+  if (cls === 'tank' || cls === 'ifv' || cls === 'truck' || cls === 'mortar' || cls === 'supply' || cls === 'aa' || cls === 'infantry' || cls === 'artillery') {
     return cls;
   }
   return null;
 }
 
-function floorUnitKeyForRole(role: FloorRole, faction: 'pl' | 'nato'): UnitKey {
-  if (role === 'infantry') return faction === 'pl' ? 'plInf' : 'usInf';
+function floorUnitKeyForRole(role: FloorRole, faction: Faction): UnitKey {
+  if (role === 'infantry') return faction === 'pl' ? 'plInf' : faction === 'nato' ? 'usInf' : 'ruInf';
+  if (role === 'engineers') return faction === 'pl' ? 'plSap' : faction === 'nato' ? 'usSap' : 'ruSap';
+  if (role === 'artillery') return faction === 'pl' ? 'krab' : faction === 'nato' ? 'paladin' : 'msta';
   const pkgId = PLAYER_PKG[role][faction];
   const pkg = PACKAGES.find((p) => p.id === pkgId);
   if (!pkg || pkg.units.length === 0) throw new Error(`campaign: missing unit key for role ${role}/${faction}`);
   return pkg.units[0]!;
+}
+
+/** Survivors that take part in `def`, and those its `leaveBehind` keeps out of it. */
+export function splitLeftBehind(def: MissionDef, units: readonly CarriedUnit[]): { taken: CarriedUnit[]; behind: CarriedUnit[] } {
+  const classes = def.player.leaveBehind;
+  if (!classes || classes.length === 0) return { taken: units.map(cloneCarriedUnit), behind: [] };
+  const stays = units.map((u) => classes.includes(SPEC[u.key].cls));
+  const place = new Map<number, number>();
+  units.forEach((_, i) => {
+    if (!stays[i]) place.set(i, place.size);
+  });
+  const taken: CarriedUnit[] = [];
+  const behind: CarriedUnit[] = [];
+  units.forEach((u, i) => {
+    const { carrierIndex, ...rest } = cloneCarriedUnit(u);
+    if (stays[i]) behind.push(rest);
+    else {
+      const carrier = carrierIndex !== undefined ? place.get(carrierIndex) : undefined;
+      taken.push({ ...rest, ...(carrier !== undefined ? { carrierIndex: carrier } : {}) });
+    }
+  });
+  return { taken, behind };
+}
+
+/** Below this share of its strength a unit no longer counts as one the mission can rely on. */
+const FLOOR_FIT_RATIO = 0.4;
+
+/** Whether a survivor can take the place of a fresh unit in the minimum force: not a wreck, not a handful of men. */
+function countsForFloor(u: CarriedUnit): boolean {
+  const spec = SPEC[u.key];
+  if (spec.cls === 'infantry') return u.men >= spec.hp * FLOOR_FIT_RATIO;
+  return u.hp >= spec.hp * FLOOR_FIT_RATIO && !u.immobilized && !u.gunDamaged;
 }
 
 /**
@@ -625,7 +689,7 @@ function floorUnitKeyForRole(role: FloorRole, faction: 'pl' | 'nato'): UnitKey {
 export function applyMissionFloor(
   def: MissionDef,
   units: readonly CarriedUnit[],
-  faction: 'pl' | 'nato',
+  west: WestFaction,
   nextSeqStart = 1,
 ): { units: CarriedUnit[]; added: CarriedUnit[]; toppedUp: boolean; nextSeq: number } {
   const out = units.map(cloneCarriedUnit);
@@ -637,7 +701,7 @@ export function applyMissionFloor(
   const counts = new Map<FloorRole, number>();
   for (const u of out) {
     const r = unitFloorRole(u.key);
-    if (r) counts.set(r, (counts.get(r) ?? 0) + 1);
+    if (r && countsForFloor(u)) counts.set(r, (counts.get(r) ?? 0) + 1);
   }
 
   let seq = Math.max(nextSeqStart, nextSeqFromUnits(out));
@@ -647,7 +711,7 @@ export function applyMissionFloor(
     const have = counts.get(role) ?? 0;
     const need = minCount - have;
     if (need <= 0) continue;
-    const unitKey = floorUnitKeyForRole(role, faction);
+    const unitKey = floorUnitKeyForRole(role, factionOnSide(def.playerSide, west));
     for (let i = 0; i < need; i++) {
       const cu = makeFreshCarriedUnit(`f${seq++}`, unitKey);
       out.push(cu);

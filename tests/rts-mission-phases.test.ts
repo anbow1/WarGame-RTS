@@ -259,8 +259,8 @@ describe('mission phases, bridge protect, and fixed-wing air support', () => {
     expect(panel0.offered).toBe(true);
     expect(panel0.kind).toBe('jets');
     if (panel0.kind === 'jets') {
-      expect(panel0.f16).toMatchObject({ id: 'f16', usesLeft: 2, disabled: false, text: 'Nalot F-16C (2) [N]' });
-      expect(panel0.f35).toMatchObject({ id: 'f35', usesLeft: 1, disabled: false, text: 'Uderzenie F-35A (1) [P]' });
+      expect(panel0.first).toMatchObject({ id: 'f16', usesLeft: 2, disabled: false, text: 'Nalot F-16C (2) [N]' });
+      expect(panel0.second).toMatchObject({ id: 'f35', usesLeft: 1, disabled: false, text: 'Uderzenie F-35A (1) [P]' });
     }
 
     // Spawn enemy target truck and a Pancyr AA system near the target
@@ -282,10 +282,10 @@ describe('mission phases, bridge protect, and fixed-wing air support', () => {
     const panelCd = getAirSupportPanelState(sim, 0);
     expect(panelCd.kind).toBe('jets');
     if (panelCd.kind === 'jets') {
-      expect(panelCd.f16.disabled).toBe(true);
-      expect(panelCd.f16.text).toContain('60 s');
-      expect(panelCd.f35.disabled).toBe(true);
-      expect(panelCd.f35.usesLeft).toBe(0);
+      expect(panelCd.first.disabled).toBe(true);
+      expect(panelCd.first.text).toContain('60 s');
+      expect(panelCd.second!.disabled).toBe(true);
+      expect(panelCd.second!.usesLeft).toBe(0);
     }
 
     // Step through the F-35 run: AA must NOT fire before bombs are released

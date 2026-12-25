@@ -1,12 +1,15 @@
 // Pure UI helpers for campaign briefing, mission HUD panel, and area overlay geometry.
 
-import { AIRSTRIKE, MISSION_JETS, type MissionJetId, type Side, SPEC, type UnitKey } from '../config';
+import { AIRSTRIKE, type Faction, FACTION_NAME, MISSION_JETS, type MissionJetId, type Side, SPEC, type UnitKey } from '../config';
+import { dilutedXp, RANK_NAME, RANK_XP, rankOf } from '../sim/experience';
 import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
-import { isUnitLiving, type MissionState, type ObjectiveStatus, resolveBridgeForObjective } from './mission';
+import { isUnitLiving, type MissionState, type ObjectiveStatus, resolveBridgeForObjective, SUPPORT_HELI } from './mission';
+import { demolitionLeft } from './demolition';
+import { columnDepartsIn, columnTrucksLeft } from './enemyColumn';
 import { missionById } from './missions';
-import { resolveForceSpec } from './roles';
-import type { Area, CampaignDifficulty, CarriedUnit, MissionDef } from './types';
+import { factionOnSide, resolveForceSpec } from './roles';
+import type { Area, CampaignDifficulty, CampaignId, CarriedUnit, ForceDef, MissionDef, WestFaction } from './types';
 
 /** Normalises a stored value (select, localStorage, old save) to a campaign difficulty. */
 export function parseCampaignDifficulty(v: unknown): CampaignDifficulty {
@@ -29,7 +32,7 @@ export function missionBriefing(def: MissionDef, d: CampaignDifficulty): string[
 
 export interface RetryInfo {
   missionId: string;
-  faction: 'pl' | 'nato';
+  faction: WestFaction;
   difficulty: CampaignDifficulty;
   campaign?: boolean;
 }
@@ -91,53 +94,74 @@ export function objectiveStatusMark(status: ObjectiveStatus): string {
   return '☐';
 }
 
+/** The faction chosen for the campaign, and the western side of a battle, from a stored or menu value. */
+export function parseCampFaction(v: unknown): Faction {
+  return v === 'nato' || v === 'ru' ? v : 'pl';
+}
+
+export function parseWest(v: unknown): WestFaction {
+  return v === 'nato' ? 'nato' : 'pl';
+}
+
+/** Who plays whom: "Polska", or "Rosja przeciw Polsce" in the Russian campaign. */
+export function campaignSides(id: CampaignId, west: WestFaction): string {
+  return id === 'east' ? `${FACTION_NAME.ru} przeciw ${west === 'pl' ? 'Polsce' : FACTION_NAME[west]}` : FACTION_NAME[west];
+}
+
 /** Lists the player's starting units in a mission for the briefing screen. */
-export function describeMissionForces(def: MissionDef, faction: 'pl' | 'nato'): string[] {
-  const counts = new Map<UnitKey, number>();
-  const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
-
-  for (const force of [...def.player.forces, ...(def.convoy?.forces ?? [])]) {
-    const { units, passengers } = resolveForceSpec(force, faction);
-    for (const k of units) add(k);
-    for (const k of passengers) add(k);
-  }
-
-  const out: string[] = [];
-  for (const [key, count] of counts) {
-    const name = SPEC[key].name;
-    out.push(count > 1 ? `${count}× ${name}` : name);
-  }
-  return out;
+export function describeMissionForces(def: MissionDef, west: WestFaction): string[] {
+  return countForces(def, west, [...def.player.forces, ...(def.convoy?.forces ?? [])]);
 }
 
 /** Lists fresh convoy units from `def.convoy` (used alongside carried-over escort forces on the briefing screen). */
-export function describeConvoyForces(def: MissionDef, faction: 'pl' | 'nato'): string[] {
-  if (!def.convoy) return [];
+export function describeConvoyForces(def: MissionDef, west: WestFaction): string[] {
+  return countForces(def, west, def.convoy?.forces ?? []);
+}
+
+/** Lists what waits on the spot in a campaign, whoever survived the last mission (`fixed` forces). */
+export function describeFixedForces(def: MissionDef, west: WestFaction): string[] {
+  return countForces(def, west, def.player.forces.filter((f) => f.fixed));
+}
+
+function countForces(def: MissionDef, west: WestFaction, forces: readonly ForceDef[]): string[] {
   const counts = new Map<UnitKey, number>();
-  const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
-  for (const force of def.convoy.forces) {
-    const { units, passengers } = resolveForceSpec(force, faction);
-    for (const k of units) add(k);
-    for (const k of passengers) add(k);
+  for (const force of forces) {
+    const { units, passengers } = resolveForceSpec(force, west, factionOnSide(def.playerSide, west));
+    for (const k of [...units, ...passengers]) counts.set(k, (counts.get(k) ?? 0) + 1);
   }
-  const out: string[] = [];
-  for (const [key, count] of counts) {
-    const name = SPEC[key].name;
-    out.push(count > 1 ? `${count}× ${name}` : name);
-  }
-  return out;
+  return [...counts].map(([key, count]) => (count > 1 ? `${count}× ${SPEC[key].name}` : SPEC[key].name));
 }
 
 /** Lists carried-over (and floor-topped-up) campaign forces grouped by unit name for the briefing screen. */
 export function describeCarriedForces(units: readonly CarriedUnit[]): string[] {
-  const counts = new Map<UnitKey, number>();
-  for (const u of units) counts.set(u.key, (counts.get(u.key) ?? 0) + 1);
+  const counts = new Map<UnitKey, [number, number, number]>();
+  for (const u of units) {
+    const c = counts.get(u.key) ?? [0, 0, 0];
+    c[rankOf(u.xp)]++;
+    counts.set(u.key, c);
+  }
   const out: string[] = [];
-  for (const [key, count] of counts) {
+  for (const [key, c] of counts) {
+    const count = c[0] + c[1] + c[2];
     const name = SPEC[key].name;
-    out.push(count > 1 ? `${count}× ${name}` : name);
+    const ranks = [2, 1].filter((r) => c[r]! > 0).map((r) => `${RANK_NAME[r]}: ${c[r]}`);
+    out.push((count > 1 ? `${count}× ${name}` : name) + (ranks.length > 0 ? ` (${ranks.join(', ')})` : ''));
   }
   return out;
+}
+
+/** Rank and progress to the next one, e.g. "doświadczeni 5/10". */
+export function experienceLabel(xp: number | null): string {
+  const rank = rankOf(xp);
+  return rank === 2 ? RANK_NAME[2] : `${RANK_NAME[rank]} ${Math.floor(xp ?? 0)}/${RANK_XP[rank + 1]}`;
+}
+
+/** What filling the squad up with new men does to its experience, or '' when nothing is lost. */
+export function refillExperienceNote(u: CarriedUnit): string {
+  const after = dilutedXp(u.xp, u.men, SPEC[u.key].hp);
+  const from = Math.floor(u.xp ?? 0);
+  const to = Math.floor(after ?? 0);
+  return to < from ? `dośw. ${from} → ${to}` : '';
 }
 
 /** Overall ammo fraction (0..1) across a carried unit's finite-ammo weapons. */
@@ -161,15 +185,17 @@ export function unitAmmoFraction(u: CarriedUnit): number {
 export function formatCarriedUnitSummary(u: CarriedUnit): string {
   const spec = SPEC[u.key];
   const ammoPct = Math.round(unitAmmoFraction(u) * 100);
+  const rank = rankOf(u.xp);
+  const exp = u.promoted ? `, awans: ${RANK_NAME[rank]}` : rank > 0 ? `, ${RANK_NAME[rank]}` : '';
   if (spec.cls === 'infantry') {
-    return `${spec.name} (${u.men}/${spec.hp} ludzi, amun. ${ammoPct}%)`;
+    return `${spec.name} (${u.men}/${spec.hp} ludzi, amun. ${ammoPct}%${exp})`;
   }
   const hpPct = Math.round((u.hp / spec.hp) * 100);
   const dmgFlags: string[] = [];
   if (u.immobilized) dmgFlags.push('unieruch.');
   if (u.gunDamaged) dmgFlags.push('uszk. działo');
   const extra = dmgFlags.length > 0 ? `, ${dmgFlags.join(', ')}` : '';
-  return `${spec.name} (stan ${hpPct}%, amun. ${ammoPct}%${extra})`;
+  return `${spec.name} (stan ${hpPct}%, amun. ${ammoPct}%${extra}${exp})`;
 }
 
 /** Builds the mission HUD panel state and a cache key so the DOM only updates when text changes. */
@@ -213,11 +239,23 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
       suffix = ` (${state.prisoners}/${objDef.required})`;
     } else if (objDef.kind === 'airKills') {
       suffix = ` (${Math.min(state.airKillCount(objDef.unitKeys), objDef.required)}/${objDef.required})`;
+    } else if (objDef.kind === 'interdict' && state.enemyColumn) {
+      const col = state.enemyColumn;
+      const waits = columnDepartsIn(sim, col);
+      if (waits > 0) suffix = objDef.primary ? ` (kolumna rusza za ${formatClock(Math.ceil(waits))})` : '';
+      else if (objDef.primary) suffix = ` (przedarło się ${col.through}, w drodze ${columnTrucksLeft(sim, col)})`;
+      else if (status === 'active') suffix = ` (zatrzymane ${col.trucks - col.through - columnTrucksLeft(sim, col)}/${col.trucks})`;
+    } else if (objDef.kind === 'heliKills') {
+      suffix = ` (${Math.min(state.heliKills, objDef.required)}/${objDef.required})`;
     } else if (objDef.kind === 'protect') {
       const br = resolveBridgeForObjective(sim, objDef.bridge, def.playerSide);
       if (br && br.maxHp > 0) {
         const pct = Math.max(0, Math.round((br.hp / br.maxHp) * 100));
         suffix = ` (most ${pct}%)`;
+        const d = state.demolition;
+        if (d && d.startedAt !== null && d.phase === state.phase && status === 'active') {
+          suffix = d.working ? ` (wybuch za ${formatClock(demolitionLeft(d))})` : ` (ładunki przerwane, zostało ${formatClock(demolitionLeft(d))})`;
+        }
       }
     }
     return {
@@ -276,19 +314,25 @@ export interface JetSupportButtonState {
 export type AirSupportPanelState =
   | { offered: false; kind: 'none' }
   | { offered: true; kind: 'skirmish'; text: string; cooldownLeft: number; disabled: boolean }
-  | { offered: true; kind: 'apache'; text: string; usesLeft: number; cooldownLeft: number; disabled: boolean }
+  | { offered: true; kind: 'apache' | 'lancet'; text: string; usesLeft: number; cooldownLeft: number; disabled: boolean }
   | {
       offered: true;
       kind: 'jets';
       cooldownLeft: number;
-      f16: JetSupportButtonState;
-      f35: JetSupportButtonState;
+      first: JetSupportButtonState;
+      /** a second type of aircraft, where the mission has one */
+      second: JetSupportButtonState | null;
     };
+
+/** What the player calls for: helicopters or loitering munitions. */
+export function supportName(kind: 'apache' | 'lancet', side: Side): string {
+  return kind === 'lancet' ? 'Drony Lancet' : `Śmigłowce ${SUPPORT_HELI[side].name}`;
+}
 
 /**
  * Decides what the support panel's air-support button(s) show:
  * - skirmish: existing point-bought airstrike ("Nalot F-16C" / "Nalot Su-25SM3")
- * - campaign mission with `support.air`: AH-64E or fixed-wing F-16C / F-35A support with uses and cooldown
+ * - campaign mission with `support.air`: AH-64E (Mi-28NM for Russia) or fixed-wing support (F-16C / F-35A, Su-25SM3) with uses and cooldown
  * - campaign mission without `support.air`: not offered
  */
 export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelState {
@@ -297,8 +341,7 @@ export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelSt
     if (!air) return { offered: false, kind: 'none' };
     const cooldownLeft = Math.max(0, air.readyAt - sim.time);
     if (air.kind === 'jets') {
-      const makeJet = (id: MissionJetId, keyHint: string): JetSupportButtonState => {
-        const usesLeft = air.aircraft?.find((a) => a.id === id)?.usesLeft ?? 0;
+      const makeJet = ({ id, usesLeft }: { id: MissionJetId; usesLeft: number }, keyHint: string): JetSupportButtonState => {
         const label = MISSION_JETS[id].label;
         const text =
           usesLeft > 0 && cooldownLeft > 0
@@ -312,22 +355,22 @@ export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelSt
           disabled: sim.winner >= 0 || usesLeft <= 0 || cooldownLeft > 0,
         };
       };
+      const [first, second] = air.aircraft ?? [];
+      if (!first) return { offered: false, kind: 'none' };
       return {
         offered: true,
         kind: 'jets',
         cooldownLeft,
-        f16: makeJet('f16', 'N'),
-        f35: makeJet('f35', 'P'),
+        first: makeJet(first, 'N'),
+        second: second ? makeJet(second, 'P') : null,
       };
     }
     const usesLeft = air.usesLeft ?? 0;
-    const text =
-      usesLeft > 0 && cooldownLeft > 0
-        ? `Śmigłowce AH-64E (${usesLeft}) — ${Math.ceil(cooldownLeft)} s`
-        : `Śmigłowce AH-64E (${usesLeft}) [N]`;
+    const name = supportName(air.kind, side);
+    const text = usesLeft > 0 && cooldownLeft > 0 ? `${name} (${usesLeft}) — ${Math.ceil(cooldownLeft)} s` : `${name} (${usesLeft}) [N]`;
     return {
       offered: true,
-      kind: 'apache',
+      kind: air.kind,
       text,
       usesLeft,
       cooldownLeft,
@@ -348,10 +391,10 @@ export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelSt
 }
 
 /** Polish debrief lines describing enemy campaign supply reductions from destroyed depots. */
-export function formatEnemySupplyChanges(ammoChanged: boolean, fuelChanged: boolean): string[] {
+export function formatEnemySupplyChanges(ammoChanged: boolean, fuelChanged: boolean, dropPct = 40): string[] {
   const lines: string[] = [];
-  if (ammoChanged) lines.push('Zapasy amunicji wroga spadły o 40%');
-  if (fuelChanged) lines.push('Zapasy paliwa wroga spadły o 40%');
+  if (ammoChanged) lines.push(`Zapasy amunicji wroga spadły o ${dropPct}%`);
+  if (fuelChanged) lines.push(`Zapasy paliwa wroga spadły o ${dropPct}%`);
   return lines;
 }
 

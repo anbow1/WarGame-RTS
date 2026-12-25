@@ -202,6 +202,61 @@ Wszystko działa tylko w potyczce. Misje mają zawsze zasady czystego dnia (`sim
 - Koszt (trójkąty na klatkę, wysoka → ultra): wieś z bliska 2,4 → 6,1 mln, rzeka 2,2 → 7,3 mln, miasteczko z góry 1,1 → 1,6 mln. Płynności na prawdziwej karcie graficznej nikt jeszcze nie zmierzył.
 - Testy mają teraz wspólny limit 30 s (`vite.config.ts`). Domyślne 5 s nie starczało, gdy komputer robił coś jeszcze.
 
+## Doświadczenie jednostek w kampanii (2026-12-25, pakiet E)
+
+- Zasady w `src/rts/sim/experience.ts`. Punkty: za zniszczony cel (czołg 3, śmigłowiec 4, BWP, plot i artyleria 2, reszta 1), dron 1, samolot 4, magazyn 3, przeżyta wygrana misja 2.
+- Stopnie: nowi, doświadczeni (4 punkty), weterani (10 punktów). Premie są małe (`SKILL`): rozrzut do 20% mniejszy, przeładowanie do 10% szybsze, lepsze wyprzedzenie, szybsze otrząśnięcie się z ognia, ciężarówki szybciej wydają zapas.
+- Stopień (`Unit.rank`) ustala się na początku misji i nie zmienia się w bitwie. Potyczka, pojedyncze misje i wróg mają stopień 0, czyli dokładnie dawne liczby.
+- Kto zadał cios: `Sim.attackerId`, ustawiane przez `asAttacker` wokół skutków pocisku, granatu, drona i serii. Pojazd, który się dopala, pamięta sprawcę (`burnedBy`). Nowy sposób zadawania obrażeń też trzeba tak owinąć.
+- Uzupełnienie drużyny nowymi ludźmi zmniejsza jej punkty proporcjonalnie (`dilutedXp`), naprawa pojazdu nie.
+- Widać to na znacznikach i pasku jednostek (jeden albo dwa złote szewrony), w panelu, w odprawie, na ekranie uzupełnień i po misji („awans”).
+- Stare zapisy kampanii działają, jednostki zaczynają w nich od zera.
+
+Przy okazji balansu na trudnym poziomie:
+
+- Trudny poziom nie przechodził już w wersji z `main`: misja 4 dawała 1 wygraną na 8, tak samo przed pakietem A. Doświadczenie samo nie zmienia szans (misja 2 na trudnym: 4 wygrane na 10 z doświadczeniem, 3 na 10 bez).
+- Misja 2 w kampanii: gracz dostaje co najmniej 3 czołgi (`minFloor.tank`), tyle samo co w pojedynczej misji.
+- Misja 4 na trudnym: bez drugiego patrolu i bez BMP-2M w odwodzie. Zostają dwa czołgi w odwodzie.
+- Nowa zasada wszędzie: gdy miejscowość jest sporna od 45 s, a nie widać w niej żadnego wroga, jednostki stojące do 150 m od zajętego domu znajdują ukrytą drużynę na 30 s (`searchHouses` w `src/rts/sim/battle.ts`). Bez tego jedna drużyna w domu za innymi domami blokowała zdobycie miasteczka bez końca.
+- Naprawiony błąd wydajności: rozkaz ataku na cel, do którego nie ma drogi, szukał jej po całej mapie co klatkę symulacji. Teraz co 3 s (`headFor` w `src/rts/sim/orders.ts`).
+- Skrypty testowe misji 4 i 5: na starcie sadzają pieszych do pustych wozów. Bez tego ocalałe drużyny szły na front pieszo.
+- Skrypt misji 5 dodatkowo: zamawia posiłki za punkty z misji (BWP z drużyną dla słabszej grupy), po zdobyciu węzła obsadza domy, szuka drużyny ukrytej w domu. Przedtem NATO wygrywało tę misję, graną osobno na zwykłym, w około 7 grach na 10 i test przechodził tylko dzięki szczęśliwym ziarnom. Teraz 10 na 10. Wniosek: nowy test balansu sprawdzaj raz na 10 ziarnach, nie tylko na 4 z testu.
+
+## Kampania rosyjska (2026-12-25, całość: strona rosyjska, misje R1 do R6)
+
+- Plan i podział na etapy: `docs/PLAN-ROSJA.md`. Misje są w `src/rts/campaign/missionsEast.ts` (`MISSIONS_EAST`), spis z zablokowanymi w `CAMPAIGN_CATALOG_EAST`. Dodanie misji: dane plus `available: true`, resztę menu robi samo.
+- Pole `faction` w zapisie, w starcie misji i w `MissionState.playerFaction` to zawsze strona ZACHODNIA (`WestFaction`): gracz w kampanii zachodniej, przeciwnik w rosyjskiej. Prawdziwą frakcję strony daje `factionOnSide(side, west)` z `roles.ts`. Siły wroga w misjach rosyjskich podaje się przez `unitsFor: { pl, nato }`.
+- Kampania ma swój identyfikator (`CampaignId`: `west`, `east`) i osobny zapis (`CAMPAIGN_SAVE_KEYS`). Stare zapisy bez identyfikatora to kampania zachodnia. Która kampania, mówi `campaignOf(def)`.
+- Nowe w danych misji: `fieldWorks` (pola minowe i okopy wroga, `hardOnly` tylko na trudnym) i rola `engineers`. Śmigłowiec na żądanie dla Rosji to Mi-28NM (`SUPPORT_HELI`).
+- Pojazd zaklinowany między domami wydostaje się sam także w misjach rosyjskich (`planDetour`). W zachodnich ta zasada jest dalej wyłączona, bo ich balans był strojony bez niej.
+- Skrypty testowe: wspólne części w `tests/scripts/east.ts` (moździerze z pamięcią celów, drony FPV, zakupy), misja w `tests/scripts/missionR1.ts`.
+- R1, wynik na 10 ziarnach (zwykły): przeciw Polsce 9 wygranych, przeciw NATO 10. Trudny: 3 na 8. Jazda wszystkim naraz po zaminowanej drodze przegrywa zawsze.
+- Przy strojeniu: okopana drużyna w lesie nad drogą była za mocna na zwykłym (moździerze zużywały na nią cały zapas), dlatego okop został tylko na trudnym.
+- Bateria wroga (R2): `battery` przy siłach wroga, kod w `campaign/battery.ts`. Działa mają `holdFire`, strzela nimi tylko ten kod: raz na sekundę szuka pojazdu, który stoi 25 s w obserwowanym kole albo jest widziany, oddaje jedną salwę i zmienia stanowisko. Haubica nie strzela bliżej niż 2 km.
+- Wysadzenie mostu (R3): `demolition` w misji, kod w `campaign/demolition.ts`. Zegar rusza, gdy ktoś wejdzie do miasta albo padnie tam trafienie. Praca stoi, gdy saperzy są przygnieceni albo zabici, druga drużyna przejmuje robotę. Most niszczy `destroyBridge` z `sim/bridges.ts`. Po fazie zapasowi saperzy wracają na swój brzeg.
+- Inne nowe pola danych: `hold: true` przy siłach wroga (SI ich nie rusza), w celu `clear` przesunięcie `dx`, `dz` i `occupy` (nasze jednostki muszą być w kole).
+- Odprawa wymienia też jednostki `fixed` z dopiskiem „dołączy na miejscu” (`describeFixedForces`), w obu kampaniach.
+- Ciężarówka z amunicją musi stać blisko moździerzy. W R3 stała 90 do 110 m od nich, moździerze szybko zostawały bez pocisków i rozsądny gracz przegrywał co czwartą grę.
+- R2, wynik na 10 ziarnach (zwykły): przeciw Polsce 10, przeciw NATO 9. Trudny: 6 na 8. Postój na obserwowanej drodze przegrywa 3 gry na 4.
+- R3, wynik na 8 ziarnach (zwykły): 8 i 8. Trudny: 3 na 8. Jedna kolumna główną drogą zawsze traci most.
+- Nalot śmigłowców wroga (R4): akcja zdarzenia `heliRaid` (`at`, `count`, `hardCount`). Korzysta z tych samych przelotów co śmigłowce gracza (`launchHeliSortie`, `activeHeliSupports`), a SI ich nie przejmuje. Cel `heliKills` liczy tylko śmigłowce, nie drony.
+- Kolumna wroga (R5): `enemyColumn` w misji, kod w `campaign/enemyColumn.ts`. Jazdę prowadzi wspólne `driveColumn` z `convoy.ts` (to samo co konwój gracza). Wozy wyjeżdżają po kolei z pierwszego punktu trasy. Zwiad, który zobaczy naszych bliżej niż 380 m, zatrzymuje kolumnę, ściąga eskortę i moździerze. Zniszczony wóz zatrzymuje na 25 s ciężarówki tuż za nim, potem wszystkie jadą z pełną prędkością. Ciężarówka, która dojedzie, znika z mapy i jest liczona.
+- Cel `interdict` (`maxThrough`): najwyżej tyle ciężarówek może dojechać. Unieruchomiona ciężarówka liczy się jako zatrzymana. Misja trwa, dopóki jakaś ciężarówka jedzie.
+- Skutek dla R6: `enemyColumn.supply` ustawia `save.enemySupply`: 0 ciężarówek daje 55% zapasów wroga, 3 dają 100%. Misja R6 musi mieć `applyEnemySupply: true`.
+- Wsparcie `support.air.kind: 'lancet'`: dron leci na pojazd najbliżej wskazanego miejsca, a bez celu szuka sam.
+- `player.leaveBehind: ['tank', 'artillery']`: te jednostki nie biorą udziału w misji i wracają w następnej (`splitLeftBehind`). Odprawa je wymienia.
+- Przy strojeniu R5: z głębi lasu (dalej niż 30 m od skraju) nic nie widać, dlatego odprawa każe stanąć na skraju. Trasa ma punkty na prawdziwej drodze, inaczej ciężarówki skracały przez pola i jechały dwa razy wolniej.
+- R4, wynik na 8 ziarnach (zwykły): przeciw Polsce 7, przeciw NATO 8. Trudny: 4 na 4. Wyjazd w pole naprzeciw falom przegrywa zwykle.
+- R5, wynik na 8 ziarnach (zwykły): przeciw Polsce 8, przeciw NATO 7. Trudny: 4 na 4. Postój na drodze przed zwiadem przegrywa zawsze.
+- R6, naloty Su-25: `MISSION_JETS.su25`. Panel wsparcia ma teraz pola `first` i `second` (drugie puste, gdy misja ma jeden typ samolotu), kolejność z `support.air.aircraft`.
+- `counterattack.within`: odwód rusza też wtedy, gdy nasza jednostka lądowa zbliży się do środka miejscowości na tyle metrów. W R6 samo zajęcie Lipnika przychodziło za późno i czołgi stały bezczynnie.
+- `player.artilleryAt`: haubice (także ocalałe) stoją na tyłach, bo nie strzelają bliżej niż 2 km. Minimum sił może wymagać roli `artillery`.
+- Przy strojeniu R6: posterunek na wzgórzu musi stać dalej niż 60 m od lasu, inaczej drużyna sama się tam chowa. Wóz plot. stoi z `hold: true` w polu widzenia ze wzgórza, inaczej strąca każdy dron i nie da się go znaleźć.
+- R6, wynik na 4 ziarnach na przeciwnika, od zera (zwykły): 4 i 4. Trudny: 5 na 8. Jazda prosto przez pola do miasta przegrywa zawsze.
+- Cała kampania rosyjska: `tests/rts-campaign-chain-east.test.ts`, wspólny kod w `tests/scripts/chain.ts`. Zwykły poziom: 6 z 6 bez powtórek przeciw Polsce i NATO. Trudny (`HARD=1`, test pozwala na dwie powtórki misji): też 6 z 6 bez powtórek.
+- Minimum sił (`applyMissionFloor`, obie kampanie) nie liczy wraków: pojazd poniżej 40% stanu, unieruchomiony albo z uszkodzonym działem i drużyna poniżej 40% ludzi nie zajmują miejsca świeżej jednostki. Wcześniej trzy czołgi po 20% dawały zero uzupełnień i misja 3 przegrywała w kampanii, choć osobno wygrywała.
+- Pojazd zaklinowany między domami, gdy najbliższy punkt trasy jest zabudowany, szuka drogi do dalszych punktów, a w ostateczności przeciska się przez 20 s (`wayAhead`, `squeezeUntil`). Wcześniej czołgi z plutonu potrafiły zostać w Mostkach na zawsze. W kampanii zachodniej działa to dopiero po około 30 s w jednym miejscu (`WEDGED_TRIES_WEST`): szybsza pomoc zmieniała moment dojazdu wozów i psuła balans misji 4 i 5.
+
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 
 - Gemini ma twardy limit 30 minut. Dłuższe strojenie balansu kończy się przekroczeniem czasu.

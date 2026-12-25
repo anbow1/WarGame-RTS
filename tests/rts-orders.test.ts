@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { COVER, GameMap } from '../src/rts/map/gameMap';
 import { createGroup } from '../src/rts/sim/groups';
 import { wrapPi } from '../src/rts/sim/movement';
-import { orderFront, orderMove } from '../src/rts/sim/orders';
+import { orderAttack, orderFront, orderMove } from '../src/rts/sim/orders';
 import { Sim } from '../src/rts/sim/sim';
 
 const map = new GameMap(2025);
@@ -105,5 +105,28 @@ describe('default formation of a loose mixed force', () => {
     expect(fx[1]!).toBeGreaterThan(fx[2]!);
     expect(fx[2]!).toBeGreaterThan(fx[0]!);
     expect(Math.abs(fx[1]! - x)).toBeLessThan(1);
+  });
+});
+
+describe('attack orders', () => {
+  it('a target that cannot be reached does not start a search over the whole map on every tick', () => {
+    const sim = new Sim(map, 5);
+    const [x, z] = openSpot();
+    const foe = sim.spawn('ruInf', 1, x + 900, z, 0);
+    const us = [sim.spawn('m1a2', 0, x, z, 0), sim.spawn('m2a4', 0, x, z + 30, 0)];
+    for (const u of us) u.holdFire = true;
+    foe.holdFire = true;
+    let searches = 0;
+    sim.findPath = () => {
+      searches++;
+      return null;
+    };
+    // out of sight: the order can only be carried out by driving closer
+    sim.clearLine = () => false;
+    orderAttack(sim, us, foe);
+    run(sim, 12);
+    expect(us.every((u) => u.orders[0]?.kind === 'attack')).toBe(true);
+    expect(searches).toBeGreaterThanOrEqual(2);
+    expect(searches).toBeLessThanOrEqual(12);
   });
 });

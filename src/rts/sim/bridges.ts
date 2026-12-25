@@ -192,6 +192,21 @@ function repathAcrossBridge(sim: Sim, b: Bridge): void {
   }
 }
 
+/** Drops the bridge into the river with everyone on it. */
+export function destroyBridge(sim: Sim, bs: BridgeSimState, shooterSide = -1): void {
+  const b = sim.map.bridges[bs.index];
+  if (!b || bs.state === 'destroyed') return;
+  bs.hp = 0;
+  bs.state = 'destroyed';
+  bs.destroyedAt = sim.time;
+  sim.invalidateNavCache();
+  sim.emit({ t: 'bridgeDestroyed', index: bs.index, x: bs.x, z: bs.z });
+  sim.message(0, 'Zniszczono most');
+  sim.message(1, 'Zniszczono most');
+  killUnitsOnBridge(sim, b, shooterSide);
+  repathAcrossBridge(sim, b);
+}
+
 /** Applies HE/HEAT blast damage to any non-destroyed destructible bridge within `blastRadius + 6` m. */
 export function applyBlastToBridges(sim: Sim, x: number, z: number, round: Round, shooterSide = -1): void {
   if (sim.bridges.length === 0 || round.effect === 'ke') return;
@@ -211,14 +226,7 @@ export function applyBlastToBridges(sim: Sim, x: number, z: number, round: Round
 
     bs.hp = Math.max(0, bs.hp - dmg);
     if (bs.hp <= 0) {
-      bs.state = 'destroyed';
-      bs.destroyedAt = sim.time;
-      sim.invalidateNavCache();
-      sim.emit({ t: 'bridgeDestroyed', index: bs.index, x: bs.x, z: bs.z });
-      sim.message(0, 'Zniszczono most');
-      sim.message(1, 'Zniszczono most');
-      killUnitsOnBridge(sim, b, shooterSide);
-      repathAcrossBridge(sim, b);
+      destroyBridge(sim, bs, shooterSide);
     } else if (bs.state === 'intact' && bs.hp <= bs.maxHp * BRIDGE.damagedAt) {
       bs.state = 'damaged';
       sim.emit({ t: 'bridgeDamaged', index: bs.index, x: bs.x, z: bs.z });

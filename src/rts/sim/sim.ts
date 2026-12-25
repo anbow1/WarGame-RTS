@@ -3,7 +3,7 @@
 // orders.ts. Events (shots, impacts, deaths) are queued for the renderer and the HUD.
 
 import { Rng } from '../../core/rng';
-import { missionObjectiveSiteNames, type MissionState, updateMissionAirSupport } from '../campaign/mission';
+import { missionObjectiveSiteNames, type MissionState, updateMissionAirSupport, updateMissionColumn } from '../campaign/mission';
 import { updateConvoy } from '../campaign/convoy';
 import type { Area, DepotKind, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, FIELD, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
@@ -19,6 +19,7 @@ import { type Drone, updateDrones } from './drones';
 import {
   buildingMaxHp, type BuildingState, exitBuilding, RUBBLE_COVER_PROT, RUBBLE_INFANTRY_COVER, segmentVsBuilding,
 } from './garrison';
+import { creditAttacker, killXp } from './experience';
 import { type BattleGroup, createGroup, leaveGroup, updateGroup } from './groups';
 import { updateMovement, updateDigIn } from './movement';
 import { updateOrders } from './orders';
@@ -75,6 +76,8 @@ export interface Objective {
   /** +1 fully NATO, -1 fully Russia */
   control: number;
   contested: boolean;
+  /** seconds each side has fought for the place without seeing any of the enemies holding on in it */
+  searchT?: [number, number];
 }
 
 export class Sim {
@@ -104,6 +107,8 @@ export class Sim {
   readonly threat = new ThreatMap();
   /** the human player's side (not saved; set by the game screen). Its idle squads only shuffle a short way to cover. */
   playerSide: Side | null = null;
+  /** the unit whose fire is doing damage right now (experience.ts; -1 between shots, not saved) */
+  attackerId = -1;
   /** last sim time each side received the counter-battery radar warning */
   radarWarnAt: [number, number] = [-100, -100];
   readonly sides: [SideState, SideState];
@@ -216,6 +221,7 @@ export class Sim {
     updateOrders(this, dt);
     if (this.mission?.activeHeliSupports.length) updateMissionAirSupport(this);
     if (this.mission?.convoy && this.tick % 10 === 0) updateConvoy(this, dt * 10);
+    if (this.mission?.enemyColumn && this.tick % 10 === 0) updateMissionColumn(this, dt * 10);
     updateInfantryCover(this);
     for (const id of this.repath) {
       const u = this.units.get(id);
@@ -313,6 +319,8 @@ export class Sim {
 
   private repathNow(u: Unit): void {
     if (u.formationTarget || !u.path) return;
+    // on its way out from between houses: a new path would lead it straight back in
+    if (this.time < u.squeezeUntil && u.detourPts.length > 0) return;
     const [x, z] = u.path[u.path.length - 1]!;
     this.setPath(u, x, z);
   }
@@ -491,7 +499,7 @@ export class Sim {
     }
     if (o.kind === 'move' || o.kind === 'unload' || o.kind === 'rearm' || o.kind === 'garrison' || o.kind === 'mine' || o.kind === 'dig') {
       if (u.garrison >= 0 && (o.kind !== 'garrison' || o.targetId !== u.garrison)) exitBuilding(this, u, o.x, o.z);
-      if (!this.setPath(u, o.x, o.z) && u.side === 0) this.message(u.side, `${u.spec.short}: brak przejazdu`);
+      if (!this.setPath(u, o.x, o.z) && u.side === (this.playerSide ?? 0)) this.message(u.side, `${u.spec.short}: brak przejazdu`);
     }
     // attack and embark re-plan as their targets move (orders.ts)
   }
@@ -505,7 +513,10 @@ export class Sim {
     u.path = null;
     u.orders = [];
     this.sides[u.side as Side].losses++;
-    if (killerSide !== u.side && (killerSide === 0 || killerSide === 1)) this.sides[killerSide].kills++;
+    if (killerSide !== u.side && (killerSide === 0 || killerSide === 1)) {
+      this.sides[killerSide].kills++;
+      creditAttacker(this, u.side, killXp(u.spec.cls));
+    }
     if (u.groupId >= 0) leaveGroup(this, u);
     for (const w of u.weapons) w.guiding = -1;
     // survivors bail out of a dead carrier
