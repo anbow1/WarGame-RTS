@@ -30,6 +30,7 @@
       <button id="btn-menu" title="Menu gry [Esc]">☰</button>
       <div id="topleft">
         <div id="mission-panel" class="panel" style="display: none"></div>
+        <div id="training-panel" class="panel" style="display: none"></div>
         <div id="convoy-panel" class="panel" style="display: none">
           <div class="cp-head">
             <span>Konwój</span>
@@ -100,6 +101,10 @@
       <div class="box menu-box">
         <h1>Żelazna Kurtyna</h1>
         <p id="offline-state" class="offline-state"></p>
+        <div id="training-offer">
+          <button id="btn-training">Szkolenie</button>
+          <span id="training-note">Pierwszy raz w grze? Szkolenie pokaże sterowanie krok po kroku, myszą albo dotykiem.</span>
+        </div>
         <div class="menu-cols">
           <div class="menu-skirmish">
             <p class="sub" id="kind-info">Potyczka, 2025. Pole walki 8 × 8 km.</p>
@@ -289,7 +294,7 @@
             <tr><td>M</td><td>granaty dymne (zaznaczone pojazdy; lecą w stronę zagrożenia); Shift+M — dym automatyczny wł./wył.; J / Shift+J — moździerze i artyleria: ostrzał / dym w punkt</td></tr>
             <tr><td>Y / Shift+Y / Shift+O / Shift+L</td><td>saperzy: pole minowe / stanowisko z worków (kliknij i przeciągnij w stronę wroga; stojące pojazdy obok naprawiają sami); wóz zakłóceń wł./wył.; pocisk oświetlający (noc)</td></tr>
             <tr><td>I / L / K</td><td>drony: I — dron rozpoznawczy drużyny (do 3 km); L — dron FPV na wykryty cel (do 5 km); K — misja rozpoznania dronem ze wsparcia</td></tr>
-            <tr><td>Dotyk</td><td>1× na swojej — zaznacz jedną (2× — ten typ, 3× — wszystkie na ekranie); stuknięcie w cel/teren — rozkaz (2× — bieg) i odznaczenie; przytrzymaj i przeciągnij — front; jeden palec — przesuń mapę; dwa palce — przybliż i obróć; „+ Oddział” — grupy (przytrzymaj — usuń)</td></tr>
+            <tr><td>Dotyk</td><td>1× na swojej — zaznacz jedną (2× — ten typ, 3× — wszystkie na ekranie); stuknięcie w cel/teren — rozkaz (2× — bieg) i odznaczenie; zaznaczoną piechotą w ciężarówkę/BWP — załadunek; przytrzymaj i przeciągnij — front; jeden palec — przesuń mapę; dwa palce — przybliż i obróć; „+ Oddział” — grupy (przytrzymaj — usuń)</td></tr>
             <tr><td>Spacja</td><td>aktywna pauza; Esc bez zaznaczenia — menu (zapis, wczytanie); [ / ] lub , / . — prędkość gry ×0.5 / ×1 / ×2 / ×3 (stuknięcie w zegar — kolejna); Home — kamera na zaznaczone</td></tr>
             <tr><td>Backspace / stuknięcie w meldunek</td><td>kamera do miejsca meldunku radiowego (kontakt z wrogiem, ostrzał, straty); głos i dźwięk radia ustawisz w menu gry (Esc)</td></tr>
           </table>

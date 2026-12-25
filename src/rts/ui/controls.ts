@@ -50,6 +50,14 @@ export function resolveOwnUnitSelection(
   return all.includes(picked.id) ? all : [picked.id, ...all];
 }
 
+/** Touch has one kind of tap: with only squads on foot selected, a tap on an own vehicle with room is the order to get in. */
+export function tapBoards(
+  selection: ReadonlyArray<{ isInfantry: boolean }>,
+  target: { spec: { capacity: number }; passengers: ReadonlyArray<unknown> },
+): boolean {
+  return selection.length > 0 && selection.every((u) => u.isInfantry) && target.passengers.length < target.spec.capacity;
+}
+
 export interface CommandGroupSummary {
   n: number;
   ids: number[];
@@ -138,6 +146,8 @@ export class Controls {
   mouseX = -1;
   mouseY = -1;
   markers: Marker[] = [];
+  /** the place the training mission points at */
+  guide: { x: number; z: number; r: number } | null = null;
   /** pace of new move orders: false the march, true full speed ("bieg") */
   run = false;
   /** right-button drag in progress (screen), and the front it sets when there is a selection */
@@ -516,7 +526,8 @@ export class Controls {
   // --- touch (called by TouchInput) -------------------------------------------------------------
 
   /**
-   * A tap: in a command mode it applies the mode; on an own unit 1× selects only that unit,
+   * A tap: in a command mode it applies the mode; on an own unit 1× selects only that unit (or, with
+   * squads selected, sends them into a vehicle with room),
    * 2× every unit of that type on screen, 3× all own units on screen; on an enemy it attacks with
    * the selection or shows the enemy; on open ground it sends the selection there (2× at full speed).
    */
@@ -531,6 +542,11 @@ export class Controls {
     const sel = this.selection();
     if (u && u.side === this.side) {
       this.lastTouchMove = null;
+      if (tapCount === 1 && tapBoards(sel, u)) {
+        this.command(x, y, false, this.run);
+        if (DESELECT_AFTER_ORDER_TOUCH) this.clearSelection();
+        return;
+      }
       this.select(resolveOwnUnitSelection(u, this.onScreenOwnUnits(), tapCount));
       return;
     }

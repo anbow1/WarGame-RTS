@@ -29,6 +29,20 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 .cp-head small { font-weight: 400; font-size: 11px; color: #c8d0b8; }
 .cp-btns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .cp-btns button { min-height: 44px; min-width: 44px; padding: 6px 8px; font-size: 13px; font-weight: 600; }
+#training-panel { width: 290px; padding: 9px 12px; font-size: 13px; line-height: 1.35; pointer-events: auto; border-color: #c88a3a; }
+#training-panel.praise { border-color: #6fbf5f; }
+#training-panel.praise .tr-title { color: #9ae89a; }
+#training-panel p { margin: 4px 0 8px; }
+#training-panel button { font-size: 12px; padding: 4px 10px; }
+.tr-step { color: #b8c4a4; font-size: 11px; }
+.tr-title { font-weight: 700; font-size: 15px; color: #ffe38a; }
+.tr-bar { height: 3px; margin-bottom: 8px; background: #2d3528; }
+.tr-bar i { display: block; height: 100%; background: #9ab85a; }
+.tr-lit { animation: tr-lit 1.2s ease-in-out infinite; }
+@keyframes tr-lit { 50% { box-shadow: 0 0 0 2px #ffd24a, 0 0 14px 3px rgba(255, 210, 74, 0.65); } }
+#hud.training #mission-panel { display: none !important; }
+#training-offer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 14px 0 4px; color: #c8d0b8; }
+#btn-training { font-size: 16px; padding: 8px 26px; background: #2c4a52; border-color: #5a8c99; }
 .mp-title { font-weight: 700; color: #ffe38a; margin-bottom: 3px; font-size: 12px; cursor: pointer; user-select: none; }
 .mp-title::after { content: " ▾"; font-size: 10px; color: #b8c4a4; }
 #mission-panel.collapsed .mp-title::after { content: " ▸"; }
@@ -192,6 +206,7 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
   #commands kbd, #shop kbd { display: none; }
   #btn-menu { padding: 9px 14px; }
   #btn-pause { padding: 9px 14px; right: 66px; }
+  #training-panel button { min-height: 42px; padding: 8px 14px; font-size: 13px; }
   .camp-actions button, .refit-unit-btns button, .refit-shop-item button, #btn-refit-rearm-all, .refit-actions button, .briefing-actions button, #end-actions button { min-height: 42px; padding: 8px 14px; font-size: 14px; }
 }
 @media (max-width: 760px) {
@@ -205,6 +220,7 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
   #bottom-right { max-width: calc(100% - 306px); }
   #log { max-width: 240px; font-size: 11px; }
   #mission-panel { width: 180px; font-size: 10px; }
+  #training-panel { width: 240px; font-size: 12px; }
   #convoy-panel { width: 210px; font-size: 11px; }
 }
 @media (max-height: 520px) {

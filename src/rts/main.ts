@@ -27,6 +27,8 @@ import { setupMission } from './campaign/mission';
 import { describeCarriedForces, describeConvoyForces, describeFixedForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, experienceLabel, formatCarriedUnitSummary, formatClock, formatEnemySupplyChanges, formatPocketCutOffLine, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, parseCampFaction, parseWest, refillExperienceNote, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel, campaignSides } from './campaign/missionUi';
 import { campaignCatalog, campaignMissions, campaignOf, campaignTotal, missionById } from './campaign/missions';
 import { factionOnSide } from './campaign/roles';
+import { Training } from './campaign/training';
+import { TRAINING } from './campaign/trainingMission';
 import type { CampaignDifficulty, CampaignId, CampaignSave, MissionDef, WestFaction } from './campaign/types';
 import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
@@ -71,6 +73,7 @@ import { cycleSpeedIdx, DEFAULT_SPEED_IDX, drainSteps, SPEEDS, stepSpeedIdx } fr
 import { bindDesktopButtons, desktopApi } from './ui/desktop';
 import { startOffline } from './ui/offline';
 import { TouchInput } from './ui/touch';
+import { TrainingPanel } from './ui/trainingPanel';
 
 const $ = <T extends HTMLElement>(id: string) => {
   const el = document.getElementById(id);
@@ -556,7 +559,9 @@ function openBriefing(
 ): void {
   activeCampaign = campaign;
   $('briefing-title').textContent = def.title;
-  $('briefing-faction').textContent = `Frakcja: ${campaignSides(campaignOf(def), faction)} | Poziom: ${campaignDifficultyLabel(difficulty)}`;
+  const sides = campaignSides(campaignOf(def), faction);
+  $('briefing-faction').textContent = def === TRAINING ? `Frakcja: ${sides}` : `Frakcja: ${sides} | Poziom: ${campaignDifficultyLabel(difficulty)}`;
+  briefingStartBtn.textContent = def === TRAINING ? 'Zacznij' : 'Do boju';
 
   const textBox = $('briefing-text');
   textBox.replaceChildren();
@@ -668,6 +673,14 @@ $('btn-camp-new').onclick = () => {
   renderCampaignMenu();
   openBriefing(campaignMissions(id)[0]!, faction, difficulty, fresh, false);
 };
+
+const TRAINING_KEY = 'zelazna-kurtyna-szkolenie';
+$('btn-training').onclick = () => openBriefing(TRAINING, campFactionSel.value === 'ru' ? 'pl' : menuWest(), 'normal');
+try {
+  if (localStorage.getItem(TRAINING_KEY)) $('training-note').textContent = 'Ukończone. Możesz je powtórzyć w każdej chwili.';
+} catch {
+  // no storage: the offer stays
+}
 
 renderCampaignMenu();
 
@@ -948,6 +961,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   minimapCanvas.width = 0;
   minimapCanvas.height = 0;
   new TouchInput(view.canvas, controls, cam);
+  const training = missionDef === TRAINING && sim.mission ? new Training(sim, sim.mission) : null;
+  const trainingPanel = training ? new TrainingPanel($('training-panel'), training) : null;
+  $('hud').classList.toggle('training', Boolean(training));
 
   let paused = false;
   let menuOpen = false;
@@ -1109,7 +1125,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   $('briefing').style.display = 'none';
   $('hud').style.display = '';
   if (missionDef) {
-    hud.log(`${missionDef.title}. Wykonaj cele misji.`);
+    if (!training) hud.log(`${missionDef.title}. Wykonaj cele misji.`);
   } else {
     hud.log(`Dowodzisz siłami: ${FACTION_NAME[factions[side]]}.${sim.siege ? '' : ' Zdobądź i utrzymaj punkty kontrolne.'}`);
     if (sim.wx.hint) hud.log(sim.wx.hint);
@@ -1190,6 +1206,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     }
 
     screen.update(sim, view.camera, alpha);
+    if (training && !menuOpen) {
+      training.update(dt, { cam, selection: controls.selection(), paused, speed: speedIdx, groups: controls.commandGroups().length });
+      controls.guide = training.mark();
+      trainingPanel?.update();
+    }
     overlay.draw(sim, view.camera, controls, cam.dist);
     hud.update(SPEEDS[speedIdx]!, paused || menuOpen);
     if (!firstFrameSettled) {
@@ -1204,7 +1225,8 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
         const mState = sim.mission;
         const def = missionById(mState.defId);
         const won = mState.result === 1;
-        $('end-title').textContent = won ? 'Misja wykonana' : 'Misja nieudana';
+        $('end-title').textContent = training ? 'Szkolenie ukończone' : won ? 'Misja wykonana' : 'Misja nieudana';
+        if (training) remember(TRAINING_KEY, '1');
         const endText = $('end-text');
         endText.style.display = '';
         if (won) {

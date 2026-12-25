@@ -364,6 +364,8 @@ export type ObjectiveDef =
       primary: boolean;
       phase?: number;
     }
+  /** the training mission: every lesson done (campaign/training.ts) */
+  | { id: string; kind: 'lessons'; label: string; primary: boolean; phase?: number }
   /** at most `maxThrough` trucks of the enemy column may reach their destination */
   | { id: string; kind: 'interdict'; maxThrough: number; label: string; primary: boolean; phase?: number }
   /** enemy helicopters shot down by any of the player's units */

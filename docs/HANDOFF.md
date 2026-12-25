@@ -257,6 +257,16 @@ Przy okazji balansu na trudnym poziomie:
 - Minimum sił (`applyMissionFloor`, obie kampanie) nie liczy wraków: pojazd poniżej 40% stanu, unieruchomiony albo z uszkodzonym działem i drużyna poniżej 40% ludzi nie zajmują miejsca świeżej jednostki. Wcześniej trzy czołgi po 20% dawały zero uzupełnień i misja 3 przegrywała w kampanii, choć osobno wygrywała.
 - Pojazd zaklinowany między domami, gdy najbliższy punkt trasy jest zabudowany, szuka drogi do dalszych punktów, a w ostateczności przeciska się przez 20 s (`wayAhead`, `squeezeUntil`). Wcześniej czołgi z plutonu potrafiły zostać w Mostkach na zawsze. W kampanii zachodniej działa to dopiero po około 30 s w jednym miejscu (`WEDGED_TRIES_WEST`): szybsza pomoc zmieniała moment dojazdu wozów i psuła balans misji 4 i 5.
 
+## Szkolenie (2026-12-25, pakiet G)
+
+- Przycisk „Szkolenie” u góry menu. 19 krótkich kroków: kamera, zaznaczanie, ruch, pauza, prędkość, oddziały, front, desant, dron, moździerz, atak w ruchu, posiłki, obsadzenie domu. Na końcu zdobywa się Wólkę. Nie ma limitu czasu ani porażki, kroki można pominąć.
+- Dane misji: `src/rts/campaign/trainingMission.ts` (`TRAINING`, poza spisami kampanii, ale zna ją `missionById`). Kroki i zasady: `src/rts/campaign/training.ts` (`LESSONS`: tekst dla myszy i dla dotyku, okrąg na mapie, przycisk do podświetlenia, warunek zaliczenia). Panel: `src/rts/ui/trainingPanel.ts`. Okrąg i strzałka: `Overlay.drawGuide` (`controls.guide`).
+- Tekst zależy od tego, czy ostatnio użyto myszy, czy palca. Numer kroku jest w zapisie gry (`MissionState.lesson`).
+- `Training.care` pilnuje, żeby nie dało się utknąć: stracone jednostki, dron i amunicja wracają. Wróg nie strzela przed krokiem „Uderz czołgami” i nie ma broni przeciwpancernej.
+- Cele to BWP i ciężarówka. Drużyna piechoty bywała tak odporna z daleka, że czołgi zostawały bez pocisków.
+- Nowe sterowanie w grze: dopisz krok w `LESSONS` i ruch w `DO` w `tests/rts-training.test.ts`.
+- Naprawione przy okazji: przycisk „+ Oddział” pojawiał się dopiero po utworzeniu grupy z klawiatury, więc na iPadzie nie dało się utworzyć żadnej (`lastGroupsStructKey` w `hud.ts`). Dotykiem nie dało się też załadować piechoty: teraz stuknięcie w wóz z wolnym miejscem przy zaznaczonej samej piechocie to rozkaz wsiadania (`tapBoards` w `controls.ts`), a 2× dalej zaznacza wozy.
+
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 
 - Gemini ma twardy limit 30 minut. Dłuższe strojenie balansu kończy się przekroczeniem czasu.

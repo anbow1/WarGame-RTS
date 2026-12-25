@@ -11,6 +11,7 @@ import {
   removeCommandGroup,
   resolveOwnUnitSelection,
   setCommandGroup,
+  tapBoards,
 } from '../src/rts/ui/controls';
 import { DOUBLE_TAP_MS, DOUBLE_TAP_PX, nextTapState, type TapState } from '../src/rts/ui/touch';
 
@@ -41,6 +42,18 @@ describe('camera zoom at MIN_DIST = 18', () => {
     expect(camera.near).toBe(0.5);
     const camGround = Math.max(map.heightAt(camera.position.x, camera.position.z), 0);
     expect(camera.position.y).toBeGreaterThanOrEqual(camGround + 5);
+  });
+});
+
+describe('a tap on an own vehicle with squads selected', () => {
+  const squad = { isInfantry: true };
+  const car = (passengers: number, capacity = 1) => ({ spec: { capacity }, passengers: Array(passengers).fill(0) });
+  it('is the order to get in, unless it is full, no carrier, or others are selected too', () => {
+    expect(tapBoards([squad, squad], car(0))).toBe(true);
+    expect(tapBoards([squad], car(1))).toBe(false);
+    expect(tapBoards([squad], car(0, 0))).toBe(false);
+    expect(tapBoards([squad, { isInfantry: false }], car(0))).toBe(false);
+    expect(tapBoards([], car(0))).toBe(false);
   });
 });
 
