@@ -775,11 +775,11 @@ export class Controls {
     const bi = this.pickBuilding(x, y);
     if (bi >= 0 && sel.some(canGarrison)) {
       const squads = sel.filter(canGarrison);
-      orderGarrison(this.sim, squads, bi, queue);
+      orderGarrison(this.sim, squads, bi, queue, fast);
       const rest = sel.filter((u) => !canGarrison(u));
       const b = this.sim.map.buildings[bi]!;
       if (rest.length > 0) orderMove(this.sim, rest, b.x, b.z, { queue, fast });
-      this.marker(b.x, b.z, 'move');
+      this.marker(b.x, b.z, fast ? 'run' : 'move');
       return true;
     }
     const g = this.groundAt(x, y);
@@ -982,7 +982,7 @@ export class Controls {
   togglePace(): void {
     this.run = !this.run;
     for (const u of this.selection()) {
-      for (const o of u.orders) if (o.kind === 'move') o.fast = this.run;
+      for (const o of u.orders) if (o.kind === 'move' || o.kind === 'garrison') o.fast = this.run;
       const g = this.sim.groups.get(u.groupId);
       if (g) g.fast = this.run;
     }

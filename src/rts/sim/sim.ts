@@ -341,7 +341,7 @@ export class Sim {
       }
     }
     const o = u.orders[0];
-    const fast = o?.kind === 'move' && o.fast === true;
+    const fast = (o?.kind === 'move' || o?.kind === 'garrison') && o.fast === true;
     const path = this.findPath(this.map.navClass(u.spec.mobility, u.spec.amphibious), u.side, pathRole([u]), u.x, u.z, x, z, fast);
     u.path = path;
     u.pathIdx = 0;
