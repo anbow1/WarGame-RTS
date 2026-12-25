@@ -478,6 +478,17 @@ describe('campaign progression, save, refit, and mission 1 -> 2 link', () => {
     }
   });
 
+  it('wrecks and squads shot to pieces come along but do not take the place of fresh units', () => {
+    const wreck = { ...makeFreshCarriedUnit('w1', 'k2'), hp: 0.2 };
+    const stuck = { ...makeFreshCarriedUnit('w2', 'k2'), immobilized: true };
+    const noGun = { ...makeFreshCarriedUnit('w3', 'k2'), gunDamaged: true };
+    const few = { ...makeFreshCarriedUnit('w4', 'plInf'), men: 3 };
+    const res = applyMissionFloor(m2, [wreck, stuck, noGun, few], 'pl');
+    expect(res.units.slice(0, 4).map((u) => u.id)).toEqual(['w1', 'w2', 'w3', 'w4']);
+    expect(res.added.filter((u) => u.key === 'k2')).toHaveLength(m2.player.minFloor!.tank!);
+    expect(res.added.filter((u) => u.key === 'plInf')).toHaveLength(m2.player.minFloor!.infantry!);
+  });
+
   it('winning mission 2 advances to refit for mission 3, carries escort + fresh convoy into m3, and winning m3 completes campaign', () => {
     const camp = createNewCampaign('pl', 'normal');
     camp.missionIndex = 2;

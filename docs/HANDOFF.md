@@ -222,7 +222,7 @@ Przy okazji balansu na trudnym poziomie:
 - Skrypty testowe misji 4 i 5: na starcie sadzają pieszych do pustych wozów. Bez tego ocalałe drużyny szły na front pieszo.
 - Skrypt misji 5 dodatkowo: zamawia posiłki za punkty z misji (BWP z drużyną dla słabszej grupy), po zdobyciu węzła obsadza domy, szuka drużyny ukrytej w domu. Przedtem NATO wygrywało tę misję, graną osobno na zwykłym, w około 7 grach na 10 i test przechodził tylko dzięki szczęśliwym ziarnom. Teraz 10 na 10. Wniosek: nowy test balansu sprawdzaj raz na 10 ziarnach, nie tylko na 4 z testu.
 
-## Kampania rosyjska (2026-12-25, etapy 1, 2 i 3 z 4: strona rosyjska, misje R1 do R5)
+## Kampania rosyjska (2026-12-25, całość: strona rosyjska, misje R1 do R6)
 
 - Plan i podział na etapy: `docs/PLAN-ROSJA.md`. Misje są w `src/rts/campaign/missionsEast.ts` (`MISSIONS_EAST`), spis z zablokowanymi w `CAMPAIGN_CATALOG_EAST`. Dodanie misji: dane plus `available: true`, resztę menu robi samo.
 - Pole `faction` w zapisie, w starcie misji i w `MissionState.playerFaction` to zawsze strona ZACHODNIA (`WestFaction`): gracz w kampanii zachodniej, przeciwnik w rosyjskiej. Prawdziwą frakcję strony daje `factionOnSide(side, west)` z `roles.ts`. Siły wroga w misjach rosyjskich podaje się przez `unitsFor: { pl, nato }`.
@@ -248,6 +248,14 @@ Przy okazji balansu na trudnym poziomie:
 - Przy strojeniu R5: z głębi lasu (dalej niż 30 m od skraju) nic nie widać, dlatego odprawa każe stanąć na skraju. Trasa ma punkty na prawdziwej drodze, inaczej ciężarówki skracały przez pola i jechały dwa razy wolniej.
 - R4, wynik na 8 ziarnach (zwykły): przeciw Polsce 7, przeciw NATO 8. Trudny: 4 na 4. Wyjazd w pole naprzeciw falom przegrywa zwykle.
 - R5, wynik na 8 ziarnach (zwykły): przeciw Polsce 8, przeciw NATO 7. Trudny: 4 na 4. Postój na drodze przed zwiadem przegrywa zawsze.
+- R6, naloty Su-25: `MISSION_JETS.su25`. Panel wsparcia ma teraz pola `first` i `second` (drugie puste, gdy misja ma jeden typ samolotu), kolejność z `support.air.aircraft`.
+- `counterattack.within`: odwód rusza też wtedy, gdy nasza jednostka lądowa zbliży się do środka miejscowości na tyle metrów. W R6 samo zajęcie Lipnika przychodziło za późno i czołgi stały bezczynnie.
+- `player.artilleryAt`: haubice (także ocalałe) stoją na tyłach, bo nie strzelają bliżej niż 2 km. Minimum sił może wymagać roli `artillery`.
+- Przy strojeniu R6: posterunek na wzgórzu musi stać dalej niż 60 m od lasu, inaczej drużyna sama się tam chowa. Wóz plot. stoi z `hold: true` w polu widzenia ze wzgórza, inaczej strąca każdy dron i nie da się go znaleźć.
+- R6, wynik na 4 ziarnach na przeciwnika, od zera (zwykły): 4 i 4. Trudny: 5 na 8. Jazda prosto przez pola do miasta przegrywa zawsze.
+- Cała kampania rosyjska: `tests/rts-campaign-chain-east.test.ts`, wspólny kod w `tests/scripts/chain.ts`. Zwykły poziom: 6 z 6 bez powtórek przeciw Polsce i NATO. Trudny (`HARD=1`, test pozwala na dwie powtórki misji): też 6 z 6 bez powtórek.
+- Minimum sił (`applyMissionFloor`, obie kampanie) nie liczy wraków: pojazd poniżej 40% stanu, unieruchomiony albo z uszkodzonym działem i drużyna poniżej 40% ludzi nie zajmują miejsca świeżej jednostki. Wcześniej trzy czołgi po 20% dawały zero uzupełnień i misja 3 przegrywała w kampanii, choć osobno wygrywała.
+- Pojazd zaklinowany między domami, gdy najbliższy punkt trasy jest zabudowany, szuka drogi do dalszych punktów, a w ostateczności przeciska się przez 20 s (`wayAhead`, `squeezeUntil`). Wcześniej czołgi z plutonu potrafiły zostać w Mostkach na zawsze. W kampanii zachodniej działa to dopiero po około 30 s w jednym miejscu (`WEDGED_TRIES_WEST`): szybsza pomoc zmieniała moment dojazdu wozów i psuła balans misji 4 i 5.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

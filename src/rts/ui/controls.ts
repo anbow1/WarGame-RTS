@@ -6,8 +6,8 @@
 
 import * as THREE from 'three';
 import { callMissionAirSupport, callMissionJet } from '../campaign/mission';
-import { getAirSupportPanelState, supportName } from '../campaign/missionUi';
-import { DRONE, isIndirectWeapon, type Side } from '../config';
+import { getAirSupportPanelState, type JetSupportButtonState, supportName } from '../campaign/missionUi';
+import { DRONE, isIndirectWeapon, MISSION_JETS, type Side } from '../config';
 import { callAirstrike } from '../sim/air';
 import { type DepotState, segmentVsDepot } from '../sim/depots';
 import { callReconMission, launchFpvDrone, launchReconDrone } from '../sim/drones';
@@ -359,11 +359,8 @@ export class Controls {
       this.sim.message(this.side, state.usesLeft <= 0 ? `${name}: brak` : `${name}: gotowe za ${Math.ceil(state.cooldownLeft)} s`);
       return;
     }
-    if (state.kind === 'jets' && state.f16.disabled) {
-      this.sim.message(
-        this.side,
-        state.f16.usesLeft <= 0 ? 'Brak dostępnych nalotów F-16C' : `Lotnictwo gotowe za ${Math.ceil(state.cooldownLeft)} s`,
-      );
+    if (state.kind === 'jets' && state.first.disabled) {
+      this.jetUnavailable(state.first);
       return;
     }
     this.setMode('airstrike');
@@ -371,15 +368,23 @@ export class Controls {
 
   airSupportMode2(): void {
     const state = getAirSupportPanelState(this.sim, this.side);
-    if (!state.offered || state.kind !== 'jets') return;
-    if (state.f35.disabled) {
-      this.sim.message(
-        this.side,
-        state.f35.usesLeft <= 0 ? 'Brak dostępnych uderzeń F-35A' : `Lotnictwo gotowe za ${Math.ceil(state.cooldownLeft)} s`,
-      );
+    if (!state.offered || state.kind !== 'jets' || !state.second) return;
+    if (state.second.disabled) {
+      this.jetUnavailable(state.second);
       return;
     }
     this.setMode('airstrike2');
+  }
+
+  private jetUnavailable(jet: JetSupportButtonState): void {
+    this.sim.message(this.side, jet.usesLeft <= 0 ? `${MISSION_JETS[jet.id].label}: brak` : `Lotnictwo gotowe za ${Math.ceil(jet.cooldownLeft)} s`);
+  }
+
+  /** Sends the first or second type of jet of the mission onto (x, z). */
+  private callJet(slot: 0 | 1, x: number, z: number): void {
+    const jet = this.sim.mission?.airSupport?.aircraft?.[slot];
+    if (jet && callMissionJet(this.sim, this.side, jet.id, x, z)) this.marker(x, z, 'strike');
+    else this.sim.message(this.side, 'Lotnictwo niedostępne');
   }
 
   reconMissionMode(): void {
@@ -798,8 +803,7 @@ export class Controls {
       case 'airstrike':
         if (this.sim.mission) {
           if (this.sim.mission.airSupport?.kind === 'jets') {
-            if (callMissionJet(this.sim, this.side, 'f16', g[0], g[1])) this.marker(g[0], g[1], 'strike');
-            else this.sim.message(this.side, 'Nalot F-16C niedostępny');
+            this.callJet(0, g[0], g[1]);
           } else {
             if (callMissionAirSupport(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
             else this.sim.message(this.side, 'Wsparcie niedostępne');
@@ -810,8 +814,7 @@ export class Controls {
         }
         break;
       case 'airstrike2':
-        if (callMissionJet(this.sim, this.side, 'f35', g[0], g[1])) this.marker(g[0], g[1], 'strike');
-        else this.sim.message(this.side, 'Uderzenie F-35A niedostępne');
+        this.callJet(1, g[0], g[1]);
         break;
       case 'reconMission':
         if (callReconMission(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'drone');

@@ -319,8 +319,9 @@ export type AirSupportPanelState =
       offered: true;
       kind: 'jets';
       cooldownLeft: number;
-      f16: JetSupportButtonState;
-      f35: JetSupportButtonState;
+      first: JetSupportButtonState;
+      /** a second type of aircraft, where the mission has one */
+      second: JetSupportButtonState | null;
     };
 
 /** What the player calls for: helicopters or loitering munitions. */
@@ -331,7 +332,7 @@ export function supportName(kind: 'apache' | 'lancet', side: Side): string {
 /**
  * Decides what the support panel's air-support button(s) show:
  * - skirmish: existing point-bought airstrike ("Nalot F-16C" / "Nalot Su-25SM3")
- * - campaign mission with `support.air`: AH-64E (Mi-28NM for Russia) or fixed-wing F-16C / F-35A support with uses and cooldown
+ * - campaign mission with `support.air`: AH-64E (Mi-28NM for Russia) or fixed-wing support (F-16C / F-35A, Su-25SM3) with uses and cooldown
  * - campaign mission without `support.air`: not offered
  */
 export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelState {
@@ -340,8 +341,7 @@ export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelSt
     if (!air) return { offered: false, kind: 'none' };
     const cooldownLeft = Math.max(0, air.readyAt - sim.time);
     if (air.kind === 'jets') {
-      const makeJet = (id: MissionJetId, keyHint: string): JetSupportButtonState => {
-        const usesLeft = air.aircraft?.find((a) => a.id === id)?.usesLeft ?? 0;
+      const makeJet = ({ id, usesLeft }: { id: MissionJetId; usesLeft: number }, keyHint: string): JetSupportButtonState => {
         const label = MISSION_JETS[id].label;
         const text =
           usesLeft > 0 && cooldownLeft > 0
@@ -355,12 +355,14 @@ export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelSt
           disabled: sim.winner >= 0 || usesLeft <= 0 || cooldownLeft > 0,
         };
       };
+      const [first, second] = air.aircraft ?? [];
+      if (!first) return { offered: false, kind: 'none' };
       return {
         offered: true,
         kind: 'jets',
         cooldownLeft,
-        f16: makeJet('f16', 'N'),
-        f35: makeJet('f35', 'P'),
+        first: makeJet(first, 'N'),
+        second: second ? makeJet(second, 'P') : null,
       };
     }
     const usesLeft = air.usesLeft ?? 0;

@@ -1,6 +1,6 @@
 # Plan kampanii rosyjskiej
 
-Stan na 25 grudnia 2026. Gotowe są etapy 1, 2 i 3: strona rosyjska i misje R1 do R5. Misja R6 jest jeszcze planem. Decyzje wyjściowe są w [KAMPANIA.md](KAMPANIA.md), rozdział 7, punkt 2: ta sama mapa, Rosja atakuje ze wschodu, Polska i NATO bronią punktów oporu, misje nie są lustrzanym odbiciem.
+Stan na 25 grudnia 2026. Gotowe są wszystkie cztery etapy: strona rosyjska i misje R1 do R6. Decyzje wyjściowe są w [KAMPANIA.md](KAMPANIA.md), rozdział 7, punkt 2: ta sama mapa, Rosja atakuje ze wschodu, Polska i NATO bronią punktów oporu, misje nie są lustrzanym odbiciem.
 
 ## 1. Pomysł
 
@@ -58,8 +58,8 @@ Stan na 25 grudnia 2026. Gotowe są etapy 1, 2 i 3: strona rosyjska i misje R1 d
 ### R6: Lipnik
 - **Sytuacja:** ostatni punkt oporu. Okopy, miny, domy zamienione w stanowiska, czołgi w odwodzie.
 - **Gracz:** ocaleli, artyleria, 2 naloty Su-25.
-- **Wróg:** kompania w obronie, kontratak po wejściu do miasta. Siła i amunicja zależą od R5.
-- **Cele:** zdobądź i oczyść Lipnik w 40 minut, tracąc najwyżej 60% sił.
+- **Wróg:** drużyny w domach, okopany posterunek na wzgórzu na północ od miasta, bojowe wozy, plot., moździerz. Czołgi kontratakują, gdy nasi zbliżą się do środka miasta. Amunicja zależy od R5.
+- **Cele:** zdobądź i oczyść Lipnik w 45 minut, tracąc najwyżej 60% sił.
 
 ## 3. Co trzeba dodać do gry
 
@@ -67,7 +67,7 @@ Stan na 25 grudnia 2026. Gotowe są etapy 1, 2 i 3: strona rosyjska i misje R1 d
 |---|---|---|
 | Kampania po stronie Rosji: wybór strony i przeciwnika, osobny zapis, paczki uzupełnień (gotowe) | wszystkie | średnia |
 | Pola minowe i okopy w danych misji (gotowe) | R1, R6 | mała |
-| Rosyjskie wsparcie na żądanie: Mi-28NM (gotowe) i Su-25 (modele już są) | R2, R6 | mała |
+| Rosyjskie wsparcie na żądanie: Mi-28NM i Su-25 (gotowe) | R2, R6 | mała |
 | Haubice wroga zmieniające stanowisko po strzale (gotowe) | R2 | mała |
 | Wysadzenie mostu przez obrońcę z licznikiem (gotowe) | R3 | średnia |
 | Śmigłowce w falach wroga (gotowe) | R4 | mała |
@@ -81,6 +81,6 @@ Silnik misji od początku ma pole „strona gracza”, a przeciwnik umie bronić
 1. Kampania po stronie Rosji i misja R1 (gotowe).
 2. R2 i R3 (gotowe).
 3. R4 i R5 (gotowe).
-4. R6, przejście całej kampanii przeciw Polsce i NATO na obu poziomach.
+4. R6, przejście całej kampanii przeciw Polsce i NATO na obu poziomach (gotowe).
 
 Każda misja dostaje skrypt rozsądnego gracza i test balansu na 4 ziarnach przeciw Polsce i NATO, tak jak misje 1 do 7.

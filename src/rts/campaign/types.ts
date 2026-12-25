@@ -44,7 +44,7 @@ export type Place =
 
 export type PlayerRole = 'tank' | 'ifv' | 'truck' | 'mortar' | 'supply' | 'aa' | 'aaTeam' | 'engineers';
 
-export type FloorRole = PlayerRole | 'infantry';
+export type FloorRole = PlayerRole | 'infantry' | 'artillery';
 
 export interface CarriedUnit {
   id: string;
@@ -152,7 +152,9 @@ export interface PatrolDef {
 export interface CounterattackDef {
   /** Sites whose first capture by the player triggers this counter-attack. */
   sites: string[];
-  /** Seconds after capture before counter-attacking (default 30). */
+  /** also triggered by a player's ground unit this close (m) to the centre of one of the sites */
+  within?: number;
+  /** Seconds after that before counter-attacking (default 30). */
   delay?: number;
   /** Optional override on 'hard' campaign difficulty. */
   hardDelay?: number;
@@ -435,6 +437,8 @@ export interface MissionDef {
     leaveBehind?: UnitClass[];
     /** deployment anchor when starting with carried-over campaign survivors */
     carryOverAt?: Place;
+    /** where howitzers and rocket launchers among the survivors stand: they cannot fire at anything near */
+    artilleryAt?: Place;
     /** per-group deployment anchors when starting with carried-over campaign survivors */
     groupAnchors?: Record<string, Place>;
     /** optional Polish display names for player groups (used in defeat messages) */

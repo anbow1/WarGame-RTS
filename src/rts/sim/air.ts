@@ -27,7 +27,7 @@ export interface Airstrike {
   hp: number;
   shotDown: boolean;
   done: boolean;
-  /** optional mission jet identifier ('f16' | 'f35') for custom specs & rendering */
+  /** optional mission jet identifier for custom specs & rendering */
   aircraft?: MissionJetId;
 }
 
@@ -194,6 +194,7 @@ const FACTION_BOMBS: Record<Faction, Round> = {
 const JET_BOMBS: Record<MissionJetId, Round> = {
   f16: makeBomb(MISSION_JETS.f16, 'Mk 82'),
   f35: makeBomb(MISSION_JETS.f35, 'GBU-32'),
+  su25: makeBomb(MISSION_JETS.su25, 'OFAB-250'),
 };
 
 function strikeBombRound(sim: Sim, s: Airstrike): Round {

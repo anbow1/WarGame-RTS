@@ -7,7 +7,7 @@ import { GameMap } from '../../src/rts/map/gameMap';
 import { AiCommander } from '../../src/rts/sim/ai';
 import { DRONE } from '../../src/rts/config';
 import { buyPackage } from '../../src/rts/sim/battle';
-import { orderFireMission, orderMove } from '../../src/rts/sim/orders';
+import { orderEmbark, orderFireMission, orderMove } from '../../src/rts/sim/orders';
 import { launchFpvDrone } from '../../src/rts/sim/drones';
 import { Sim } from '../../src/rts/sim/sim';
 import type { Unit } from '../../src/rts/sim/unit';
@@ -48,7 +48,24 @@ export function startBattle(def: MissionDef, west: WestFaction, seed: number, op
     buy: def.enemy.buy,
     defendSites: def.enemy.defendSites,
   });
-  return { sim, state, ai };
+  const b = { sim, state, ai };
+  if (opts?.setup?.carriedUnits) mountUp(b);
+  return b;
+}
+
+/** Survivors of the earlier missions stand next to their vehicles: the squads get on first, as a player would have them do. */
+function mountUp({ sim, ai }: Battle): void {
+  const waiting = () => mine(sim, (u) => u.isInfantry);
+  for (const sq of waiting()) {
+    const carrier = mine(sim, (u) => u.spec.capacity > 0 && Math.hypot(u.x - sq.x, u.z - sq.z) < 250 && u.passengers.length + waiting().filter((o) => o.orders[0]?.kind === 'embark' && o.orders[0].targetId === u.id).length < u.spec.capacity)
+      .sort((a, c) => Math.hypot(a.x - sq.x, a.z - sq.z) - Math.hypot(c.x - sq.x, c.z - sq.z))[0];
+    if (carrier) orderEmbark(sim, [sq], carrier);
+  }
+  while (sim.time < 60 && waiting().some((u) => u.orders.length > 0)) {
+    sim.step();
+    ai.update(sim);
+    sim.events.length = 0;
+  }
 }
 
 export const site = (name: string) => map.settlements.find((s) => s.name === name)!;

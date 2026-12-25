@@ -111,6 +111,9 @@ export class Unit {
   detourCheckT = 0;
   detourBackT = 0;
   detourFails = 0;
+  /** on its way out from between houses until then, taking up this part of its usual room */
+  squeezeUntil = 0;
+  squeeze = 1;
   /** where the vehicle last found no way round the houses, and how many times in a row */
   wedgedX = 0;
   wedgedZ = 0;

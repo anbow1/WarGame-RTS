@@ -634,7 +634,7 @@ export function unitFloorRole(key: UnitKey): FloorRole | null {
   if (key === 'plAaInf' || key === 'usAaInf' || key === 'ruAaInf') return 'aaTeam';
   if (SPEC[key].engineer) return 'engineers';
   const cls = SPEC[key].cls;
-  if (cls === 'tank' || cls === 'ifv' || cls === 'truck' || cls === 'mortar' || cls === 'supply' || cls === 'aa' || cls === 'infantry') {
+  if (cls === 'tank' || cls === 'ifv' || cls === 'truck' || cls === 'mortar' || cls === 'supply' || cls === 'aa' || cls === 'infantry' || cls === 'artillery') {
     return cls;
   }
   return null;
@@ -643,16 +643,13 @@ export function unitFloorRole(key: UnitKey): FloorRole | null {
 function floorUnitKeyForRole(role: FloorRole, faction: Faction): UnitKey {
   if (role === 'infantry') return faction === 'pl' ? 'plInf' : faction === 'nato' ? 'usInf' : 'ruInf';
   if (role === 'engineers') return faction === 'pl' ? 'plSap' : faction === 'nato' ? 'usSap' : 'ruSap';
+  if (role === 'artillery') return faction === 'pl' ? 'krab' : faction === 'nato' ? 'paladin' : 'msta';
   const pkgId = PLAYER_PKG[role][faction];
   const pkg = PACKAGES.find((p) => p.id === pkgId);
   if (!pkg || pkg.units.length === 0) throw new Error(`campaign: missing unit key for role ${role}/${faction}`);
   return pkg.units[0]!;
 }
 
-/**
- * Ensures the player force entering `def` satisfies `def.player.minFloor` by topping up any
- * under-strength role with fresh units. Does not mutate the input array.
- */
 /** Survivors that take part in `def`, and those its `leaveBehind` keeps out of it. */
 export function splitLeftBehind(def: MissionDef, units: readonly CarriedUnit[]): { taken: CarriedUnit[]; behind: CarriedUnit[] } {
   const classes = def.player.leaveBehind;
@@ -675,6 +672,20 @@ export function splitLeftBehind(def: MissionDef, units: readonly CarriedUnit[]):
   return { taken, behind };
 }
 
+/** Below this share of its strength a unit no longer counts as one the mission can rely on. */
+const FLOOR_FIT_RATIO = 0.4;
+
+/** Whether a survivor can take the place of a fresh unit in the minimum force: not a wreck, not a handful of men. */
+function countsForFloor(u: CarriedUnit): boolean {
+  const spec = SPEC[u.key];
+  if (spec.cls === 'infantry') return u.men >= spec.hp * FLOOR_FIT_RATIO;
+  return u.hp >= spec.hp * FLOOR_FIT_RATIO && !u.immobilized && !u.gunDamaged;
+}
+
+/**
+ * Ensures the player force entering `def` satisfies `def.player.minFloor` by topping up any
+ * under-strength role with fresh units. Does not mutate the input array.
+ */
 export function applyMissionFloor(
   def: MissionDef,
   units: readonly CarriedUnit[],
@@ -690,7 +701,7 @@ export function applyMissionFloor(
   const counts = new Map<FloorRole, number>();
   for (const u of out) {
     const r = unitFloorRole(u.key);
-    if (r) counts.set(r, (counts.get(r) ?? 0) + 1);
+    if (r && countsForFloor(u)) counts.set(r, (counts.get(r) ?? 0) + 1);
   }
 
   let seq = Math.max(nextSeqStart, nextSeqFromUnits(out));

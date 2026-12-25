@@ -319,6 +319,8 @@ export class Sim {
 
   private repathNow(u: Unit): void {
     if (u.formationTarget || !u.path) return;
+    // on its way out from between houses: a new path would lead it straight back in
+    if (this.time < u.squeezeUntil && u.detourPts.length > 0) return;
     const [x, z] = u.path[u.path.length - 1]!;
     this.setPath(u, x, z);
   }

@@ -79,6 +79,8 @@ export interface PatrolGroup {
 export interface CounterattackGroup {
   unitIds: number[];
   sites: string[];
+  /** the player's units this close to the site set it off too (m) */
+  within?: number;
   delay: number;
   triggeredAt: number | null;
   targetSite: string | null;
@@ -531,8 +533,9 @@ function applyCarriedState(u: Unit, cu: CarriedUnit): void {
   if (cu.fpvDrones !== undefined) u.fpvDrones = Math.max(0, Math.min(u.spec.fpvDrones ?? 0, cu.fpvDrones));
 }
 
-function spawnCarriedUnits(sim: Sim, units: readonly CarriedUnit[], anchorPlace: Place, side: Side): Unit[] {
+function spawnCarriedUnits(sim: Sim, units: readonly CarriedUnit[], anchorPlace: Place, side: Side, artilleryAt?: Place): Unit[] {
   const anchor = resolvePlace(sim, anchorPlace, side);
+  const guns = artilleryAt ? resolvePlace(sim, artilleryAt, side) : null;
   const heading = side === 0 ? Math.PI / 2 : -Math.PI / 2;
   // the tanks stand in front: east of the anchor for the west, west of it for Russia
   const front = side === 0 ? 1 : -1;
@@ -576,8 +579,9 @@ function spawnCarriedUnits(sim: Sim, units: readonly CarriedUnit[], anchorPlace:
     } else {
       const idx = nextIdx(uspec.cls);
       const off = placeOffset(uspec.cls, idx);
-      const tx = anchor.x + off.dx * front;
-      const tz = anchor.z + off.dz;
+      const rear = uspec.cls === 'artillery' ? guns : null;
+      const tx = rear ? rear.x : anchor.x + off.dx * front;
+      const tz = rear ? rear.z + idx * 45 : anchor.z + off.dz;
       const navCls = sim.map.navClass(uspec.mobility, uspec.amphibious);
       const occupied = sim.unitList.filter((u) => u.onMap);
       const spot = findFreeSpot(sim.map, tx, tz, navCls, occupied, uspec.cls === 'infantry');
@@ -921,7 +925,7 @@ export function setupMission(
         }
       }
     } else {
-      const spawned = spawnCarriedUnits(sim, floorResult.units, def.player.carryOverAt ?? { site: 'Lipnik', dx: 0, dz: 0 }, playerSide);
+      const spawned = spawnCarriedUnits(sim, floorResult.units, def.player.carryOverAt ?? { site: 'Lipnik', dx: 0, dz: 0 }, playerSide, def.player.artilleryAt);
       for (const u of spawned) {
         recordPlayerUnit(u, null);
         carriedSpawnedKeys.push(u.key);
@@ -1037,6 +1041,7 @@ export function setupMission(
       counterattacks.push({
         unitIds: spawned.map((u) => u.id),
         sites: [...f.counterattack.sites],
+        ...(f.counterattack.within !== undefined ? { within: f.counterattack.within } : {}),
         delay,
         triggeredAt: null,
         targetSite: null,
@@ -1962,7 +1967,12 @@ function updateCounterattacks(sim: Sim, state: MissionState, playerSide: Side): 
   if (state.counterattacks.length === 0) return;
   for (const c of state.counterattacks) {
     if (c.triggeredAt === null) {
-      const captured = c.sites.find((name) => sim.objectives.find((o) => o.site.name === name)?.owner === playerSide);
+      const captured = c.sites.find((name) => {
+        if (sim.objectives.find((o) => o.site.name === name)?.owner === playerSide) return true;
+        const near = c.within;
+        const s = near === undefined ? undefined : sim.map.settlements.find((p) => p.name === name);
+        return s !== undefined && sim.unitList.some((u) => u.side === playerSide && u.alive && u.onMap && !u.isAir && Math.hypot(u.x - s.x, u.z - s.z) < near!);
+      });
       if (captured) {
         c.triggeredAt = sim.time;
         c.targetSite = captured;
@@ -2196,7 +2206,7 @@ function launchHeliSortie(sim: Sim, state: MissionState, side: Side, x: number, 
   });
 }
 
-/** Calls mission-defined on-demand fixed-wing jet air support (`'f16' | 'f35'`) onto `(x, z)`. */
+/** Calls mission-defined on-demand fixed-wing jet air support onto `(x, z)`. */
 export function callMissionJet(sim: Sim, side: Side, id: MissionJetId, x: number, z: number): boolean {
   const state = sim.mission;
   if (!state || sim.winner >= 0 || state.result !== -1) return false;

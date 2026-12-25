@@ -10,7 +10,7 @@ export const CAMPAIGN_CATALOG_EAST: CampaignCatalogEntry[] = [
   { index: 3, id: 'r3-most', title: 'Misja 3: Most w Mostkach', available: true },
   { index: 4, id: 'r4-przyczolek', title: 'Misja 4: Przyczółek', available: true },
   { index: 5, id: 'r5-konwoj', title: 'Misja 5: Zasadzka na konwój', available: true },
-  { index: 6, id: 'r6-lipnik', title: 'Misja 6: Lipnik', available: false },
+  { index: 6, id: 'r6-lipnik', title: 'Misja 6: Lipnik', available: true },
 ];
 
 /** Heading from Jodłówka towards Olszyny (rad). */
@@ -31,6 +31,10 @@ const R3_BRIDGE = { site: 'Mostki', dx: -14, dz: -13 } as const;
 /** where the engineers lay the charges: the east end of the bridge */
 const R3_CHARGES = { x: -148, z: -6 };
 const EAST_TOWN = { dx: 233, dz: 50 } as const;
+
+/** Mission 6: the top of the bare hill north of Lipnik. The tanks held back to the west drive into the town as soon as we are in it. */
+const R6_HILL = { x: -2660, z: -170 };
+const R6_COUNTER = { sites: ['Lipnik'], within: 240, delay: 40, hardDelay: 20 };
 
 export const MISSIONS_EAST: MissionDef[] = [
   {
@@ -557,5 +561,90 @@ export const MISSIONS_EAST: MissionDef[] = [
       },
     ],
     fail: { timeLimit: 1500, maxLossFraction: 0.85 },
+  },
+  {
+    id: 'r6-lipnik',
+    index: 6,
+    title: 'Misja 6: Lipnik',
+    briefing: [
+      'Lipnik to ostatni punkt oporu. Kto trzyma to miasteczko, ten trzyma drogi na zachód. Obrońca wie, że nie ma już dokąd się cofnąć.',
+      'W domach siedzą dwie drużyny piechoty z dwoma bojowymi wozami. Na polach za domami stoi wóz przeciwlotniczy. Na wzgórzu na północ od miasteczka jest okopany posterunek. Pola na wschodzie i droga z południowego wschodu są zaminowane. Czołgi czekają w odwodzie za miasteczkiem i ruszą, gdy tylko wejdziemy między domy.',
+      'Zacznij od wzgórza: podejście osłania las, a ze szczytu widać całe miasteczko. Stamtąd wskaż cele moździerzom i haubicy, dopiero potem wprowadź piechotę.',
+      'Masz dwa naloty Su-25. Wóz przeciwlotniczy może je zestrzelić, więc najpierw go zniszcz. Zapasy obrońcy zależą od tego, ile ciężarówek dojechało w poprzedniej misji. Masz 45 minut.',
+    ],
+    briefingHard: {
+      1: 'W domach siedzą trzy drużyny piechoty z trzema bojowymi wozami. Na polach za domami stoi wóz przeciwlotniczy. Na wzgórzu na północ od miasteczka jest okopany posterunek. Pola na wschodzie i droga z południowego wschodu są zaminowane. Trzy czołgi czekają w odwodzie za miasteczkiem i ruszą, gdy tylko wejdziemy między domy.',
+    },
+    debriefWin: 'Lipnik jest nasz. Obrona nad rzeką przestała istnieć, a drogi na zachód stoją otworem.',
+    debriefLose: 'Natarcie na Lipnik się załamało. Obrońca utrzymał ostatni punkt oporu, a nasza grupa nie ma już sił na kolejne.',
+    playerSide: 1,
+    area: { x0: -3900, x1: 300, z0: -1300, z1: 1500 },
+    player: {
+      forces: [
+        { role: 'tank', at: { x: -1720, z: 210 }, heading: WEST, spacing: 35 },
+        { role: 'ifv', at: { x: -1660, z: 90 }, heading: WEST },
+        { role: 'ifv', at: { x: -1660, z: 330 }, heading: WEST },
+        { role: 'ifv', at: { x: -1620, z: 30 }, heading: WEST },
+        { role: 'truck', at: { x: -1580, z: 260 }, heading: WEST },
+        { role: 'engineers', at: { x: -1570, z: 150 }, heading: WEST },
+        { role: 'mortar', at: { x: -1500, z: 200 }, heading: WEST, spacing: 40 },
+        { role: 'supply', at: { x: -1470, z: 235 }, heading: WEST },
+        { role: 'aa', at: { x: -1600, z: 200 }, heading: WEST },
+        { units: ['msta'], at: { x: -560, z: 130 }, heading: WEST },
+        { role: 'supply', at: { x: -520, z: 170 }, heading: WEST, fixed: true },
+      ],
+      points: 480,
+      income: false,
+      roles: ['tank', 'ifv', 'truck', 'engineers', 'supply', 'aa', 'aaTeam', 'mortar'],
+      minFloor: { tank: 3, ifv: 3, infantry: 5, mortar: 1, supply: 1, aa: 1, engineers: 1, artillery: 1 },
+      carryOverAt: { x: -1640, z: 180 },
+      artilleryAt: { x: -560, z: 130 },
+    },
+    enemy: {
+      faction: 'pl',
+      posture: 'defend',
+      buy: false,
+      points: 0,
+      defendSites: ['Lipnik'],
+      forces: [
+        { unitsFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { site: 'Lipnik', dx: 130, dz: -70 }, heading: EAST },
+        { unitsFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { site: 'Lipnik', dx: 150, dz: 80 }, heading: EAST },
+        // the outpost on the hill, outside the town and clear of the wood
+        { unitsFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: R6_HILL, heading: EAST },
+        { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, at: { site: 'Lipnik', dx: 170, dz: 0 }, heading: EAST },
+        { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, at: { site: 'Lipnik', dx: 50, dz: -190 }, heading: Math.PI },
+        // in the fields west of the houses, in view of the hill
+        { unitsFor: { pl: ['poprad'], nato: ['mshorad'] }, at: { x: -3050, z: 160 }, heading: EAST, hold: true },
+        { unitsFor: { pl: ['rak'], nato: ['m1129'] }, at: { x: -3325, z: 500 }, heading: EAST },
+        { unitsFor: { pl: ['k2', 'k2'], nato: ['m1a2', 'm1a2'] }, at: { x: -3575, z: 300 }, heading: EAST, spacing: 40, counterattack: R6_COUNTER },
+      ],
+      hardForces: [
+        { unitsFor: { pl: [...INF.pl], nato: [...INF.nato] }, at: { site: 'Lipnik', dx: 60, dz: 120 }, heading: EAST },
+        { unitsFor: { pl: [...IFV.pl], nato: [...IFV.nato] }, at: { site: 'Lipnik', dx: 170, dz: 130 }, heading: Math.PI / 4 },
+        { unitsFor: { pl: ['k2'], nato: ['m1a2'] }, at: { x: -3560, z: 370 }, heading: EAST, counterattack: R6_COUNTER },
+      ],
+    },
+    applyEnemySupply: true,
+    fieldWorks: {
+      mines: [
+        { at: { x: -2430, z: 200 }, heading: EAST },
+        { at: { x: -2430, z: 310 }, heading: EAST },
+        // the road from the south-east
+        { at: { x: -2560, z: 650 }, heading: Math.PI / 4 },
+        { at: { x: -2450, z: 90 }, heading: EAST, hardOnly: true },
+      ],
+      positions: [
+        { at: R6_HILL, heading: EAST },
+        { at: { site: 'Lipnik', dx: 215, dz: 20 }, heading: EAST },
+      ],
+    },
+    support: { air: { kind: 'jets', cooldown: 150, aircraft: [{ id: 'su25', uses: 2 }] } },
+    objectives: [
+      { id: 'capture-lipnik', kind: 'capture', site: 'Lipnik', label: 'Zdobądź Lipnik', primary: true },
+      // wide enough to take in the outpost on the hill and the tanks behind the town
+      { id: 'clear-lipnik', kind: 'clear', site: 'Lipnik', radius: 620, label: 'Oczyść Lipnik i wzgórze z wroga', primary: true },
+      { id: 'preserve-vehicles', kind: 'preserve', maxVehicleLosses: 5, label: 'Strać mniej niż 5 pojazdów', primary: false },
+    ],
+    fail: { timeLimit: 2700, maxLossFraction: 0.6 },
   },
 ];
