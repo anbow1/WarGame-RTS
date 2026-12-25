@@ -23,7 +23,7 @@ import {
   vehicleRepairCost,
 } from './campaign/campaignSave';
 import { setupMission } from './campaign/mission';
-import { describeCarriedForces, describeConvoyForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, experienceLabel, formatCarriedUnitSummary, formatClock, formatEnemySupplyChanges, formatPocketCutOffLine, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, parseCampFaction, parseWest, refillExperienceNote, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel, campaignSides } from './campaign/missionUi';
+import { describeCarriedForces, describeConvoyForces, describeFixedForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, experienceLabel, formatCarriedUnitSummary, formatClock, formatEnemySupplyChanges, formatPocketCutOffLine, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, parseCampFaction, parseWest, refillExperienceNote, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel, campaignSides } from './campaign/missionUi';
 import { campaignCatalog, campaignMissions, campaignOf, campaignTotal, missionById } from './campaign/missions';
 import { factionOnSide } from './campaign/roles';
 import type { CampaignDifficulty, CampaignId, CampaignSave, MissionDef, WestFaction } from './campaign/types';
@@ -591,6 +591,11 @@ function openBriefing(
     for (const line of describeCarriedForces(floorRes.units)) {
       const li = document.createElement('li');
       li.textContent = line;
+      forcesList.append(li);
+    }
+    for (const line of describeFixedForces(def, faction)) {
+      const li = document.createElement('li');
+      li.textContent = `${line} (dołączy na miejscu)`;
       forcesList.append(li);
     }
     for (const line of describeConvoyForces(def, faction)) {

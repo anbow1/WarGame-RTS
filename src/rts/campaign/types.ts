@@ -156,6 +156,35 @@ export interface CounterattackDef {
   hardDelay?: number;
 }
 
+/** A howitzer that shells halted units in the watched area and changes position after every salvo. */
+export interface BatteryDef {
+  positions: Place[];
+  /** seconds between salvos */
+  interval: number;
+  hardInterval?: number;
+  /** the stretch its observers watch */
+  watch: { at: Place; radius: number };
+  /** seconds a unit has to stand still there before it draws fire (default 25) */
+  haltSeconds?: number;
+}
+
+/** Enemy engineers blow up a bridge if they get to work long enough (needs `bridges.destructible`). */
+export interface DemolitionDef {
+  bridge: BridgeRef;
+  /** `ForceDef.group` of the engineers; squads away from the bridge take over from fallen ones */
+  group: string;
+  /** where they work */
+  at: Place;
+  /** the clock starts when the player enters this circle or hits anyone in it */
+  town: { at: Place; radius: number };
+  seconds: number;
+  hardSeconds?: number;
+  /** it ends with this phase (default 1) */
+  phase?: number;
+}
+
+export type BridgeRef = { site: string; dx?: number; dz?: number } | number;
+
 export interface ForceDef {
   pkg?: string;
   pkgFor?: Record<WestFaction, string>;
@@ -179,6 +208,9 @@ export interface ForceDef {
   reserve?: ReserveDef;
   patrol?: PatrolDef;
   counterattack?: CounterattackDef;
+  battery?: BatteryDef;
+  /** Enemy forces only: stays where it is put, whatever the enemy commander would like. */
+  hold?: boolean;
 }
 
 export interface ConvoyDef {
@@ -263,7 +295,21 @@ export interface MissionPhaseDef {
 
 export type ObjectiveDef =
   | { id: string; kind: 'capture'; site: string; label: string; primary: boolean; phase?: number }
-  | { id: string; kind: 'clear'; site: string; radius?: number; holdSeconds?: number; label: string; primary: boolean; phase?: number }
+  | {
+      id: string;
+      kind: 'clear';
+      site: string;
+      /** offset of the cleared circle from the centre of the site */
+      dx?: number;
+      dz?: number;
+      radius?: number;
+      holdSeconds?: number;
+      /** own ground units have to be inside as well */
+      occupy?: boolean;
+      label: string;
+      primary: boolean;
+      phase?: number;
+    }
   | { id: string; kind: 'hold'; site: string; seconds: number; label: string; primary: boolean; phase?: number }
   | { id: string; kind: 'encircle'; sites: string[]; seconds: number; label: string; primary: boolean; phase?: number }
   | { id: string; kind: 'buildings'; site: string; dx: number; dz: number; radius: number; label: string; primary: boolean; phase?: number }
@@ -296,7 +342,7 @@ export type ObjectiveDef =
   | {
       id: string;
       kind: 'protect';
-      bridge: { site: string; dx?: number; dz?: number } | number;
+      bridge: BridgeRef;
       label: string;
       primary: boolean;
       phase?: number;
@@ -383,6 +429,7 @@ export interface MissionDef {
   depots?: DepotDef[];
   fieldWorks?: FieldWorksDef;
   bridges?: { destructible: boolean; hp?: number };
+  demolition?: DemolitionDef;
   pocket?: PocketDef;
   breakout?: BreakoutDef;
   /** enemy morale: `start` value, and `cutOffScale` to slow (below 1) or speed up the loss while cut off */

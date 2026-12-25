@@ -14,7 +14,7 @@ import {
   storeCampaignSave,
 } from '../src/rts/campaign/campaignSave';
 import { missionPackages, setupMission } from '../src/rts/campaign/mission';
-import { campaignSides, describeMissionForces, missionBriefing, parseCampFaction, parseWest } from '../src/rts/campaign/missionUi';
+import { campaignSides, describeFixedForces, describeMissionForces, missionBriefing, parseCampFaction, parseWest } from '../src/rts/campaign/missionUi';
 import { campaignCatalog, campaignMissions, campaignOf, campaignTotal, missionById, MISSIONS } from '../src/rts/campaign/missions';
 import { MISSIONS_EAST } from '../src/rts/campaign/missionsEast';
 import type { MissionDef, WestFaction } from '../src/rts/campaign/types';
@@ -142,6 +142,14 @@ describe('field works in mission data', () => {
     expect(back.works).toEqual(sim.works);
     expect(back.mission?.defId).toBe(r1.id);
   });
+});
+
+it('names the units that join on the spot in the briefing of a campaign mission', () => {
+  const r2 = missionById('r2-bateria')!;
+  expect(describeFixedForces(r2, 'pl')).toEqual([`2× ${SPEC.bmp3.name}`, `2× ${SPEC.ruInf.name}`]);
+  expect(describeFixedForces(r1, 'pl')).toEqual([]);
+  // all of them are part of the full list shown for a mission played on its own
+  expect(describeMissionForces(r2, 'pl')).toContain(`2× ${SPEC.bmp3.name}`);
 });
 
 describe('Russian campaign save', () => {

@@ -5,9 +5,10 @@ import { dilutedXp, RANK_NAME, RANK_XP, rankOf } from '../sim/experience';
 import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
 import { isUnitLiving, type MissionState, type ObjectiveStatus, resolveBridgeForObjective, SUPPORT_HELI } from './mission';
+import { demolitionLeft } from './demolition';
 import { missionById } from './missions';
 import { factionOnSide, resolveForceSpec } from './roles';
-import type { Area, CampaignDifficulty, CampaignId, CarriedUnit, MissionDef, WestFaction } from './types';
+import type { Area, CampaignDifficulty, CampaignId, CarriedUnit, ForceDef, MissionDef, WestFaction } from './types';
 
 /** Normalises a stored value (select, localStorage, old save) to a campaign difficulty. */
 export function parseCampaignDifficulty(v: unknown): CampaignDifficulty {
@@ -108,39 +109,26 @@ export function campaignSides(id: CampaignId, west: WestFaction): string {
 
 /** Lists the player's starting units in a mission for the briefing screen. */
 export function describeMissionForces(def: MissionDef, west: WestFaction): string[] {
-  const counts = new Map<UnitKey, number>();
-  const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
-
-  for (const force of [...def.player.forces, ...(def.convoy?.forces ?? [])]) {
-    const { units, passengers } = resolveForceSpec(force, west, factionOnSide(def.playerSide, west));
-    for (const k of units) add(k);
-    for (const k of passengers) add(k);
-  }
-
-  const out: string[] = [];
-  for (const [key, count] of counts) {
-    const name = SPEC[key].name;
-    out.push(count > 1 ? `${count}× ${name}` : name);
-  }
-  return out;
+  return countForces(def, west, [...def.player.forces, ...(def.convoy?.forces ?? [])]);
 }
 
 /** Lists fresh convoy units from `def.convoy` (used alongside carried-over escort forces on the briefing screen). */
 export function describeConvoyForces(def: MissionDef, west: WestFaction): string[] {
-  if (!def.convoy) return [];
+  return countForces(def, west, def.convoy?.forces ?? []);
+}
+
+/** Lists what waits on the spot in a campaign, whoever survived the last mission (`fixed` forces). */
+export function describeFixedForces(def: MissionDef, west: WestFaction): string[] {
+  return countForces(def, west, def.player.forces.filter((f) => f.fixed));
+}
+
+function countForces(def: MissionDef, west: WestFaction, forces: readonly ForceDef[]): string[] {
   const counts = new Map<UnitKey, number>();
-  const add = (key: UnitKey) => counts.set(key, (counts.get(key) ?? 0) + 1);
-  for (const force of def.convoy.forces) {
+  for (const force of forces) {
     const { units, passengers } = resolveForceSpec(force, west, factionOnSide(def.playerSide, west));
-    for (const k of units) add(k);
-    for (const k of passengers) add(k);
+    for (const k of [...units, ...passengers]) counts.set(k, (counts.get(k) ?? 0) + 1);
   }
-  const out: string[] = [];
-  for (const [key, count] of counts) {
-    const name = SPEC[key].name;
-    out.push(count > 1 ? `${count}× ${name}` : name);
-  }
-  return out;
+  return [...counts].map(([key, count]) => (count > 1 ? `${count}× ${SPEC[key].name}` : SPEC[key].name));
 }
 
 /** Lists carried-over (and floor-topped-up) campaign forces grouped by unit name for the briefing screen. */
@@ -255,6 +243,10 @@ export function buildMissionPanel(sim: Sim): MissionPanelModel | null {
       if (br && br.maxHp > 0) {
         const pct = Math.max(0, Math.round((br.hp / br.maxHp) * 100));
         suffix = ` (most ${pct}%)`;
+        const d = state.demolition;
+        if (d && d.startedAt !== null && d.phase === state.phase && status === 'active') {
+          suffix = d.working ? ` (wybuch za ${formatClock(demolitionLeft(d))})` : ` (ładunki przerwane, zostało ${formatClock(demolitionLeft(d))})`;
+        }
       }
     }
     return {

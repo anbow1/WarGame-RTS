@@ -13,14 +13,16 @@ import { orderMove, orderStop, orderUnload } from '../sim/orders';
 import type { Sim } from '../sim/sim';
 import { isCounterBatteryReady, isRevealedArtillery } from '../sim/spotting';
 import { type Unit, weaponCanEngage } from '../sim/unit';
+import { type BatteryGun, cloneBatteryGun, updateBatteries } from './battery';
 import { applyMissionFloor, unitFloorRole } from './campaignSave';
 import { type BreakoutUnitState, updateBreakout } from './breakout';
 import { type ConvoyPlain, ConvoyState } from './convoy';
+import { cloneDemolition, type DemolitionState, endDemolition, updateDemolition } from './demolition';
 import { missionById } from './missions';
 import { clampMorale, DEFAULT_START_MORALE, updateMorale } from './morale';
 import { findFreeSpot } from './placement';
 import { factionOnSide, PLAYER_PKG, resolveForceSpec } from './roles';
-import type { CampaignDifficulty, CarriedUnit, EnemySupply, ForceDef, MissionDef, ObjectiveDef, Place, WestFaction } from './types';
+import type { BridgeRef, CampaignDifficulty, CarriedUnit, EnemySupply, ForceDef, MissionDef, ObjectiveDef, Place, WestFaction } from './types';
 
 export type ObjectiveStatus = 'active' | 'done' | 'failed';
 
@@ -155,6 +157,9 @@ export interface MissionSaveData {
   breakoutFired?: number[];
   breakoutUnits?: BreakoutUnitState[];
   airKillsByKey?: Record<string, number>;
+  batteries?: BatteryGun[];
+  demolition?: DemolitionState;
+  heldUnitIds?: number[];
 }
 
 export class MissionState {
@@ -202,6 +207,10 @@ export class MissionState {
   breakoutUnits: BreakoutUnitState[] = [];
   /** Enemy aircraft and drones brought down by player units, counted per shooter unit key (`airKills` objectives). */
   airKillsByKey: Record<string, number> = {};
+  batteries: BatteryGun[] = [];
+  demolition: DemolitionState | null = null;
+  /** enemy units that stay where the mission puts them */
+  heldUnitIds: number[] = [];
   /** In-memory definition reference so custom/test missions work even if not in global MISSIONS. */
   readonly def?: MissionDef;
 
@@ -227,7 +236,8 @@ export class MissionState {
 
   /** True when `unitId` belongs to a mission-controlled reserve, patrol, counter-attack, breakout, or retreating group. */
   isManagedEnemyUnit(unitId: number): boolean {
-    if (this.retreatingUnitIds.has(unitId)) return true;
+    if (this.retreatingUnitIds.has(unitId) || this.heldUnitIds.includes(unitId)) return true;
+    if (this.batteries.some((g) => g.unitId === unitId)) return true;
     for (const b of this.breakoutUnits) {
       if (b.unitId === unitId) return true;
     }
@@ -308,6 +318,9 @@ export class MissionState {
       ...(this.breakoutFired.length > 0 ? { breakoutFired: [...this.breakoutFired] } : {}),
       ...(this.breakoutUnits.length > 0 ? { breakoutUnits: this.breakoutUnits.map((b) => ({ ...b })) } : {}),
       ...(Object.keys(this.airKillsByKey).length > 0 ? { airKillsByKey: { ...this.airKillsByKey } } : {}),
+      ...(this.batteries.length > 0 ? { batteries: this.batteries.map(cloneBatteryGun) } : {}),
+      ...(this.demolition ? { demolition: cloneDemolition(this.demolition) } : {}),
+      ...(this.heldUnitIds.length > 0 ? { heldUnitIds: [...this.heldUnitIds] } : {}),
     };
   }
 
@@ -361,6 +374,9 @@ export class MissionState {
     st.breakoutFired = [...(data.breakoutFired ?? [])];
     st.breakoutUnits = (data.breakoutUnits ?? []).map((b) => ({ ...b }));
     st.airKillsByKey = { ...(data.airKillsByKey ?? {}) };
+    st.batteries = (data.batteries ?? []).map(cloneBatteryGun);
+    st.demolition = data.demolition ? cloneDemolition(data.demolition) : null;
+    st.heldUnitIds = [...(data.heldUnitIds ?? [])];
     return st;
   }
 }
@@ -505,6 +521,8 @@ function applyCarriedState(u: Unit, cu: CarriedUnit): void {
 function spawnCarriedUnits(sim: Sim, units: readonly CarriedUnit[], anchorPlace: Place, side: Side): Unit[] {
   const anchor = resolvePlace(sim, anchorPlace, side);
   const heading = side === 0 ? Math.PI / 2 : -Math.PI / 2;
+  // the tanks stand in front: east of the anchor for the west, west of it for Russia
+  const front = side === 0 ? 1 : -1;
   const spawnedByIdx = new Map<number, Unit>();
   const clsCount = new Map<string, number>();
   const nextIdx = (k: string) => {
@@ -545,7 +563,7 @@ function spawnCarriedUnits(sim: Sim, units: readonly CarriedUnit[], anchorPlace:
     } else {
       const idx = nextIdx(uspec.cls);
       const off = placeOffset(uspec.cls, idx);
-      const tx = anchor.x + off.dx;
+      const tx = anchor.x + off.dx * front;
       const tz = anchor.z + off.dz;
       const navCls = sim.map.navClass(uspec.mobility, uspec.amphibious);
       const occupied = sim.unitList.filter((u) => u.onMap);
@@ -575,7 +593,7 @@ function spawnCarriedUnits(sim: Sim, units: readonly CarriedUnit[], anchorPlace:
       const off = placeOffset(uspec.cls, idx);
       const navCls = sim.map.navClass(uspec.mobility, uspec.amphibious);
       const occupied = sim.unitList.filter((u) => u.onMap);
-      const spot = findFreeSpot(sim.map, anchor.x + off.dx, anchor.z + off.dz, navCls, occupied, true);
+      const spot = findFreeSpot(sim.map, anchor.x + off.dx * front, anchor.z + off.dz, navCls, occupied, true);
       const sq = sim.spawn(cu.key, side, spot.x, spot.z, heading);
       applyCarriedState(sq, cu);
       spawnedByIdx.set(i, sq);
@@ -897,6 +915,8 @@ export function setupMission(
   const reserves: ReserveGroup[] = [];
   const patrols: PatrolGroup[] = [];
   const counterattacks: CounterattackGroup[] = [];
+  const batteries: BatteryGun[] = [];
+  const heldUnitIds: number[] = [];
   const spawnEnemyForce = (f: ForceDef) => {
     const spawned = spawnForce(sim, f, enemySide, west);
     if (f.group !== undefined) {
@@ -913,6 +933,27 @@ export function setupMission(
     }
     if (enemyFuelScale < 1) {
       for (const u of spawned) scaleUnitFuel(u, enemyFuelScale);
+    }
+    if (f.hold) heldUnitIds.push(...spawned.map((u) => u.id));
+    if (f.battery) {
+      const b = f.battery;
+      const interval = enemyHard ? b.hardInterval ?? b.interval : b.interval;
+      const watch = { ...resolvePlace(sim, b.watch.at, enemySide), radius: b.watch.radius };
+      for (const u of spawned) {
+        u.holdFire = true; // fires only the salvos ordered by battery.ts
+        batteries.push({
+          unitId: u.id,
+          positions: b.positions.map((p) => resolvePlace(sim, p, enemySide)),
+          at: 0,
+          interval,
+          // the guns of a battery take turns
+          readyAt: interval * (0.5 + 0.5 * batteries.length),
+          spent: false,
+          salvos: 0,
+          watch,
+          haltSeconds: b.haltSeconds ?? 25,
+        });
+      }
     }
     if (f.ambush) {
       const retreatTo = resolvePlace(sim, f.ambush.retreatTo, enemySide);
@@ -1033,6 +1074,27 @@ export function setupMission(
   state.reserves = reserves;
   state.patrols = patrols;
   state.counterattacks = counterattacks;
+  state.batteries = batteries;
+  state.heldUnitIds = heldUnitIds;
+  if (def.demolition) {
+    const d = def.demolition;
+    const bridge = resolveBridgeForObjective(sim, d.bridge, enemySide);
+    if (!bridge) throw new Error('mission: demolition without a destructible bridge');
+    state.demolition = {
+      bridge: bridge.index,
+      group: d.group,
+      at: resolvePlace(sim, d.at, enemySide),
+      town: { ...resolvePlace(sim, d.town.at, enemySide), radius: d.town.radius },
+      seconds: enemyHard ? d.hardSeconds ?? d.seconds : d.seconds,
+      phase: d.phase ?? 1,
+      startedAt: null,
+      work: 0,
+      working: false,
+      warned: 0,
+      toldAt: -1000,
+      homes: sim.unitList.filter((u) => u.side === enemySide && u.missionGroup === d.group).map((u) => ({ id: u.id, x: u.x, z: u.z })),
+    };
+  }
   state.groupStartIds = groupStartIds;
   state.enemyAmmoScale = enemyAmmoScale;
   state.enemyFuelScale = enemyFuelScale;
@@ -1088,7 +1150,7 @@ export function isUnitLiving(u: Unit | undefined): boolean {
 /** Resolves a `protect` objective's bridge to a `sim.bridges` entry by index or nearest midpoint. */
 export function resolveBridgeForObjective(
   sim: Sim,
-  bridge: { site: string; dx?: number; dz?: number } | number,
+  bridge: BridgeRef,
   side: Side = 0,
 ): BridgeSimState | null {
   if (sim.bridges.length === 0) return null;
@@ -1143,6 +1205,10 @@ export function updateMission(sim: Sim): void {
   sim.playerSide = playerSide;
   const startVehSet = new Set(state.startVehicleIds);
 
+  updateBatteries(sim, state.batteries, playerSide);
+  const charges = state.demolition;
+  if (charges && charges.phase === state.phase) updateDemolition(sim, charges, sim.bridges.find((b) => b.index === charges.bridge), playerSide);
+
   for (const objDef of def.objectives) {
     const pNum = objPhase(objDef);
     if (pNum > state.phase) continue;
@@ -1162,12 +1228,12 @@ export function updateMission(sim: Sim): void {
         const site = sim.map.settlements.find((s) => s.name === objDef.site);
         const radius = objDef.radius ?? (site ? site.r + 150 : 450);
         const hold = objDef.holdSeconds ?? 20;
-        const enemiesPresent = site
-          ? sim.unitList.some(
-              (u) => u.onMap && u.side === enemySide && !u.isAir && Math.hypot(u.x - site.x, u.z - site.z) <= radius,
-            )
-          : false;
-        if (!enemiesPresent) {
+        const cx = (site?.x ?? 0) + (objDef.dx ?? 0);
+        const cz = (site?.z ?? 0) + (objDef.dz ?? 0);
+        const present = (side: Side) =>
+          sim.unitList.some((u) => u.onMap && u.side === side && !u.isAir && Math.hypot(u.x - cx, u.z - cz) <= radius);
+        const enemiesPresent = site ? present(enemySide) : false;
+        if (!enemiesPresent && (!objDef.occupy || present(playerSide))) {
           prog.clearTimer += 1;
           if (prog.clearTimer >= hold) {
             prog.status = 'done';
@@ -1387,6 +1453,7 @@ export function updateMission(sim: Sim): void {
           sim.message(playerSide, `Cel osiągnięty: ${objDef.label}`);
         }
       }
+      if (state.demolition?.phase === state.phase) endDemolition(sim, state.demolition, playerSide);
       state.phase = nextPhase;
       state.phaseStartedAt = sim.time;
       const nextPhaseDef = def.phases?.find((p) => p.phase === nextPhase);

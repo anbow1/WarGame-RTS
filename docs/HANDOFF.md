@@ -222,7 +222,7 @@ Przy okazji balansu na trudnym poziomie:
 - Skrypty testowe misji 4 i 5: na starcie sadzają pieszych do pustych wozów. Bez tego ocalałe drużyny szły na front pieszo.
 - Skrypt misji 5 dodatkowo: zamawia posiłki za punkty z misji (BWP z drużyną dla słabszej grupy), po zdobyciu węzła obsadza domy, szuka drużyny ukrytej w domu. Przedtem NATO wygrywało tę misję, graną osobno na zwykłym, w około 7 grach na 10 i test przechodził tylko dzięki szczęśliwym ziarnom. Teraz 10 na 10. Wniosek: nowy test balansu sprawdzaj raz na 10 ziarnach, nie tylko na 4 z testu.
 
-## Kampania rosyjska (2026-12-25, etap 1 z 4: strona rosyjska i misja R1)
+## Kampania rosyjska (2026-12-25, etapy 1 i 2 z 4: strona rosyjska, misje R1, R2, R3)
 
 - Plan i podział na etapy: `docs/PLAN-ROSJA.md`. Misje są w `src/rts/campaign/missionsEast.ts` (`MISSIONS_EAST`), spis z zablokowanymi w `CAMPAIGN_CATALOG_EAST`. Dodanie misji: dane plus `available: true`, resztę menu robi samo.
 - Pole `faction` w zapisie, w starcie misji i w `MissionState.playerFaction` to zawsze strona ZACHODNIA (`WestFaction`): gracz w kampanii zachodniej, przeciwnik w rosyjskiej. Prawdziwą frakcję strony daje `factionOnSide(side, west)` z `roles.ts`. Siły wroga w misjach rosyjskich podaje się przez `unitsFor: { pl, nato }`.
@@ -232,6 +232,13 @@ Przy okazji balansu na trudnym poziomie:
 - Skrypty testowe: wspólne części w `tests/scripts/east.ts` (moździerze z pamięcią celów, drony FPV, zakupy), misja w `tests/scripts/missionR1.ts`.
 - R1, wynik na 10 ziarnach (zwykły): przeciw Polsce 9 wygranych, przeciw NATO 10. Trudny: 3 na 8. Jazda wszystkim naraz po zaminowanej drodze przegrywa zawsze.
 - Przy strojeniu: okopana drużyna w lesie nad drogą była za mocna na zwykłym (moździerze zużywały na nią cały zapas), dlatego okop został tylko na trudnym.
+- Bateria wroga (R2): `battery` przy siłach wroga, kod w `campaign/battery.ts`. Działa mają `holdFire`, strzela nimi tylko ten kod: raz na sekundę szuka pojazdu, który stoi 25 s w obserwowanym kole albo jest widziany, oddaje jedną salwę i zmienia stanowisko. Haubica nie strzela bliżej niż 2 km.
+- Wysadzenie mostu (R3): `demolition` w misji, kod w `campaign/demolition.ts`. Zegar rusza, gdy ktoś wejdzie do miasta albo padnie tam trafienie. Praca stoi, gdy saperzy są przygnieceni albo zabici, druga drużyna przejmuje robotę. Most niszczy `destroyBridge` z `sim/bridges.ts`. Po fazie zapasowi saperzy wracają na swój brzeg.
+- Inne nowe pola danych: `hold: true` przy siłach wroga (SI ich nie rusza), w celu `clear` przesunięcie `dx`, `dz` i `occupy` (nasze jednostki muszą być w kole).
+- Odprawa wymienia też jednostki `fixed` z dopiskiem „dołączy na miejscu” (`describeFixedForces`), w obu kampaniach.
+- Ciężarówka z amunicją musi stać blisko moździerzy. W R3 stała 90 do 110 m od nich, moździerze szybko zostawały bez pocisków i rozsądny gracz przegrywał co czwartą grę.
+- R2, wynik na 10 ziarnach (zwykły): przeciw Polsce 10, przeciw NATO 9. Trudny: 6 na 8. Postój na obserwowanej drodze przegrywa 3 gry na 4.
+- R3, wynik na 8 ziarnach (zwykły): 8 i 8. Trudny: 3 na 8. Jedna kolumna główną drogą zawsze traci most.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

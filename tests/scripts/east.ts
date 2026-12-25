@@ -109,7 +109,7 @@ export function buy(sim: Sim, bought: Map<string, number>, id: string, max = 1):
 }
 
 /** Mortars fire on spotted enemies (or where they were last seen) away from our own men, and move after every fire mission. */
-export function playMortars(sim: Sim, marks: Marks = new Map(), first?: (e: Unit) => boolean): void {
+export function playMortars(sim: Sim, marks: Marks = new Map(), first?: (e: Unit) => boolean, scoot = true): void {
   updateMarks(sim, marks);
   const home = mortarHome.get(sim) ?? new Map<number, { x: number; z: number }>();
   mortarHome.set(sim, home);
@@ -133,7 +133,7 @@ export function playMortars(sim: Sim, marks: Marks = new Map(), first?: (e: Unit
         return d >= (w.spec.minRange ?? 400) && d <= w.spec.range * 0.95 && !mine(sim).some((f) => Math.hypot(f.x - p.x, f.z - p.z) < 110);
       })
       .sort((a, b) => rank(b.e) - rank(a.e))[0];
-    if (target) orderFireMission(sim, [m], target.p.x, target.p.z, false, 2, { scoot: true });
+    if (target) orderFireMission(sim, [m], target.p.x, target.p.z, false, scoot ? 2 : 3, { scoot });
   }
 }
 

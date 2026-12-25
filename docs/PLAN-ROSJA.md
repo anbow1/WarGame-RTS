@@ -1,6 +1,6 @@
 # Plan kampanii rosyjskiej
 
-Stan na 25 grudnia 2026. Gotowy jest etap 1: strona rosyjska i misja R1. Misje R2 do R6 są jeszcze planem. Decyzje wyjściowe są w [KAMPANIA.md](KAMPANIA.md), rozdział 7, punkt 2: ta sama mapa, Rosja atakuje ze wschodu, Polska i NATO bronią punktów oporu, misje nie są lustrzanym odbiciem.
+Stan na 25 grudnia 2026. Gotowe są etapy 1 i 2: strona rosyjska i misje R1, R2, R3. Misje R4 do R6 są jeszcze planem. Decyzje wyjściowe są w [KAMPANIA.md](KAMPANIA.md), rozdział 7, punkt 2: ta sama mapa, Rosja atakuje ze wschodu, Polska i NATO bronią punktów oporu, misje nie są lustrzanym odbiciem.
 
 ## 1. Pomysł
 
@@ -34,13 +34,13 @@ Stan na 25 grudnia 2026. Gotowy jest etap 1: strona rosyjska i misja R1. Misje R
 - **Sytuacja:** haubice (Krab albo Paladin) ostrzeliwują drogę do mostu. Dopóki strzelają, każdy postój kosztuje.
 - **Gracz:** ocaleli, 2 BMP-3 z piechotą, dron rozpoznawczy, 2 naloty śmigłowca Mi-28NM.
 - **Wróg:** 2 haubice zmieniające stanowiska, osłona plot., patrol na drodze, piechota w Zalesiu.
-- **Cele:** zniszcz obie haubice w 25 minut. Dodatkowy: zniszcz obronę plot.
+- **Cele:** zniszcz obie haubice w 30 minut. Dodatkowy: zniszcz obronę plot.
 
 ### R3: Most w Mostkach
 - **Sytuacja:** obrońca wysadzi most, gdy uzna, że go nie utrzyma. Trzeba wejść do miasta szybko i z dwóch stron.
 - **Gracz:** ocaleli i kompania pancerna w drugiej fazie.
-- **Wróg:** garnizon wschodniej części miasta, saperzy przy moście, czołgi na zachodnim brzegu.
-- **Cele:** zdobądź wschodnią część Mostek, zanim saperzy skończą (licznik na ekranie rusza po pierwszym strzale w mieście), i utrzymaj most w całości.
+- **Wróg:** garnizon wschodniej części miasta, dwie drużyny saperów, w drugiej fazie odwód z czołgami, który dojeżdża na zachodni brzeg.
+- **Cele:** faza 1: zajmij wschodnią część Mostek, zanim saperzy skończą (licznik na ekranie rusza po pierwszym strzale w mieście, 10 minut, na trudnym 9). Faza 2: zdobądź i oczyść całe Mostki. Most ma stać przez obie fazy. Dodatkowy: strać mniej niż 5 pojazdów.
 - **Porażka:** most wysadzony.
 
 ### R4: Przyczółek
@@ -68,8 +68,8 @@ Stan na 25 grudnia 2026. Gotowy jest etap 1: strona rosyjska i misja R1. Misje R
 | Kampania po stronie Rosji: wybór strony i przeciwnika, osobny zapis, paczki uzupełnień (gotowe) | wszystkie | średnia |
 | Pola minowe i okopy w danych misji (gotowe) | R1, R6 | mała |
 | Rosyjskie wsparcie na żądanie: Mi-28NM (gotowe) i Su-25 (modele już są) | R2, R6 | mała |
-| Haubice wroga zmieniające stanowisko po strzale | R2 | mała |
-| Wysadzenie mostu przez obrońcę z licznikiem | R3 | średnia |
+| Haubice wroga zmieniające stanowisko po strzale (gotowe) | R2 | mała |
+| Wysadzenie mostu przez obrońcę z licznikiem (gotowe) | R3 | średnia |
 | Śmigłowce w falach wroga | R4 | mała |
 | Konwój wroga i cel „nie przepuść” | R5 | średnia |
 
@@ -78,7 +78,7 @@ Silnik misji od początku ma pole „strona gracza”, a przeciwnik umie bronić
 ## 4. Kolejność
 
 1. Kampania po stronie Rosji i misja R1 (gotowe).
-2. R2 i R3.
+2. R2 i R3 (gotowe).
 3. R4 i R5.
 4. R6, przejście całej kampanii przeciw Polsce i NATO na obu poziomach.
 
