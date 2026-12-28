@@ -1,0 +1,76 @@
+// Ground: colour photographed from the game, photo detail close up.
+Shader "Proba/Teren"
+{
+    SubShader
+    {
+        Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry+10" }
+        HLSLINCLUDE
+        #pragma target 4.5
+        #include "Wspolne.hlsl"
+        TEXTURE2D(_Calosc); SAMPLER(sampler_Calosc);
+        TEXTURE2D(_Z0); SAMPLER(sampler_Z0); TEXTURE2D(_Z1); TEXTURE2D(_Z2); TEXTURE2D(_Z3);
+        TEXTURE2D(_TrawaK); SAMPLER(sampler_TrawaK); TEXTURE2D(_TrawaN); TEXTURE2D(_GlebaK); TEXTURE2D(_GlebaN);
+        float4 _Srodek; // x, z, half of the square
+        struct We { float4 p : POSITION; float3 n : NORMAL; };
+        struct Wy { float4 cs : SV_POSITION; float3 wp : TEXCOORD0; float3 n : TEXCOORD1; };
+        ENDHLSL
+        Pass
+        {
+            Name "Forward"
+            Tags { "LightMode" = "UniversalForward" }
+            HLSLPROGRAM
+            #pragma vertex V
+            #pragma fragment F
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            Wy V(We i) { Wy o; o.wp = TransformObjectToWorld(i.p.xyz); o.n = i.n; o.cs = TransformWorldToHClip(o.wp); return o; }
+            float3 Kwadrat(float2 u)
+            {
+                float2 q = u * 2.0, dx = ddx(q), dy = ddy(q); // the first row of pictures lies at the top
+                if (q.y > 1.0) return q.x < 1.0 ? SAMPLE_TEXTURE2D_GRAD(_Z0, sampler_Z0, q - float2(0, 1), dx, dy).rgb : SAMPLE_TEXTURE2D_GRAD(_Z1, sampler_Z0, q - float2(1, 1), dx, dy).rgb;
+                return q.x < 1.0 ? SAMPLE_TEXTURE2D_GRAD(_Z2, sampler_Z0, q, dx, dy).rgb : SAMPLE_TEXTURE2D_GRAD(_Z3, sampler_Z0, q - float2(1, 0), dx, dy).rgb;
+            }
+            float4 F(Wy i) : SV_Target
+            {
+                float2 u = (i.wp.xz - _Srodek.xy) / (2.0 * _Srodek.z) + 0.5, e = min(u, 1.0 - u);
+                float3 c = lerp(SAMPLE_TEXTURE2D(_Calosc, sampler_Calosc, i.wp.xz / 8192.0 + 0.5).rgb, Kwadrat(saturate(u)), smoothstep(0.0, 0.03, min(e.x, e.y)));
+                float d = length(i.wp - _WorldSpaceCameraPos), zielen = smoothstep(-0.02, 0.05, c.g - c.r * 0.95);
+                float2 t = i.wp.xz / 3.1;
+                float3 fk = lerp(SAMPLE_TEXTURE2D(_GlebaK, sampler_TrawaK, t * 0.8).rgb, SAMPLE_TEXTURE2D(_TrawaK, sampler_TrawaK, t).rgb, zielen);
+                float l = dot(fk, float3(0.3, 0.6, 0.1));
+                c *= lerp(1.0, clamp(0.35 + l / lerp(0.13, 0.11, zielen) * 0.65, 0.4, 1.9), (1.0 - smoothstep(40.0, 260.0, d)) * 0.75);
+                float2 dn = lerp(SAMPLE_TEXTURE2D(_GlebaN, sampler_TrawaK, t * 0.8).rg, SAMPLE_TEXTURE2D(_TrawaN, sampler_TrawaK, t).rg, zielen) * 2.0 - 1.0;
+                float3 n = normalize(normalize(i.n) + float3(dn.x, 0, dn.y) * 0.9 * (1.0 - smoothstep(60.0, 420.0, d)));
+                return Oswietl(i.wp, i.cs, n, c, 0.08, 0, 0);
+            }
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On ColorMask 0 Cull Off
+            HLSLPROGRAM
+            #pragma vertex V
+            #pragma fragment F
+            Wy V(We i) { Wy o; o.wp = TransformObjectToWorld(i.p.xyz); o.n = i.n; o.cs = PozycjaCienia(o.wp, o.n); return o; }
+            float4 F(Wy i) : SV_Target { return 0; }
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthOnly"
+            Tags { "LightMode" = "DepthOnly" }
+            ZWrite On ColorMask R
+            HLSLPROGRAM
+            #pragma vertex V
+            #pragma fragment F
+            Wy V(We i) { Wy o; o.wp = TransformObjectToWorld(i.p.xyz); o.n = i.n; o.cs = TransformWorldToHClip(o.wp); return o; }
+            float4 F(Wy i) : SV_Target { return i.cs.z; }
+            ENDHLSL
+        }
+    }
+}

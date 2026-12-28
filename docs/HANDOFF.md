@@ -274,6 +274,13 @@ Przy okazji balansu na trudnym poziomie:
 - Na ustawieniach niska i minimalna drzewa i krzaki zmieniają poziom szczegółu od razu (`FOLIAGE.hardLod`). Kropkowane przejście wyglądało tam jak siatka.
 - Dom: jedno stuknięcie lub kliknięcie to marsz, dwa to bieg (`orderGarrison(..., fast)`). SI i skrypty bez tego parametru dalej biegną.
 
+## Próba silników (2026-12-28)
+
+- Użytkownik chce porównać Godota i Unity z obecną grą (wcześniejsza decyzja „zostajemy przy obecnym kodzie” jest przez to otwarta). iPad zostaje na obecnej grze.
+- Wszystko w `proba-silnikow/` (opis w `README.md`): ta sama wieś i ta sama nagrana bitwa 120 s w obu silnikach, tylko do oglądania.
+- Godot 4.8: gotowy, program na Windows wysłany użytkownikowi. Unity 6000.3 (URP): kod gotowy, buduje go GitHub (`silnik-unity.yml`) dopiero po dodaniu sekretów `UNITY_LICENSE`, `UNITY_EMAIL`, `UNITY_PASSWORD`.
+- Potem: te same ujęcia obok siebie i zalecenie.
+
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 
 - Gemini ma twardy limit 30 minut. Dłuższe strojenie balansu kończy się przekroczeniem czasu.

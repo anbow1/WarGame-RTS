@@ -1,0 +1,12 @@
+Library/
+Temp/
+Logs/
+UserSettings/
+obj/
+build/
+Assets/Resources/dane*
+Assets/Resources/tex*
+Assets/Resources/dzwiek*
+Assets/Ustawienia*
+Assets/Proba.unity*
+Packages/packages-lock.json
