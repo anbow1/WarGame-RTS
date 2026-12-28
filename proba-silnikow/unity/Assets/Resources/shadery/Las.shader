@@ -3,7 +3,7 @@
 Shader "Proba/Las"
 {
     Properties { _TexK ("Kolor", 2D) = "white" {} _TexN ("Normalne", 2D) = "bump" {} _Strony ("Strony", Float) = 0 _A2C ("Krawedzie", Float) = 1
-        _Od ("Od", Float) = 0 _Do ("Do", Float) = 1e9 _Wiatr ("Wiatr", Float) = 0 _Przeswit ("Przeswit", Float) = 0 _R ("Promien", Float) = 1 _H ("Wysokosci zdjec", Vector) = (1,1,0,0) _Wys ("Wysokosc", Float) = 1 }
+        _Od ("Od", Float) = 0 _Do ("Do", Float) = 1000000000 _Wiatr ("Wiatr", Float) = 0 _Przeswit ("Przeswit", Float) = 0 _R ("Promien", Float) = 1 _H ("Wysokosci zdjec", Vector) = (1,1,0,0) _Wys ("Wysokosc", Float) = 1 }
     SubShader
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry+1" }
