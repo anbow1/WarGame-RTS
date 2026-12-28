@@ -76,12 +76,14 @@ func _swiatlo() -> void:
 	slonce.directional_shadow_blend_splits = true; slonce.light_angular_distance = 0.5; slonce.shadow_normal_bias = 1.4
 	srodowisko = Environment.new(); var we := WorldEnvironment.new(); we.environment = srodowisko; add_child(we)
 	var m := ShaderMaterial.new(); m.shader = load("res://niebo.gdshader"); var niebo := Sky.new(); niebo.sky_material = m; niebo.radiance_size = Sky.RADIANCE_SIZE_256
-	srodowisko.background_mode = Environment.BG_SKY; srodowisko.sky = niebo; srodowisko.ambient_light_source = Environment.AMBIENT_SOURCE_SKY; srodowisko.ambient_light_sky_contribution = 1.0; srodowisko.ambient_light_energy = 1.35
-	srodowisko.tonemap_mode = Environment.TONE_MAPPER_AGX; srodowisko.tonemap_exposure = 1.15
+	srodowisko.background_mode = Environment.BG_SKY; srodowisko.sky = niebo; srodowisko.ambient_light_source = Environment.AMBIENT_SOURCE_SKY; srodowisko.ambient_light_sky_contribution = 1.0; 
+	srodowisko.tonemap_mode = Environment.TONE_MAPPER_ACES
 	srodowisko.fog_enabled = true; srodowisko.fog_density = 0.00005; srodowisko.fog_light_color = Color(0.62, 0.7, 0.8); srodowisko.fog_aerial_perspective = 0.3; srodowisko.fog_sun_scatter = 0.15; srodowisko.fog_sky_affect = 0.0
-	srodowisko.adjustment_enabled = true; srodowisko.adjustment_contrast = 1.1; srodowisko.adjustment_saturation = 1.15
+	srodowisko.adjustment_enabled = true; srodowisko.adjustment_contrast = 1.05; srodowisko.adjustment_saturation = 1.08
 
 func jakosc(q: int) -> void:
+	# the bounced light of quality 3 adds to the rest: without a lower exposure everything looks washed out
+	srodowisko.tonemap_exposure = [0.72, 0.75, 0.62][q - 1]; srodowisko.ambient_light_energy = [1.2, 1.2, 1.15][q - 1]
 	srodowisko.ssao_enabled = q >= 2; srodowisko.ssao_radius = 2.2; srodowisko.ssao_intensity = 2.0
 	srodowisko.ssil_enabled = q >= 3
 	srodowisko.sdfgi_enabled = q >= 3; srodowisko.sdfgi_use_occlusion = true; srodowisko.sdfgi_min_cell_size = 0.8; srodowisko.sdfgi_energy = 1.1
@@ -94,11 +96,11 @@ func jakosc(q: int) -> void:
 
 func _teren() -> void:
 	var m := ShaderMaterial.new(); m.shader = load("res://teren.gdshader")
-	m.set_shader_parameter("wys", wys_tex); m.set_shader_parameter("kolor", load("res://dane/kolor_calosc.jpg"))
-	for i in 4: m.set_shader_parameter("z%d" % i, load("res://dane/ziemia_%d.jpg" % i))
+	m.set_shader_parameter("wys", wys_tex)
+	for i in 4: m.set_shader_parameter("z%d" % i, load("res://dane/ziemia_%d.jpg" % i)); m.set_shader_parameter("d%d" % i, load("res://dane/dal_%d.jpg" % i))
 	m.set_shader_parameter("trawa_k", load("res://ziemia/meadow_col.jpg")); m.set_shader_parameter("trawa_n", load("res://ziemia/meadow_nrm.jpg"))
 	m.set_shader_parameter("gleba_k", load("res://ziemia/mud_col.jpg")); m.set_shader_parameter("gleba_n", load("res://ziemia/mud_nrm.jpg"))
-	m.set_shader_parameter("srodek", Vector2(mapa.srodek[0], mapa.srodek[1])); m.set_shader_parameter("pol", mapa.pol); m.set_shader_parameter("las", las.maska)
+	m.set_shader_parameter("srodek", Vector2(mapa.srodek[0], mapa.srodek[1])); m.set_shader_parameter("pol", mapa.pol); m.set_shader_parameter("las", las.maska); m.set_shader_parameter("las_dal", las.maska_dal)
 	for q in [["mech", "forrest_ground_01"], ["igly", "forrest_ground_03"]]:
 		m.set_shader_parameter(q[0] + "_k", load("res://las/%s_k.webp" % q[1])); m.set_shader_parameter(q[0] + "_n", load("res://las/%s_n.webp" % q[1]))
 	var siatka := PlaneMesh.new(); siatka.size = Vector2(1024, 1024); siatka.subdivide_width = 127; siatka.subdivide_depth = 127; siatka.material = m
@@ -340,7 +342,9 @@ func _kamera(dt: float) -> void:
 	var patrz := Vector3(cel.x, y + 1.5, cel.z)
 	if args.has("kamera"):
 		var k: PackedFloat64Array = args.kamera.split_floats(","); p = Vector3(k[0], k[1], k[2]); patrz = Vector3(k[3], k[4], k[5]); kam.fov = k[6]
-	kam.look_at_from_position(p, patrz); trawa_mat.set_shader_parameter("oko", p); RenderingServer.global_shader_parameter_set("oko_g", p)
+	kam.look_at_from_position(p, patrz); trawa_mat.set_shader_parameter("oko", p); RenderingServer.global_shader_parameter_set("oko_g", p); las.doczytaj(p, args.has("zdjecie"))
+	# from high up the haze would lie over the whole picture like milk
+	var mgla := clampf(150.0 / maxf(odl, 1.0), 0.1, 1.0); srodowisko.fog_density = 0.00005 * mgla; srodowisko.volumetric_fog_density = 0.0001 * mgla
 
 func _hud() -> void:
 	var c := CanvasLayer.new(); add_child(c); napis = Label.new(); napis.position = Vector2(14, 10); napis.add_theme_font_size_override("font_size", 17); napis.add_theme_constant_override("outline_size", 5); napis.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8)); c.add_child(napis); c.visible = not args.has("zdjecie")

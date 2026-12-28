@@ -24,33 +24,34 @@ const OUT = path.join(__dirname, '..', 'dane');
     const near = (x, z, pad = 0) => Math.abs(x - C[0]) < HALF + pad && Math.abs(z - C[1]) < HALF + pad;
     say('wieś', C, map.buildings.filter((q) => near(q.x, q.z)).length);
 
-    if (step === 'all' || step === 'mapa') {
-      await save('wysokosci.f32', map.heights);
+    if (step === 'all' || step === 'mapa' || step === 'dal') {
+      if (step !== 'dal') await save('wysokosci.f32', map.heights);
       const cv = (await import('/src/rts/render/groundColor.ts')).makeGroundCanvas(map);
       const jpg = async (c, q, t = 'image/jpeg') => new Uint8Array(await (await new Promise((f) => c.toBlob(f, t, q))).arrayBuffer());
-      await save('kolor_calosc.jpg', await jpg(cv, 0.92));
+      if (step !== 'dal') await save('kolor_calosc.jpg', await jpg(cv, 0.92));
       // ground colour near the village: the game's own terrain shader photographed from above in even light
       const R = r.view.renderer, terr = []; let tgroup = null;
       r.view.scene.traverse((o) => { if (o.isMesh && o.material.userData?.__extraUniforms && o.material.roughness === 1) { terr.push(o); tgroup = o.parent; } });
       say('teren', terr.length);
       const sc = new THREE.Scene(); sc.add(new THREE.AmbientLight(0xffffff, Math.PI)); const par = tgroup.parent; sc.add(tgroup); const mat = terr[0].material; const env = mat.envMapIntensity; mat.envMapIntensity = 0;
       const vis = terr.map((m) => m.visible);
-      const N = 2048, T = 4, S = (HALF * 2) / T; const rt = new THREE.WebGLRenderTarget(N, N, { type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace }); const px = new Uint8Array(N * N * 4);
+      const N = 2048, T = 4; const rt = new THREE.WebGLRenderTarget(N, N, { type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace }); const px = new Uint8Array(N * N * 4);
       const big = document.createElement('canvas'); big.width = big.height = N * 2;
       const tm = R.toneMapping; R.toneMapping = THREE.NoToneMapping; const sh = R.shadowMap.enabled; R.shadowMap.enabled = false;
-      for (let q = 0; q < 4; q++) { const g = big.getContext('2d');
+      // the village at 0.19 m a pixel, then the whole map at 1 m a pixel
+      for (const [nazwa, C0, H0] of [...(step === 'dal' ? [] : [['ziemia', C, HALF]]), ['dal', [0, 0], 4096]]) for (let q = 0; q < 4; q++) { const S = (H0 * 2) / T, g = big.getContext('2d');
         for (let k = 0; k < 4; k++) {
-          const i = (q % 2) * 2 + (k % 2), j = (q >> 1) * 2 + (k >> 1); const x = C[0] - HALF + (i + 0.5) * S, z = C[1] - HALF + (j + 0.5) * S;
+          const i = (q % 2) * 2 + (k % 2), j = (q >> 1) * 2 + (k >> 1); const x = C0[0] - H0 + (i + 0.5) * S, z = C0[1] - H0 + (j + 0.5) * S;
           const cam = new THREE.OrthographicCamera(-S / 2, S / 2, S / 2, -S / 2, 1, 900); cam.position.set(x, 260, z); cam.up.set(0, 0, -1); cam.lookAt(x, 0, z); cam.updateMatrixWorld();
           for (const m of terr) m.visible = true;
           R.setRenderTarget(rt); R.clear(); R.render(sc, cam); R.readRenderTargetPixels(rt, 0, 0, N, N, px);
           const im = new ImageData(N, N); for (let y = 0; y < N; y++) im.data.set(px.subarray((N - 1 - y) * N * 4, (N - y) * N * 4), y * N * 4); for (let a = 3; a < im.data.length; a += 4) im.data[a] = 255;
           g.putImageData(im, (k % 2) * N, (k >> 1) * N);
         }
-        await save(`ziemia_${q}.jpg`, await jpg(big, 0.9));
+        await save(`${nazwa}_${q}.jpg`, await jpg(big, 0.9));
       }
       R.setRenderTarget(null); R.toneMapping = tm; R.shadowMap.enabled = sh; mat.envMapIntensity = env; par.add(tgroup); terr.forEach((m, i) => (m.visible = vis[i]));
-      await json('mapa.json', { srodek: C, pol: HALF, siatka: 1025, oczko: 8, bok: 8192, woda: 0, domy: map.buildings.filter((q) => near(q.x, q.z)).map((q) => ({ x: q.x, z: q.z, w: q.w, d: q.d, h: q.h, yaw: q.yaw ?? q.rot ?? 0, kind: q.kind })), sun: (await import('/src/rts/render/scene.ts')).SUN_DIR.toArray() });
+      if (step !== 'dal') await json('mapa.json', { srodek: C, pol: HALF, siatka: 1025, oczko: 8, bok: 8192, woda: 0, domy: map.buildings.filter((q) => near(q.x, q.z)).map((q) => ({ x: q.x, z: q.z, w: q.w, d: q.d, h: q.h, yaw: q.yaw ?? q.rot ?? 0, kind: q.kind })), sun: (await import('/src/rts/render/scene.ts')).SUN_DIR.toArray() });
     }
 
     if (step === 'all' || step === 'modele') {

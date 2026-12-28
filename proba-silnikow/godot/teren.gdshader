@@ -2,7 +2,10 @@ shader_type spatial;
 render_mode diffuse_burley;
 // Ground: heights from the game's map, colour photographed from the game, photo detail close up.
 uniform sampler2D wys : filter_nearest, repeat_disable;
-uniform sampler2D kolor : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D d0 : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D d1 : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D d2 : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+uniform sampler2D d3 : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D z0 : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D z1 : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D z2 : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
@@ -16,6 +19,7 @@ uniform sampler2D mech_n : hint_normal, filter_linear_mipmap_anisotropic, repeat
 uniform sampler2D igly_k : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D igly_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D las : filter_linear, repeat_disable;
+uniform sampler2D las_dal : filter_linear, repeat_disable;
 uniform vec2 srodek;
 uniform float pol;
 uniform float mokro = 0.0;
@@ -31,7 +35,9 @@ void vertex() {
 void fragment() {
 	vec3 n = normalize(vec3(hs(wp.xz - vec2(6, 0)) - hs(wp.xz + vec2(6, 0)), 12.0, hs(wp.xz - vec2(0, 6)) - hs(wp.xz + vec2(0, 6))));
 	vec2 u = (wp.xz - srodek) / (2.0 * pol) + 0.5;
-	vec3 c = texture(kolor, wp.xz / 8192.0 + 0.5).rgb;
+	vec2 cq = clamp(wp.xz / 8192.0 + 0.5, 0.0, 0.99999) * 2.0; vec2 cx = dFdx(wp.xz) / 4096.0, cy = dFdy(wp.xz) / 4096.0; vec3 c;
+	if (cq.y < 1.0) c = cq.x < 1.0 ? textureGrad(d0, cq, cx, cy).rgb : textureGrad(d1, cq - vec2(1, 0), cx, cy).rgb;
+	else c = cq.x < 1.0 ? textureGrad(d2, cq - vec2(0, 1), cx, cy).rgb : textureGrad(d3, cq - vec2(1, 1), cx, cy).rgb;
 	vec2 e = min(u, 1.0 - u);
 	float bl = smoothstep(0.0, 0.03, min(e.x, e.y));
 	if (bl > 0.0) {
@@ -56,7 +62,8 @@ void fragment() {
 	}
 	vec3 dn = mix(texture(gleba_n, t * 0.8).rgb, texture(trawa_n, t).rgb, zielen) * 2.0 - 1.0;
 	// forest floor: moss with twigs and patches of dry needles, with a ragged edge
-	float lm = texture(las, (wp.xz - srodek) / 2048.0 + 0.5).r;
+	vec2 lw = abs(wp.xz - srodek);
+	float lm = max(lw.x, lw.y) < 1000.0 ? texture(las, (wp.xz - srodek) / 2048.0 + 0.5).r : texture(las_dal, wp.xz / 8192.0 + 0.5).r;
 	if (lm > 0.01) {
 		vec2 a = wp.xz / 3.7; vec3 mk = texture(mech_k, a).rgb, ik = texture(igly_k, a * 1.3).rgb;
 		float pl = smoothstep(0.42, 0.7, texture(mech_k, wp.xz / 47.0).r * 1.5 + texture(mech_k, wp.zx / 13.0).r * 0.9) * 0.75;

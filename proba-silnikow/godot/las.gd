@@ -12,6 +12,10 @@ var zbior := {}           # name -> [transforms, colours]
 var gestosc := PackedFloat32Array()
 var maska: ImageTexture
 var szum := FastNoiseLite.new()
+const POLE := 128.0       # beyond the surroundings of the village the near trees are made only round the camera
+var dalsze := {}          # cell -> name -> [transforms, colours]
+var gotowe := {}          # cell -> its node
+var maska_dal: ImageTexture
 
 func _json(p: String) -> Dictionary: return JSON.parse_string(FileAccess.get_file_as_string("res://las/%s.json" % p))
 func _f(p: String) -> PackedFloat32Array: return FileAccess.get_file_as_bytes("res://las/%s.f32" % p).to_float32_array()
@@ -69,6 +73,17 @@ func _maska(p: PackedVector2Array) -> void:
 	for i in b.size(): gestosc[i] = smoothstep(0.7, 1.7, gestosc[i]); b[i] = int(gestosc[i] * 255)
 	maska = ImageTexture.create_from_image(Image.create_from_data(BOK, BOK, false, Image.FORMAT_R8, b))
 
+# The same picture for the whole map, 8 m a cell.
+func _maska_dal(p: PackedVector2Array) -> void:
+	var m := PackedFloat32Array(); m.resize(1024 * 1024); var b := PackedByteArray(); b.resize(1024 * 1024)
+	for q in p:
+		var x := (q.x + 4096.0) / 8.0; var y := (q.y + 4096.0) / 8.0; var i0 := int(x); var j0 := int(y)
+		for j in range(maxi(0, j0 - 1), mini(1024, j0 + 2)):
+			for i in range(maxi(0, i0 - 1), mini(1024, i0 + 2)): var ex := i + 0.5 - x; var ey := j + 0.5 - y; m[j * 1024 + i] += maxf(0.0, 1.0 - sqrt(ex * ex + ey * ey) / 1.8)
+	for i in b.size():
+		if m[i] > 0.7: b[i] = int(smoothstep(0.7, 1.7, m[i]) * 255)
+	maska_dal = ImageTexture.create_from_image(Image.create_from_data(1024, 1024, false, Image.FORMAT_R8, b))
+
 func zbuduj(main: Node3D) -> void:
 	g = main; c = Vector2(g.mapa.srodek[0], g.mapa.srodek[1]); szum.seed = 11; szum.frequency = 0.006
 	for n in ["swierk_a", "swierk_b", "sosna_a", "sosna_b"]: _drzewo(n, [80.0, 260.0, 620.0], 0.3, 0.3)
@@ -77,7 +92,7 @@ func zbuduj(main: Node3D) -> void:
 	for n in ["krzak_a", "krzak_b"]: _drzewo(n, [35.0, 110.0, 240.0], 1.0, 0.55)
 	for i in 4: _rzecz("paproc", i, [22.0, 95.0], "las_lisc"); _rzecz("siewka", i, [30.0, 130.0], "las_lisc")
 	_rzecz("pniak", 0, [35.0, 220.0], "las_pien"); _rzecz("kloda", 0, [35.0, 220.0], "las_pien"); _rzecz("glaz", 0, [35.0, 400.0], "las_pien")
-	var blisko := PackedVector2Array(); var lo := BOK * KROK / 2 + 12
+	var wszystkie := PackedVector2Array(); var blisko := PackedVector2Array(); var lo := BOK * KROK / 2 + 12
 	for nazwa: String in DRZEWA:
 		var d := FileAccess.get_file_as_bytes("res://dane/drzewa_%s.f32" % nazwa).to_float32_array()
 		for i in d.size() / 9:
@@ -86,8 +101,9 @@ func zbuduj(main: Node3D) -> void:
 			var t := Transform3D(Basis(Vector3.UP, d[o + 3]).scaled_local(Vector3(d[o + 4], d[o + 5], d[o + 4])), p)
 			if nazwa != "brzoza" and fposmod(h * 7.0, 1.0) < 0.3: w = "mlody"; t = t.scaled_local(Vector3.ONE * (1.7 + h * 0.6)) # spruces with branches down to the ground
 			var j := 0.86 + h * 0.28; postaw(w, t, Color(j * d[o + 6] / 1.38, j * d[o + 7] / 1.36, j * d[o + 8] / 1.1))
+			wszystkie.append(Vector2(p.x, p.z))
 			if absf(p.x - c.x) < lo and absf(p.z - c.y) < lo: blisko.append(Vector2(p.x, p.z))
-	_maska(blisko); _runo()
+	_maska(blisko); _maska_dal(wszystkie); _runo()
 
 func _runo() -> void:
 	var r := RandomNumberGenerator.new(); r.seed = 21; var pol: float = g.mapa.pol; var kepy := FastNoiseLite.new(); kepy.seed = 4; kepy.frequency = 0.035
@@ -115,6 +131,14 @@ func _runo() -> void:
 func rysuj() -> void:
 	# cells of trees; each cell is drawn only while some of its trees can need that detail level
 	for n: String in siatki:
+		var tr0: Array = zbior[n][0]; var kol0: Array = zbior[n][1]
+		for i in tr0.size():
+			var o: Vector3 = tr0[i].origin
+			if maxf(absf(o.x - c.x), absf(o.z - c.y)) < 1024: continue
+			var k := Vector2i(floori(o.x / POLE), floori(o.z / POLE))
+			if not dalsze.has(k): dalsze[k] = {}
+			if not dalsze[k].has(n): dalsze[k][n] = [[], []]
+			dalsze[k][n][0].append(tr0[i]); dalsze[k][n][1].append(kol0[i])
 		for p: Array in siatki[n]:
 			var kom := {}; var tr: Array = zbior[n][0]; var kol: Array = zbior[n][1]; var bok: float = p[3]; var dal: bool = p[2] > 1e8
 			for i in tr.size():
@@ -132,6 +156,32 @@ func rysuj() -> void:
 				if dal: q.extra_cull_margin = 16.0
 				if p[2] < 100.0 and n.begins_with("paproc"): q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				add_child(q)
+
+# Makes the near trees of the far forests before the camera comes, a few milliseconds a frame, and drops those left behind.
+func doczytaj(oko: Vector3, wszystko := false) -> void:
+	var od := Time.get_ticks_usec(); var s := Vector2(oko.x, oko.z) / POLE; var r := 8
+	if oko.y > 1100.0: return
+	var brak: Array[Vector2i] = []
+	for j in range(floori(s.y) - r, floori(s.y) + r + 1):
+		for i in range(floori(s.x) - r, floori(s.x) + r + 1):
+			var k := Vector2i(i, j)
+			if dalsze.has(k) and not gotowe.has(k): brak.append(k)
+	if brak.size() > 1: brak.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (Vector2(a) + Vector2(0.5, 0.5)).distance_squared_to(s) < (Vector2(b) + Vector2(0.5, 0.5)).distance_squared_to(s))
+	for k in brak:
+		_pole(k)
+		if not wszystko and Time.get_ticks_usec() - od > 3000: break
+	for k: Vector2i in gotowe.keys():
+		if (Vector2(k) + Vector2(0.5, 0.5)).distance_to(s) > 14.0: gotowe[k].queue_free(); gotowe.erase(k); break
+
+func _pole(k: Vector2i) -> void:
+	var w := Node3D.new(); gotowe[k] = w
+	for n: String in dalsze[k]:
+		for p: Array in siatki[n]:
+			if p[2] > 1e8: continue
+			var q: MultiMeshInstance3D = g._mm(p[0], dalsze[k][n][0], dalsze[k][n][1]); q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; var zapas := POLE * 0.75 + 6.0
+			if p[1] * 0.45 > zapas: q.visibility_range_begin = p[1] * 0.45 - zapas
+			q.visibility_range_end = p[2] * 1.1 + zapas; w.add_child(q)
+	add_child(w)
 
 # --miejsca=file: where everything stands, for the other engine (narzedzia/zapisz-miejsca.py)
 func zapisz(plik: String) -> void:
