@@ -35,6 +35,7 @@ import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
 import { Decals, decalBudget } from './render/decals';
 import { FarmProps } from './render/farmProps';
+import { BaseView } from './render/baseView';
 import { FieldWorksView } from './render/fieldWorksView';
 import { FrameWatch } from './render/post';
 import { RoadMarks } from './render/roadMarks';
@@ -62,6 +63,7 @@ import { unitModel } from './render/unitModels';
 import { WorldView } from './render/worldView';
 import { nudgeViewport, ViewportGuard } from './ui/viewportGuard';
 import { AiCommander } from './sim/ai';
+import { setupBases } from './sim/base';
 import { attackerHolds, type BattleKind, isDefender, parseBattleKind, setupSiege, SIEGE } from './sim/siege';
 import { loadGame, mapForSave, readSave, type SaveData, saveGame, storeSave } from './sim/save';
 import { Sim } from './sim/sim';
@@ -254,7 +256,27 @@ const KIND_INFO: Record<BattleKind, string> = {
   defend: `Obrona: trzy miejscowości, ${SIEGE.prepS / 60} min na przygotowanie, potem natarcie wroga falami.`,
   attack: `Natarcie: zdobądź trzy umocnione miejscowości w ${SIEGE.limitS / 60} min. Każda dodaje ${SIEGE.extendS / 60} min.`,
 };
-const showKind = () => ($('kind-info').textContent = KIND_INFO[parseBattleKind(kindSel.value)]);
+const BASES_KEY = 'zelazna-kurtyna-bazy';
+const basesSel = $<HTMLSelectElement>('set-bases');
+try {
+  basesSel.value = localStorage.getItem(BASES_KEY) === '0' ? '0' : '1';
+} catch {
+  // storage unavailable: keep the default
+}
+basesSel.onchange = () => {
+  showKind();
+  try {
+    localStorage.setItem(BASES_KEY, basesSel.value);
+  } catch {
+    // ignore
+  }
+};
+/** Bases go with the meeting battle only: the other two have their own prepared positions. */
+const showKind = () => {
+  const kind = parseBattleKind(kindSel.value);
+  $('wrap-bases').style.display = kind === 'meeting' ? '' : 'none';
+  $('kind-info').textContent = KIND_INFO[kind] + (kind === 'meeting' && basesSel.value === '1' ? ' Każda ma bazę, którą rozbudowuje.' : '');
+};
 try {
   kindSel.value = parseBattleKind(localStorage.getItem(KIND_KEY));
 } catch {
@@ -914,9 +936,15 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     sim.playerSide = side;
     const kind = parseBattleKind(kindSel.value);
     if (kind === 'meeting') for (const s of [0, 1] as Side[]) START_FORCE[factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
-    else setupSiege(sim, kind === 'attack' ? side : enemy, kind === 'attack' ? 0 : SIEGE.prepS);
+    if (kind === 'meeting' && basesSel.value === '1') setupBases(sim);
+    if (kind !== 'meeting') setupSiege(sim, kind === 'attack' ? side : enemy, kind === 'attack' ? 0 : SIEGE.prepS);
     ai = new AiCommander(enemy, difficulty);
     sim.setWeather(weatherId);
+  }
+  const bases = sim.bases ? new BaseView(map, preset, quality.shadows, decals, [farm, cars]) : null;
+  if (bases) {
+    view.scene.add(bases.group);
+    void bases.load(Boolean(view.scene.environment), preset === 'minimal').catch((e) => console.warn('bazy', e));
   }
   for (const b of sim.bridges) world.setBridgeState(b.index, b.state);
   terrain.setMissionArea(sim.area);
@@ -1191,6 +1219,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     cars.cull(view.camera.position);
     farm.cull(view.camera.position);
     fieldWorks.update(sim, side, view.camera.position, dt);
+    bases?.update(sim, side, view.camera.position, controls.mouseX >= 0 ? controls.buildPreview(controls.mouseX, controls.mouseY) : null, controls.mode === 'build' ? controls.buildKind : null);
     marks.cull(view.camera.position);
     world.syncBuildings(sim);
     world.syncDepots(sim, side);

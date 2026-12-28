@@ -182,39 +182,44 @@ function resupply(sim: Sim, dt: number): void {
     sim.hash.query(s.x, s.z, SUPPLY.radius, (u) => {
       if (u === s || u.side !== s.side || !u.onMap || u.isAir || u.moving || u.cutOff || s.supplyLeft <= 0) return;
       if (Math.hypot(u.x - s.x, u.z - s.z) > SUPPLY.radius) return;
-      let missing = 0;
-      for (const w of u.weapons) if (w.spec.ammo < 9999) missing += 1 - w.ammo / w.spec.ammo;
-      const smokeMissing = (u.spec.smoke ?? 0) - u.smokeLeft;
-      const apsMissing = (u.spec.aps?.charges ?? 0) - u.apsLeft;
-      const reconMissing = (u.spec.reconDrones ?? 0) - u.reconDrones;
-      const fpvMissing = (u.spec.fpvDrones ?? 0) - u.fpvDrones;
-      const fuelMissing = usesFuel(u) ? Math.max(0, 1 - u.fuel) : 0;
-      const needsRearm = missing > 0.001 || smokeMissing > 0 || apsMissing > 0 || reconMissing > 0 || fpvMissing > 0;
-      if (!needsRearm && fuelMissing <= 1e-4) return;
-      if (needsRearm) {
-        const n = u.weapons.filter((w) => w.spec.ammo < 9999).length || 1;
-        // percent points of the unit's loadout this second
-        const pts = Math.min(SUPPLY.ratePerSec * SKILL[s.rank].supply * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0) + (apsMissing > 0 ? 5 : 0) + (reconMissing + fpvMissing) * 8);
-        if (pts > 0) {
-          s.supplyLeft -= pts;
-          for (const w of u.weapons) {
-            if (w.spec.ammo >= 9999) continue;
-            w.ammo = Math.min(w.spec.ammo, w.ammo + Math.max(1, Math.round((w.spec.ammo * pts) / 100)));
-          }
-          if (smokeMissing > 0 && sim.rng.next() < 0.3) u.smokeLeft++;
-          if (apsMissing > 0 && sim.rng.next() < 0.3) u.apsLeft++;
-          if (reconMissing > 0 && sim.rng.next() < 0.3) u.reconDrones++;
-          if (fpvMissing > 0 && sim.rng.next() < 0.3) u.fpvDrones++;
-        }
-      }
-      if (fuelMissing > 1e-4 && s.supplyLeft > 0) {
-        const wantFuel = Math.min(fuelMissing, REFUEL_PER_S * SKILL[s.rank].supply * dt);
-        const fuelPts = Math.min(wantFuel * REFUEL_SUPPLY_PER_TANK, s.supplyLeft);
-        if (fuelPts > 0) {
-          s.supplyLeft -= fuelPts;
-          u.fuel = clampFuel(u.fuel + fuelPts / REFUEL_SUPPLY_PER_TANK);
-        }
-      }
+      giveSupplies(sim, s, SKILL[s.rank].supply, u, dt);
     });
+  }
+}
+
+/** One second's worth of ammunition, fuel and stores from `s` to `u`. */
+export function giveSupplies(sim: Sim, s: { supplyLeft: number }, skill: number, u: Unit, dt: number): void {
+  let missing = 0;
+  for (const w of u.weapons) if (w.spec.ammo < 9999) missing += 1 - w.ammo / w.spec.ammo;
+  const smokeMissing = (u.spec.smoke ?? 0) - u.smokeLeft;
+  const apsMissing = (u.spec.aps?.charges ?? 0) - u.apsLeft;
+  const reconMissing = (u.spec.reconDrones ?? 0) - u.reconDrones;
+  const fpvMissing = (u.spec.fpvDrones ?? 0) - u.fpvDrones;
+  const fuelMissing = usesFuel(u) ? Math.max(0, 1 - u.fuel) : 0;
+  const needsRearm = missing > 0.001 || smokeMissing > 0 || apsMissing > 0 || reconMissing > 0 || fpvMissing > 0;
+  if (!needsRearm && fuelMissing <= 1e-4) return;
+  if (needsRearm) {
+    const n = u.weapons.filter((w) => w.spec.ammo < 9999).length || 1;
+    // percent points of the unit's loadout this second
+    const pts = Math.min(SUPPLY.ratePerSec * skill * dt, s.supplyLeft, (missing / n) * 100 + (smokeMissing > 0 ? 5 : 0) + (apsMissing > 0 ? 5 : 0) + (reconMissing + fpvMissing) * 8);
+    if (pts > 0) {
+      s.supplyLeft -= pts;
+      for (const w of u.weapons) {
+        if (w.spec.ammo >= 9999) continue;
+        w.ammo = Math.min(w.spec.ammo, w.ammo + Math.max(1, Math.round((w.spec.ammo * pts) / 100)));
+      }
+      if (smokeMissing > 0 && sim.rng.next() < 0.3) u.smokeLeft++;
+      if (apsMissing > 0 && sim.rng.next() < 0.3) u.apsLeft++;
+      if (reconMissing > 0 && sim.rng.next() < 0.3) u.reconDrones++;
+      if (fpvMissing > 0 && sim.rng.next() < 0.3) u.fpvDrones++;
+    }
+  }
+  if (fuelMissing > 1e-4 && s.supplyLeft > 0) {
+    const wantFuel = Math.min(fuelMissing, REFUEL_PER_S * skill * dt);
+    const fuelPts = Math.min(wantFuel * REFUEL_SUPPLY_PER_TANK, s.supplyLeft);
+    if (fuelPts > 0) {
+      s.supplyLeft -= fuelPts;
+      u.fuel = clampFuel(u.fuel + fuelPts / REFUEL_SUPPLY_PER_TANK);
+    }
   }
 }

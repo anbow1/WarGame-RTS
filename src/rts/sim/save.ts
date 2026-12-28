@@ -107,6 +107,7 @@ export function saveGame(sim: Sim, ai: AiCommander, meta: SaveMeta): SaveData {
   if (sim.flares.length > 0) s.flares = sim.flares;
   if (sim.mineFields.length > 0) s.mineFields = sim.mineFields;
   if (sim.works.length > 0) s.works = sim.works;
+  if (sim.bases) s.bases = { nests: sim.nests };
   if (sim.mission) s.mission = sim.mission.toPlain();
   if (sim.siege) s.siege = sim.siege;
   if (sim.area) s.area = sim.area;
@@ -184,6 +185,9 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   sim.flares = (s.flares as Sim['flares'] | undefined) ?? [];
   sim.mineFields = (s.mineFields as Sim['mineFields'] | undefined) ?? [];
   sim.works = (s.works as Sim['works'] | undefined) ?? [];
+  const bases = s.bases as { nests?: Sim['nests'] } | undefined;
+  sim.bases = bases !== undefined;
+  sim.nests = bases?.nests ?? [];
   if (Array.isArray(s.radarWarnAt)) {
     sim.radarWarnAt = [Number(s.radarWarnAt[0] ?? -100), Number(s.radarWarnAt[1] ?? -100)];
   }

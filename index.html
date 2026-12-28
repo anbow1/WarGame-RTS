@@ -50,8 +50,20 @@
       <div id="shop" class="panel">
         <h3 id="shop-toggle" class="shop-toggle" title="Zwiń lub rozwiń">Posiłki</h3>
         <div id="shop-body">
-        <div id="shop-list"></div>
-        <div id="queue"></div>
+        <div id="shop-tabs" style="display: none">
+          <button id="tab-troops" class="active">Wojsko</button>
+          <button id="tab-base">Baza</button>
+        </div>
+        <div id="troops-panel">
+          <div id="shop-list"></div>
+          <div id="queue"></div>
+        </div>
+        <div id="base-panel" style="display: none">
+          <h3>Baza główna <small id="base-stage"></small></h3>
+          <button id="base-up"></button>
+          <h3>Buduj <small>kliknij i wskaż teren albo przeciągnij</small></h3>
+          <div id="base-list"></div>
+        </div>
         <h3>Wsparcie</h3>
         <button id="btn-air"></button>
         <button id="btn-air2" style="display: none"></button>
@@ -143,6 +155,12 @@
                   <option value="meeting">bój spotkaniowy</option>
                   <option value="defend">obrona</option>
                   <option value="attack">natarcie</option>
+                </select>
+              </label>
+              <label id="wrap-bases">Bazy
+                <select id="set-bases">
+                  <option value="1" selected>tak</option>
+                  <option value="0">nie</option>
                 </select>
               </label>
               <label>Pogoda
@@ -264,6 +282,13 @@
             <tr><td>Antenna (maszt anteny)</td><td><a href="https://sketchfab.com/3d-models/59d8e7e0dc7d40f381c90c5873ab9638" target="_blank" rel="noopener">Hendo.exe</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
             <tr><td>Soviet AT Land Mine (mina przeciwpancerna)</td><td><a href="https://sketchfab.com/3d-models/b087652da1b6446c856494df7804503c" target="_blank" rel="noopener">GameDevNick</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
             <tr><td>Sandbag [Low Poly Realist] (worek z piaskiem)</td><td><a href="https://sketchfab.com/3d-models/7d52600a15c747749d845d9f906045cf" target="_blank" rel="noopener">Islide</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Tent (namiot bazy)</td><td><a href="https://sketchfab.com/3d-models/979c0784868b4fdeb2b4563f65e0b5b4" target="_blank" rel="noopener">VENIKAMEN</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Military Shelter Tent (koszary)</td><td><a href="https://sketchfab.com/3d-models/21ef4f0ad7ef4b26ae0454f61fa68753" target="_blank" rel="noopener">Aidan Callaghan</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Military Tent (płachta maskująca)</td><td><a href="https://sketchfab.com/3d-models/625c6552f81d47fa9a1a3566b5219f69" target="_blank" rel="noopener">Thunder</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Watch Tower (wieża)</td><td><a href="https://sketchfab.com/3d-models/c5b9576061a5467487193b44e20a3dcd" target="_blank" rel="noopener">Ray Ferric</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Vietnam War Base Camp - Sandbag Pillbox 01 (bunkier z worków)</td><td><a href="https://sketchfab.com/3d-models/4aa4cfca7a794625b25c6e18a6e32fad" target="_blank" rel="noopener">Kevin S. Tran</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Vietnam War Base Camp - Sandbag Pillbox 02 (schron posterunku)</td><td><a href="https://sketchfab.com/3d-models/5120eb30f08f44f29f351e567cae693d" target="_blank" rel="noopener">Kevin S. Tran</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
+            <tr><td>Hesco Barrier PBR (wał z worków)</td><td><a href="https://sketchfab.com/3d-models/ab21217481094e9a84f989e71fd56a59" target="_blank" rel="noopener">polbrainstorm</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
             <tr><td>Heap of construction debris bricks (gruz z cegieł)</td><td><a href="https://sketchfab.com/3d-models/0ab5415789a1454a925d82f0650910ff" target="_blank" rel="noopener">fts_ltx</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
             <tr><td>Rubble (gruzowisko)</td><td><a href="https://sketchfab.com/3d-models/9a180893d6454f68a764e62be3fc5c92" target="_blank" rel="noopener">pertdoherty</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>
             <tr><td>Destroyed House 2 (ruina domu)</td><td><a href="https://sketchfab.com/3d-models/42353d5e2a7f4f5ca6d7849a6d40c81c" target="_blank" rel="noopener">Blacker</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a></td></tr>

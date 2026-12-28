@@ -2,7 +2,7 @@
 // of them it can actually make out: range scales with the target's signature, its cover, whether
 // it moves and whether it has just fired. A side sees what any of its units sees.
 
-import { DEPOT, FIELD, isIndirectWeapon, type Side } from '../config';
+import { BASE, DEPOT, FIELD, isIndirectWeapon, type Side } from '../config';
 import { COVER } from '../map/gameMap';
 import { garrisonWindow, RUBBLE_INFANTRY_SIG } from './garrison';
 import type { Sim } from './sim';
@@ -91,6 +91,24 @@ function droneLineOfSight(sim: Sim, ax: number, ay: number, az: number, bx: numb
   return sim.smokes.length === 0 || !smokeBlocks(sim, ax, ay, az, bx, by, bz);
 }
 
+/** Men in a base's towers: outposts, and the camp from its second stage. */
+function lookouts(sim: Sim): void {
+  for (const d of sim.depots) {
+    if (d.destroyed || sim.time < (d.readyAt ?? 0)) continue;
+    if (d.kind !== 'outpost' && (d.kind !== 'hq' || (d.level ?? 1) < 2)) continue;
+    const y = d.y + BASE.lookoutH;
+    for (const t of sim.unitList) {
+      if (t.side === d.side || !t.onMap || t.isAir) continue;
+      const dist = Math.hypot(t.x - d.x, t.z - d.z);
+      if (dist > BASE.lookoutM * 1.6) continue;
+      if (dist > Math.max(POINT_BLANK_M, sightInWeather(sim, LOOKOUT, t, BASE.lookoutM * signatureOf(sim, t, false)))) continue;
+      if (sim.clearLine(d.x, y, d.z, t.x, t.y + (t.isInfantry ? 1.2 : t.spec.size.h * 0.8), t.z, -1, t.garrison)) t.lastSpotted[d.side] = sim.time;
+    }
+  }
+}
+
+const LOOKOUT = { spec: { thermal: false } };
+
 export function updateSpotting(sim: Sim, tick: number): void {
   const slice = tick % SPOT_SLICES;
   for (const o of sim.unitList) {
@@ -141,6 +159,7 @@ export function updateSpotting(sim: Sim, tick: number): void {
       t.lastSpotted[dr.side] = sim.time;
     }
   }
+  if (sim.bases && slice === 0) lookouts(sim);
   for (const u of sim.unitList) {
     if (!u.onMap) continue;
     for (const s of [0, 1] as const) {

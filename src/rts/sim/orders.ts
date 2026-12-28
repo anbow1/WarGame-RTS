@@ -2,6 +2,7 @@
 // embark into trucks/IFVs, unload, stop, rearm; plus the per-tick upkeep of the orders in progress.
 
 import { isIndirectWeapon, type Side } from '../config';
+import { hasLineToDepot } from './combat';
 import type { DepotState } from './depots';
 import { updateFieldOrder } from './engineers';
 import { isOutOfFuel } from './fuel';
@@ -554,10 +555,7 @@ function updateAttack(sim: Sim, u: Unit): void {
       0,
     );
     const d = Math.hypot(depot.x - u.x, depot.z - u.z);
-    const ox = u.x;
-    const oy = u.y + u.eyeHeight;
-    const oz = u.z;
-    const hasLos = depot.knownTo[u.side] && sim.clearLine(ox, oy, oz, depot.x, depot.y + 1.8, depot.z, u.garrison);
+    const hasLos = depot.knownTo[u.side] && hasLineToDepot(sim, u, depot);
     if (hasLos && d < reach * 0.95) {
       u.path = null;
       return;

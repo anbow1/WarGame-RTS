@@ -270,9 +270,42 @@ Przy okazji balansu na trudnym poziomie:
 ## Poprawki po próbie na iPadzie (2026-12-25)
 
 - Okno po zrzucie ekranu: iPadOS potrafi zostawić grze pionowe okno na poziomym ekranie (reszta czarna). Strona nie może powiększyć swojego okna. `src/rts/ui/viewportGuard.ts` prosi o nowy układ, a gdy to nie pomoże po 1,2 s, pokazuje wskazówkę „Obróć iPada do pionu i z powrotem” (`#rotate-hint`, tylko w aplikacji z ekranu początkowego). Nie sprawdzone na prawdziwym iPadzie.
-- Karabin w obu dłoniach: `src/rts/render/rifleHold.ts` poprawia kość `Rifle` przy wczytywaniu animacji (spoczynek, marsz, bieg, kucanie, obrót, przeładowanie). Punkty chwytu mierzy w animacji `aim`.
+- Karabin w obu dłoniach: poprawione są same pliki `public/models/rts/inf_*.glb` (narzędzie `tools/anim/chwyt.py`: zgięte palce, chwyt pistoletowy w prawej dłoni, lewa ręka na łożu we wszystkich animacjach). Gra, Godot i Unity czytają te same pliki. Pilnuje tego `tests/rts-rifle-hold.test.ts`. Nowy model żołnierza trzeba przepuścić przez to narzędzie raz (wpisać wymiary jego karabinu w `KARABIN`).
 - Na ustawieniach niska i minimalna drzewa i krzaki zmieniają poziom szczegółu od razu (`FOLIAGE.hardLod`). Kropkowane przejście wyglądało tam jak siatka.
 - Dom: jedno stuknięcie lub kliknięcie to marsz, dwa to bieg (`orderGarrison(..., fast)`). SI i skrypty bez tego parametru dalej biegną.
+
+## Próba silników (2026-12-28)
+
+- Użytkownik chce porównać Godota i Unity z obecną grą (wcześniejsza decyzja „zostajemy przy obecnym kodzie” jest przez to otwarta). iPad zostaje na obecnej grze.
+- Wszystko w `proba-silnikow/` (opis w `README.md`): ta sama wieś i ta sama nagrana bitwa 120 s w obu silnikach, tylko do oglądania.
+- Godot 4.8: gotowy, program na Windows wysłany użytkownikowi. Unity 6000.3 (URP): kod gotowy, buduje go GitHub (`silnik-unity.yml`) dopiero po dodaniu sekretów `UNITY_LICENSE`, `UNITY_EMAIL`, `UNITY_PASSWORD`.
+- Unity zbudowało się na GitHubie (Windows i Linux). Pierwsze zdjęcia miały czarne domy i drzewa: kopiowany materiał gubił kolor, bo shader go nie wymieniał. Poprawione i sprawdzone na zdjęciach z prawdziwego Windowsa.
+- Nowy las w Godocie: 9 drzew i krzaków, paprocie, pniaki, kłody, głazy, trawa i ściółka z Poly Haven (CC0). Lekkie wersje robią `narzedzia/wypiecz-las.py` i `wypiecz-runo.py`, wynik leży w `dane/las/`. Każde drzewo samo wybiera poziom szczegółów w shaderze (`las*.gdshader`, `oko_g`), kod sceny w `godot/las.gd`.
+- Ten sam las w Unity: `narzedzia/unity_las.py` robi z `dane/las/` plik `las.bytes` i tekstury, rysuje go `Las.shader`, sceną zajmuje się `Gra.Las()`. Miejsca roślin są wspólne (`dane/las/miejsca.npz`, zapisuje je `zapisz-miejsca.py` z Godota). Zbudowane i sprawdzone na zdjęciach z Windowsa. Shader lasu nie używa SSAO, bo na cienkich kartach liści robiło czarny szum. Program ma ok. 430 MB.
+- Pomiar na komputerze użytkownika (Linux, jakość 3): Unity 185-240 kl/s, Godot 220 kl/s (synchronizacja z monitorem wyłączona, `vsync_mode=0`). Płynność ich nie różni.
+- Po uwagach użytkownika (Godot z daleka wyblakły, mało szczegółów, plamy): TAA rozmazywało liście i żołnierzy, więc jest MSAA + SMAA z `alpha_to_coverage`; cieńsza mgła, mocniejszy kolor, dodatkowa faktura pól z daleka, `mesh_lod_threshold` 0.1 przy jakości 3. Mgłę i fakturę pól ma też Unity. Zdjęcia z Godota rób z co najmniej 36 klatkami: wcześniej światło odbite (SDFGI) nie jest zebrane i cienie są czarne.
+- Żołnierze odskakują przed pojazdami: `src/rts/render/stepAside.ts` (tylko obraz, zasady walki bez zmian), to samo w `main.gd` (`_ustap`). W nagranej bitwie pojazdy przejeżdżały wcześniej przez czterech żołnierzy, teraz przez żadnego. W Unity tego nie ma.
+- Każdy żołnierz ma własne zachowanie: `src/rts/render/soldierMind.ts` (tylko obraz). Własny moment ruszenia i zatrzymania, odległość w marszu, próg padania na ziemię, serie strzałów, poza i kierunek patrzenia, wzrost i tempo. Polegli leżą tam, gdzie padli. Bitwa dla prób silników nagrana z tym na nowo (`eksport.cjs bitwa`, na końcu wpisu drużyny kierunek patrzenia każdego żołnierza).
+- Mundur `inf_ru` ma teksturę prawie 3 razy jaśniejszą niż `inf_pl`, dlatego w próbach ma inny mnożnik jasności (0,85 zamiast 1,7).
+- Uwagi po drugim teście (Godot): las na lewo od wsi znikał po zbliżeniu, bo dalej niż 1024 m od wsi był tylko poziom „z daleka”. Teraz `las.gd` dokłada bliskie drzewa wokół kamery na całej mapie (`doczytaj`: kwadraty 32 m dla drzew do 260 m, 64 m dla drzew do 620 m). Pierwsza wersja miała kwadraty 128 m i dalej od wsi rysowała 83 mln trójkątów; użytkownik zgłosił 1-4 kl/s. Teraz jest tam 15 mln, w lesie przy wsi 26 zamiast 43 mln (jakość 3). Miejsce do sprawdzania dalekiego lasu: -2700,3900 (strefa wsi sięga 1024 m od -3150,1900). W rogu ekranu jest nazwa karty i liczba trójkątów. Spadek do 2-3 kl/s miał drugą przyczynę: po ponownym uruchomieniu komputera użytkownika wróciło 130-180 kl/s. Ziemia poza wsią ma 1 m na piksel zamiast 4 (`dane/dal_0..3.jpg`, `eksport.cjs dal`). Spłowiałe kolory brały się z prześwietlenia przy jakości 3: jest ACES i niższa ekspozycja. Mgła słabnie, gdy kamera się oddala. Do poprawy: pnie w cieniu przy jakości 3 są prawie czarne. W Unity las poza 1024 m nadal znika z bliska i ziemia tam jest rozmazana.
+- Potem: te same ujęcia obok siebie i zalecenie.
+
+## Bazy w potyczce (2026-12-28, etap I)
+
+- Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.
+- Zasady: `src/rts/sim/base.ts`, liczby w `BASE` (`config.ts`). Budynki to wpisy `sim.depots` (`DepotState` z nowymi rodzajami `hq`, `supply`, `barracks`, `outpost`), więc wykrywanie, ostrzał i zapis działają jak dla składów z misji. Płaci się zwykłymi punktami dowodzenia.
+- Baza główna ma trzy stopnie: obóz, baza ogniowa (180 PD, wymaga zaopatrzenia lub koszar), twierdza (300 PD, wymaga posterunku, naprawia pojazdy obok). Zniszczenie bazy daje wrogowi 150 punktów zwycięstwa, można ją odbudować.
+- Punkt zaopatrzenia: +4 PD co 10 s, amunicja i paliwo. Koszary: uzupełniają drużyny. Posterunek: przy zajętym punkcie, wieża widzi do 1100 m, otwiera teren do budowy. Stanowisko z worków: to samo co robią saperzy (`sim.works`).
+- Pojazdy omijają budynki (`keepOut`, `besideBase`). SI buduje według planu w `aiBase.ts`.
+- Widok: `render/baseView.ts` (`LAYOUT` to ustawienie modeli, biały kształt = w budowie, czarny = zniszczone). Modele CC BY w `public/models/rts/base/`, z Objaverse. Panel: zakładka „Baza” obok „Wojsko”, kliknięcie i wskazanie albo przeciągnięcie (mysz i palec).
+- Balans, SI kontra SI, mapy 2025, 42, 7, 11, 99: Zachód wygrywa 9 z 10 z bazami i 8 z 10 bez baz, czyli przewaga nie bierze się z baz.
+- Wypady SI na bazę (`src/rts/sim/aiRaid.ts`, liczby w `RAID`): od około 4,5 minuty jedna grupa bez wroga w pobliżu objeżdża front i niszczy budynki, potem wraca do walki o punkty. SI zna tylko budynki, które widziała; jeden dron trzyma na rozpoznanie tyłów. Trasa oceniana jest według prawdziwej drogi (mosty), znanych wrogów i cudzych miejscowości.
+- Wypady w liczbach: SI kontra SI 8 bitew (Zachód 5, Rosja 3), wypady zwykle odparte. Gracz bez ochrony bazy na mapie 2025 stracił trzy posterunki i punkt zaopatrzenia. Próba nalotów śmigłowców na budynki odpadła: prawie wszystkie ginęły nad frontem.
+- Gracz dostaje meldunki „Uwaga, wróg blisko” i „Pod ostrzałem” (co najwyżej co 90 s, dla posterunków tylko ostrzał).
+- Poprawiony błąd strzałów do budynków bazy: pojazd strzelał, choć pocisk trafiał w garb terenu albo w dom tuż przed lufą. `hasLineToDepot` sprawdza też drogę pocisku od lufy. Składy w misjach zostały po staremu: z tą poprawką misja 4 przegrywała 1 z 8 rozsądnych prób, więc wymagałaby nowego strojenia.
+- Obrona bazy przez SI (`src/rts/sim/aiGuard.ts`, liczby w `GUARD`): dwie drużyny z pierwszej ciężarówki stoją na warcie przy bazie i zapleczu (na łatwym poziomie warty nie ma). Gdy SI widzi wroga do 1150 m od zaplecza albo przy ostrzeliwanym posterunku, wracają najbliższe grupy (najwyżej dwie), a śmigłowce wybierają najpierw tych napastników. Potem grupy wracają do swoich zadań.
+- Próba obrony (trzy czołgi zachodnie na tyłach wroga, mapa 2025): bez obrony baza główna padła i czołgi przeżyły, z obroną baza stoi, a czołgi zginęły. SI kontra SI z obroną: 20 bitew, 10 do 10.
+- Jeszcze nie ma: widocznych ciężarówek z dowozem, kopanych okopów (brak dobrego modelu), baz w obronie i natarciu.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

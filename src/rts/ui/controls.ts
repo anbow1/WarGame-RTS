@@ -9,6 +9,7 @@ import { callMissionAirSupport, callMissionJet } from '../campaign/mission';
 import { getAirSupportPanelState, type JetSupportButtonState, supportName } from '../campaign/missionUi';
 import { DRONE, isIndirectWeapon, MISSION_JETS, type Side } from '../config';
 import { callAirstrike } from '../sim/air';
+import { type BuildKind, buildLabel, canPlace, startBuilding, whyNot } from '../sim/base';
 import { type DepotState, segmentVsDepot } from '../sim/depots';
 import { callReconMission, launchFpvDrone, launchReconDrone } from '../sim/drones';
 import { type FieldOrder, groundForWork, orderFieldWork } from '../sim/engineers';
@@ -119,7 +120,7 @@ export function listCommandGroups(
     .map(([n, ids]) => ({ n, ids, count: ids.length }));
 }
 
-export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'airstrike2' | 'reconMission' | 'droneRecon' | 'droneFpv' | 'rally' | 'fireMission' | 'fireSmoke' | 'fireLight' | 'layMines' | 'digIn';
+export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'airstrike2' | 'reconMission' | 'droneRecon' | 'droneFpv' | 'rally' | 'fireMission' | 'fireSmoke' | 'fireLight' | 'layMines' | 'digIn' | 'build';
 
 export interface Marker {
   x: number;
@@ -339,6 +340,36 @@ export class Controls {
     // close to the squad its direction says little: then face away from home
     const from = Math.hypot(g[0] - near.x, g[1] - near.z) > 40 ? near : this.sim.pads[this.side];
     return { kind, x: g[0], z: g[1], heading: Math.atan2(g[0] - from.x, g[1] - from.z), ok: groundForWork(this.sim, kind, g[0], g[1]) };
+  }
+
+  /** What a base's panel is about to place. */
+  buildKind: BuildKind = 'supply';
+
+  buildMode(kind: BuildKind): void {
+    const why = whyNot(this.sim, this.side, kind);
+    if (why !== '') {
+      this.sim.message(this.side, `${buildLabel(kind)}: ${why === 'limit' ? 'więcej nie potrzeba' : why}`);
+      return;
+    }
+    if (this.mode === 'build' && this.buildKind === kind) this.mode = 'none';
+    else {
+      this.buildKind = kind;
+      this.mode = 'build';
+    }
+  }
+
+  /** The building at the cursor, facing away from home; null unless one is being placed. */
+  buildPreview(x: number, y: number): { kind: BuildKind; x: number; z: number; heading: number; ok: boolean } | null {
+    if (this.mode !== 'build') return null;
+    const g = this.groundAt(x, y);
+    if (!g) return null;
+    const heading = this.side === 0 ? Math.PI / 2 : -Math.PI / 2;
+    return { kind: this.buildKind, x: g[0], z: g[1], heading, ok: canPlace(this.sim, this.side, this.buildKind, g[0], g[1]) };
+  }
+
+  /** A building dragged from the panel and let go over the ground. */
+  dropBuild(x: number, y: number): void {
+    if (this.mode === 'build') this.applyMode(x, y, false);
   }
 
   rearm(): void {
@@ -883,6 +914,17 @@ export class Controls {
           return false;
         }
         if (p && orderFieldWork(this.sim, sel, p.kind, p.x, p.z, p.heading, keep)) this.marker(p.x, p.z, 'move');
+        break;
+      }
+      case 'build': {
+        const p = this.buildPreview(x, y);
+        if (!p?.ok) {
+          this.sim.message(this.side, 'Tu nie można budować: wybierz podświetlony teren');
+          return false;
+        }
+        if (!startBuilding(this.sim, this.side, p.kind, p.x, p.z, p.heading)) return false;
+        this.marker(p.x, p.z, 'move');
+        if (whyNot(this.sim, this.side, p.kind) !== '') keep = false;
         break;
       }
       case 'rally':

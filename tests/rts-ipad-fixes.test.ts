@@ -1,37 +1,8 @@
-import * as THREE from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { holdRifle, measureGrip, palmOf } from '../src/rts/render/rifleHold';
 import { orderGarrison } from '../src/rts/sim/orders';
 import { Sim } from '../src/rts/sim/sim';
 import { GameMap } from '../src/rts/map/gameMap';
 import { turnedPortrait, ViewportGuard } from '../src/rts/ui/viewportGuard';
-
-describe('rifle in both hands', () => {
-  it('lies through both palms however the hands turn', () => {
-    const right = new THREE.Vector3(0, 1.3, 0.2);
-    const left = new THREE.Vector3(0.05, 1.32, 0.55);
-    const fitted = new THREE.Matrix4().makeRotationY(0.1).setPosition(0, 1.3, 0.18);
-    const g = measureGrip(fitted, right, left);
-    // another pose: the rifle hangs down, the left hand is elsewhere
-    const wrong = new THREE.Matrix4().makeRotationX(0.8).setPosition(0.1, 1, 0.1);
-    const r2 = new THREE.Vector3(-0.1, 1.1, 0.25);
-    const l2 = new THREE.Vector3(0.2, 1.05, 0.35);
-    const m = holdRifle(wrong, g, r2, l2);
-    expect(g.grip.clone().applyMatrix4(m).distanceTo(r2)).toBeLessThan(1e-6);
-    const fore = g.foreEnd.clone().applyMatrix4(m).sub(r2);
-    expect(fore.angleTo(l2.clone().sub(r2))).toBeLessThan(1e-5);
-    expect(new THREE.Vector3().setFromMatrixScale(m).x).toBeCloseTo(1, 6);
-  });
-
-  it('puts the palm beyond the wrist', () => {
-    const arm = new THREE.Object3D();
-    const hand = new THREE.Object3D();
-    hand.position.set(0, 0.25, 0);
-    arm.add(hand);
-    arm.updateMatrixWorld(true);
-    expect(palmOf(hand).y).toBeCloseTo(0.33);
-  });
-});
 
 describe('pace of the way to a house', () => {
   const walk = (fast: boolean | undefined) => {

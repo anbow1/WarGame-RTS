@@ -6,6 +6,7 @@ import { aimDirection, timeOfFlight } from '../../game/ballistics';
 import { isIndirectWeapon, type Round } from '../config';
 import { fireIndirect, noteThreat, popSmoke } from './support';
 import { PINNED } from './cover';
+import { isBaseKind } from './base';
 import type { DepotState } from './depots';
 import { asAttacker, SKILL } from './experience';
 import { GARRISON_SMALLARMS_PROT, garrisonWindow } from './garrison';
@@ -267,8 +268,27 @@ function validDepotTarget(sim: Sim, u: Unit, w: WeaponState, d: DepotState | und
   if (u.engageZone && Math.hypot(d.x - u.engageZone.x, d.z - u.engageZone.z) > u.engageZone.radius) return false;
   const dist = Math.hypot(d.x - u.x, d.z - u.z, d.y - u.y);
   if (dist > w.spec.range) return false;
+  return hasLineToDepot(sim, u, d);
+}
+
+/** Height aimed at on a base building and on a depot of a mission, and that of the gun over the ground. */
+const BASE_AIM_M = 1.5;
+const DEPOT_AIM_M = 1.1;
+/** For Sim.clearLine: standing in no house, yet one right in front counts (as a rule those within 30 m do not). */
+const NO_HOUSE = 1e9;
+function muzzleHeight(u: Unit): number {
+  return u.isInfantry ? 1.4 : u.isAir ? -0.5 : u.spec.size.h * 0.8;
+}
+
+/**
+ * A building is seen and, if it belongs to a base, a shell can get there: the gun lies lower than the
+ * eyes, a rise in the ground may stop it. (The missions are balanced with sight alone for their depots.)
+ */
+export function hasLineToDepot(sim: Sim, u: Unit, d: DepotState): boolean {
   const o = depotEyeOrigin(sim, u, d.x, d.z);
-  return sim.clearLine(o.x, o.y, o.z, d.x, d.y + 1.8, d.z, u.garrison);
+  if (!sim.clearLine(o.x, o.y, o.z, d.x, d.y + 1.8, d.z, u.garrison)) return false;
+  if (u.garrison >= 0 || u.isAir || !isBaseKind(d.kind)) return true;
+  return sim.clearLine(u.x, u.y + muzzleHeight(u), u.z, d.x, d.y + BASE_AIM_M, d.z, NO_HOUSE);
 }
 
 function pickDepotTarget(sim: Sim, u: Unit, w: WeaponState, forcedDepotId: string): string {
@@ -369,9 +389,9 @@ function fireAtDepot(sim: Sim, u: Unit, w: WeaponState, d: DepotState): void {
   if (!round || round.effect === 'ke') return;
   u.firedAt = sim.time;
   w.ammo--;
-  const mh = u.isInfantry ? 1.4 : u.isAir ? -0.5 : u.spec.size.h * 0.8;
+  const mh = muzzleHeight(u);
   const from = u.garrison >= 0 ? garrisonWindow(sim, u.garrison, d.x, d.z, 0.6) : { x: u.x, y: u.y + mh, z: u.z };
-  const aimY = d.y + 1.1;
+  const aimY = d.y + (isBaseKind(d.kind) ? BASE_AIM_M : DEPOT_AIM_M);
   if (round.guided) {
     const dist3 = Math.max(1, Math.hypot(d.x - from.x, aimY - from.y, d.z - from.z));
     const v = round.v0;

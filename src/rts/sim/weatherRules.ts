@@ -87,7 +87,7 @@ function givenAway(sim: Sim, t: Unit): boolean {
 }
 
 /** The range at which `o` makes out `t` in the weather, from the range `clear` of a clear day. */
-export function sightInWeather(sim: Sim, o: Unit, t: Unit, clear: number): number {
+export function sightInWeather(sim: Sim, o: { spec: { thermal?: boolean; cls?: string } }, t: Unit, clear: number): number {
   const w = sim.wx;
   if (!w.on || givenAway(sim, t) || (t.isAir && o.spec.cls === 'aa')) return clear;
   return o.spec.thermal ? Math.min(clear * w.thermal, w.thermalCap) : Math.min(clear * w.optic, w.opticCap);

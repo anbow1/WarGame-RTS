@@ -31,6 +31,9 @@ export interface InfantryInput {
   launcher: boolean;
   /** stable per-man value in 0..1 */
   hash: number;
+  /** his own choices (soldierMind.ts); without them the hash decides */
+  pose?: 'stand' | 'kneel' | 'watch';
+  kneels?: boolean;
   /** ground speed (m/s) each gait clip covers at rate 1, measured from the baked feet; defaults below */
   clipSpeeds?: Partial<Record<ClipName, number>>;
 }
@@ -75,9 +78,10 @@ export function pickInfantryAnim(i: InfantryInput): InfantryAnim {
   }
   if (firing) {
     if (i.launcher) return { clip: 'fire_launcher', prone, rate: 1 };
-    return { clip: i.inCover && i.hash > 0.5 ? 'fire_kneel' : 'fire', prone, rate: 1 };
+    return { clip: (i.kneels ?? (i.inCover && i.hash > 0.5)) ? 'fire_kneel' : 'fire', prone, rate: 1 };
   }
-  if (i.sinceFired < AIM_WINDOW) return { clip: 'aim', prone, rate: 1 };
+  if (i.sinceFired < AIM_WINDOW) return { clip: i.kneels ? 'crouch_idle' : 'aim', prone, rate: 1 };
+  if (i.pose) return { clip: i.pose === 'kneel' ? 'crouch_idle' : i.pose === 'watch' ? 'aim' : 'idle', prone, rate: 1 };
   if (i.inCover) return { clip: i.hash < 0.7 ? 'crouch_idle' : 'idle', prone, rate: 1 };
   return { clip: i.hash < 0.8 ? 'idle' : 'crouch_idle', prone, rate: 1 };
 }

@@ -815,6 +815,56 @@ export const DEPOT = {
   ammoSecondaryArmourDmg: 0.1,
 } as const;
 
+/** Bases in a meeting battle (sim/base.ts). Index of `stages` and `limit`: the camp's stage (0: in ruins). */
+export const BASE = {
+  stages: [
+    { cost: 0, buildS: 0, hp: 0, income: 0, land: 0 },
+    { cost: 0, buildS: 0, hp: 500, income: 0, land: 260 },
+    { cost: 180, buildS: 50, hp: 900, income: 3, land: 340 },
+    { cost: 300, buildS: 80, hp: 1500, income: 6, land: 430 },
+  ],
+  buildings: {
+    hq: { radius: 17, hp: 500 },
+    supply: { radius: 9, hp: 160, cost: 80, buildS: 25, limit: [0, 1, 2, 4] },
+    barracks: { radius: 11, hp: 260, cost: 120, buildS: 35, limit: [0, 1, 1, 2] },
+    outpost: { radius: 8, hp: 260, cost: 120, buildS: 40, limit: [0, 1, 2, 4] },
+    nest: { radius: 11, cost: 40, buildS: 20, limit: [0, 3, 5, 8] },
+  },
+  /** strength of a building site, as a share of the finished building */
+  siteHp: 0.25,
+  rebuildCost: 120,
+  rebuildS: 60,
+  rebuildAfterS: 45,
+  /** the enemy's victory points for a camp brought down */
+  hqVictory: 150,
+  /** command points every 10 s */
+  supplyIncome: 4,
+  outpostIncome: 2,
+  /** outposts: from the centre of a held place, from one another, and the land they open (m) */
+  outpostLand: 340,
+  outpostApart: 420,
+  outpostBuildLand: 200,
+  /** how far an outpost's lookout and a camp's tower see, against an average squad's eyes (m) */
+  lookoutM: 1100,
+  lookoutH: 7,
+  supplyReach: 60,
+  manReach: 70,
+  /** seconds for one man in barracks (twice as long in the camp) */
+  manS: 14,
+  workshopReach: 60,
+  maxSlope: 0.15,
+  maxStep: 1.7,
+  /** trucks bringing the building (m/s) and the longest way that counts (s) */
+  truckMps: 14,
+  maxWayS: 60,
+  ruinS: 180,
+  mendAfterS: 45,
+  mendPerS: 0.004,
+  /** the owner is told of enemies seen this close to a building (m), at most once in so many seconds */
+  alarmM: 900,
+  alarmEveryS: 90,
+};
+
 export const BRIDGE = {
   /** default HP for destructible bridges */
   hp: 1200,
