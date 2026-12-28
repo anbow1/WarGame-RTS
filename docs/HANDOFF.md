@@ -299,7 +299,11 @@ Przy okazji balansu na trudnym poziomie:
 - Pojazdy omijają budynki (`keepOut`, `besideBase`). SI buduje według planu w `aiBase.ts`.
 - Widok: `render/baseView.ts` (`LAYOUT` to ustawienie modeli, biały kształt = w budowie, czarny = zniszczone). Modele CC BY w `public/models/rts/base/`, z Objaverse. Panel: zakładka „Baza” obok „Wojsko”, kliknięcie i wskazanie albo przeciągnięcie (mysz i palec).
 - Balans, SI kontra SI, mapy 2025, 42, 7, 11, 99: Zachód wygrywa 9 z 10 z bazami i 8 z 10 bez baz, czyli przewaga nie bierze się z baz.
-- Jeszcze nie ma: wypadów SI na bazę gracza, widocznych ciężarówek z dowozem, kopanych okopów (brak dobrego modelu), baz w obronie i natarciu.
+- Wypady SI na bazę (`src/rts/sim/aiRaid.ts`, liczby w `RAID`): od około 4,5 minuty jedna grupa bez wroga w pobliżu objeżdża front i niszczy budynki, potem wraca do walki o punkty. SI zna tylko budynki, które widziała; jeden dron trzyma na rozpoznanie tyłów. Trasa oceniana jest według prawdziwej drogi (mosty), znanych wrogów i cudzych miejscowości.
+- Wypady w liczbach: SI kontra SI 8 bitew (Zachód 5, Rosja 3), wypady zwykle odparte. Gracz bez ochrony bazy na mapie 2025 stracił trzy posterunki i punkt zaopatrzenia. Próba nalotów śmigłowców na budynki odpadła: prawie wszystkie ginęły nad frontem.
+- Gracz dostaje meldunki „Uwaga, wróg blisko” i „Pod ostrzałem” (co najwyżej co 90 s, dla posterunków tylko ostrzał).
+- Poprawiony błąd strzałów do budynków bazy: pojazd strzelał, choć pocisk trafiał w garb terenu albo w dom tuż przed lufą. `hasLineToDepot` sprawdza też drogę pocisku od lufy. Składy w misjach zostały po staremu: z tą poprawką misja 4 przegrywała 1 z 8 rozsądnych prób, więc wymagałaby nowego strojenia.
+- Jeszcze nie ma: obrony własnej bazy przez SI (nie wysyła nikogo na pomoc), widocznych ciężarówek z dowozem, kopanych okopów (brak dobrego modelu), baz w obronie i natarciu.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

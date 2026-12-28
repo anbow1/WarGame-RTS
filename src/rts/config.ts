@@ -860,6 +860,9 @@ export const BASE = {
   ruinS: 180,
   mendAfterS: 45,
   mendPerS: 0.004,
+  /** the owner is told of enemies seen this close to a building (m), at most once in so many seconds */
+  alarmM: 900,
+  alarmEveryS: 90,
 };
 
 export const BRIDGE = {

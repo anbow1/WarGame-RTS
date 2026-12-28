@@ -5,6 +5,7 @@
 import { AIRSTRIKE, DRONE, isIndirectWeapon, MAP_HALF_M, type Package, packagesFor, type Side, SPEC } from '../config';
 import { airstrikeReadyIn, callAirstrike } from './air';
 import { BaseBuilder } from './aiBase';
+import { Raids, type RaidsState } from './aiRaid';
 import { type AssaultState, SiegeAssault } from './aiSiege';
 import { canReach, Tactics, type TacticsState } from './aiTactics';
 import { Specialists, type SpecialState } from './aiSpecial';
@@ -88,6 +89,8 @@ export class AiCommander {
   private readonly special: Specialists;
   /** the base, in a meeting battle that has them (its state is all in the simulation) */
   private readonly builder: BaseBuilder;
+  /** raids on the enemy's base, in the same battles */
+  readonly raids: Raids;
 
   constructor(
     readonly side: Side,
@@ -103,6 +106,7 @@ export class AiCommander {
     this.tactics = new Tactics(side);
     this.special = new Specialists(side);
     this.builder = new BaseBuilder(side);
+    this.raids = new Raids(side, difficulty);
     this.assault = new SiegeAssault(side);
   }
 
@@ -121,6 +125,7 @@ export class AiCommander {
     tactics?: TacticsState;
     special?: SpecialState;
     assault?: AssaultState;
+    raids?: RaidsState;
   } {
     return {
       nextThink: this.nextThink,
@@ -135,6 +140,7 @@ export class AiCommander {
       defendSites: [...this.defendSites],
       tactics: this.tactics.saveState(),
       special: this.special.saveState(),
+      raids: this.raids.saveState(),
       ...(this.assault.st ? { assault: structuredClone(this.assault.st) } : {}),
     };
   }
@@ -149,6 +155,7 @@ export class AiCommander {
     this.ambushOpts = s.ambushOpts;
     if (s.tactics) this.tactics.loadState(s.tactics);
     if (s.special) this.special.loadState(s.special);
+    if (s.raids) this.raids.loadState(s.raids);
     // (an endless distance comes back from a save as null)
     this.assault.st = s.assault ? { ...s.assault, best: s.assault.best ?? Infinity } : null;
     this.groupTasks.clear();
@@ -180,7 +187,12 @@ export class AiCommander {
       this.assault.update(sim);
     } else {
       this.formGroups(sim);
-      if (!sim.mission) this.tactics.update(sim, [...sim.groups.values()].filter((g) => g.side === this.side));
+      if (!sim.mission) {
+        const groups = [...sim.groups.values()].filter((g) => g.side === this.side);
+        this.tactics.away = this.raids.raid?.groupId ?? -1;
+        this.tactics.update(sim, groups);
+        this.raids.update(sim, groups, this.tactics);
+      }
       this.runGroups(sim);
       this.runTransports(sim);
     }
@@ -567,6 +579,10 @@ export class AiCommander {
       const units = g.units(sim);
       if (units.length === 0 || units.some((u) => sim.mission?.isManagedEnemyUnit(u.id))) continue;
       let task = this.groupTasks.get(g.id);
+      if (this.raids.commands(g.id)) {
+        this.groupTasks.delete(g.id);
+        continue;
+      }
       if (!sim.mission && this.tactics.commands(g.id)) {
         this.groupTasks.delete(g.id); // a new task once the withdrawal or the assault is over
         this.fightOnTheWay(sim, g, units);
@@ -842,7 +858,7 @@ export class AiCommander {
       sim.drones.some((d) => !d.done && !d.shotDown && d.side === this.side && d.visionRadius > 0 && Math.hypot(d.tx - x, d.tz - z) < r);
 
     // 1) Support recon drone missions: prefer revealed enemy artillery, else contested / unheld objectives
-    if (sim.time >= this.nextReconMissionAt && sim.sides[this.side].reconMissions > 0) {
+    if (sim.time >= this.nextReconMissionAt && sim.sides[this.side].reconMissions > 0 && !this.raids.keepsDrone(sim)) {
       const artyPick = revealedArty.find((t) => !coveredByRecon(t.x, t.z, 600));
       const objPick =
         sim.objectives.find((o) => o.contested && !coveredByRecon(o.site.x, o.site.z, 600)) ??

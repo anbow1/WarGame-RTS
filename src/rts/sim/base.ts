@@ -264,6 +264,22 @@ export function onBaseDestroyed(sim: Sim, d: DepotState): void {
 const TICKS = 30;
 
 /** Vehicles go round the buildings; once a second the buildings do their work. */
+/** Tells a side of enemies it can see closing in on its base. */
+function alarms(sim: Sim): void {
+  for (const side of [0, 1] as const) {
+    const mine = sim.depots.filter((d) => d.side === side && !d.destroyed && isBaseKind(d.kind));
+    if (mine.some((d) => sim.time - (d.warnedAt ?? -1e6) < BASE.alarmEveryS)) continue;
+    for (const d of mine) {
+      // an outpost stands by the front anyway: only shells on it are news
+      const near = d.kind !== 'outpost' && sim.unitList.some((u) => u.onMap && u.side !== side && u.visibleTo[side] && Math.hypot(u.x - d.x, u.z - d.z) < BASE.alarmM);
+      if (!near && sim.time - (d.hitAt ?? -1e6) > 2) continue;
+      d.warnedAt = sim.time;
+      sim.message(side, near ? `Uwaga, wróg blisko: ${d.label}` : `Pod ostrzałem: ${d.label}`);
+      break;
+    }
+  }
+}
+
 export function updateBases(sim: Sim, dt: number): void {
   if (!sim.bases) return;
   for (const d of sim.depots) if (!d.destroyed && isBaseKind(d.kind)) keepOut(sim, d);
@@ -280,6 +296,7 @@ export function updateBases(sim: Sim, dt: number): void {
     raise(sim, d, step);
     if (isReady(sim, d)) work(sim, d, step);
   }
+  alarms(sim);
   // ruins are cleared after a while, the camp's stay where it can be put up again
   if (sim.depots.some((d) => cleared(sim, d))) sim.depots = sim.depots.filter((d) => !cleared(sim, d));
 }

@@ -40,6 +40,8 @@ export interface DepotState {
   readyAt?: number;
   upgradeAt?: number;
   hitAt?: number;
+  /** when its owner was last told of enemies closing in */
+  warnedAt?: number;
   announced?: boolean;
 }
 

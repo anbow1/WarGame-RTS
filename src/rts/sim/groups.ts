@@ -124,6 +124,8 @@ export function joinGroup(sim: Sim, g: BattleGroup, u: Unit): void {
 export interface GroupMoveOptions {
   aggressive?: boolean;
   fast?: boolean;
+  /** keep out of reach of the enemies known about, as supply columns do */
+  avoid?: boolean;
   /** deploy in line on arrival, facing `heading`, members `spacing` m apart */
   front?: { heading: number; spacing: number };
 }
@@ -131,7 +133,7 @@ export interface GroupMoveOptions {
 export function groupMove(sim: Sim, g: BattleGroup, x: number, z: number, opts: GroupMoveOptions = {}): void {
   const units = g.units(sim);
   if (units.length === 0) return;
-  const path = sim.findPath(groupNavClass(units), g.side, pathRole(units), g.ax, g.az, x, z, opts.fast === true);
+  const path = sim.findPath(groupNavClass(units), g.side, opts.avoid ? 'logistic' : pathRole(units), g.ax, g.az, x, z, opts.fast === true);
   if (!path) {
     sim.message(g.side, `${g.name}: brak przejazdu`);
     return;
