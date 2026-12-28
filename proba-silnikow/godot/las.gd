@@ -132,3 +132,15 @@ func rysuj() -> void:
 				if dal: q.extra_cull_margin = 16.0
 				if p[2] < 100.0 and n.begins_with("paproc"): q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				add_child(q)
+
+# --miejsca=file: where everything stands, for the other engine (narzedzia/zapisz-miejsca.py)
+func zapisz(plik: String) -> void:
+	var f := FileAccess.open(plik, FileAccess.WRITE); f.store_32(siatki.size())
+	for n: String in siatki:
+		var tr: Array = zbior[n][0]; var kol: Array = zbior[n][1]; var a := PackedFloat32Array(); f.store_pascal_string(n); f.store_32(tr.size())
+		for i in tr.size():
+			var t: Transform3D = tr[i]; var k: Color = kol[i]
+			for w: Vector3 in [t.origin, t.basis.x, t.basis.y, t.basis.z]: a.append(w.x); a.append(w.y); a.append(w.z)
+			a.append(k.r); a.append(k.g); a.append(k.b)
+		f.store_buffer(a.to_byte_array())
+	f.store_buffer(maska.get_image().get_data()); f.close()

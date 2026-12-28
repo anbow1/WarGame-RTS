@@ -76,6 +76,6 @@ class Import : AssetPostprocessor
     void OnPreprocessTexture()
     {
         if (!assetPath.Contains("Resources/tex/")) return; var t = (TextureImporter)assetImporter; t.maxTextureSize = 4096; t.mipmapEnabled = true; t.streamingMipmaps = false; t.anisoLevel = 8; t.npotScale = TextureImporterNPOTScale.None;
-        t.sRGBTexture = !assetPath.Contains("_nrm"); t.alphaIsTransparency = assetPath.EndsWith(".png"); t.textureCompression = TextureImporterCompression.CompressedHQ; t.wrapMode = assetPath.Contains("ziemia_") || assetPath.Contains("calosc") || assetPath.Contains("lej") ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
+        t.sRGBTexture = !assetPath.Contains("_nrm"); t.alphaIsTransparency = assetPath.EndsWith(".png") && t.sRGBTexture; t.textureCompression = TextureImporterCompression.CompressedHQ; t.wrapMode = assetPath.Contains("ziemia_") || assetPath.Contains("calosc") || assetPath.Contains("lej") || assetPath.Contains("las_c_") ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
     }
 }

@@ -7,7 +7,13 @@ using UnityEngine.Rendering;
 public class Dane
 {
     public class Grupa { public string nazwa; public int siatka; public Egz[] egz; }
-    public class Drzewo { public string nazwa; public int[] czesci; public float[] d; }
+    /// <summary>The forest (las.bytes, written by narzedzia/unity_las.py): plants in one list, each level of detail cut into cells of the map.</summary>
+    public class Las
+    {
+        public class Komorka { public int start, ile; public bool cien; public Bounds g; }
+        public class Poziom { public int siatka; public float od, doo; public Komorka[] kom; }
+        public Material[] materialy; public Mesh[] siatki; public int[][] matSiatki; public Poziom[] poziomy; public float[] egz; public byte[] maska;
+    }
     public class Pojazd { public int[] siatki; public Vector3 wieza, lufa, wylot; }
     public class Klip { public int klatki; public float[] d; }
     public class Zolnierz { public int siatka; public int[] rodzic; public Vector3[] skala; public Matrix4x4 korzen; public Matrix4x4[] wiazania; public Klip[] klipy; public string[] nazwy; }
@@ -17,7 +23,7 @@ public class Dane
 
     public Vector2 srodek; public float pol; public Vector3 slonce;
     public float[] wys; public Material[] materialy; public Mesh[] siatki; public int[][] matSiatki;
-    public Grupa[] grupy; public Drzewo[] drzewa; public System.Collections.Generic.Dictionary<string, Pojazd> pojazdy = new(); public Zolnierz[] zolnierze;
+    public Grupa[] grupy; public System.Collections.Generic.Dictionary<string, Pojazd> pojazdy = new(); public Zolnierz[] zolnierze;
     public float hz; public int klatek; public Jednostka[] jednostki; public Zdarzenie[] zdarzenia;
     BinaryReader r;
 
@@ -32,6 +38,39 @@ public class Dane
         var d = new Dane(); var t = Resources.Load<TextAsset>("dane/swiat");
         using (d.r = new BinaryReader(new MemoryStream(t.bytes))) d.Czytaj();
         Resources.UnloadAsset(t); return d;
+    }
+
+    public static Las WczytajLas()
+    {
+        var d = new Dane(); var t = Resources.Load<TextAsset>("dane/las"); Las l; using (d.r = new BinaryReader(new MemoryStream(t.bytes))) l = d.CzytajLas(); Resources.UnloadAsset(t); return l;
+    }
+
+    Las CzytajLas()
+    {
+        if (r.ReadInt32() != 0x4C41) throw new Exception("las.bytes: zly plik"); var l = new Las(); var sh = Resources.Load<Shader>("shadery/Las"); int n = r.ReadInt32(); l.materialy = new Material[n];
+        for (int i = 0; i < n; i++)
+        {
+            var m = l.materialy[i] = new Material(sh); Texture2D T(string x) { var t = Resources.Load<Texture2D>("tex/" + x); if (!t) Debug.LogError("brak tekstury " + x); return t; }
+            m.SetTexture("_TexK", T(r.ReadString())); m.SetTexture("_TexN", T(r.ReadString())); int rodz = r.ReadInt32(); var p = F(8); // 0 leaves, 1 bark, 2 undergrowth, 3 distant pictures
+            if (rodz > 0) m.EnableKeyword(rodz == 1 ? "PIEN" : rodz == 2 ? "RUNO" : "DAL"); m.SetFloat("_Strony", rodz == 1 ? 2 : 0); m.SetFloat("_A2C", rodz == 1 ? 0 : 1);
+            m.SetFloat("_Wiatr", p[0]); m.SetFloat("_Przeswit", p[1]); m.SetFloat("_Od", p[2]); m.SetFloat("_Do", p[3]); m.SetFloat("_R", p[4]); m.SetVector("_H", new Vector4(p[5], p[6], 0, 0)); m.SetFloat("_Wys", p[7]);
+        }
+        n = r.ReadInt32(); l.siatki = new Mesh[n]; l.matSiatki = new int[n][];
+        for (int i = 0; i < n; i++)
+        {
+            int v = r.ReadInt32(); var m = l.siatki[i] = new Mesh { name = "las" + i, indexFormat = IndexFormat.UInt32, vertices = V3(F(v * 3)), normals = V3(F(v * 3)) }; var u = F(v * 2); var a = F(v); var uv = new Vector2[v]; var ao = new Vector2[v];
+            for (int q = 0; q < v; q++) { uv[q] = new Vector2(u[q * 2], u[q * 2 + 1]); ao[q] = new Vector2(a[q], 0); }
+            m.uv = uv; m.uv2 = ao; int s = r.ReadInt32(); m.subMeshCount = s; l.matSiatki[i] = new int[s]; for (int q = 0; q < s; q++) { l.matSiatki[i][q] = r.ReadInt32(); m.SetIndices(I(r.ReadInt32()), MeshTopology.Triangles, q); }
+            m.UploadMeshData(true);
+        }
+        n = r.ReadInt32(); var poz = new System.Collections.Generic.List<Las.Poziom>();
+        for (int i = 0; i < n; i++)
+            for (int k = r.ReadInt32(); k > 0; k--)
+            {
+                var p = new Las.Poziom { siatka = r.ReadInt32(), kom = new Las.Komorka[r.ReadInt32()], od = r.ReadSingle(), doo = r.ReadSingle() }; poz.Add(p);
+                for (int q = 0; q < p.kom.Length; q++) p.kom[q] = new Las.Komorka { start = r.ReadInt32(), ile = r.ReadInt32(), cien = r.ReadInt32() == 1, g = new Bounds { center = V(), extents = V() } };
+            }
+        l.poziomy = poz.ToArray(); l.egz = F(r.ReadInt32() * 16); l.maska = r.ReadBytes(512 * 512); if (r.BaseStream.Position != r.BaseStream.Length) throw new Exception("las.bytes: zostaly dane"); return l;
     }
 
     void Czytaj()
@@ -69,8 +108,6 @@ public class Dane
             var g = grupy[i] = new Grupa { nazwa = r.ReadString(), siatka = r.ReadInt32() }; int k = r.ReadInt32(); var f = F(k * 15); g.egz = new Egz[k];
             for (int q = 0; q < k; q++) { int o = q * 15; g.egz[q] = new Egz { r0 = W(f, o), r1 = W(f, o + 4), r2 = W(f, o + 8), kol = new Vector4(f[o + 12], f[o + 13], f[o + 14], 1) }; }
         }
-        n = r.ReadInt32(); drzewa = new Drzewo[n];
-        for (int i = 0; i < n; i++) { drzewa[i] = new Drzewo { nazwa = r.ReadString(), czesci = I(5) }; drzewa[i].d = F(r.ReadInt32() * 9); }
         n = r.ReadInt32();
         for (int i = 0; i < n; i++) { string k = r.ReadString(); pojazdy[k] = new Pojazd { siatki = I(3), wieza = V(), lufa = V(), wylot = V() }; }
         n = r.ReadInt32(); zolnierze = new Zolnierz[n];

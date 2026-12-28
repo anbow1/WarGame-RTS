@@ -279,8 +279,9 @@ Przy okazji balansu na trudnym poziomie:
 - Użytkownik chce porównać Godota i Unity z obecną grą (wcześniejsza decyzja „zostajemy przy obecnym kodzie” jest przez to otwarta). iPad zostaje na obecnej grze.
 - Wszystko w `proba-silnikow/` (opis w `README.md`): ta sama wieś i ta sama nagrana bitwa 120 s w obu silnikach, tylko do oglądania.
 - Godot 4.8: gotowy, program na Windows wysłany użytkownikowi. Unity 6000.3 (URP): kod gotowy, buduje go GitHub (`silnik-unity.yml`) dopiero po dodaniu sekretów `UNITY_LICENSE`, `UNITY_EMAIL`, `UNITY_PASSWORD`.
-- Unity zbudowało się na GitHubie (Windows i Linux). Pierwsze zdjęcia miały czarne domy i drzewa: kopiowany materiał gubił kolor, bo shader go nie wymieniał. Poprawione w kodzie, wymaga nowego przebiegu.
+- Unity zbudowało się na GitHubie (Windows i Linux). Pierwsze zdjęcia miały czarne domy i drzewa: kopiowany materiał gubił kolor, bo shader go nie wymieniał. Poprawione i sprawdzone na zdjęciach z prawdziwego Windowsa.
 - Nowy las w Godocie: 9 drzew i krzaków, paprocie, pniaki, kłody, głazy, trawa i ściółka z Poly Haven (CC0). Lekkie wersje robią `narzedzia/wypiecz-las.py` i `wypiecz-runo.py`, wynik leży w `dane/las/`. Każde drzewo samo wybiera poziom szczegółów w shaderze (`las*.gdshader`, `oko_g`), kod sceny w `godot/las.gd`.
+- Ten sam las w Unity: `narzedzia/unity_las.py` robi z `dane/las/` plik `las.bytes` i tekstury, rysuje go `Las.shader`, sceną zajmuje się `Gra.Las()`. Miejsca roślin są wspólne (`dane/las/miejsca.npz`, zapisuje je `zapisz-miejsca.py` z Godota). Wygląd sprawdzony lokalnie tylko podglądem z tych samych shaderów, bez domów i wojska.
 - Potem: te same ujęcia obok siebie i zalecenie.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)

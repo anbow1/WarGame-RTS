@@ -42,7 +42,9 @@ func _ready() -> void:
 	wysokosci = FileAccess.get_file_as_bytes("res://dane/wysokosci.f32").to_float32_array()
 	wys_tex = ImageTexture.create_from_image(Image.create_from_data(1025, 1025, false, Image.FORMAT_RF, wysokosci.to_byte_array()))
 	cel = Vector3(mapa.srodek[0], 0, mapa.srodek[1])
-	_swiatlo(); las = preload("res://las.gd").new(); add_child(las); las.zbuduj(self); _teren(); _czesci(); las.rysuj(); _trawa(); _efekty_przygotuj(); _wojsko(); _hud()
+	_swiatlo(); las = preload("res://las.gd").new(); add_child(las); las.zbuduj(self); _teren(); _czesci()
+	if args.has("miejsca"): las.zapisz(args.miejsca); set_process(false); get_tree().quit(); return
+	las.rysuj(); _trawa(); _efekty_przygotuj(); _wojsko(); _hud()
 	kam = Camera3D.new(); kam.fov = 42; kam.near = 0.5; kam.far = 9000; add_child(kam); kam.make_current()
 	jakosc(int(args.get("jakosc", "3")))
 	print("wczytane ms ", Time.get_ticks_msec() - t0)

@@ -7,7 +7,7 @@ name: Próba silnika Unity
 on:
   push:
     branches: ['claude/**']
-    paths: ['proba-silnikow/unity/**', 'proba-silnikow/dane/**', 'proba-silnikow/narzedzia/przygotuj-unity.py', '.github/workflows/silnik-unity.yml']
+    paths: ['proba-silnikow/unity/**', 'proba-silnikow/dane/**', 'proba-silnikow/narzedzia/przygotuj-unity.py', 'proba-silnikow/narzedzia/unity_las.py', 'proba-silnikow/narzedzia/miejsca.py', '.github/workflows/silnik-unity.yml']
   workflow_dispatch:
 
 permissions:
@@ -91,7 +91,7 @@ jobs:
   zdjecia:
     needs: program
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 50
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -105,7 +105,7 @@ jobs:
           if (-not $exe) { throw 'no program' }
           $log = Join-Path (Get-Location) 'gra.log'; $out = Join-Path (Get-Location) 'zdjecia'
           $p = Start-Process -PassThru -FilePath $exe.FullName -ArgumentList '-screen-fullscreen','0','-screen-width','1280','-screen-height','720','-force-driver-type-warp','-logFile',$log,"--zdjecie=$out"
-          if (-not $p.WaitForExit(1200000)) { $p.Kill(); Write-Host 'stopped after 20 minutes' }
+          if (-not $p.WaitForExit(2400000)) { $p.Kill(); Write-Host 'stopped after 40 minutes' }
           Select-String -Path $log -Pattern 'PROBA|Exception|rror' | Select-Object -First 60 | ForEach-Object { $_.Line }
           if ((Get-ChildItem $out -Filter *.png -ErrorAction SilentlyContinue).Count -lt 5) { exit 1 }
 

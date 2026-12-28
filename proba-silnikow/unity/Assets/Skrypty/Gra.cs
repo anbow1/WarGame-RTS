@@ -13,12 +13,12 @@ using Random = UnityEngine.Random;
 /// </summary>
 public class Gra : MonoBehaviour
 {
-    class Partia { public Mesh siatka; public int pod, start, ile; public RenderParams rp; public Vector3 srodek; public float od, doo; }
+    class Partia { public Mesh siatka; public int pod, start, ile; public RenderParams rp; public Vector3 srodek; public float od, doo, zapas; }
     class Czlowiek { public Transform t; public Transform[] kosci; public int klip = -1; public float czas; public SkinnedMeshRenderer r; }
     class Jedn { public Dane.Jednostka u; public bool zyje = true; public Transform t, wieza, lufa; public Vector3 baza, wylot, norm = Vector3.up; public float odrzut; public ParticleSystem kurz; public List<MeshRenderer> siatki = new(); public Czlowiek[] ludzie; public Dane.Zolnierz wzor; }
 
-    static readonly string[] Widoki = { "wies:73.5:-3150:1900:260:0.75", "czolgi:73.5:-3118:1968:60:0.4", "wrak:77.5:-3100:1955:70:2.6", "piechota:50:-3367:2097:12:0.75", "atak:28:-3300:2120:60:0.4" };
-    Dane d; readonly List<Partia> partie = new(); readonly List<Jedn> jedn = new(); GraphicsBuffer egz; Texture2D wysTex;
+    static readonly string[] Widoki = { "wies:73.5:-3150:1900:260:0.75", "czolgi:73.5:-3118:1968:60:0.4", "wrak:77.5:-3100:1955:70:2.6", "piechota:50:-3367:2097:12:0.75", "atak:28:-3300:2120:60:0.4", "las:60:-3395:1860:16:2.6" };
+    Dane d; readonly List<Partia> partie = new(); readonly List<Jedn> jedn = new(); GraphicsBuffer egz, egzLas; Texture2D wysTex; float zasieg = 1; int kep = 260000;
     Camera kam; Light slonce; float czas; bool pauza, film; int nrZd, jakosc = 3; Vector3 cel; float odl = 260, kat = -0.75f; Material trawa, dym, ogien, zniszczony, smuga, lej; RenderParams rpTrawa; Mesh kepa;
     readonly Dictionary<string, AudioClip> dzwieki = new(); readonly List<Light> plomienie = new(); bool cicho, zdjecia; Vector3 myszka; float fps = 60; GUIStyle styl; Shader sObiekt;
 
@@ -28,12 +28,12 @@ public class Gra : MonoBehaviour
     {
         float t0 = Time.realtimeSinceStartup; Random.InitState(5); d = Dane.Wczytaj(); sObiekt = Resources.Load<Shader>("shadery/Obiekt");
         zdjecia = Arg("zdjecie") != null; cicho = zdjecia || Arg("cicho") != null; Application.targetFrameRate = -1; QualitySettings.vSyncCount = 0;
-        cel = new Vector3(d.srodek.x, 0, d.srodek.y); Swiatlo(); Teren(); Obiekty(); Trawa(); Efekty(); Wojsko(); Jakosc(int.Parse(Arg("jakosc") ?? "3")); Kamera(0);
+        cel = new Vector3(d.srodek.x, 0, d.srodek.y); Swiatlo(); Teren(); Obiekty(); Las(); Trawa(); Efekty(); Wojsko(); Jakosc(int.Parse(Arg("jakosc") ?? "3")); Kamera(0);
         Debug.Log($"PROBA wczytane {Time.realtimeSinceStartup - t0:0.0} s, partii {partie.Count}, karta {SystemInfo.graphicsDeviceName} {SystemInfo.graphicsDeviceType}");
         if (zdjecia) StartCoroutine(Zdjecia(Arg("zdjecie")));
     }
 
-    void OnDestroy() => egz?.Dispose();
+    void OnDestroy() { egz?.Dispose(); egzLas?.Dispose(); }
 
     IEnumerator Zdjecia(string folder)
     {
@@ -58,12 +58,12 @@ public class Gra : MonoBehaviour
         var u = kam.GetUniversalAdditionalCameraData(); u.renderPostProcessing = true; u.renderShadows = true; u.dithering = true;
         var v = new GameObject("Obraz").AddComponent<Volume>(); v.isGlobal = true; var p = ScriptableObject.CreateInstance<VolumeProfile>(); v.profile = p;
         var t = p.Add<Tonemapping>(true); t.mode.Override(TonemappingMode.Neutral); var b = p.Add<Bloom>(true); b.threshold.Override(1.3f); b.intensity.Override(0.35f); b.scatter.Override(0.6f); b.highQualityFiltering.Override(true);
-        var c = p.Add<ColorAdjustments>(true); c.postExposure.Override(-0.15f); c.contrast.Override(8); c.saturation.Override(6);
+        var c = p.Add<ColorAdjustments>(true); c.postExposure.Override(-0.05f); c.contrast.Override(20); c.saturation.Override(12);
     }
 
     void Jakosc(int q)
     {
-        jakosc = q; var a = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline; a.renderScale = q == 1 ? 0.67f : 1; a.msaaSampleCount = q == 3 ? 4 : q == 2 ? 2 : 1; a.shadowDistance = q == 1 ? 400 : 900;
+        jakosc = q; zasieg = q == 1 ? 0.5f : q == 2 ? 0.8f : 1; kep = q == 1 ? 70000 : q == 2 ? 160000 : 260000; var a = (UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline; a.renderScale = q == 1 ? 0.67f : 1; a.msaaSampleCount = q == 3 ? 4 : q == 2 ? 2 : 1; a.shadowDistance = q == 1 ? 400 : 900;
         slonce.shadows = q == 1 ? LightShadows.Hard : LightShadows.Soft; kam.GetUniversalAdditionalCameraData().antialiasing = q == 3 ? AntialiasingMode.None : AntialiasingMode.FastApproximateAntialiasing;
     }
 
@@ -76,6 +76,7 @@ public class Gra : MonoBehaviour
     {
         var m = new Material(Resources.Load<Shader>("shadery/Teren")); ZiemiaMat(m); m.SetTexture("_Calosc", Resources.Load<Texture2D>("tex/kolor_calosc"));
         m.SetTexture("_TrawaK", Resources.Load<Texture2D>("tex/meadow_col")); m.SetTexture("_TrawaN", Resources.Load<Texture2D>("tex/meadow_nrm")); m.SetTexture("_GlebaK", Resources.Load<Texture2D>("tex/mud_col")); m.SetTexture("_GlebaN", Resources.Load<Texture2D>("tex/mud_nrm"));
+        foreach (var (n0, f) in new[] { ("_Mech", "01"), ("_Igly", "03") }) { m.SetTexture(n0 + "K", Resources.Load<Texture2D>($"tex/las_r_forrest_ground_{f}_k")); m.SetTexture(n0 + "N", Resources.Load<Texture2D>($"tex/las_r_forrest_ground_{f}_nrm")); }
         const int N = 129; var ind = new int[(N - 1) * (N - 1) * 6]; int n = 0;
         for (int j = 0; j < N - 1; j++) for (int i = 0; i < N - 1; i++) { int o = j * N + i; ind[n++] = o; ind[n++] = o + N; ind[n++] = o + 1; ind[n++] = o + 1; ind[n++] = o + N; ind[n++] = o + N + 1; }
         for (int b = 0; b < 8; b++)
@@ -121,41 +122,35 @@ public class Gra : MonoBehaviour
                 partie.Add(new Partia { siatka = s, pod = q, start = start, ile = e.Count, srodek = srodek, od = od, doo = doo, rp = new RenderParams(Inst(d.matSiatki[siatka][q], wiatr, przeswit, prog)) { worldBounds = g, matProps = b, receiveShadows = true, shadowCastingMode = cien ? ShadowCastingMode.On : ShadowCastingMode.Off } });
             }
         }
-        foreach (var g in d.grupy)
-        {
-            if (!g.nazwa.StartsWith("krzak")) { Dodaj(g.siatka, new List<Dane.Egz>(g.egz), 0, 0, 0, 1e9f, true); continue; }
-            var kom = new Dictionary<Vector2Int, List<Dane.Egz>>(); foreach (var e in g.egz) Komorka(kom, e.r0.w, e.r2.w, 96, 0).Add(e);
-            foreach (var e in kom.Values) if (g.nazwa.EndsWith("full")) Dodaj(g.siatka, e, 1.2f, 0.4f, 0, 260, true); else Dodaj(g.siatka, e, 1.2f, 0.4f, 260, 2200, true);
-        }
-        foreach (var r in d.drzewa)
-        {
-            var blisko = new Dictionary<Vector2Int, List<Dane.Egz>>(); var daleko = new Dictionary<Vector2Int, List<Dane.Egz>>(); float prz = r.nazwa == "brzoza" ? 0.45f : 0.25f;
-            for (int o = 0; o < r.d.Length; o += 9)
-            {
-                float a = r.d[o + 3], s = r.d[o + 4], h = r.d[o + 5], cs = Mathf.Cos(a) * s, sn = Mathf.Sin(a) * s, x = r.d[o], z = r.d[o + 2];
-                var e = new Dane.Egz { r0 = new Vector4(cs, 0, sn, x), r1 = new Vector4(0, h, 0, r.d[o + 1]), r2 = new Vector4(-sn, 0, cs, z), kol = new Vector4(r.d[o + 6], r.d[o + 7], r.d[o + 8], 1) };
-                if (Mathf.Max(Mathf.Abs(x - d.srodek.x), Mathf.Abs(z - d.srodek.y)) < 1100) { Komorka(blisko, x, z, 128, 0).Add(e); Komorka(daleko, x, z, 128, 1000).Add(e); } else Komorka(daleko, x, z, 512, 0).Add(e);
-            }
-            foreach (var e in blisko.Values) { Dodaj(r.czesci[0], e, 0.35f, prz, 0, 230, true); Dodaj(r.czesci[1], e, 0, 0, 0, 230, true); Dodaj(r.czesci[2], e, 0.35f, prz, 230, 700, true); Dodaj(r.czesci[3], e, 0, 0, 230, 700, true); }
-            foreach (var k in daleko) Dodaj(r.czesci[4], k.Value, 0.35f, prz, k.Key.x > 500 ? 700 : 0, 1e9f, k.Key.x > 500, 0.38f);
-        }
-        egz = new GraphicsBuffer(GraphicsBuffer.Target.Structured, wsz.Count, 64); egz.SetData(wsz); Shader.SetGlobalBuffer("_Egz", egz); foreach (var p in partie) p.rp.matProps.SetBuffer("_Egz", egz);
+        foreach (var g in d.grupy) Dodaj(g.siatka, new List<Dane.Egz>(g.egz), 0, 0, 0, 1e9f, true);
+        egz = new GraphicsBuffer(GraphicsBuffer.Target.Structured, wsz.Count, 64); egz.SetData(wsz); foreach (var p in partie) p.rp.matProps.SetBuffer("_Egz", egz);
     }
 
-    static List<Dane.Egz> Komorka(Dictionary<Vector2Int, List<Dane.Egz>> k, float x, float z, float bok, int plus)
+    // Trees, bushes and undergrowth: each plant picks its level of detail in the shader, here whole cells are only skipped when none of theirs can need it.
+    void Las()
     {
-        var i = new Vector2Int(plus + Mathf.FloorToInt(x / bok), plus + Mathf.FloorToInt(z / bok)); if (!k.TryGetValue(i, out var l)) k[i] = l = new List<Dane.Egz>(); return l;
+        var l = Dane.WczytajLas(); egzLas = new GraphicsBuffer(GraphicsBuffer.Target.Structured, l.egz.Length / 16, 64); egzLas.SetData(l.egz);
+        foreach (var p in l.poziomy)
+            foreach (var k in p.kom)
+                for (int q = 0; q < l.siatki[p.siatka].subMeshCount; q++)
+                {
+                    var b = new MaterialPropertyBlock(); b.SetInt("_Start", k.start); b.SetBuffer("_Egz", egzLas);
+                    partie.Add(new Partia { siatka = l.siatki[p.siatka], pod = q, start = k.start, ile = k.ile, srodek = k.g.center, zapas = k.g.extents.magnitude, od = p.od / 1.06f, doo = p.doo / 0.94f, rp = new RenderParams(l.materialy[l.matSiatki[p.siatka][q]]) { worldBounds = k.g, matProps = b, receiveShadows = true, shadowCastingMode = k.cien ? ShadowCastingMode.On : ShadowCastingMode.Off } });
+                }
+        var m = new Texture2D(512, 512, TextureFormat.R8, false, true) { wrapMode = TextureWrapMode.Clamp }; m.SetPixelData(l.maska, 0); m.Apply(false, true); Shader.SetGlobalTexture("_LasMaska", m); Shader.SetGlobalVector("_LasSrodek", new Vector4(d.srodek.x, d.srodek.y, 0, 0));
     }
 
     void Trawa()
     {
-        var v = new List<Vector3>(); var t = new List<int>();
-        for (int i = 0; i < 6; i++)
+        // a tuft: three crossed photographs of real grass
+        var v = new List<Vector3>(); var uv = new List<Vector2>(); var t = new List<int>();
+        for (int i = 0; i < 3; i++)
         {
-            float a = i * 1.05f, r = 0.16f + 0.08f * (i % 3); var p = new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r); var s = new Vector3(-Mathf.Sin(a), 0, Mathf.Cos(a)) * 0.03f;
-            v.Add(p - s); v.Add(p + s); v.Add(p * 1.9f + new Vector3(0, 0.36f + 0.12f * (i % 2), 0)); t.Add(i * 3); t.Add(i * 3 + 1); t.Add(i * 3 + 2);
+            float a = i * Mathf.PI / 3 + 0.2f; var x = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * 0.5f; var o = new Vector3(-Mathf.Sin(a), 0, Mathf.Cos(a)) * 0.06f * (i - 1); int n = v.Count;
+            foreach (var (p, q) in new[] { (-1, 0), (1, 0), (1, 1), (-1, 1) }) { v.Add(x * p + Vector3.up * q + o); uv.Add(new Vector2(p * 0.5f + 0.5f, q)); }
+            t.AddRange(new[] { n, n + 1, n + 2, n, n + 2, n + 3 });
         }
-        kepa = new Mesh { vertices = v.ToArray(), triangles = t.ToArray() }; trawa = new Material(Resources.Load<Shader>("shadery/Trawa")); ZiemiaMat(trawa); trawa.SetTexture("_Wys", wysTex); trawa.SetFloat("_Zasieg", 80);
+        kepa = new Mesh { vertices = v.ToArray(), uv = uv.ToArray(), triangles = t.ToArray() }; trawa = new Material(Resources.Load<Shader>("shadery/Trawa")); ZiemiaMat(trawa); trawa.SetTexture("_Wys", wysTex); trawa.SetTexture("_Tex", Resources.Load<Texture2D>("tex/las_c_trawa_k")); trawa.SetFloat("_Zasieg", 75);
         rpTrawa = new RenderParams(trawa) { receiveShadows = true, shadowCastingMode = ShadowCastingMode.Off, worldBounds = new Bounds(Vector3.zero, Vector3.one * 9000) };
     }
 
@@ -386,8 +381,9 @@ public class Gra : MonoBehaviour
 
     void Rysuj()
     {
-        var o = kam.transform.position; foreach (var p in partie) { float r = Vector3.Distance(o, p.srodek); if (r >= p.od && r < p.doo) Graphics.RenderMeshPrimitives(p.rp, p.siatka, p.pod, p.ile); }
-        trawa.SetVector("_Oko", o); if (jakosc > 1) Graphics.RenderMeshPrimitives(rpTrawa, kepa, 0, 160000);
+        var o = kam.transform.position; Shader.SetGlobalVector("_OkoG", new Vector4(o.x, o.y, o.z, zasieg));
+        foreach (var p in partie) { float r = Vector3.Distance(o, p.srodek); if (r + p.zapas >= p.od * zasieg && r - p.zapas < p.doo * zasieg) Graphics.RenderMeshPrimitives(p.rp, p.siatka, p.pod, p.ile); }
+        Graphics.RenderMeshPrimitives(rpTrawa, kepa, 0, kep);
     }
 
     void OnGUI()

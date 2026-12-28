@@ -10,6 +10,7 @@ Shader "Proba/Teren"
         TEXTURE2D(_Calosc); SAMPLER(sampler_Calosc);
         TEXTURE2D(_Z0); SAMPLER(sampler_Z0); TEXTURE2D(_Z1); TEXTURE2D(_Z2); TEXTURE2D(_Z3);
         TEXTURE2D(_TrawaK); SAMPLER(sampler_TrawaK); TEXTURE2D(_TrawaN); TEXTURE2D(_GlebaK); TEXTURE2D(_GlebaN);
+        TEXTURE2D(_MechK); TEXTURE2D(_MechN); TEXTURE2D(_IglyK); TEXTURE2D(_IglyN);
         float4 _Srodek; // x, z, half of the square
         struct We { float4 p : POSITION; float3 n : NORMAL; };
         struct Wy { float4 cs : SV_POSITION; float3 wp : TEXCOORD0; float3 n : TEXCOORD1; };
@@ -43,8 +44,17 @@ Shader "Proba/Teren"
                 float l = dot(fk, float3(0.3, 0.6, 0.1));
                 c *= lerp(1.0, clamp(0.35 + l / lerp(0.13, 0.11, zielen) * 0.65, 0.4, 1.9), (1.0 - smoothstep(40.0, 260.0, d)) * 0.75);
                 float2 dn = lerp(SAMPLE_TEXTURE2D(_GlebaN, sampler_TrawaK, t * 0.8).rg, SAMPLE_TEXTURE2D(_TrawaN, sampler_TrawaK, t).rg, zielen) * 2.0 - 1.0;
+                // forest floor: moss with twigs and patches of dry needles, with a ragged edge
+                float lm = Las(i.wp.xz); float2 a = i.wp.xz / 3.7, ax = ddx(a), ay = ddy(a);
+                if (lm > 0.01)
+                {
+                    float pl = smoothstep(0.42, 0.7, SAMPLE_TEXTURE2D_GRAD(_MechK, sampler_TrawaK, i.wp.xz / 47.0, ax * 0.08, ay * 0.08).r * 1.5 + SAMPLE_TEXTURE2D_GRAD(_MechK, sampler_TrawaK, i.wp.zx / 13.0, ax * 0.28, ay * 0.28).r * 0.9) * 0.75;
+                    float3 lk = lerp(SAMPLE_TEXTURE2D_GRAD(_MechK, sampler_TrawaK, a, ax, ay).rgb * float3(0.55, 0.68, 0.45), SAMPLE_TEXTURE2D_GRAD(_IglyK, sampler_TrawaK, a * 1.3, ax * 1.3, ay * 1.3).rgb * float3(0.42, 0.4, 0.36), pl);
+                    float br = smoothstep(0.25, 0.6, lm + (l - 0.12) * 1.5); c = lerp(c, lk, br);
+                    dn = lerp(dn, lerp(SAMPLE_TEXTURE2D_GRAD(_MechN, sampler_TrawaK, a, ax, ay).rg, SAMPLE_TEXTURE2D_GRAD(_IglyN, sampler_TrawaK, a * 1.3, ax * 1.3, ay * 1.3).rg, pl) * 2.0 - 1.0, br);
+                }
                 float3 n = normalize(normalize(i.n) + float3(dn.x, 0, dn.y) * 0.9 * (1.0 - smoothstep(60.0, 420.0, d)));
-                return Oswietl(i.wp, i.cs, n, c, 0.08, 0, 0);
+                _Matowe = true; return Oswietl(i.wp, i.cs, n, c, 0.08, 0, 0, Polmrok(lm, 0));
             }
             ENDHLSL
         }

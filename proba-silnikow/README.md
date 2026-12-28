@@ -13,5 +13,6 @@ Modele i tekstury lasu: Poly Haven (polyhaven.com), licencja CC0: fir_tree_01, p
 ## Unity
 
 - `narzedzia/przygotuj-unity.py` – zamienia te same dane i modele na pliki dla Unity (`pip install numpy pillow`).
+- Las: `narzedzia/unity_las.py` (wołane przez `przygotuj-unity.py`) bierze te same drzewa, runo i trawę z `dane/las/`. Miejsca wszystkich roślin są w `dane/las/miejsca.npz`; po zmianie lasu w Godocie zapisuje je `narzedzia/zapisz-miejsca.py ścieżka/do/godot`.
 - `unity/` – projekt Unity 6000.3 (URP). `Buduj.Wszystko` ustawia projekt od zera i składa program na Windows i Linuxa.
 - Buduje GitHub: `.github/workflows/silnik-unity.yml`, potrzebne sekrety repo `UNITY_LICENSE` (treść pliku `Unity_lic.ulf`), `UNITY_EMAIL`, `UNITY_PASSWORD`. Wynik: `program-unity`, `program-unity-linux` i `zdjecia-unity` przy przebiegu.

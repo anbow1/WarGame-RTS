@@ -8,6 +8,7 @@ Needs: numpy, Pillow."""
 import io, json, os, shutil, struct, sys
 import numpy as np
 from PIL import Image
+import unity_las
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); PUB = os.path.join(ROOT, '..', 'public'); DANE = os.path.join(ROOT, 'dane')
 RES = os.path.join(ROOT, 'unity', 'Assets', 'Resources')
@@ -71,21 +72,16 @@ def siatka(g, nazwa, mesh, mat0, skora=False):
     siatki.append((nazwa, np.concatenate(poz), np.concatenate(nor), np.concatenate(uv), np.concatenate(kol), sub, (np.concatenate(jo), np.concatenate(we)) if skora else None)); return len(siatki) - 1
 
 
-# ---- parts of the village, trees
+# ---- parts of the village (the trees and bushes come from unity_las.py)
 g = Glb(os.path.join(DANE, 'czesci.glb')); m0 = len(materialy)
 for m in g.j['materials']: material(g, 'czesc', m)
-czesci = {n['name']: siatka(g, 'czesc_' + n['name'], n['mesh'], m0) for n in g.j['nodes'] if 'mesh' in n}
+czesci = {n['name']: siatka(g, 'czesc_' + n['name'], n['mesh'], m0) for n in g.j['nodes'] if 'mesh' in n and not n['name'].startswith(('drzewo', 'krzak'))}
 uklad = json.load(open(os.path.join(DANE, 'uklad.json'))); grupy = []
 S = np.diag([1, 1, -1, 1.0])
 for n, u in uklad.items():
-    if u['grupa'].startswith('drzewo') or n not in czesci: continue
+    if u['grupa'].startswith(('drzewo', 'krzak')) or n not in czesci: continue
     m = np.array(u['m']).reshape(-1, 4, 4).transpose(0, 2, 1); m = S @ m @ S; c = np.array(u['c']).reshape(-1, 3) if u['c'] else np.ones((len(m), 3))
     grupy.append((u['grupa'], czesci[n], np.concatenate([m[:, :3, :].reshape(-1, 12), c], 1)))
-drzewa = []
-for r in ('swierk1', 'swierk2', 'brzoza'):
-    d = np.fromfile(os.path.join(DANE, 'drzewa_%s.f32' % r), '<f4').reshape(-1, 9).copy(); d[:, 2] *= -1; d[:, 3] *= -1
-    cz = {k: next((i for n, i in czesci.items() if n.startswith('drzewo_%s_%s' % (r, k))), -1) for k in ('full_korona', 'full_pien', 'lite_korona', 'lite_pien', 'daleko')}
-    drzewa.append((r, list(cz.values()), d))
 
 # ---- vehicles
 pojazdy = {}
@@ -173,8 +169,6 @@ for n, p, no, uv, k, sub, sk in siatki:
     if sk: w.ia(sk[0]); w.fa(sk[1])
 w.i(len(grupy))
 for n, s, d in grupy: w.s(n); w.i(s, len(d)); w.fa(d)
-w.i(len(drzewa))
-for n, cz, d in drzewa: w.s(n); w.i(*cz); w.i(len(d)); w.fa(d)
 w.i(len(pojazdy))
 for n, (s, p) in pojazdy.items(): w.s(n); w.i(*s); [w.f(*q) for q in p]
 w.i(len(ludzie))
@@ -198,3 +192,4 @@ for f in ('meadow', 'mud'):
     for k in ('col', 'nrm'): shutil.copy(os.path.join(PUB, 'textures/ground', '%s_%s.jpg' % (f, k)), os.path.join(RES, 'tex'))
 Image.open(os.path.join(PUB, 'textures/decals/crater.webp')).convert('RGBA').save(os.path.join(RES, 'tex/lej.png'))
 for s in 'cannon1 cannon2 cannon3 blast1 blast2 blast3 gun1 gun2 mg1 mg2 mg3 rifle1 rifle2 rifle3 howitzer1 rocket1 wreck1 birds'.split(): shutil.copy(os.path.join(PUB, 'sounds', s + '.mp3'), os.path.join(RES, 'dzwiek'))
+unity_las.zapisz(Pisz, RES, mapa['srodek'])
