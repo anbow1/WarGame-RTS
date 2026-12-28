@@ -3,7 +3,7 @@
 // infantryModels.ts). Each man is an instance with his own clip, playback time, cross-fade and
 // facing. Men are placed where the simulation puts them (squad position plus the man's offset) and
 // the clip comes from the squad's state (pickInfantryAnim); stationary men now and then reload
-// after a burst or throw (pickInfantryAction). Men outside the camera frustum are skipped.
+// after a burst or throw (pickInfantryAction). Men step aside for vehicles (stepAside.ts). Men outside the camera frustum are skipped.
 
 import * as THREE from 'three';
 import { COVER } from '../map/gameMap';
@@ -14,6 +14,7 @@ import {
   pickInfantryMesh, reloadsAfterBurst, TO_PRONE, TO_STAND,
 } from './infantryAnim';
 import { infantryModel, type InfantryModel } from './infantryModels';
+import { type Aside, ASIDE_REACH, type Passing, stepAside } from './stepAside';
 
 /** how far men are drawn: with a far mesh in the model file, or without it */
 export const INFANTRY_RANGE_LOD = 1200;
@@ -47,6 +48,8 @@ interface ManState {
   queueProne: boolean;
   /** the queue is a reload or throw (cut short when the man moves) */
   action: boolean;
+  /** how far he stands from his place because a vehicle drives through the squad */
+  aside: Aside;
   diedAt: number;
   seed: number;
   yawInit: boolean;
@@ -229,7 +232,6 @@ export class InfantryView {
     const s = Math.sin(heading);
     const firedAgo = sim.time - u.firedAt;
     const speed = Math.abs(u.speed);
-    const stationary = speed <= 0.6;
     const hasAt = hasLauncherWeapon(u.weapons);
     const tube = u.weapons.some((w) => (w.spec.kind === 'atgm' || w.spec.kind === 'rocket') && w.ammo > 0);
     const aimYaw = heading + turret;
@@ -243,6 +245,13 @@ export class InfantryView {
         break;
       }
     }
+    const vehicles: Passing[] = [];
+    sim.hash.query(x, z, ASIDE_REACH, (o) => {
+      if (o.isInfantry || o.isAir || !o.alive) return;
+      const ox = o.prevX + (o.x - o.prevX) * alpha;
+      const oz = o.prevZ + (o.z - o.prevZ) * alpha;
+      vehicles.push({ id: o.id, x: ox, z: oz, heading: o.heading, speed: o.speed, w: o.spec.size.w, l: o.spec.size.l });
+    });
     const n = u.soldiers.length;
     for (let i = 0; i < n; i++) {
       const man = u.soldiers[i]!;
@@ -250,8 +259,15 @@ export class InfantryView {
       const alive = man.alive && u.alive;
       if (!st && !alive) continue; // already dead when first seen: no body
       if (st && !alive && st.diedAt >= 0 && time - st.diedAt > CORPSE_TIME) continue;
-      const mx = x + man.ox * c + man.oz * s;
-      const mz = z - man.ox * s + man.oz * c;
+      let mx = x + man.ox * c + man.oz * s;
+      let mz = z - man.ox * s + man.oz * c;
+      let stepSpeed = 0;
+      if (st) {
+        // a body stays where the man fell
+        if (alive) stepSpeed = stepAside(st.aside, mx, mz, vehicles, dt);
+        mx += st.aside.x;
+        mz += st.aside.z;
+      }
       const my = sim.map.groundY(mx, mz);
       if (!this.visible(mx, my + 0.9, mz, MAN_RADIUS + margin)) {
         this.stats.culled++;
@@ -264,7 +280,7 @@ export class InfantryView {
         const seed = hash01(u.id, i);
         st = {
           clip: 'idle', t: seed * 8, pv: [0, 1, 0, 0], fade: 0, yaw: heading, prone: false, queue: [], queueProne: false, action: false,
-          diedAt: -1, seed, yawInit: false, wasFiring: false, burst: 0, reloadAt: -1, nextThrow: -1, seenSmoke: u.smokeAt,
+          aside: { x: 0, z: 0, id: -1, side: 0 }, diedAt: -1, seed, yawInit: false, wasFiring: false, burst: 0, reloadAt: -1, nextThrow: -1, seenSmoke: u.smokeAt,
         };
         states[i] = st;
       }
@@ -279,10 +295,11 @@ export class InfantryView {
         // the death clip plays out and holds its last frame
         st.t += dt;
       } else {
+        const stationary = Math.max(speed, stepSpeed) <= 0.6;
         const cover = sim.map.coverAt(mx, mz);
         const pick = pickInfantryAnim({
           alive: true,
-          speed,
+          speed: Math.max(speed, stepSpeed),
           marching: u.marching,
           suppression: u.suppression,
           wasProne: st.prone,

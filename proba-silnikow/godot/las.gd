@@ -12,9 +12,13 @@ var zbior := {}           # name -> [transforms, colours]
 var gestosc := PackedFloat32Array()
 var maska: ImageTexture
 var szum := FastNoiseLite.new()
-const POLE := 128.0       # beyond the surroundings of the village the near trees are made only round the camera
-var dalsze := {}          # cell -> name -> [transforms, colours]
-var gotowe := {}          # cell -> its node
+const POLE := 32.0        # the trees are kept in cells of 32 m and turned into models only round the camera
+# side of a cell in POLE, farthest detail level it holds: small cells, because a whole cell goes to the card for one near tree
+const PIETRA := [[1, 0.0, 260.0], [2, 260.0, 620.0]]
+var pola := {}            # cell -> name -> [transforms, colours]
+var gotowe := [{}, {}]    # for each of PIETRA: cell -> its node
+var ostatnio := Vector3(1e9, 0, 0)
+var szczegol := 1.0
 var maska_dal: ImageTexture
 
 func _json(p: String) -> Dictionary: return JSON.parse_string(FileAccess.get_file_as_string("res://las/%s.json" % p))
@@ -132,15 +136,16 @@ func rysuj() -> void:
 	# cells of trees; each cell is drawn only while some of its trees can need that detail level
 	for n: String in siatki:
 		var tr0: Array = zbior[n][0]; var kol0: Array = zbior[n][1]
-		for i in tr0.size():
-			var o: Vector3 = tr0[i].origin
-			if maxf(absf(o.x - c.x), absf(o.z - c.y)) < 1024: continue
-			var k := Vector2i(floori(o.x / POLE), floori(o.z / POLE))
-			if not dalsze.has(k): dalsze[k] = {}
-			if not dalsze[k].has(n): dalsze[k][n] = [[], []]
-			dalsze[k][n][0].append(tr0[i]); dalsze[k][n][1].append(kol0[i])
+		var drzewo: bool = siatki[n].size() == 4
+		if drzewo:
+			for i in tr0.size():
+				var o: Vector3 = tr0[i].origin; var k := Vector2i(floori(o.x / POLE), floori(o.z / POLE))
+				if not pola.has(k): pola[k] = {}
+				if not pola[k].has(n): pola[k][n] = [[], []]
+				pola[k][n][0].append(tr0[i]); pola[k][n][1].append(kol0[i])
 		for p: Array in siatki[n]:
 			var kom := {}; var tr: Array = zbior[n][0]; var kol: Array = zbior[n][1]; var bok: float = p[3]; var dal: bool = p[2] > 1e8
+			if drzewo and not dal: continue
 			for i in tr.size():
 				var o: Vector3 = tr[i].origin; var bl := maxf(absf(o.x - c.x), absf(o.z - c.y)) < 1024
 				if not bl and not dal: continue
@@ -157,40 +162,52 @@ func rysuj() -> void:
 				if p[2] < 100.0 and n.begins_with("paproc"): q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				add_child(q)
 
-# Makes the near trees of the far forests before the camera comes, a few milliseconds a frame, and drops those left behind.
+# Makes the near trees before the camera comes, a few milliseconds a frame, and drops those left behind.
 func doczytaj(oko: Vector3, wszystko := false) -> void:
-	var od := Time.get_ticks_usec(); var s := Vector2(oko.x, oko.z) / POLE; var r := 8
-	if oko.y > 1100.0: return
-	var brak: Array[Vector2i] = []
-	for j in range(floori(s.y) - r, floori(s.y) + r + 1):
-		for i in range(floori(s.x) - r, floori(s.x) + r + 1):
-			var k := Vector2i(i, j)
-			if dalsze.has(k) and not gotowe.has(k): brak.append(k)
-	if brak.size() > 1: brak.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (Vector2(a) + Vector2(0.5, 0.5)).distance_squared_to(s) < (Vector2(b) + Vector2(0.5, 0.5)).distance_squared_to(s))
-	for k in brak:
-		_pole(k)
-		if not wszystko and Time.get_ticks_usec() - od > 3000: break
-	for k: Vector2i in gotowe.keys():
-		if (Vector2(k) + Vector2(0.5, 0.5)).distance_to(s) > 14.0: gotowe[k].queue_free(); gotowe.erase(k); break
+	if oko.distance_squared_to(ostatnio) < 64.0: return
+	var od := Time.get_ticks_usec(); var nad := oko.y - float(g.ziemia(oko.x, oko.z)); var pelne := true
+	for w in 2:
+		var bok: float = POLE * PIETRA[w][0]; var s := Vector2(oko.x, oko.z) / bok; var pol := Vector2(0.5, 0.5); var mam: Dictionary = gotowe[w]
+		var zas: float = PIETRA[w][2] * 1.06 * szczegol + bok * 0.71 + 40.0; var r := sqrt(maxf(0.0, zas * zas - nad * nad)) / bok; var brak: Array[Vector2i] = []
+		for j in range(floori(s.y - r), floori(s.y + r) + 1):
+			for i in range(floori(s.x - r), floori(s.x + r) + 1):
+				var k := Vector2i(i, j)
+				if not mam.has(k) and (Vector2(k) + pol).distance_to(s) <= r: brak.append(k)
+		if brak.size() > 1: brak.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (Vector2(a) + pol).distance_squared_to(s) < (Vector2(b) + pol).distance_squared_to(s))
+		for k in brak:
+			if not wszystko and Time.get_ticks_usec() - od > 3000: pelne = false; break
+			_pole(w, k)
+		for k: Vector2i in mam.keys():
+			if (Vector2(k) + pol).distance_to(s) > r + 200.0 / bok:
+				if mam[k]: mam[k].queue_free()
+				mam.erase(k)
+	if pelne: ostatnio = oko
 
-func _pole(k: Vector2i) -> void:
-	var w := Node3D.new(); gotowe[k] = w
-	for n: String in dalsze[k]:
+func _pole(w: int, k: Vector2i) -> void:
+	var ile: int = PIETRA[w][0]; var bok := POLE * ile; var razem := {}; gotowe[w][k] = null
+	for j in ile:
+		for i in ile:
+			var q := k * ile + Vector2i(i, j)
+			if not pola.has(q): continue
+			for n: String in pola[q]:
+				if not razem.has(n): razem[n] = [[], []]
+				razem[n][0].append_array(pola[q][n][0]); razem[n][1].append_array(pola[q][n][1])
+	if razem.is_empty(): return
+	var wezel := Node3D.new(); gotowe[w][k] = wezel
+	for n: String in razem:
 		for p: Array in siatki[n]:
-			if p[2] > 1e8: continue
-			var q: MultiMeshInstance3D = g._mm(p[0], dalsze[k][n][0], dalsze[k][n][1]); q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; var zapas := POLE * 0.75 + 6.0
-			if p[1] * 0.45 > zapas: q.visibility_range_begin = p[1] * 0.45 - zapas
-			q.visibility_range_end = p[2] * 1.1 + zapas; w.add_child(q)
-	add_child(w)
+			if p[2] <= PIETRA[w][1] or p[2] > PIETRA[w][2]: continue
+			var q: MultiMeshInstance3D = g._mm(p[0], razem[n][0], razem[n][1]); q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+			q.set_meta("zas", Vector3(p[1], p[2], bok * 0.71 + 12.0)); _zasieg(q); wezel.add_child(q)
+	add_child(wezel)
 
-# --miejsca=file: where everything stands, for the other engine (narzedzia/zapisz-miejsca.py)
-func zapisz(plik: String) -> void:
-	var f := FileAccess.open(plik, FileAccess.WRITE); f.store_32(siatki.size())
-	for n: String in siatki:
-		var tr: Array = zbior[n][0]; var kol: Array = zbior[n][1]; var a := PackedFloat32Array(); f.store_pascal_string(n); f.store_32(tr.size())
-		for i in tr.size():
-			var t: Transform3D = tr[i]; var k: Color = kol[i]
-			for w: Vector3 in [t.origin, t.basis.x, t.basis.y, t.basis.z]: a.append(w.x); a.append(w.y); a.append(w.z)
-			a.append(k.r); a.append(k.g); a.append(k.b)
-		f.store_buffer(a.to_byte_array())
-	f.store_buffer(maska.get_image().get_data()); f.close()
+func _zasieg(q: MultiMeshInstance3D) -> void:
+	var z: Vector3 = q.get_meta("zas"); q.visibility_range_begin = maxf(0.0, z.x * 0.94 * szczegol - z.z); q.visibility_range_end = z.y * 1.06 * szczegol + z.z
+
+# How far the detailed trees reach: the same number as lod_g in the shaders.
+func dokladnosc(x: float) -> void:
+	szczegol = x; ostatnio = Vector3(1e9, 0, 0)
+	for w in 2:
+		for k: Vector2i in gotowe[w]:
+			if gotowe[w][k]:
+				for q in gotowe[w][k].get_children(): _zasieg(q)

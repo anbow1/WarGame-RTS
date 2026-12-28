@@ -29,6 +29,7 @@ var dym_tex: Texture2D
 var ogien_tex: Texture2D
 var dzwieki := {}
 var args := {}
+var karta := RenderingServer.get_video_adapter_name() + ("   UWAGA: bez karty graficznej, liczy procesor" if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU else "")
 var rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
@@ -91,7 +92,7 @@ func jakosc(q: int) -> void:
 	srodowisko.volumetric_fog_enabled = q >= 3; srodowisko.volumetric_fog_density = 0.0001; srodowisko.volumetric_fog_length = 700; srodowisko.volumetric_fog_anisotropy = 0.6; srodowisko.volumetric_fog_sky_affect = 0.0
 	get_viewport().scaling_3d_scale = [0.67, 1.0, 1.0][q - 1]; get_viewport().msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q - 1]; get_viewport().mesh_lod_threshold = [1.0, 0.5, 0.1][q - 1]; get_viewport().texture_mipmap_bias = -0.25  # no TAA: it smeared the leaves and the walking soldiers
 	for n in get_tree().get_nodes_in_group("trawa"): n.multimesh.visible_instance_count = [70000, 160000, 260000][q - 1]
-	RenderingServer.global_shader_parameter_set("lod_g", [0.5, 0.8, 1.0][q - 1])
+	RenderingServer.global_shader_parameter_set("lod_g", [0.5, 0.8, 1.0][q - 1]); las.dokladnosc([0.5, 0.8, 1.0][q - 1])
 	if napis: napis.set_meta("q", q)
 
 func _teren() -> void:
@@ -171,7 +172,7 @@ func _wojsko() -> void:
 					if q.name == "at" or q.name == "lod": q.queue_free()
 					else: q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; q.extra_cull_margin = 2; _rozjasnij(q, 1.7)
 				var ap: AnimationPlayer = z.find_children("*", "AnimationPlayer", true, false)[0]
-				ap.playback_default_blend_time = 0.2; j.ludzie.append({"n": z, "ap": ap, "klip": ""})
+				ap.playback_default_blend_time = 0.2; j.ludzie.append({"n": z, "ap": ap, "klip": "", "obok": Vector3.ZERO, "woz": -1, "strona": 0.0})
 		else:
 			var plik: String = KLUCZ[u.key]; var n := Node3D.new(); add_child(n); j["n"] = n
 			var g: Node3D = load("res://modele/%s.glb" % plik).instantiate(); g.rotation.y = PI; n.add_child(g)
@@ -191,16 +192,22 @@ func _rozjasnij(q: MeshInstance3D, k: float) -> void:
 func _v(a: Array) -> Vector3: return Vector3(a[0], a[1], a[2])
 
 func _ustaw(t: float, dt: float) -> void:
-	var f := clampf(t * bitwa.hz, 0, bitwa.frames.size() - 1.001); var a := int(f); var k := f - a
+	var f := clampf(t * bitwa.hz, 0, bitwa.frames.size() - 1.001); var a := int(f); var k := f - a; var wozy := []
+	for j in jedn:
+		if j.u.inf or bitwa.frames[a][j.i][5] == 0: continue
+		var p: Array = bitwa.frames[a][j.i]; var q: Array = bitwa.frames[a + 1][j.i]
+		wozy.append([j.i, Vector2(lerpf(p[0], q[0], k), lerpf(p[2], q[2], k)), lerp_angle(p[3], q[3], k), float(p[6]), float(j.u.len)])
 	for j in jedn:
 		var p: Array = bitwa.frames[a][j.i]; var q: Array = bitwa.frames[a + 1][j.i]
 		var poz := Vector3(lerpf(p[0], q[0], k), lerpf(p[1], q[1], k), lerpf(p[2], q[2], k)); var kier := lerp_angle(p[3], q[3], k)
 		if j.u.inf:
 			var b := Basis(Vector3.UP, kier)
 			for m in j.ludzie.size():
-				var o = 7 + m * 4; var c: Dictionary = j.ludzie[m]; var x := poz + b * Vector3(p[o], 0, p[o + 1]); x.y = ziemia(x.x, x.z)
+				var o = 7 + m * 4; var c: Dictionary = j.ludzie[m]; var x := poz + b * Vector3(p[o], 0, p[o + 1])
+				var krok := _ustap(c, x, wozy, dt) if p[5] == 1 and bitwa.clips[p[o + 2]] != "die" else 0.0; x += c.obok; x.y = ziemia(x.x, x.z)
 				c.n.position = x; c.n.rotation.y = kier + (p[4] if absf(p[6]) < 0.6 else 0.0); c.n.visible = p[o + 3] == 0
 				var kl: String = bitwa.clips[p[o + 2]]
+				if krok > 0.6 and absf(p[6]) < 0.6: kl = "run"
 				if kl != c.klip:
 					c.klip = kl; var an: Animation = c.ap.get_animation(kl); an.loop_mode = Animation.LOOP_NONE if kl == "die" else Animation.LOOP_LINEAR
 					c.ap.play(kl); if kl != "die": c.ap.seek(fmod(m * 0.37, an.length))
@@ -213,6 +220,23 @@ func _ustaw(t: float, dt: float) -> void:
 			j.odrzut = maxf(0, j.odrzut - dt * 1.6); j.lufa.position = j.baza + Vector3(0, 0, 0.45 * j.odrzut)
 			j.kurz.emitting = j.zyje and absf(p[6]) > 2.5 and not pauza
 			if j.zyje and p[5] == 0: _zniszcz(j)
+
+# A man gives way to vehicles, the same as src/rts/render/stepAside.ts in the game. Returns how fast he moves aside.
+func _ustap(c: Dictionary, x: Vector3, wozy: Array, dt: float) -> float:
+	var o := Vector2.ZERO; var naj := 0.0; var woz: int = c.woz; var strona: float = c.strona; c.woz = -1; c.strona = 0.0
+	for w: Array in wozy:
+		var f := Vector2(sin(w[2]), cos(w[2])); var d: Vector2 = Vector2(x.x, x.z) + o - w[1]
+		if d.length_squared() > 2025.0: continue
+		var wzdluz: float = d.dot(f) * (-1.0 if w[3] < 0 else 1.0); var bok := d.x * f.y - d.y * f.x; var pol: float = w[4] / 2 + 0.8; var v := absf(w[3])
+		var wyprz := 1.5 if v < 0.5 else 5.0 + v * 1.4; var blisko := 1.0 - (wzdluz - pol) / wyprz if wzdluz > pol else (1.0 - (-pol - wzdluz) / 3.0 if wzdluz < -pol else 1.0)
+		if blisko <= 0 or absf(bok) >= 3.0: continue
+		var kier := strona if w[0] == woz and strona != 0 else (-1.0 if bok < 0 else 1.0)
+		var pch := kier * maxf(kier * bok, 3.0 * blisko * blisko * (3.0 - 2.0 * blisko)) - bok; o += Vector2(f.y, -f.x) * pch
+		if blisko > naj: naj = blisko; c.woz = w[0]; c.strona = kier
+	var cel_o := Vector3(o.x, 0, o.y); var stary: Vector3 = c.obok
+	if absf(dt) > 0.2: c.obok = cel_o; return 0.0
+	c.obok = stary.move_toward(cel_o, (9.0 if naj >= 1.0 else 5.0) * dt)
+	return stary.distance_to(c.obok) / dt if dt > 0 else 0.0
 
 func _zniszcz(j: Dictionary) -> void:
 	j.zyje = false; var m := StandardMaterial3D.new(); m.albedo_color = Color(0.045, 0.04, 0.035); m.roughness = 0.95; m.metallic = 0.2
@@ -328,7 +352,7 @@ func _process(dt: float) -> void:
 	_ustaw(czas, 0.0 if pauza else dt)
 	for l in get_tree().get_nodes_in_group("plomien"): l.light_energy = 1.3 + 0.8 * sin(czas * 17 + l.get_instance_id() % 7) * sin(czas * 7.3)
 	_kamera(dt)
-	if napis: napis.text = "Godot  %d kl/s   %s   %02d:%02d   jakość %d (1/2/3)\nWSAD ruch, kółko zbliżenie, Q/E obrót, C film, spacja pauza, R od nowa, Esc koniec" % [Engine.get_frames_per_second(), get_window().size, int(czas) / 60, int(czas) % 60, napis.get_meta("q", 3)]
+	if napis: napis.text = "Godot  %d kl/s   %s   %02d:%02d   jakość %d (1/2/3)\n%s   %.1f mln trójkątów\nWSAD ruch, kółko zbliżenie, Q/E obrót, C film, spacja pauza, R od nowa, Esc koniec" % [Engine.get_frames_per_second(), get_window().size, int(czas) / 60, int(czas) % 60, napis.get_meta("q", 3), karta, Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1e6]
 
 func _kamera(dt: float) -> void:
 	if film:
