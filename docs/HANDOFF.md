@@ -11,6 +11,10 @@ Ta notatka przenosi wiedzę z sesji na Windows do sesji na Ubuntu. Przeczytaj j�
 - Gdy coś się psuje: co się zepsuło, co to znaczy dla niego, co robisz dalej (po jednym zdaniu).
 - Commit i push tylko na wyraźną zgodę ("Tak, wyślij" / "Wyślij"). Nigdy nie commituj `.claude/launch.json`.
 
+## Silnik
+
+Użytkownik wybrał Godota (28 grudnia 2026). Plan etapów J1 do J8: [PLAN-GODOT.md](PLAN-GODOT.md). Zasady gry zostają w TypeScripcie, wersja w przeglądarce też zostaje.
+
 ## Zasady projektu
 
 - **Tylko pobrane modele.** Każdy pojazd, część i rekwizyt ma pochodzić z pobranego modelu (Sketchfab, CC BY itp.). Nie budujemy modeli z brył w Blenderze ani proceduralnie w three.js. Wolno: zmniejszać liczbę trójkątów, przemalować, dzielić i łączyć części pobranych modeli. Autorów wpisujemy do `public/models/rts/CREDITS.md`.
