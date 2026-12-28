@@ -13,7 +13,7 @@ import {
   isAllowedBuilding,
   nearestStreetDir,
   rotateSideXZ,
-} from '../src/rts/render/buildingModels';
+} from '../src/rts/map/housePlacement';
 
 function loadRealCatalog(): BuildingCatalogEntry[] {
   return [

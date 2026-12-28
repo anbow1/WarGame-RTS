@@ -65,6 +65,18 @@ export interface UnitCard {
   size: [number, number, number];
 }
 
+/** Sent among the events when a house collapses: which one, how tall it stood and what is left lying there. */
+export interface HouseDown {
+  t: 'houseDown';
+  index: number;
+  height: number;
+  x: number;
+  y: number;
+  z: number;
+  /** kind, place x y z, turn, lean, stretch (3), brightness */
+  pieces: [string, number, number, number, number, number, number, number, number, number][];
+}
+
 export interface Panel {
   time: number;
   /** -1 while the battle goes on */

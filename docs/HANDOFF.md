@@ -294,17 +294,22 @@ Przy okazji balansu na trudnym poziomie:
 - Uwagi po drugim teście (Godot): las na lewo od wsi znikał po zbliżeniu, bo dalej niż 1024 m od wsi był tylko poziom „z daleka”. Teraz `las.gd` dokłada bliskie drzewa wokół kamery na całej mapie (`doczytaj`: kwadraty 32 m dla drzew do 260 m, 64 m dla drzew do 620 m). Pierwsza wersja miała kwadraty 128 m i dalej od wsi rysowała 83 mln trójkątów; użytkownik zgłosił 1-4 kl/s. Teraz jest tam 15 mln, w lesie przy wsi 26 zamiast 43 mln (jakość 3). Miejsce do sprawdzania dalekiego lasu: -2700,3900 (strefa wsi sięga 1024 m od -3150,1900). W rogu ekranu jest nazwa karty i liczba trójkątów. Spadek do 2-3 kl/s miał drugą przyczynę: po ponownym uruchomieniu komputera użytkownika wróciło 130-180 kl/s. Ziemia poza wsią ma 1 m na piksel zamiast 4 (`dane/dal_0..3.jpg`, `eksport.cjs dal`). Spłowiałe kolory brały się z prześwietlenia przy jakości 3: jest ACES i niższa ekspozycja. Mgła słabnie, gdy kamera się oddala. Do poprawy: pnie w cieniu przy jakości 3 są prawie czarne. W Unity las poza 1024 m nadal znika z bliska i ziemia tam jest rozmazana.
 - Potem: te same ujęcia obok siebie i zalecenie.
 
-## Wersja w Godocie (2026-12-28, etap J1)
+## Wersja w Godocie (2026-12-28, etapy J1 i J2)
 
 - `godot/` to właściwy projekt (próba zostaje w `proba-silnikow/`). Bój spotkaniowy na dowolnej mapie: menu, kamera, wybór, rozkazy, posiłki, bazy, mapka, wynik.
 - Zasady działają w osobnym programie bez okna: `src/rts/most/` (`server.ts`, `battle.ts`, `map.ts`, `protocol.ts`). Godot uruchamia go i rozmawia przez wejście i wyjście: `godot/rules.gd` (wątek czyta, potok oddaje dane w kawałkach), `godot/battle.gd` (ostatnie stany i wygładzanie ruchu). Zmiana `protocol.ts` wymaga zmiany obu plików `.gd`.
 - Gracz dostaje tylko to, co widzi. Znaczenie prawego kliknięcia jest wspólne z przeglądarką: `src/rts/sim/contextOrder.ts`.
 - Rozkaz `steer` (sterowanie jedną jednostką, etap J8) most przyjmuje i pamięta, ale zasady go jeszcze nie wykonują.
-- Reszta skryptów: `land.gd` (ziemia, woda, domy, mosty), `forest.gd` (las), `units.gd` (wojsko i bazy), `effects.gd` (wybuchy, dymy, dźwięki), `rts_camera.gd`, `hud.gd`, `menu.gd`, `main.gd` (rozkazy myszą i klawiszami). Granice pól liczy `terrain.gdshader` tym samym wzorem co `groundField.ts`.
+- Reszta skryptów: `land.gd` (ziemia, woda), `village.gd` (domy, ruiny, mosty, płoty, bele, traktory, auta), `grass.gd` (trawa wokół kamery), `forest.gd` (las, krzaki, runo), `units.gd` (wojsko i bazy), `effects.gd` (wybuchy, dymy, dźwięki), `rts_camera.gd`, `hud.gd`, `menu.gd`, `main.gd` (rozkazy myszą i klawiszami). Granice pól liczy `field.gdshaderinc` (ziemia i trawa) tym samym wzorem co `groundField.ts`.
 - Budowanie: `GODOT=... tools/godot/zbuduj.sh linux windows` (Godot 4.8 z szablonami, bun). Modele, tekstury i dźwięki kopiuje `przygotuj.sh`, w `godot/` nie są w gicie. Dwa modele WRE i trzy z obrazkami KTX2 są przy tym przerabiane (`rozpakuj.py`, `ktx2png.cjs`), bo Godot ich nie czyta albo robi je za ciemne.
 - Test, który gra myszą i klawiszami: `godot --headless --path godot --script res://tests/play.gd -- start=pl,ru,42`. Zdjęcia: opcje po `--` opisane na początku `main.gd`.
-- Zmierzone: mapa z programu zasad 2,4 s, rysowanie mapy 1,5 s, rozkaz do nowego stanu ok. 30 ms, skrypty poniżej 1 ms na klatkę. Po `kill -9` Godota program zasad znika sam. Na Windowsie nieuruchamiane.
-- Celowo proste do J2: domy to bryły z dachami, brak trawy, płotów i aut. Jeszcze bez: budowy baz, dronów na rozkaz, wsparcia z powietrza, min, okopów, szyków, trybów obrona i natarcie, pogody, kół i gąsienic w ruchu.
+- Zmierzone: mapa z programu zasad ok. 3 s, rysowanie mapy ok. 2 s, rozkaz do nowego stanu ok. 30 ms, skrypty poniżej 1 ms na klatkę. Po `kill -9` Godota program zasad znika sam. Na Windowsie nieuruchamiane.
+- Etap J2: to, co i gdzie stoi, liczą zasady i jest wspólne z przeglądarką: `src/rts/map/housePlacement.ts` (który model domu, jak obrócony), `farmPlacement.ts`, `carPlacement.ts`, `bushPlacement.ts`, `ruinLayout.ts` (gruz). Pliki w `render/` tylko rysują. Mapa niesie też `lane` (z której strony osi drogi jest punkt, stąd czyste koleiny).
+- Zawalony dom przychodzi jako zdarzenie `houseDown` z gotowym ułożeniem gruzu. Płoty i auta rozjeżdża Godot sam (`village.gd`), tak jak przeglądarka.
+- Runo leśne (paprocie, siewki, pnie) powstaje przy kamerze z samego miejsca, zasady o nim nie wiedzą. Krzaków na brzegu lasu z `_thicket` w przeglądarce nie ma.
+- Z zestawów `rural`, `brown`, `down` do Godota idą tylko domy z `HOUSE_CATALOG` (`tools/godot/domy.py`). Nowy dozwolony dom trzeba dopisać w `przygotuj.sh`.
+- Poprawiony generator map (`mapgen.ts`, `finishHalves`): gdy środek miasteczka wypadał w rzece i wszystkie drogi szły na jeden brzeg, powstawało pół mostu (6 z 16 sprawdzonych map). Teraz most sięga drugiego brzegu i ma tam krótką ulicę z domami. Mapa kampanii bez zmian.
+- Jeszcze bez: budowy baz, dronów na rozkaz, wsparcia z powietrza, min, okopów, szyków, trybów obrona i natarcie, pogody, kół i gąsienic w ruchu.
 
 ## Bazy w potyczce (2026-12-28, etap I)
 

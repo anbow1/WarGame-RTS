@@ -110,6 +110,7 @@ func event(e: Dictionary) -> void:
 			if near: get_tree().create_timer(maxf(0.01, e.get("delay", 0.0))).timeout.connect(_tracer.bind(x, Vector3(e.tx, e.ty, e.tz)))
 		"impact", "bomb":
 			var r := clampf(float(e.get("size", 5.0)), 0.4, 6.0)
+			if not e.get("water", false) and (e.t == "bomb" or float(e.size) >= 0.8): land.village.blast(x.x, x.z, 18.0 if e.t == "bomb" else 2.0 + float(e.size) * 2.0)
 			if r >= 0.9: _sound("bomb1" if e.t == "bomb" else "blast%d" % randi_range(1, 3), x, 5)
 			if near and r < 0.9: _once(_particles(_puff, 6, 1.1, 0.3, 1.8, Color(0.36, 0.29, 0.21, 0.5), Color(0.4, 0.34, 0.27, 0), 1.6, false), x)
 			elif near: explosion(x, clampf(r * 0.8, 1.2, 4.0))
@@ -123,7 +124,18 @@ func event(e: Dictionary) -> void:
 		"death":
 			var card: Dictionary = battle.cards.get(int(e.unitId), {})
 			if card.get("cls", "") != "infantry": x.y = land.height(x.x, x.z) + 1; explosion(x, 3.2); _sound("wreck%d" % randi_range(1, 2), x, 6)
-		"depotDestroyed", "bridgeDestroyed": x.y = land.height(x.x, x.z) + 1; explosion(x, 4.0); _sound("collapse1", x, 6)
+		"houseDown": land.village.collapse(e); _fall(x, near, e.height)
+		"bridgeDamaged": land.village.bridge_state(int(e.index), "damaged")
+		"depotDestroyed", "bridgeDestroyed":
+			if e.t == "bridgeDestroyed": land.village.bridge_state(int(e.index), "destroyed")
+			x.y = land.height(x.x, x.z) + 1; explosion(x, 4.0); _sound("collapse1", x, 6)
+
+## The dust of a falling house.
+func _fall(x: Vector3, near: bool, height: float) -> void:
+	_sound("collapse1", x, 6)
+	if not near: return
+	var d := _particles(_puff, 40, 7.0, 3.0, 9.0 + height * 0.4, Color(0.42, 0.38, 0.32, 0.42), Color(0.5, 0.46, 0.4, 0), 3, false); var m := d.process_material as ParticleProcessMaterial
+	m.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX; m.emission_box_extents = Vector3(6, height * 0.4, 6); _once(d, x + Vector3(0, height * 0.4, 0))
 
 func _shot(e: Dictionary, x: Vector3, near: bool) -> void:
 	var kind: String = e.kind; var small := kind == "smallarms"; var big := kind in ["gun", "howitzer", "mlrs", "mortar"]

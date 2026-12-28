@@ -11,8 +11,8 @@ import { SIM_DT, START_FORCE, type Side } from '../src/rts/config';
 import { GameMap } from '../src/rts/map/gameMap';
 import { allTreeSites } from '../src/rts/map/treePlacement';
 import { type Message, RemoteBattle } from '../src/rts/most/battle';
-import { type MapHeader, TREE, TREE_KINDS } from '../src/rts/most/map';
-import { MSG, type Panel, PROTOCOL, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from '../src/rts/most/protocol';
+import { HOUSE_CATALOG, type MapHeader, PROP, PROP_MODELS, roadLane, TREE, TREE_KINDS } from '../src/rts/most/map';
+import { type HouseDown, MSG, type Panel, PROTOCOL, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from '../src/rts/most/protocol';
 import { AiCommander } from '../src/rts/sim/ai';
 import { setupBases } from '../src/rts/sim/base';
 import { orderMove } from '../src/rts/sim/orders';
@@ -109,6 +109,22 @@ describe('the battle behind the bridge', () => {
     expect(met).toBeGreaterThan(0);
   });
 
+  it('tells once of a house that came down, with its rubble', () => {
+    const b = new RemoteBattle(START, map);
+    b.take();
+    b.sim.buildings[3]!.wrecked = true;
+    const told: HouseDown[] = [];
+    for (let i = 0; i < 5; i++) {
+      b.advance(SIM_DT);
+      for (const e of only(b.take(), MSG.EVENTS)) told.push(...parse<HouseDown[]>(e).filter((v) => v.t === 'houseDown'));
+    }
+    expect(told.length).toBe(1);
+    const h = map.buildings[3]!;
+    expect(told[0]!.index).toBe(3);
+    expect(told[0]!.pieces.length).toBeGreaterThan(3);
+    for (const [, x, , z] of told[0]!.pieces) expect(Math.hypot(x - h.x, z - h.z)).toBeLessThan(Math.hypot(h.w, h.d) / 2 + 4);
+  });
+
   it('obeys only for the player’s own units, and a click finds the ground or a house', () => {
     const b = new RemoteBattle({ ...START, bases: false }, map);
     const { sim } = b;
@@ -171,6 +187,49 @@ describe('the battle behind the bridge', () => {
 });
 
 describe('the map message', () => {
+  it('gives every building a model the Godot version has, and keeps small things off the roads', () => {
+    const m = only(new RemoteBattle(START, map).take(), MSG.MAP)[0]!;
+    const n = new DataView(m.buffer, m.byteOffset).getUint32(0, true);
+    const head = JSON.parse(new TextDecoder().decode(m.subarray(4, 4 + n))) as MapHeader;
+    expect(head.houses.map((h) => h[0])).toEqual(map.buildings.map((_, i) => i));
+    const known = new Set([...HOUSE_CATALOG.map((v) => v.name), 'church_pl']);
+    for (const h of head.houses) expect(known.has(h[8])).toBe(true);
+    const at = 4 + n + head.parts.props!.at;
+    const things = floats(m.subarray(at, at + head.parts.props!.bytes));
+    expect(things.length % PROP).toBe(0);
+    expect(things.length / PROP).toBeGreaterThan(1000);
+    const first = PROP_MODELS.findIndex((f) => f.startsWith('cars/'));
+    for (let i = 0; i < things.length; i += PROP) {
+      const [model, x, y, z] = things.subarray(i, i + 4) as unknown as [number, number, number, number];
+      expect(PROP_MODELS[model]).toBeDefined();
+      expect(Math.abs(y - map.heightAt(x, z))).toBeLessThan(0.01);
+      if (model < first) expect(map.buildingAt(x, z, 0)).toBe(-1);
+    }
+  });
+
+  it('knows the two sides of a road apart', () => {
+    const N = 2048;
+    const lane = roadLane(map, N);
+    const texel = 8192 / N;
+    const side = (x: number, z: number) => (lane[(Math.floor((z + 4096) / texel) * N + Math.floor((x + 4096) / texel)) * 2]! - 128) / 127 * 8;
+    let checked = 0;
+    for (const road of map.roads.slice(0, map.streetStart)) {
+      for (let k = 1; k < road.length; k += 7) {
+        const [ax, az] = road[k - 1]!;
+        const [bx, bz] = road[k]!;
+        const len = Math.hypot(bx - ax, bz - az);
+        const [mx, mz] = [(ax + bx) / 2, (az + bz) / 2];
+        const [px, pz] = [((bz - az) / len) * 6, (-(bx - ax) / len) * 6];
+        const alone = map.roads.every((o) => o === road || o.every(([x, z]) => Math.hypot(x - mx, z - mz) > 60));
+        if (len < 8 || !alone) continue;
+        checked++;
+        expect(side(mx + px, mz + pz)).toBeGreaterThan(2);
+        expect(side(mx - px, mz - pz)).toBeLessThan(-2);
+      }
+    }
+    expect(checked).toBeGreaterThan(20);
+  });
+
   it('carries the heights and exactly the trees that hide units', () => {
     const m = only(new RemoteBattle(START, map).take(), MSG.MAP)[0]!;
     const size = new DataView(m.buffer, m.byteOffset).getUint32(0, true);

@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { isAllowedBuilding } from '../src/rts/render/buildingModels';
+import { isAllowedBuilding } from '../src/rts/map/housePlacement';
 import { CRATER_BOWL, craterGeometry, craterWidth } from '../src/rts/render/decals';
 import { windShare } from '../src/rts/render/effects';
 import { stampBare } from '../src/rts/render/grassView';
-import { ruinHeaps, ruinLayout } from '../src/rts/render/ruinView';
+import { ruinLayout } from '../src/rts/map/ruinLayout';
+import { ruinHeaps } from '../src/rts/render/ruinView';
 import { groundLineFade, nameRange, placeLabels } from '../src/rts/ui/labels';
 
 describe('ruins', () => {

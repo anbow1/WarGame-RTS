@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CAMPAIGN_LAYOUT } from '../src/rts/campaign/campaignMap';
 import { GameMap } from '../src/rts/map/gameMap';
-import { carDensity, KERB_OFFSET_M, placeParkedCars } from '../src/rts/render/parkedCars';
+import { KERB_OFFSET_M, placeParkedCars } from '../src/rts/map/carPlacement';
+import { carDensity } from '../src/rts/render/parkedCars';
 import { decalBudget } from '../src/rts/render/decals';
 
 describe('parked cars', () => {

@@ -7,19 +7,11 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import type { Prop } from '../map/farmPlacement';
 import type { GameMap } from '../map/gameMap';
 import type { Sim, SimEvent } from '../sim/sim';
 import { blobGeometry, blobMaterial } from './contactShadow';
 import { normaliseMaterials } from './glbModels';
-
-export interface Prop {
-  x: number;
-  z: number;
-  /** heading (rad) */
-  yaw: number;
-  /** index into the field's model list */
-  model: number;
-}
 
 export interface PropModel {
   /** file under public/models/rts */

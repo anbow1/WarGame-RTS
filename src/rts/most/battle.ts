@@ -3,6 +3,8 @@
 
 import { ECONOMY, factionSide, packagesFor, type Side, SIM_DT, START_FORCE } from '../config';
 import { GameMap } from '../map/gameMap';
+import { CHURCH_H, type HousePlacement, placeHouses } from '../map/housePlacement';
+import { ruinLayout } from '../map/ruinLayout';
 import { AiCommander } from '../sim/ai';
 import { setupBases } from '../sim/base';
 import { buyPackage } from '../sim/battle';
@@ -13,8 +15,8 @@ import { orderExitBuilding, orderMove, orderStop, orderUnload } from '../sim/ord
 import { Sim, type SimEvent } from '../sim/sim';
 import { popSmoke } from '../sim/support';
 import type { Unit } from '../sim/unit';
-import { encodeMap } from './map';
-import { type Command, DRONE_KINDS, MSG, type Panel, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from './protocol';
+import { encodeMap, HOUSE_CATALOG } from './map';
+import { type Command, DRONE_KINDS, type HouseDown, MSG, type Panel, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from './protocol';
 
 export type Message = [kind: number, body: Uint8Array];
 
@@ -23,6 +25,8 @@ export const MAX_SPEED = 4;
 const MAX_STEPS = 12;
 const PANEL_EVERY_S = 0.2;
 const RAY_M = 40000;
+/** loose brick heaps around a ruin */
+const RUIN_HEAPS = 5;
 
 const json = (v: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(v));
 
@@ -38,6 +42,9 @@ export class RemoteBattle {
   private lastCommand = 0;
   private panelAt = -Infinity;
   private readonly carded = new Set<number>();
+  private readonly houses: HousePlacement[];
+  /** houses the player has been told are down */
+  private readonly down = new Set<number>();
   private readonly out: Message[] = [];
 
   constructor(start: StartCommand, map = new GameMap(start.seed)) {
@@ -51,7 +58,8 @@ export class RemoteBattle {
     if (start.bases) setupBases(sim);
     if (start.weather) sim.setWeather(start.weather);
     this.ai = new AiCommander((1 - this.side) as Side, start.difficulty);
-    this.out.push([MSG.MAP, encodeMap(map)]);
+    this.houses = placeHouses(map, HOUSE_CATALOG);
+    this.out.push([MSG.MAP, encodeMap(map, this.houses)]);
     this.report();
   }
 
@@ -189,13 +197,38 @@ export class RemoteBattle {
     }
     if (cards.length > 0) this.out.push([MSG.CARDS, json(cards)]);
     this.out.push([MSG.STATE, this.state(units)]);
-    const events = sim.events.filter((e) => this.told(e));
+    const events = [...sim.events.filter((e) => this.told(e)), ...this.collapsed()];
     sim.events.length = 0;
     if (events.length > 0) this.out.push([MSG.EVENTS, json(events)]);
     if (panel || sim.winner >= 0 || sim.time - this.panelAt >= PANEL_EVERY_S * this.speed) {
       this.panelAt = sim.time;
       this.out.push([MSG.PANEL, json(this.panel())]);
     }
+  }
+
+  /** Houses that came down since the last call, with their rubble laid out as in the browser version. */
+  private collapsed(): HouseDown[] {
+    const { sim } = this;
+    const out: HouseDown[] = [];
+    sim.buildings.forEach((state, index) => {
+      if (!state?.wrecked || this.down.has(index)) return;
+      this.down.add(index);
+      const h = this.houses.find((p) => p.bi === index);
+      if (!h) return;
+      const b = sim.map.buildings[index]!;
+      const r = (v: number) => Math.round(v * 1000) / 1000;
+      const height = (h.variant?.h ?? CHURCH_H) * h.sy;
+      const cos = Math.cos(b.rot);
+      const sin = Math.sin(b.rot);
+      const pieces = ruinLayout(b, height, index, RUIN_HEAPS).map((p): HouseDown['pieces'][number] => {
+        const x = b.x + cos * p.x + sin * p.z;
+        const z = b.z - sin * p.x + cos * p.z;
+        const y = p.outside ? sim.map.heightAt(x, z) - 0.12 : h.y + 0.2;
+        return [p.kind, r(x), r(y), r(z), r(b.rot + p.yaw), r(p.tilt), r(p.sx), r(p.sy), r(p.sz), r(p.shade)];
+      });
+      out.push({ t: 'houseDown', index, height: r(height), x: r(b.x), y: r(h.y), z: r(b.z), pieces });
+    });
+    return out;
   }
 
   /** Events that give away nothing the player does not see. Shells and tracers in the air are seen by all. */
