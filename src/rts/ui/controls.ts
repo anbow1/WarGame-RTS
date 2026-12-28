@@ -10,12 +10,13 @@ import { getAirSupportPanelState, type JetSupportButtonState, supportName } from
 import { DRONE, isIndirectWeapon, MISSION_JETS, type Side } from '../config';
 import { callAirstrike } from '../sim/air';
 import { type BuildKind, buildLabel, canPlace, startBuilding, whyNot } from '../sim/base';
+import { contextOrder } from '../sim/contextOrder';
 import { type DepotState, segmentVsDepot } from '../sim/depots';
 import { callReconMission, launchFpvDrone, launchReconDrone } from '../sim/drones';
 import { type FieldOrder, groundForWork, orderFieldWork } from '../sim/engineers';
 import { buildingCapacity, canGarrison, raycastBuildings } from '../sim/garrison';
 import { type Formation } from '../sim/groups';
-import { disbandSelection, formGroup, orderAttack, orderAttackDepot, orderEmbark, orderExitBuilding, orderFireMission, orderFront, orderGarrison, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
+import { disbandSelection, formGroup, orderExitBuilding, orderFireMission, orderFront, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
 import { toggleJamming } from '../sim/jamming';
 import { popSmoke } from '../sim/support';
 import type { Sim } from '../sim/sim';
@@ -784,54 +785,11 @@ export class Controls {
   }
 
   private commandUnits(sel: Unit[], x: number, y: number, queue: boolean, fast: boolean): boolean {
-    const target = this.pick(x, y);
-    if (target && target.side !== this.side) {
-      orderAttack(this.sim, sel, target);
-      this.marker(target.x, target.z, 'attack');
-      return true;
-    }
-    if (target && target.spec.capacity > 0 && sel.some((u) => u.isInfantry)) {
-      const squads = sel.filter((u) => u.isInfantry);
-      orderEmbark(this.sim, squads, target);
-      const rest = sel.filter((u) => !u.isInfantry && u !== target);
-      if (rest.length > 0) orderMove(this.sim, rest, target.x, target.z, { queue, fast });
-      return true;
-    }
-    const depot = this.pickDepot(x, y);
-    if (depot) {
-      orderAttackDepot(this.sim, sel, depot);
-      this.marker(depot.x, depot.z, 'attack');
-      return true;
-    }
-    const bi = this.pickBuilding(x, y);
-    if (bi >= 0 && sel.some(canGarrison)) {
-      const squads = sel.filter(canGarrison);
-      orderGarrison(this.sim, squads, bi, queue, fast);
-      const rest = sel.filter((u) => !canGarrison(u));
-      const b = this.sim.map.buildings[bi]!;
-      if (rest.length > 0) orderMove(this.sim, rest, b.x, b.z, { queue, fast });
-      this.marker(b.x, b.z, fast ? 'run' : 'move');
-      return true;
-    }
-    const g = this.groundAt(x, y);
-    if (!g) return false;
-    if (sel.every((u) => u.spec.cls === 'artillery')) {
-      const gy = this.sim.map.heightAt(g[0], g[1]) + 1.5;
-      const indirectShot = sel.some((u) => {
-        const w = u.weapons.find((ws) => isIndirectWeapon(ws.spec.kind));
-        if (!w || w.ammo < (w.spec.kind === 'mlrs' ? w.spec.burst : 1)) return false;
-        const d = Math.hypot(g[0] - u.x, g[1] - u.z);
-        if (d < (w.spec.minRange ?? 0) || d > w.spec.range) return false;
-        return d > u.spec.optics || !this.sim.clearLine(u.x, u.y + u.eyeHeight, u.z, g[0], gy, g[1]);
-      });
-      if (indirectShot && orderFireMission(this.sim, sel, g[0], g[1], false, undefined, { scoot: true }) > 0) {
-        this.marker(g[0], g[1], 'attack');
-        return true;
-      }
-    }
-    orderMove(this.sim, sel, g[0], g[1], { queue, fast });
-    this.marker(g[0], g[1], fast ? 'run' : 'move');
-    return true;
+    const mark = contextOrder(this.sim, this.side, sel, {
+      unit: this.pick(x, y), depot: () => this.pickDepot(x, y), building: () => this.pickBuilding(x, y), ground: () => this.groundAt(x, y),
+    }, queue, fast);
+    if (mark) this.marker(mark.x, mark.z, mark.kind);
+    return mark !== false;
   }
 
   private applyMode(x: number, y: number, keep: boolean): boolean {

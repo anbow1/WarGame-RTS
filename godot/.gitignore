@@ -1,0 +1,9 @@
+# copied by tools/godot/przygotuj.sh
+models/
+forest/
+ground/
+sounds/
+# built by tools/godot/zasady.sh
+rules/
+.godot/
+build/
