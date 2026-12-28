@@ -303,7 +303,9 @@ Przy okazji balansu na trudnym poziomie:
 - Wypady w liczbach: SI kontra SI 8 bitew (Zachód 5, Rosja 3), wypady zwykle odparte. Gracz bez ochrony bazy na mapie 2025 stracił trzy posterunki i punkt zaopatrzenia. Próba nalotów śmigłowców na budynki odpadła: prawie wszystkie ginęły nad frontem.
 - Gracz dostaje meldunki „Uwaga, wróg blisko” i „Pod ostrzałem” (co najwyżej co 90 s, dla posterunków tylko ostrzał).
 - Poprawiony błąd strzałów do budynków bazy: pojazd strzelał, choć pocisk trafiał w garb terenu albo w dom tuż przed lufą. `hasLineToDepot` sprawdza też drogę pocisku od lufy. Składy w misjach zostały po staremu: z tą poprawką misja 4 przegrywała 1 z 8 rozsądnych prób, więc wymagałaby nowego strojenia.
-- Jeszcze nie ma: obrony własnej bazy przez SI (nie wysyła nikogo na pomoc), widocznych ciężarówek z dowozem, kopanych okopów (brak dobrego modelu), baz w obronie i natarciu.
+- Obrona bazy przez SI (`src/rts/sim/aiGuard.ts`, liczby w `GUARD`): dwie drużyny z pierwszej ciężarówki stoją na warcie przy bazie i zapleczu (na łatwym poziomie warty nie ma). Gdy SI widzi wroga do 1150 m od zaplecza albo przy ostrzeliwanym posterunku, wracają najbliższe grupy (najwyżej dwie), a śmigłowce wybierają najpierw tych napastników. Potem grupy wracają do swoich zadań.
+- Próba obrony (trzy czołgi zachodnie na tyłach wroga, mapa 2025): bez obrony baza główna padła i czołgi przeżyły, z obroną baza stoi, a czołgi zginęły. SI kontra SI z obroną: 20 bitew, 10 do 10.
+- Jeszcze nie ma: widocznych ciężarówek z dowozem, kopanych okopów (brak dobrego modelu), baz w obronie i natarciu.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

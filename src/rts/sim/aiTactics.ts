@@ -85,8 +85,8 @@ interface Contact {
 
 export class Tactics {
   plan: AssaultPlan | null = null;
-  /** a group out on a raid (aiRaid.ts), left out of assaults and not joined by strays; -1: none */
-  away = -1;
+  /** groups out on a raid (aiRaid.ts) or called back to the base (aiGuard.ts): left out of assaults, not joined by strays */
+  away: ReadonlySet<number> = new Set();
   private nextPlanAt = OPENING_S;
   private readonly withdrawals = new Map<number, Withdrawal>();
   private readonly peaks = new Map<number, number>();
@@ -289,7 +289,7 @@ export class Tactics {
       let bestD = 6000;
       for (const g of groups) {
         const d = Math.hypot(g.ax - u.x, g.az - u.z);
-        if (g.id !== this.away && g.members.length < 6 && g.members.length > 0 && d < bestD) {
+        if (!this.away.has(g.id) && g.members.length < 6 && g.members.length > 0 && d < bestD) {
           bestD = d;
           best = g;
         }
@@ -302,7 +302,7 @@ export class Tactics {
 
   private makePlan(sim: Sim, groups: BattleGroup[], contacts: Contact[]): void {
     this.nextPlanAt = sim.time + 15;
-    const ready = groups.filter((g) => g.id !== this.away && !this.withdrawals.has(g.id) && mobile(sim, g).length >= 2);
+    const ready = groups.filter((g) => !this.away.has(g.id) && !this.withdrawals.has(g.id) && mobile(sim, g).length >= 2);
     if (ready.length === 0) return;
     const held = sim.objectives.filter((o) => o.owner === this.side).length;
     const theirs = sim.objectives.filter((o) => o.owner === 1 - this.side).length;
