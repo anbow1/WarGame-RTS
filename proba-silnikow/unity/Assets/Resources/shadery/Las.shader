@@ -91,7 +91,7 @@ Shader "Proba/Las"
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
-            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            // no screen-space occlusion here: on thin crossed cards it only makes black noise, and the darkness of the crowns is baked in
             Wy V(We i) { return Miejsce(i); }
 
             // Bump picture without tangents: directions of the picture taken from the screen.

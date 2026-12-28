@@ -12,7 +12,7 @@ float4 _OkoG; // the camera of the game (also while shadows are drawn), w = how 
 TEXTURE2D(_LasMaska); SAMPLER(sampler_LasMaska); float4 _LasSrodek; // where the forest is: 2048 m around the village
 float Las(float2 p) { return SAMPLE_TEXTURE2D_LOD(_LasMaska, sampler_LasMaska, (p - _LasSrodek.xy) / 2048.0 + 0.5, 0).r; }
 // Under the crowns little sky is seen; higher up there is more of it.
-float Polmrok(float las, float wys) { return 1.0 - 0.5 * smoothstep(0.2, 0.9, las) * saturate(1.0 - wys / 12.0); }
+float Polmrok(float las, float wys) { return 1.0 - 0.4 * smoothstep(0.2, 0.9, las) * saturate(1.0 - wys / 12.0); }
 
 float3 Otoczenie(float3 n)
 {

@@ -281,7 +281,7 @@ Przy okazji balansu na trudnym poziomie:
 - Godot 4.8: gotowy, program na Windows wysłany użytkownikowi. Unity 6000.3 (URP): kod gotowy, buduje go GitHub (`silnik-unity.yml`) dopiero po dodaniu sekretów `UNITY_LICENSE`, `UNITY_EMAIL`, `UNITY_PASSWORD`.
 - Unity zbudowało się na GitHubie (Windows i Linux). Pierwsze zdjęcia miały czarne domy i drzewa: kopiowany materiał gubił kolor, bo shader go nie wymieniał. Poprawione i sprawdzone na zdjęciach z prawdziwego Windowsa.
 - Nowy las w Godocie: 9 drzew i krzaków, paprocie, pniaki, kłody, głazy, trawa i ściółka z Poly Haven (CC0). Lekkie wersje robią `narzedzia/wypiecz-las.py` i `wypiecz-runo.py`, wynik leży w `dane/las/`. Każde drzewo samo wybiera poziom szczegółów w shaderze (`las*.gdshader`, `oko_g`), kod sceny w `godot/las.gd`.
-- Ten sam las w Unity: `narzedzia/unity_las.py` robi z `dane/las/` plik `las.bytes` i tekstury, rysuje go `Las.shader`, sceną zajmuje się `Gra.Las()`. Miejsca roślin są wspólne (`dane/las/miejsca.npz`, zapisuje je `zapisz-miejsca.py` z Godota). Wygląd sprawdzony lokalnie tylko podglądem z tych samych shaderów, bez domów i wojska.
+- Ten sam las w Unity: `narzedzia/unity_las.py` robi z `dane/las/` plik `las.bytes` i tekstury, rysuje go `Las.shader`, sceną zajmuje się `Gra.Las()`. Miejsca roślin są wspólne (`dane/las/miejsca.npz`, zapisuje je `zapisz-miejsca.py` z Godota). Zbudowane i sprawdzone na zdjęciach z Windowsa. Shader lasu nie używa SSAO, bo na cienkich kartach liści robiło czarny szum. Program ma ok. 430 MB.
 - Potem: te same ujęcia obok siebie i zalecenie.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
