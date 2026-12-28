@@ -12,7 +12,7 @@ signal mark_came(mark: Dictionary)
 ## The program is gone or stopped on an error; the battle cannot go on.
 signal failed(text: String)
 
-const PROTOCOL := 1
+const PROTOCOL := 2
 enum Msg { HELLO = 1, MAP, STATE, EVENTS, CARDS, PANEL, MARK, ERROR }
 
 var _pipe: Dictionary = {}

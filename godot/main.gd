@@ -26,6 +26,7 @@ var sign_at := {}
 ## the box being drawn, in screen points
 var box := Rect2()
 var _shop := {}
+var _clips := []
 var _args := {}
 var _left := Vector2.INF
 var _right := Vector2.INF
@@ -42,7 +43,7 @@ func _ready() -> void:
 	menu = Menu.new(); add_child(menu); menu.chosen.connect(_begin)
 	add_child(battle); add_child(rules)
 	rules.hello.connect(func(info: Dictionary) -> void:
-		_shop = info.shop; battle.step = 1.0 / float(info.hz)
+		_shop = info.shop; _clips = info.clips; battle.step = 1.0 / float(info.hz)
 		if _args.has("start"): var s: PackedStringArray = _args.start.split(","); _begin({"k": "start", "player": s[0], "enemy": s[1], "seed": int(s[2]), "difficulty": 1.0, "bases": true}))
 	rules.map_came.connect(_build)
 	rules.cards_came.connect(battle.add_cards); rules.state_came.connect(battle.add_state); rules.panel_came.connect(_panel)
@@ -71,7 +72,7 @@ func _build(header: Dictionary, data: PackedByteArray) -> void:
 	_light(); land = Land.new(); add_child(land); land.build(header, data)
 	effects = Effects.new(); units = Units.new(); effects.battle = battle; effects.land = land; land.village.battle = battle; effects.units = units; effects.quiet = _args.has("shot")
 	units.battle = battle; units.land = land; units.effects = effects; units.west = start.player if side == 0 else start.enemy
-	add_child(effects); add_child(units)
+	add_child(effects); add_child(units); units.build(_clips)
 	camera = RtsCamera.new(); camera.land = land; camera.edge_scroll = not _args.has("shot"); add_child(camera); camera.current = true
 	hud = Hud.new(); hud.game = self; add_child(hud); hud.setup(_shop[start.player], land.ground_picture)
 	hud.ordered.connect(_order); hud.to_menu.connect(_menu); hud.paused.connect(_pause)
@@ -117,7 +118,7 @@ func quality(q: int) -> void:
 	sky.sdfgi_enabled = i >= 2; sky.sdfgi_use_occlusion = true; sky.sdfgi_min_cell_size = 0.8; sky.sdfgi_energy = 1.1
 	sky.glow_enabled = i >= 1; sky.glow_intensity = 0.55; sky.glow_bloom = 0.03; sky.glow_hdr_threshold = 1.3
 	v.scaling_3d_scale = [0.67, 1.0, 1.0][i]; v.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][i]; v.mesh_lod_threshold = [1.0, 0.5, 0.1][i]; v.texture_mipmap_bias = -0.25
-	var far: float = [0.5, 0.8, 1.0][i]; RenderingServer.global_shader_parameter_set("lod_g", far); land.forest.detail(far); land.village.detail(far); land.grass.detail(q)
+	var far: float = [0.5, 0.8, 1.0][i]; RenderingServer.global_shader_parameter_set("lod_g", far); land.forest.detail(far); land.village.detail(far); land.grass.detail(q); units.men.full = [120.0, 200.0, 320.0][i]
 
 var _placed := false
 func _process(dt: float) -> void:
@@ -129,7 +130,7 @@ func _process(dt: float) -> void:
 		if _args.has("unload"): rules.send({"k": "unload", "ids": battle.unit_ids().filter(_mine)})
 		if _args.has("attack"): rules.send({"k": "assault", "ids": battle.unit_ids().filter(_mine), "x": 0, "z": 0, "fast": true})
 	camera.update(dt, true); effects.eye = camera.global_position; land.forest.follow(camera.global_position, camera.global_position.y - land.height(camera.global_position.x, camera.global_position.z), _args.has("shot"))
-	units.update(dt, camera.global_position); land.village.update(dt); land.grass.follow(camera.global_position); effects.update()
+	units.update(dt, camera); land.village.update(dt); land.grass.follow(camera.global_position); effects.update()
 	for id: int in selected.keys():
 		if not battle.has_unit(id) or not battle.unit_flag(id, Battle.Flag.ALIVE): selected.erase(id)
 	for m: Dictionary in marks: m.left -= dt
@@ -138,6 +139,10 @@ func _process(dt: float) -> void:
 	if _args.has("shot") and battle.clock >= float(_args.get("after", "5")): _args.erase("shot"); _photo()
 
 func _photo() -> void:
+	# everything stands still, or it would walk out of the picture
+	rules.send({"k": "pause", "on": true})
+	for i in 40: if battle.speed > 0: await get_tree().process_frame
+	await get_tree().process_frame
 	if _args.has("cam"): _test_look(_args.cam.split(","))
 	for i in 3: await get_tree().process_frame
 	await RenderingServer.frame_post_draw
@@ -155,7 +160,7 @@ func _first_look() -> void:
 		if near > most: most = near; best = p
 	camera.look_at_place(best, 260.0); camera.yaw = atan2(best.x, best.z)
 
-# cam=x,z,distance,yaw or cam=place,distance,yaw, a place being a town, "wood" or the class of an own unit
+# cam=x,z,distance,yaw or cam=place,distance,yaw, a place being a town, "wood", "wreck" or the class of an own unit
 func _test_look(c: PackedStringArray) -> void:
 	var at := Vector3.ZERO
 	if c.size() == 4: at = Vector3(float(c[0]), 0, float(c[1]))
@@ -166,6 +171,7 @@ func _test_look(c: PackedStringArray) -> void:
 		for i in 40000:
 			var x := -3500.0 + (i % 200) * 35.0; var z := -3500.0 + (i / 200) * 35.0
 			if land.forest.wood(x, z) > 0.9 and land.forest.wood(x, z - 60) > 0.9 and land.forest.wood(x + 50, z - 40) > 0.9 and land.forest.wood(x, z + 24) == 0.0 and land.forest.wood(x + 15, z + 45) == 0.0: at = Vector3(x, 0, z + 6); break
+	if c[0] == "wreck": for id: int in battle.unit_ids(): if not battle.unit_flag(id, Battle.Flag.ALIVE) and battle.cards[id].cls != "infantry": at = battle.unit_pos(id)
 	if c[0] == "fight": at = effects.last_shot
 	camera.look_at_place(at, float(c[-2])); camera.yaw = float(c[-1])
 

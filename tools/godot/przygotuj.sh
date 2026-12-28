@@ -23,5 +23,7 @@ cp public/sounds/*.mp3 $G/sounds/
 for m in ew_mtlb ew_hmmwv; do python3 tools/godot/rozpakuj.py public/models/rts/$m.glb $G/models/$m.glb; done
 # and three have packed pictures that it reads too dark
 for m in mbt_west ifv_west cargo_truck; do node tools/godot/ktx2png.cjs public/models/rts/$m.glb $G/models/$m.glb; done
+# wheels, belts and ramps
+python3 tools/godot/ruch.py $G/models/*.glb
 # Godot never tries again a file it once failed to import
 { grep -l '^valid=false' -r $G/models --include='*.import' || true; } | while read -r f; do rm "$f"; done

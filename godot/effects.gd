@@ -123,7 +123,8 @@ func event(e: Dictionary) -> void:
 			var d := _particles(_puff, 46, 16, 3, 15 if e.big else 9, Color(0.82, 0.83, 0.85, 0.75), Color(0.85, 0.86, 0.88, 0), 1.0, false); (d.process_material as ParticleProcessMaterial).spread = 80; x.y = land.height(x.x, x.z) + 1; _once(d, x, 0.4)
 		"death":
 			var card: Dictionary = battle.cards.get(int(e.unitId), {})
-			if card.get("cls", "") != "infantry": x.y = land.height(x.x, x.z) + 1; explosion(x, 3.2); _sound("wreck%d" % randi_range(1, 2), x, 6)
+			if card.get("cls", "") == "heli": _sound("wreck1", x, 6) # vehicles.gd lets it fall
+			elif card.get("cls", "") != "infantry": x.y = land.height(x.x, x.z) + 1; explosion(x, 3.2); _sound("wreck%d" % randi_range(1, 2), x, 6)
 		"houseDown": land.village.collapse(e); _fall(x, near, e.height)
 		"bridgeDamaged": land.village.bridge_state(int(e.index), "damaged")
 		"depotDestroyed", "bridgeDestroyed":
@@ -148,9 +149,10 @@ func _shot(e: Dictionary, x: Vector3, near: bool) -> void:
 		"atgm", "rocket", "sam", "mlrs": _sound("rocket%d" % randi_range(1, 2), x, 2)
 		_: _sound("gun%d" % randi_range(1, 3), x, 0)
 	if not near: return
+	units.vehicles.kick(int(e.unitId), kind)
 	# a light right on the armour would turn the whole vehicle white
 	if small: _flash(x + Vector3(0, 1.2, 0), 0.7, 6); return
-	var dir := Vector3.UP; var m: Variant = null if foot else units.muzzle(int(e.unitId))
+	var dir := Vector3.UP; var m: Variant = null if foot else units.vehicles.muzzle(int(e.unitId))
 	if m != null: x = m[0]; dir = m[1]
 	_flash(x, 40 if big else 12, 34 if big else 16)
 	_once(_towards(_particles(_fire, 9, 0.16, 0.7, 2.8 if big else 1.1, Color(12, 6.5, 2.5), Color(3, 0.7, 0.1), 5, true), dir), x)

@@ -35,6 +35,8 @@ func height(x: float, z: float) -> float:
 	var i := int(gx); var j := int(gz); var fx := gx - i; var fz := gz - j; var o := j * _grid + i
 	return lerpf(lerpf(_heights[o], _heights[o + 1], fx), lerpf(_heights[o + _grid], _heights[o + _grid + 1], fx), fz)
 
+func water_level() -> float: return _water
+
 func normal(x: float, z: float, r := 3.0) -> Vector3: return Vector3(height(x - r, z) - height(x + r, z), 2 * r, height(x, z - r) - height(x, z + r)).normalized()
 
 ## At least 6 m from the middle of any road.

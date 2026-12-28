@@ -5,6 +5,9 @@ import { ECONOMY, factionSide, packagesFor, type Side, SIM_DT, START_FORCE } fro
 import { GameMap } from '../map/gameMap';
 import { CHURCH_H, type HousePlacement, placeHouses } from '../map/housePlacement';
 import { ruinLayout } from '../map/ruinLayout';
+import { CLIP_SECONDS, type ClipName, DEFAULT_CLIP_SPEED, hasLauncherWeapon } from '../render/infantryAnim';
+import { type Clips, type ManState, newMan, SquadNow } from '../render/squadMen';
+import { rotorSpunUp, VehiclePose } from '../render/vehicleMotion';
 import { AiCommander } from '../sim/ai';
 import { setupBases } from '../sim/base';
 import { buyPackage } from '../sim/battle';
@@ -16,7 +19,7 @@ import { Sim, type SimEvent } from '../sim/sim';
 import { popSmoke } from '../sim/support';
 import type { Unit } from '../sim/unit';
 import { encodeMap, HOUSE_CATALOG } from './map';
-import { type Command, DRONE_KINDS, type HouseDown, MSG, type Panel, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from './protocol';
+import { CLIPS, type Command, DRONE_KINDS, type HouseDown, MSG, type Panel, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from './protocol';
 
 export type Message = [kind: number, body: Uint8Array];
 
@@ -27,8 +30,19 @@ const PANEL_EVERY_S = 0.2;
 const RAY_M = 40000;
 /** loose brick heaps around a ruin */
 const RUIN_HEAPS = 5;
+/** the fallen lie on the ground this long */
+const BODY_S = 120;
+/** the soldier models' clips; the ground speeds are those the browser version measures from their feet */
+const SOLDIER_CLIPS: Clips = { length: (c) => CLIP_SECONDS[c], speeds: { ...DEFAULT_CLIP_SPEED, walk: 1.1, run: 2.64, sprint: 3.48 } };
 
 const json = (v: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(v));
+
+/** A man of a squad and where he stands. */
+interface Placed {
+  st: ManState;
+  x: number;
+  z: number;
+}
 
 export class RemoteBattle {
   readonly sim: Sim;
@@ -46,6 +60,10 @@ export class RemoteBattle {
   /** houses the player has been told are down */
   private readonly down = new Set<number>();
   private readonly out: Message[] = [];
+  /** what is drawn of the units seen, stepped along with the battle: men, guns, ramps */
+  private readonly men = new Map<number, (Placed | undefined)[]>();
+  private readonly poses = new Map<number, VehiclePose>();
+  private boarding = new Set<number>();
 
   constructor(start: StartCommand, map = new GameMap(start.seed)) {
     this.side = factionSide(start.player);
@@ -60,6 +78,7 @@ export class RemoteBattle {
     this.ai = new AiCommander((1 - this.side) as Side, start.difficulty);
     this.houses = placeHouses(map, HOUSE_CATALOG);
     this.out.push([MSG.MAP, encodeMap(map, this.houses)]);
+    this.move();
     this.report();
   }
 
@@ -76,6 +95,7 @@ export class RemoteBattle {
       this.acc -= SIM_DT;
       this.sim.step();
       this.ai.update(this.sim);
+      this.move();
       this.report();
     }
   }
@@ -185,6 +205,54 @@ export class RemoteBattle {
     return u.alive ? u.visibleTo[this.side] : this.carded.has(u.id);
   }
 
+  /** On foot in the open, with men to draw. */
+  private afoot(u: Unit): boolean {
+    return u.isInfantry && u.garrison < 0 && !u.surrendered;
+  }
+
+  /** One tick of what is only drawn: every man of the squads in sight, and the guns, ramps and antennas. */
+  private move(): void {
+    const { sim } = this;
+    const before = this.boarding;
+    this.boarding = new Set();
+    for (const u of sim.unitList) {
+      const o = u.orders[0];
+      if (u.isInfantry && o?.kind === 'embark' && o.targetId !== undefined) this.boarding.add(o.targetId);
+    }
+    for (const u of sim.unitList) {
+      if (u.isInfantry && (!this.afoot(u) || u.carrierId >= 0)) this.men.delete(u.id);
+      if (!this.shown(u)) continue;
+      if (this.afoot(u)) this.moveSquad(u);
+      else if (!u.isInfantry && u.alive) {
+        let p = this.poses.get(u.id);
+        if (!p) this.poses.set(u.id, (p = new VehiclePose(u)));
+        p.lay(sim, u, SIM_DT, sim.time);
+        if (u.spec.jammer) p.raiseMast(u, SIM_DT);
+        else if (u.spec.capacity > 0) p.moveRamp(u, SIM_DT, this.boarding.has(u.id) || before.has(u.id));
+      }
+    }
+  }
+
+  private moveSquad(u: Unit): void {
+    const { sim } = this;
+    let list = this.men.get(u.id);
+    if (!list) this.men.set(u.id, (list = []));
+    const now = new SquadNow(sim, u, 1, u.heading, u.turretYaw);
+    for (let i = 0; i < u.soldiers.length; i++) {
+      const alive = u.alive && u.soldiers[i]!.alive;
+      const man = list[i] ?? (alive ? (list[i] = { st: newMan(sim, u, i, u.heading), x: u.x, z: u.z }) : null);
+      if (!man) continue; // fell before the player saw him
+      const { st } = man;
+      const [x, z, step] = now.place(i, st, alive, SIM_DT);
+      man.x = x;
+      man.z = z;
+      now.live(i, st, x, z, step, alive, SIM_DT, sim.time, SOLDIER_CLIPS, (clip: ClipName, t) => {
+        st.clip = clip;
+        st.t = t;
+      });
+    }
+  }
+
   private report(panel = false): void {
     const { sim } = this;
     const units = sim.unitList.filter((u) => this.shown(u));
@@ -193,7 +261,7 @@ export class RemoteBattle {
       if (this.carded.has(u.id)) continue;
       this.carded.add(u.id);
       const { l, w, h } = u.spec.size;
-      cards.push({ id: u.id, key: u.key, name: u.spec.name, short: u.spec.short, cls: u.spec.cls, side: u.side, size: [l, w, h] });
+      cards.push({ id: u.id, key: u.key, name: u.spec.name, short: u.spec.short, cls: u.spec.cls, side: u.side, size: [l, w, h], tracked: u.spec.mobility === 'tracked', amphibious: !!u.spec.amphibious, launcher: u.isInfantry && hasLauncherWeapon(u.weapons) });
     }
     if (cards.length > 0) this.out.push([MSG.CARDS, json(cards)]);
     this.out.push([MSG.STATE, this.state(units)]);
@@ -252,7 +320,7 @@ export class RemoteBattle {
 
   private state(units: Unit[]): Uint8Array {
     const { sim, side } = this;
-    const squads = units.filter((u) => u.isInfantry && u.garrison < 0);
+    const squads = units.filter((u) => this.afoot(u));
     const shells = sim.projectiles;
     const drones = sim.drones.filter((d) => !d.done && (d.side === side || d.visibleTo[side] || d.shotDown));
     const jets = sim.airstrikes.filter((j) => !j.done);
@@ -269,16 +337,23 @@ export class RemoteBattle {
       const mine = u.side === side;
       const F = UNIT_FLAG;
       const flags = (u.alive ? F.ALIVE : 0) | (u.garrison >= 0 ? F.INSIDE : 0) | (mine && u.holdFire ? F.HOLD_FIRE : 0) | (u.suppression > 0.5 ? F.SUPPRESSED : 0)
-        | (sim.time - u.firedAt < 1.5 ? F.FIRING : 0) | (u.burning > 0 ? F.BURNING : 0) | (u.dugIn ? F.DUG_IN : 0);
-      put(u.id, u.x, u.y, u.z, u.heading, u.turretYaw, u.speed, u.strength(), flags);
+        | (sim.time - u.firedAt < 1.5 ? F.FIRING : 0) | (u.burning > 0 ? F.BURNING : 0) | (u.dugIn ? F.DUG_IN : 0)
+        | (u.isAir && rotorSpunUp(u.altitude, u.speed, u.rearmLeft) ? F.AIRBORNE : 0) | (!u.alive && u.spec.cls === 'tank' && u.hp < -0.2 ? F.BLOWN : 0) | (u.surrendered ? F.SURRENDERED : 0);
+      const pose = this.poses.get(u.id);
+      put(u.id, u.x, u.y, u.z, u.heading, u.turretYaw, u.speed, u.strength(), flags, pose?.elev ?? 0, pose ? (u.spec.jammer ? 1 - pose.mast : pose.ramp) : 0);
     }
     for (const u of squads) {
       put(u.id, u.soldiers.length);
-      for (const m of u.soldiers) put(m.ox, m.oz, m.alive ? 1 : 0);
+      const list = this.men.get(u.id);
+      for (let i = 0; i < u.soldiers.length; i++) {
+        const m = list?.[i];
+        if (!m || (m.st.diedAt >= 0 && sim.time - m.st.diedAt > BODY_S)) put(0, 0, 0, -1, 0);
+        else put(m.x - u.x, m.z - u.z, m.st.yaw, CLIPS.indexOf(m.st.clip), m.st.t);
+      }
     }
     for (const p of shells) put(p.id, p.x, p.y, p.z, p.vx, p.vy, p.vz);
     for (const d of drones) put(d.id, d.x, d.y, d.z, d.heading, DRONE_KINDS.indexOf(d.kind), d.side, d.shotDown ? 1 : 0);
-    for (const j of jets) put(j.id, j.x, j.y, j.z, j.dx, j.dz, j.side);
+    for (const j of jets) put(j.id, j.x, j.y, j.z, j.dx, j.dz, j.side, j.aircraft === 'f35' ? 1 : 0, j.shotDown ? 1 : 0);
     return new Uint8Array(a.buffer);
   }
 

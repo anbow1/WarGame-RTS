@@ -12,7 +12,7 @@ import { GameMap } from '../src/rts/map/gameMap';
 import { allTreeSites } from '../src/rts/map/treePlacement';
 import { type Message, RemoteBattle } from '../src/rts/most/battle';
 import { HOUSE_CATALOG, type MapHeader, PROP, PROP_MODELS, roadLane, TREE, TREE_KINDS } from '../src/rts/most/map';
-import { type HouseDown, MSG, type Panel, PROTOCOL, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from '../src/rts/most/protocol';
+import { CLIPS, type HouseDown, MSG, type Panel, PROTOCOL, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from '../src/rts/most/protocol';
 import { AiCommander } from '../src/rts/sim/ai';
 import { setupBases } from '../src/rts/sim/base';
 import { orderMove } from '../src/rts/sim/orders';
@@ -107,6 +107,72 @@ describe('the battle behind the bridge', () => {
       for (const p of only(ms, MSG.PANEL)) for (const d of parse<Panel>(p).depots) expect(d.side === 0 || b.sim.depots.find((x) => x.id === d.id)!.knownTo[0]).toBe(true);
     }
     expect(met).toBeGreaterThan(0);
+  });
+
+  it('shows men who live: every one of a squad near his place, not all in step, and the fallen where they fell', () => {
+    const b = new RemoteBattle({ ...START, bases: false }, map);
+    const squad = b.sim.spawn('plInf', 0, 0, 0, 0);
+    const men = () => {
+      const a = new Float32Array(only(b.take(), MSG.STATE).at(-1)!.slice().buffer);
+      let o: number = STATE.HEAD + a[4]! * STATE.UNIT;
+      for (let i = 0; i < a[5]!; i++, o += STATE.SQUAD + a[o + 1]! * STATE.MAN) {
+        if (a[o] !== squad.id) continue;
+        return Array.from({ length: a[o + 1]! }, (_, k) => {
+          const [x, z, yaw, clip, t] = a.subarray(o + STATE.SQUAD + k * STATE.MAN) as unknown as [number, number, number, number, number];
+          return { x: squad.x + x, z: squad.z + z, yaw, clip: CLIPS[clip], t };
+        });
+      }
+      return [];
+    };
+    run(b, 3);
+    const still = men();
+    expect(still.length).toBe(squad.soldiers.length);
+    for (const m of still) expect(Math.hypot(m.x - squad.x, m.z - squad.z)).toBeLessThan(30);
+    expect(new Set(still.map((m) => `${m.clip} ${m.t.toFixed(1)}`)).size).toBeGreaterThan(3);
+    b.command({ k: 'assault', ids: [squad.id], x: 200, z: 0, fast: true });
+    run(b, 8);
+    expect(men().filter((m) => ['run', 'sprint', 'walk'].includes(m.clip!)).length).toBeGreaterThan(squad.soldiers.length / 2);
+    squad.soldiers[0]!.alive = false;
+    run(b, 0.1);
+    const fell = men()[0]!;
+    expect(fell.clip).toBe('die');
+    run(b, 5);
+    const lies = men()[0]!;
+    expect(lies.clip).toBe('die');
+    expect(Math.hypot(lies.x - fell.x, lies.z - fell.z)).toBeLessThan(0.05);
+    expect(lies.t).toBeGreaterThan(4);
+  });
+
+  it('tells of raised guns, open ramps and wrecks', () => {
+    const b = new RemoteBattle({ ...START, bases: false }, map);
+    const { sim } = b;
+    const gun = sim.spawn('krab', 0, -1500, 0, 0);
+    const carrier = sim.unitList.find((u) => u.side === 0 && u.passengers.length > 0 && u.key === 'borsuk')!;
+    const tank = sim.unitList.find((u) => u.side === 0 && u.key === 'k2')!;
+    const heli = sim.spawn('ah64', 0, -1600, 0, 0);
+    const row = (id: number) => {
+      const a = new Float32Array(only(b.take(), MSG.STATE).at(-1)!.slice().buffer);
+      for (let i = 0; i < a[4]!; i++) if (a[STATE.HEAD + i * STATE.UNIT] === id) return a.slice(STATE.HEAD + i * STATE.UNIT);
+      throw new Error('unit not told of');
+    };
+    run(b, 0.2);
+    expect(row(gun.id)[9]).toBe(0);
+    gun.orders = [{ kind: 'fire', x: 3000, z: 0 } as (typeof gun.orders)[number]];
+    b.command({ k: 'unload', ids: [carrier.id] });
+    run(b, 2);
+    expect(row(gun.id)[9]).toBeGreaterThan(0.5);
+    let open = 0;
+    for (let i = 0; i < 5; i++) {
+      run(b, 1);
+      open = Math.max(open, row(carrier.id)[10]!);
+    }
+    expect(open).toBeGreaterThan(0.9);
+    run(b, 0.1);
+    expect(row(heli.id)[8]! & UNIT_FLAG.AIRBORNE).toBe(heli.altitude > 0.5 ? UNIT_FLAG.AIRBORNE : 0);
+    tank.alive = false;
+    tank.hp = -0.5;
+    run(b, 0.1);
+    expect(row(tank.id)[8]! & (UNIT_FLAG.ALIVE | UNIT_FLAG.BLOWN)).toBe(UNIT_FLAG.BLOWN);
   });
 
   it('tells once of a house that came down, with its rubble', () => {

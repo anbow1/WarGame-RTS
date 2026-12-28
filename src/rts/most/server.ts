@@ -6,7 +6,7 @@
 import { writeSync } from 'node:fs';
 import { type Faction, packagesFor, SIM_HZ } from '../config';
 import { type Message, RemoteBattle } from './battle';
-import { type Command, type Hello, MSG, PROTOCOL } from './protocol';
+import { CLIPS, type Command, type Hello, MSG, PROTOCOL } from './protocol';
 
 const TICK_MS = 1000 / SIM_HZ / 2;
 const nap = new Int32Array(new SharedArrayBuffer(4));
@@ -46,7 +46,7 @@ function obey(line: string): void {
 }
 
 const shop = (f: Faction) => packagesFor(f).map(({ id, label, cost }) => ({ id, label, cost }));
-const hello: Hello = { protocol: PROTOCOL, hz: SIM_HZ, shop: { pl: shop('pl'), nato: shop('nato'), ru: shop('ru') } };
+const hello: Hello = { protocol: PROTOCOL, hz: SIM_HZ, clips: CLIPS, shop: { pl: shop('pl'), nato: shop('nato'), ru: shop('ru') } };
 send([[MSG.HELLO, new TextEncoder().encode(JSON.stringify(hello))]]);
 
 let text = '';

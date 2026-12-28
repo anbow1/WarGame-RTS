@@ -3,9 +3,10 @@
 // object per line. The Godot side of this file is godot/rules.gd and godot/battle.gd; change them together.
 
 import type { Faction } from '../config';
+import { CLIP_SECONDS, type ClipName } from '../render/infantryAnim';
 import type { WeatherId } from '../sim/weatherRules';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export const MSG = {
   /** JSON Hello, once at the start */
@@ -30,25 +31,38 @@ export const MSG = {
 export const STATE = {
   /** time, last command number, winner, speed (0 = paused), then the counts: units, squads, shells, drones, jets */
   HEAD: 9,
-  /** id, x, y, z, heading, turret yaw, speed, strength 0..1, flags */
-  UNIT: 9,
-  /** a squad: id, number of men; then per man: x offset, z offset (squad's axes), alive */
+  /**
+   * id, x, y, z, heading, turret yaw, speed, strength 0..1, flags, gun elevation (rad), and how far the
+   * loading ramp is open or the jammer's antenna is up (0..1)
+   */
+  UNIT: 11,
+  /** a squad: id, number of men; then per man: x and z from the squad's place, the way he faces, clip (CLIPS, -1 not there), seconds into it */
   SQUAD: 2,
-  MAN: 3,
+  MAN: 5,
   /** id, x, y, z, vx, vy, vz */
   SHELL: 7,
   /** id, x, y, z, heading, kind (DRONE_KINDS), side, shot down */
   DRONE: 8,
-  /** id, x, y, z, dir x, dir z, side */
-  JET: 7,
+  /** id, x, y, z, dir x, dir z, side, aircraft (0 the side's usual one, 1 F-35), shot down */
+  JET: 9,
 } as const;
 
-export const UNIT_FLAG = { ALIVE: 1, INSIDE: 2, HOLD_FIRE: 4, SUPPRESSED: 8, FIRING: 16, BURNING: 32, DUG_IN: 64 } as const;
+export const UNIT_FLAG = { ALIVE: 1, INSIDE: 2, HOLD_FIRE: 4, SUPPRESSED: 8, FIRING: 16, BURNING: 32, DUG_IN: 64,
+  /** a helicopter in the air: its rotor is at full speed */
+  AIRBORNE: 128,
+  /** a wreck whose ammunition went off: the turret is off its ring */
+  BLOWN: 256,
+  /** given up: stands there whole, without burning */
+  SURRENDERED: 512,
+} as const;
+/** What a soldier can be playing, in the order STATE counts them. */
+export const CLIPS = Object.keys(CLIP_SECONDS) as ClipName[];
 export const DRONE_KINDS = ['recon', 'fpv', 'mission', 'lancet'] as const;
 
 export interface Hello {
   protocol: number;
   hz: number;
+  clips: string[];
   /** what each faction can buy */
   shop: Record<Faction, { id: string; label: string; cost: number }[]>;
 }
@@ -63,6 +77,10 @@ export interface UnitCard {
   side: number;
   /** length, width, height (m) */
   size: [number, number, number];
+  tracked: boolean;
+  amphibious: boolean;
+  /** the squad's second man carries a launcher */
+  launcher: boolean;
 }
 
 /** Sent among the events when a house collapses: which one, how tall it stood and what is left lying there. */

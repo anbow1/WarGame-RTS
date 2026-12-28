@@ -131,7 +131,7 @@ export function roadLane(map: GameMap, n: number): Uint8Array {
   });
   for (let k = 0; k < n * n; k++) {
     const gap = next[k]! - best[k]!;
-    if (owner[k]! >= 0 && gap > 0.6) out[k * 2 + 1] = Math.round(255 * Math.min(1, gap / 6));
+    if (owner[k]! >= 0 && gap > 0.6) out[k * 2 + 1] = Math.round(255 * Math.min(1, gap / 10));
   }
   return out;
 }
