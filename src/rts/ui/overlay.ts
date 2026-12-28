@@ -20,6 +20,7 @@ import type { Unit } from '../sim/unit';
 import type { Controls } from './controls';
 import { groundLineFade, type LabelBox, nameRange, placeLabels } from './labels';
 import { aimAngle, unitRanges } from './rangeDisplay';
+import { signMark } from './unitDetail';
 
 export interface ScreenPos {
   x: number;
@@ -974,15 +975,10 @@ export class Overlay {
       // passengers, hold fire, damage marks
       ctx.font = `600 ${Math.round(10 * scale)}px system-ui`;
       ctx.textAlign = 'left';
-      let tag = '';
-      if (u.passengers.length > 0) tag += `+${u.passengers.length}`;
-      if (u.holdFire) tag += ' ⏸';
-      if (u.immobilized) tag += ' ⚙';
-      if (u.isAir && u.rearmLeft > 0) tag += ' ⛽';
-      if (u.isInfantry && u.suppression > 0.7) tag += ' ↓';
+      const tag = signMark(u);
       if (tag) {
         ctx.fillStyle = '#e8f4ff';
-        ctx.fillText(tag.trim(), x + 15 * scale, y + 4);
+        ctx.fillText(tag, x + 15 * scale, y + 4);
       }
       if (u.groupId >= 0) {
         ctx.fillStyle = '#ffe38a';

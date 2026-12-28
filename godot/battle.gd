@@ -25,6 +25,9 @@ class Shot:
 ## id -> what does not change about a unit
 var cards := {}
 var panel := {}
+## what the panel shows of the chosen units (Chosen in protocol.ts)
+var chosen := {}
+var _own := {}
 var speed := 1.0
 var winner := -1
 var last_command := 0
@@ -38,6 +41,12 @@ var _k := 0.0
 
 func add_cards(list: Array) -> void:
 	for c: Dictionary in list: cards[int(c.id)] = c
+
+func add_panel(p: Dictionary) -> void:
+	panel = p; _own.clear()
+	for u: Dictionary in p.own: _own[int(u.id)] = u
+## An own unit as the panel tells of it; empty for others.
+func own(id: int) -> Dictionary: return _own.get(id, {})
 
 func add_state(d: PackedFloat32Array) -> void:
 	var s := Shot.new()

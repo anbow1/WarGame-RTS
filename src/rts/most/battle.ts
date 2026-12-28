@@ -1,7 +1,7 @@
 // One battle played from outside: takes the player's commands, steps the rules and the opponent, and
 // writes what the player may know as messages. No input or output of its own, so tests drive it directly.
 
-import { ECONOMY, factionSide, FLARE, packagesFor, type Side, SIM_DT, SMOKE, START_FORCE } from '../config';
+import { factionSide, FLARE, packagesFor, type Side, SIM_DT, SMOKE, START_FORCE } from '../config';
 import { GameMap } from '../map/gameMap';
 import { CHURCH_H, type HousePlacement, placeHouses } from '../map/housePlacement';
 import { ruinLayout } from '../map/ruinLayout';
@@ -12,19 +12,23 @@ import { type Clips, type ManState, newMan, SquadNow } from '../render/squadMen'
 import { rotorSpunUp, VehiclePose } from '../render/vehicleMotion';
 import { isRocketRound } from '../render/rocketRound';
 import { AiCommander } from '../sim/ai';
-import { setupBases } from '../sim/base';
+import { setupBases, startStage } from '../sim/base';
 import { buyPackage } from '../sim/battle';
-import { contextOrder } from '../sim/contextOrder';
+import { type ClickTarget, contextOrder } from '../sim/contextOrder';
 import { type DepotState, segmentVsDepot } from '../sim/depots';
-import { raycastBuildings } from '../sim/garrison';
-import { orderExitBuilding, orderMove, orderStop, orderUnload } from '../sim/orders';
+import { canGarrison, raycastBuildings } from '../sim/garrison';
+import { FORMATION_LABEL } from '../sim/groups';
+import { disbandSelection, formGroup, orderExitBuilding, orderFront, orderRearm, orderStop, orderUnload } from '../sim/orders';
+import { setupSiege, SIEGE } from '../sim/siege';
 import { Sim, type SimEvent } from '../sim/sim';
-import { popSmoke, type SmokeCloud } from '../sim/support';
+import type { SmokeCloud } from '../sim/support';
 import type { Unit } from '../sim/unit';
 import type { Flare } from '../sim/weatherRules';
+import { frontHeading, POINT_MODES, pointOrder, type PointTarget, setPace, smokeGrenades, switchAutoSmoke, switchJamming } from '../ui/playerOrders';
 import { acknowledge, type RadioKind, RadioNet } from '../ui/radio';
 import { encodeMap, HOUSE_CATALOG } from './map';
-import { type Ack, CLIPS, type Command, DRONE_KINDS, type EventCue, type HouseDown, MSG, type Panel, type StartCommand, STATE, type ToldEvent, UNIT_FLAG, type UnitCard } from './protocol';
+import { aimOf, chosenOf, landKey, landOf, panelOf, worksKey, worksOf } from './panels';
+import { type Ack, CLIPS, type Command, DRONE_KINDS, type EventCue, type HouseDown, MSG, type StartCommand, STATE, type ToldEvent, UNIT_FLAG, type UnitCard } from './protocol';
 
 export type Message = [kind: number, body: Uint8Array];
 
@@ -43,6 +47,9 @@ const BODY_S = 120;
 const SOLDIER_CLIPS: Clips = { length: (c) => CLIP_SECONDS[c], speeds: { ...DEFAULT_CLIP_SPEED, walk: 1.1, run: 2.64, sprint: 3.48 } };
 
 const json = (v: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(v));
+
+type Ray = Pick<Extract<Command, { k: 'click' }>, 'unit' | 'o' | 'd'>;
+const onRay = (c: Ray) => [...c.o, ...c.d].every(Number.isFinite);
 
 /** A man of a squad and where he stands. */
 interface Placed {
@@ -79,6 +86,13 @@ export class RemoteBattle {
   private readonly weather: StartCommand['weather'];
   private readonly jetsHeard = new Set<number>();
   private readonly toldOf = new WeakSet<SmokeCloud | Flare>();
+  /** the units whose panel the player looks at */
+  private chosen: number[] = [];
+  private chosenKey = '';
+  /** enemy positions seen, and what was last told of mines and positions and of the land for building */
+  private readonly posts = new Set<number>();
+  private worksKey = '';
+  private landKey = '';
 
   constructor(start: StartCommand, map = new GameMap(start.seed)) {
     this.side = factionSide(start.player);
@@ -87,8 +101,10 @@ export class RemoteBattle {
     const sim = new Sim(map, start.seed * 31 + 7, [west, 'ru']);
     this.sim = sim;
     sim.playerSide = this.side;
-    for (const s of [0, 1] as Side[]) START_FORCE[sim.factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
-    if (start.bases) setupBases(sim);
+    const kind = start.kind ?? 'meeting';
+    if (kind === 'meeting') for (const s of [0, 1] as Side[]) START_FORCE[sim.factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
+    if (kind === 'meeting' && start.bases) setupBases(sim);
+    if (kind !== 'meeting') setupSiege(sim, kind === 'attack' ? this.side : ((1 - this.side) as Side), kind === 'attack' ? 0 : SIEGE.prepS);
     if (start.weather) sim.setWeather(start.weather);
     this.ai = new AiCommander((1 - this.side) as Side, start.difficulty);
     this.radio = new RadioNet(this.side);
@@ -133,27 +149,73 @@ export class RemoteBattle {
         this.paused = c.on === true;
         break;
       case 'click': {
-        const unit = sim.units.get(c.unit);
-        const [ox, oy, oz] = c.o;
-        const [dx, dy, dz] = c.d;
-        if (![...c.o, ...c.d].every(Number.isFinite)) break;
-        const mark = contextOrder(sim, side, this.own(c.ids), {
-          // an enemy may have gone out of sight while the command was on its way
-          unit: unit?.onMap && (unit.side === side || unit.visibleTo[side]) ? unit : null,
-          depot: () => this.depotOnRay(ox, oy, oz, dx, dy, dz),
-          building: () => this.buildingOnRay(ox, oy, oz, dx, dy, dz),
-          ground: () => {
-            const g = sim.map.raycast(ox, oy, oz, dx, dy, dz);
-            return g ? [g[0], g[2]] : null;
-          },
-        }, c.queue === true, c.fast === true);
-        if (mark) this.out.push([MSG.MARK, json({ ...mark, ack: this.ack(mark.kind, c.ids) })]);
+        if (!onRay(c)) break;
+        const mark = contextOrder(sim, side, this.own(c.ids), this.under(c), c.queue === true, c.fast === true);
+        if (mark) this.mark(mark, c.ids);
         break;
       }
-      case 'assault':
-        if (!Number.isFinite(c.x) || !Number.isFinite(c.z)) break;
-        orderMove(sim, this.own(c.ids), c.x, c.z, { aggressive: true, fast: c.fast === true });
-        this.out.push([MSG.MARK, json({ x: c.x, z: c.z, kind: 'attack', ack: this.ack('attack', c.ids) })]);
+      case 'point': {
+        const at = this.place(c);
+        if (!at || !POINT_MODES.includes(c.mode)) break;
+        const mark = pointOrder(sim, side, this.own(c.ids), c.mode, at, { fast: c.fast === true, queue: c.queue === true, build: c.build });
+        if (mark) this.mark(mark, c.ids);
+        break;
+      }
+      case 'aim': {
+        const at = this.place(c);
+        if (!at) return;
+        const [ox, oy, oz] = c.o;
+        const [dx, dy, dz] = c.d;
+        const sel = this.own(c.ids);
+        const aim = aimOf(sim, side, sel, c.q, c.mode, c.build, at.x, at.z, c.mode === '' && sel.some(canGarrison) ? this.buildingOnRay(ox, oy, oz, dx, dy, dz) : -1);
+        const key = c.mode === 'build' && c.build ? landKey(sim, c.build) : '';
+        if (key !== this.landKey && key !== '') aim.land = landOf(sim, side, c.build!);
+        this.landKey = key;
+        this.out.push([MSG.AIM, json(aim)]);
+        return;
+      }
+      case 'front': {
+        if (![...c.a, ...c.b].every(Number.isFinite)) break;
+        const heading = frontHeading(c.a[0], c.a[1], c.b[0], c.b[1]);
+        const sel = this.own(c.ids);
+        if (heading === null || sel.length === 0) break;
+        orderFront(sim, sel, c.a[0], c.a[1], c.b[0], c.b[1], heading, { queue: c.queue === true, fast: c.fast === true });
+        this.mark({ x: (c.a[0] + c.b[0]) / 2, z: (c.a[1] + c.b[1]) / 2, kind: 'move' }, c.ids);
+        break;
+      }
+      case 'select':
+        this.chosen = c.ids;
+        this.chosenKey = '';
+        this.tellChosen();
+        return;
+      case 'shape':
+        for (const u of this.own(c.ids)) {
+          const g = sim.groups.get(u.groupId);
+          if (g && c.shape in FORMATION_LABEL) g.formation = c.shape;
+        }
+        break;
+      case 'group': {
+        const g = formGroup(sim, this.own(c.ids));
+        if (g) sim.message(side, `${g.name} utworzone`);
+        break;
+      }
+      case 'disband':
+        disbandSelection(sim, this.own(c.ids));
+        break;
+      case 'rearm':
+        for (const u of this.own(c.ids)) if (u.isAir) orderRearm(sim, u);
+        break;
+      case 'autoSmoke':
+        switchAutoSmoke(sim, side, this.own(c.ids));
+        break;
+      case 'jam':
+        switchJamming(sim, side, this.own(c.ids));
+        break;
+      case 'pace':
+        setPace(sim, side, this.own(c.ids), c.run === true);
+        break;
+      case 'stage':
+        startStage(sim, side);
         break;
       case 'stop':
         orderStop(sim, this.own(c.ids));
@@ -168,11 +230,11 @@ export class RemoteBattle {
         orderExitBuilding(sim, this.own(c.ids));
         break;
       case 'smoke':
-        for (const u of this.own(c.ids)) popSmoke(sim, u);
+        smokeGrenades(sim, side, this.own(c.ids));
         break;
       case 'buy': {
         const pkg = packagesFor(sim.factions[side]).find((p) => p.id === c.pkg);
-        if (pkg) buyPackage(sim, side, pkg);
+        if (pkg && buyPackage(sim, side, pkg)) sim.message(side, `Zamówiono: ${pkg.label}`);
         break;
       }
       case 'ear':
@@ -189,6 +251,54 @@ export class RemoteBattle {
     }
     // while paused no step would show the new speed, orders or purchase
     if (this.paused) this.report(true);
+    // the panel shows at once what the order changed
+    else this.tellChosen();
+  }
+
+  private mark(m: { x: number; z: number; kind: string }, ids: number[]): void {
+    this.out.push([MSG.MARK, json({ ...m, ack: this.ack(m.kind, ids) })]);
+  }
+
+  /** What lies under the cursor. */
+  private under({ unit: id, o: [ox, oy, oz], d: [dx, dy, dz] }: Ray): ClickTarget {
+    const { sim, side } = this;
+    const unit = sim.units.get(id);
+    return {
+      // an enemy may have gone out of sight while the command was on its way
+      unit: unit?.onMap && (unit.side === side || unit.visibleTo[side]) ? unit : null,
+      depot: () => this.depotOnRay(ox, oy, oz, dx, dy, dz),
+      building: () => this.buildingOnRay(ox, oy, oz, dx, dy, dz),
+      ground: () => {
+        const g = sim.map.raycast(ox, oy, oz, dx, dy, dz);
+        return g ? [g[0], g[2]] : null;
+      },
+    };
+  }
+
+  /** The place on the ground under the cursor; null for the sky. */
+  private place(ray: Ray): PointTarget | null {
+    if (!onRay(ray)) return null;
+    const at = this.under(ray);
+    const g = at.ground();
+    return g && { x: g[0], z: g[1], unit: () => at.unit, depot: at.depot };
+  }
+
+  /** Sends the panel of the chosen units when it says something new. */
+  private tellChosen(): void {
+    const { sim, side } = this;
+    const enemy = this.chosen.length === 1 ? sim.units.get(this.chosen[0]!) : undefined;
+    const looked = enemy?.alive && enemy.side !== side && enemy.visibleTo[side] ? enemy : undefined;
+    const text = JSON.stringify(chosenOf(sim, side, this.own(this.chosen).filter((u) => u.carrierId < 0), looked));
+    if (text === this.chosenKey) return;
+    this.chosenKey = text;
+    this.out.push([MSG.CHOSEN, new TextEncoder().encode(text)]);
+  }
+
+  private tellWorks(): void {
+    const key = worksKey(this.sim, this.side, this.posts);
+    if (key === this.worksKey) return;
+    this.worksKey = key;
+    this.out.push([MSG.WORKS, json(worksOf(this.sim, this.side, this.posts))]);
   }
 
   /** What the first of the units answers to an order; null when it says nothing. */
@@ -288,7 +398,8 @@ export class RemoteBattle {
     const { sim } = this;
     const units = sim.unitList.filter((u) => this.shown(u));
     const cards: UnitCard[] = [];
-    for (const u of units) {
+    // of those carried in vehicles the unit bar tells, so they need a card before they step out
+    for (const u of [...units, ...sim.unitList.filter((o) => o.side === this.side && o.alive && !o.onMap)]) {
       if (this.carded.has(u.id)) continue;
       this.carded.add(u.id);
       const { l, w, h } = u.spec.size;
@@ -300,7 +411,9 @@ export class RemoteBattle {
     if (events.length > 0) this.out.push([MSG.EVENTS, json(events)]);
     if (panel || sim.winner >= 0 || sim.time - this.panelAt >= PANEL_EVERY_S * this.speed) {
       this.panelAt = sim.time;
-      this.out.push([MSG.PANEL, json(this.panel())]);
+      this.out.push([MSG.PANEL, json(panelOf(sim, this.side))]);
+      if (this.chosen.length > 0) this.tellChosen();
+      this.tellWorks();
     }
   }
 
@@ -423,31 +536,5 @@ export class RemoteBattle {
     for (const d of drones) put(d.id, d.x, d.y, d.z, d.heading, DRONE_KINDS.indexOf(d.kind), d.side, d.shotDown ? 1 : 0);
     for (const j of jets) put(j.id, j.x, j.y, j.z, j.dx, j.dz, j.side, j.aircraft === 'f35' ? 1 : 0, j.shotDown ? 1 : 0);
     return new Uint8Array(a.buffer);
-  }
-
-  private panel(): Panel {
-    const { sim, side } = this;
-    const st = sim.sides[side];
-    return {
-      time: sim.time, winner: sim.winner, victory: [sim.sides[0].victory, sim.sides[1].victory], victoryGoal: ECONOMY.victoryPoints, points: Math.floor(st.points),
-      objectives: sim.objectives.map((o) => ({ name: o.site.name, x: o.site.x, z: o.site.z, r: o.site.r, owner: o.owner, control: o.control, contested: o.contested })),
-      own: sim.unitList.filter((u) => u.side === side && u.alive).map((u) => {
-        let left = 0;
-        let full = 0;
-        for (const w of u.weapons) {
-          left += w.ammo / Math.max(1, w.spec.ammo);
-          full++;
-        }
-        return { id: u.id, ammo: full > 0 ? left / full : 1, group: u.groupId, order: u.orders[0]?.kind ?? '' };
-      }),
-      ghosts: sim.unitList.flatMap((u) => {
-        const g = u.side !== side && u.alive && !u.visibleTo[side] ? u.ghost[side] : null;
-        return g ? [{ id: u.id, key: u.key, x: g.x, z: g.z, age: sim.time - g.time }] : [];
-      }),
-      depots: sim.depots.filter((d) => d.side === side || d.knownTo[side]).map((d) => ({
-        id: d.id, kind: d.kind, side: d.side, x: d.x, y: d.y, z: d.z, rotation: d.rotation, hp: d.hp / d.maxHp, destroyed: d.destroyed, label: d.label,
-      })),
-      queue: st.queue.map((q) => ({ label: q.pkg.label, eta: Math.max(0, q.eta - sim.time) })),
-    };
   }
 }

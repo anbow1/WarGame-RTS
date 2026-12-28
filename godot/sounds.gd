@@ -50,7 +50,7 @@ func _buses() -> void:
 	for i in AIR.size() + 1:
 		var n := AudioServer.bus_count; AudioServer.add_bus(n); AudioServer.set_bus_name(n, "Air%d" % i if i < AIR.size() else "Radio"); AudioServer.set_bus_send(n, "Master")
 		if i > 0 and i < AIR.size(): var f := AudioEffectLowPassFilter.new(); f.cutoff_hz = AIR[i]; f.resonance = 0.4; AudioServer.add_bus_effect(n, f)
-	var c := AudioEffectCompressor.new(); c.threshold = -16; c.ratio = 5; c.attack_us = 4000; c.release_ms = 220; c.gain = 2; AudioServer.add_bus_effect(0, c); AudioServer.add_bus_effect(0, AudioEffectHardLimiter.new()); loudness(0.7)
+	var c := AudioEffectCompressor.new(); c.threshold = -16; c.ratio = 5; c.attack_us = 4000; c.release_ms = 220; c.gain = 2; AudioServer.add_bus_effect(0, c); AudioServer.add_bus_effect(0, AudioEffectHardLimiter.new()); loudness(Settings.volume)
 
 func loudness(v: float) -> void: AudioServer.set_bus_volume_db(0, linear_to_db(maxf(v, 0.0001))); AudioServer.set_bus_mute(0, v <= 0.0)
 
@@ -145,8 +145,8 @@ func report(clips: Array) -> void: _say(clips, 1.0)
 
 func _say(clips: Array, loud: float) -> void:
 	# several at once: only the first is heard
-	if _quiet or _now < _radio_free: return
-	played["radio"] = int(played.get("radio", 0)) + 1; var clip: AudioStream = load("res://sounds/%s.mp3" % clips.pick_random()) if not clips.is_empty() else null
+	if _quiet or Settings.radio in ["text", "off"] or _now < _radio_free: return
+	played["radio"] = int(played.get("radio", 0)) + 1; var clip: AudioStream = load("res://sounds/%s.mp3" % clips.pick_random()) if not clips.is_empty() and Settings.radio == "voice" else null
 	var long := clip.get_length() + 0.12 if clip else (0.18 if loud < 1.0 else 0.5); _radio_free = _now + long + 0.14; long = snappedf(long, 0.1)
 	if not _hisses.has(long): _hisses[long] = _hiss(long)
 	_radio.stream = _hisses[long]; _radio.volume_db = linear_to_db(loud); _radio.play()

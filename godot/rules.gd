@@ -10,11 +10,14 @@ signal events_came(events: Array)
 signal panel_came(panel: Dictionary)
 signal mark_came(mark: Dictionary)
 signal mix_came(mix: Dictionary)
+signal chosen_came(chosen: Dictionary)
+signal aim_came(aim: Dictionary)
+signal works_came(works: Dictionary)
 ## The program is gone or stopped on an error; the battle cannot go on.
 signal failed(text: String)
 
-const PROTOCOL := 3
-enum Msg { HELLO = 1, MAP, STATE, EVENTS, CARDS, PANEL, MARK, ERROR, MIX }
+const PROTOCOL := 4
+enum Msg { HELLO = 1, MAP, STATE, EVENTS, CARDS, PANEL, MARK, ERROR, MIX, CHOSEN, AIM, WORKS }
 
 var _pipe: Dictionary = {}
 var _thread := Thread.new()
@@ -108,6 +111,9 @@ func _process(_dt: float) -> void:
 			Msg.PANEL: panel_came.emit(_json(body))
 			Msg.MARK: mark_came.emit(_json(body))
 			Msg.MIX: mix_came.emit(_json(body))
+			Msg.CHOSEN: chosen_came.emit(_json(body))
+			Msg.AIM: aim_came.emit(_json(body))
+			Msg.WORKS: works_came.emit(_json(body))
 			Msg.ERROR: failed.emit("Błąd w zasadach gry:\n" + str(_json(body).text))
 			0:
 				if not _closing: failed.emit("Program zasad przestał działać.")

@@ -6,23 +6,29 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { SIM_DT, START_FORCE, type Side } from '../src/rts/config';
 import { GameMap } from '../src/rts/map/gameMap';
+import { LAYOUT } from '../src/rts/map/baseLayout';
 import { allTreeSites } from '../src/rts/map/treePlacement';
 import { type Message, RemoteBattle } from '../src/rts/most/battle';
 import { HOUSE_CATALOG, type MapHeader, PROP, PROP_MODELS, roadLane, TREE, TREE_KINDS } from '../src/rts/most/map';
-import { CLIPS, type HouseDown, MSG, type Panel, PROTOCOL, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from '../src/rts/most/protocol';
+import { type Aim, type Chosen, CLIPS, type HouseDown, MSG, type Panel, PROTOCOL, type StartCommand, STATE, UNIT_FLAG, type UnitCard, type Works } from '../src/rts/most/protocol';
 import { AiCommander } from '../src/rts/sim/ai';
 import { setupBases } from '../src/rts/sim/base';
+import { groundForWork } from '../src/rts/sim/engineers';
 import { orderMove } from '../src/rts/sim/orders';
 import { Sim } from '../src/rts/sim/sim';
+import { availableOrders } from '../src/rts/ui/orderAvailability';
+import { selectionDetail } from '../src/rts/ui/unitDetail';
 
 const START: StartCommand = { k: 'start', player: 'pl', enemy: 'ru', seed: 2025, difficulty: 1, bases: true };
 let map: GameMap;
 beforeAll(() => {
   map = new GameMap(2025);
 });
+// the tests here run a minute without a pause: let vitest get its messages through in between
+afterEach(() => new Promise<void>((done) => setTimeout(done, 20)));
 
 const parse = <T>(b: Uint8Array) => JSON.parse(new TextDecoder().decode(b)) as T;
 const only = (ms: Message[], kind: number) => ms.filter((m) => m[0] === kind).map((m) => m[1]);
@@ -47,6 +53,9 @@ function read(b: Uint8Array): Seen {
   return { time: a[0]!, command: a[1]!, speed: a[3]!, units, length: a.length, read: o };
 }
 
+/** The cursor over a place, seen from straight above. */
+const above = (x: number, z: number) => ({ unit: -1, o: [x, 900, z] as [number, number, number], d: [0, -1, 0] as [number, number, number] });
+
 const run = (b: RemoteBattle, seconds: number) => {
   for (let t = 0; t < seconds; t += SIM_DT * 4) b.advance(SIM_DT * 4);
 };
@@ -61,7 +70,7 @@ describe('the battle behind the bridge', () => {
     const ai = new AiCommander(1, 1);
     const tank = sim.unitList.find((u) => u.key === 'k2')!;
     orderMove(sim, [tank], -1500, 300, { aggressive: true, fast: true });
-    b.command({ k: 'assault', ids: [tank.id], x: -1500, z: 300, fast: true });
+    b.command({ k: 'point', mode: 'attackMove', ids: [tank.id], ...above(-1500, 300), fast: true });
     run(b, 150);
     while (sim.tick < b.sim.tick) {
       sim.step();
@@ -129,7 +138,7 @@ describe('the battle behind the bridge', () => {
     expect(still.length).toBe(squad.soldiers.length);
     for (const m of still) expect(Math.hypot(m.x - squad.x, m.z - squad.z)).toBeLessThan(30);
     expect(new Set(still.map((m) => `${m.clip} ${m.t.toFixed(1)}`)).size).toBeGreaterThan(3);
-    b.command({ k: 'assault', ids: [squad.id], x: 200, z: 0, fast: true });
+    b.command({ k: 'point', mode: 'attackMove', ids: [squad.id], ...above(200, 0), fast: true });
     run(b, 8);
     expect(men().filter((m) => ['run', 'sprint', 'walk'].includes(m.clip!)).length).toBeGreaterThan(squad.soldiers.length / 2);
     squad.soldiers[0]!.alive = false;
@@ -227,7 +236,7 @@ describe('the battle behind the bridge', () => {
     expect(mixes.length).toBeGreaterThan(3);
     expect(mixes.length).toBeLessThan(9);
     expect(mixes[0]!.tank!.gain).toBeGreaterThan(0);
-    b.command({ k: 'assault', ids: [mine.id], x: 0, z: 0, fast: true });
+    b.command({ k: 'point', mode: 'attackMove', ids: [mine.id], ...above(0, 0), fast: true });
     expect(parse<{ ack: { speech: string; clips: string[] } }>(only(b.take(), MSG.MARK)[0]!).ack.speech).not.toBe('');
   });
 
@@ -289,6 +298,148 @@ describe('the battle behind the bridge', () => {
     for (let i = 0; i < 30; i++) b.advance(1 / 30);
     expect(b.sim.time).toBeGreaterThan(1.9);
     expect(b.sim.time).toBeLessThan(2.1);
+  });
+});
+
+describe('the panels behind the bridge', () => {
+  const start = (more: Partial<StartCommand> = {}) => {
+    const b = new RemoteBattle({ ...START, ...more }, map);
+    b.take();
+    const last = <T>(kind: number) => {
+      const all = only(b.take(), kind);
+      return all.length > 0 ? parse<T>(all.at(-1)!) : null;
+    };
+    const news = () => b.sim.events.flatMap((e) => (e.t === 'message' && e.side === b.side ? [e.text] : []));
+    return { b, sim: b.sim, last, news };
+  };
+
+  it('offers the orders and words of the browser for whom the player has chosen', () => {
+    const { b, sim, last } = start({ bases: false });
+    const tanks = sim.unitList.filter((u) => u.side === 0 && u.key === 'k2').map((u) => u.id);
+    b.command({ k: 'select', ids: tanks });
+    const two = last<Chosen>(MSG.CHOSEN)!;
+    expect(new Set(two.orders)).toEqual(availableOrders(tanks.map((id) => sim.units.get(id)!)));
+    expect(two.detail).toEqual(selectionDetail(sim, 0, tanks.map((id) => sim.units.get(id)!), undefined));
+    expect(two.ranges.length).toBe(1);
+    // the unit bar knows everyone in it by name, also those still inside a vehicle
+    const fresh = new RemoteBattle({ ...START, bases: false }, map);
+    run(fresh, 0.4);
+    const out = fresh.take();
+    const named = new Set(only(out, MSG.CARDS).flatMap((m) => parse<UnitCard[]>(m)).map((c) => c.id));
+    const bar = parse<Panel>(only(out, MSG.PANEL).at(-1)!).own;
+    expect(bar.some((u) => !u.on)).toBe(true);
+    expect(bar.every((u) => named.has(u.id))).toBe(true);
+    b.command({ k: 'shape', ids: tanks, shape: 'wedge' });
+    expect(last<Chosen>(MSG.CHOSEN)!.shape).toBe('wedge');
+    b.command({ k: 'disband', ids: tanks });
+    expect(last<Chosen>(MSG.CHOSEN)!.orders).not.toContain('wedge');
+    b.command({ k: 'group', ids: tanks });
+    expect(last<Chosen>(MSG.CHOSEN)!.orders).toContain('wedge');
+    const from = sim.units.get(tanks[0]!)!;
+    b.command({ k: 'front', ids: tanks, a: [from.x + 300, from.z], b: [from.x + 300, from.z + 200] });
+    expect(last<Chosen>(MSG.CHOSEN)!.paths.length).toBeGreaterThan(0);
+
+    // of an enemy only what is seen, and nothing once he is out of sight
+    const foe = sim.unitList.find((u) => u.side === 1 && u.onMap)!;
+    b.command({ k: 'select', ids: [foe.id] });
+    expect(last<Chosen>(MSG.CHOSEN)).toMatchObject({ ids: [], detail: null, orders: [] });
+    foe.visibleTo[0] = true;
+    b.command({ k: 'select', ids: [foe.id] });
+    const seen = last<Chosen>(MSG.CHOSEN)!;
+    expect(seen.detail!.title).toContain('nieprzyjaciel');
+    expect(seen.detail!.lines).toEqual([]);
+    expect(seen.orders).toEqual([]);
+  });
+
+  it('builds the base: tells where, how long and what is missing, and shows it growing', () => {
+    const { b, sim, last, news } = start();
+    const hq = sim.depots.find((d) => d.kind === 'hq' && d.side === 0)!;
+    b.command({ k: 'aim', q: 5, mode: 'build', build: 'supply', ids: [], ...above(hq.x + 60, hq.z) });
+    const aim = last<Aim>(MSG.AIM)!;
+    expect(aim.q).toBe(5);
+    expect(aim.land!.cells.length).toBeGreaterThan(20);
+    const { cell, cells } = aim.land!;
+    const [x, z] = [(cells[0]! + 0.5) * cell, (cells[1]! + 0.5) * cell];
+    b.command({ k: 'aim', q: 6, mode: 'build', build: 'supply', ids: [], ...above(x, z) });
+    const good = last<Aim>(MSG.AIM)!;
+    expect(good.ok).toBe(true);
+    expect(good.land).toBeUndefined();
+    sim.sides[0].points = 0;
+    b.command({ k: 'point', mode: 'build', build: 'supply', ids: [], ...above(x, z) });
+    expect(sim.depots.filter((d) => d.kind === 'supply').length).toBe(0);
+    sim.sides[0].points = 1000;
+    b.command({ k: 'point', mode: 'build', build: 'supply', ids: [], ...above(0, 0) });
+    expect(news()).toContain('Tu nie można budować: wybierz podświetlony teren');
+    b.command({ k: 'point', mode: 'build', build: 'supply', ids: [], ...above(x, z) });
+    b.command({ k: 'stage' });
+    run(b, 0.4);
+    const p = last<Panel>(MSG.PANEL)!;
+    expect(p.base!.up).toMatchObject({ off: true, note: 'najpierw zaopatrzenie lub koszary' });
+    const site = p.depots.find((d) => d.kind === 'supply')!;
+    expect(site.parts).toMatch(/^g+$/);
+    expect(site.parts.length).toBe(LAYOUT.supply.length);
+    const d = sim.depots.find((o) => o.kind === 'supply')!;
+    d.readyAt = sim.time;
+    run(b, 0.4);
+    b.command({ k: 'stage' });
+    run(b, 0.4);
+    const after = last<Panel>(MSG.PANEL)!;
+    expect(after.depots.find((o) => o.kind === 'supply')!.parts).toMatch(/^r+$/);
+    expect(after.base!.up.title).toMatch(/^Budowa trwa/);
+    expect(after.depots.every((o) => o.side === 0)).toBe(true);
+  });
+
+  it('calls support, drones and engineers to a place', () => {
+    const { b, sim, last, news } = start({ bases: false });
+    sim.airstrikes.length = 0;
+    sim.sides[0].airReadyAt = 0;
+    sim.sides[0].points = 1000;
+    b.command({ k: 'point', mode: 'airstrike', ids: [], ...above(0, 0) });
+    expect(sim.airstrikes.length).toBeGreaterThan(0);
+    b.command({ k: 'point', mode: 'reconMission', ids: [], ...above(0, 0) });
+    b.command({ k: 'point', mode: 'rally', ids: [], ...above(-1000, 50) });
+    const squad = sim.unitList.find((u) => u.side === 0 && u.onMap && u.isInfantry && u.fpvDrones > 0) ?? sim.spawn('plInf', 0, -1000, 0, 0);
+    b.command({ k: 'point', mode: 'droneFpv', ids: [squad.id], ...above(squad.x + 5600, squad.z) });
+    expect(news().some((t) => t.startsWith('Poza zasięgiem drona FPV'))).toBe(true);
+    b.command({ k: 'point', mode: 'droneFpv', ids: [squad.id], ...above(squad.x + 800, squad.z) });
+    run(b, 0.4);
+    const p = last<Panel>(MSG.PANEL)!;
+    expect(p.recon).toBe(sim.sides[0].reconMissions);
+    expect(p.drones.length).toBe(2);
+    expect(p.rally).toEqual([-1000, 50]);
+    expect(p.air.length).toBe(1);
+    expect(p.air[0]!.off).toBe(true);
+
+    const eng = sim.spawn('plSap', 0, -1000, 0, 0);
+    const spot = [40, 80, 120, 160].flatMap((d) => [-60, 0, 60].map((z) => [-1000 + d, z] as const)).find(([x, z]) => groundForWork(sim, 'mine', x, z))!;
+    b.command({ k: 'aim', q: 1, mode: 'layMines', ids: [eng.id], ...above(...spot) });
+    const aim = last<Aim>(MSG.AIM)!;
+    expect(aim).toMatchObject({ ok: true });
+    expect(aim.corners.length).toBe(4);
+    b.command({ k: 'point', mode: 'layMines', ids: [eng.id], ...above(...spot) });
+    b.command({ k: 'select', ids: [eng.id] });
+    expect(last<Chosen>(MSG.CHOSEN)!.jobs[0]).toMatchObject({ mine: true });
+    sim.mineFields.push({ id: 90001, side: 0, x: 0, z: 0, heading: 0, mines: 5, knownTo: [true, false] }, { id: 90002, side: 1, x: 200, z: 0, heading: 0, mines: 5, knownTo: [false, true] });
+    run(b, 0.4);
+    const works = last<Works>(MSG.WORKS)!;
+    expect(works.fields.map((f) => f.id)).toEqual([90001]);
+    expect(works.fields[0]!.mines.length).toBe(5);
+    run(b, 0.4);
+    expect(last<Works>(MSG.WORKS)).toBeNull();
+  });
+
+  it('plays the defence and the attack, and tells how they stand', () => {
+    for (const kind of ['defend', 'attack'] as const) {
+      const { b, sim, last } = start({ kind });
+      run(b, 0.4);
+      const p = last<Panel>(MSG.PANEL)!;
+      expect(p.base).toBeNull();
+      expect(p.siege!.defended.length).toBe(3);
+      expect(p.siege!.attacker).toBe(kind === 'attack' ? 0 : 1);
+      expect(p.siege!.startsIn > 0).toBe(kind === 'defend');
+      expect(p.own.length).toBeGreaterThan(5);
+      expect(sim.siege).not.toBeNull();
+    }
   });
 });
 

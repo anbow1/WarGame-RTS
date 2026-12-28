@@ -51,7 +51,7 @@ func _run() -> void:
 	# the net may be busy with a report just then: ask again
 	var said := false
 	for i in 4:
-		snd._ack_at = -10.0; snd._radio_free = 0.0; g.rules.send({"k": "assault", "ids": [id], "x": at.x + 100, "z": at.z, "fast": true}); await create_timer(0.6).timeout
+		snd._ack_at = -10.0; snd._radio_free = 0.0; g.rules.send({"k": "point", "mode": "attackMove", "ids": [id], "unit": -1, "o": [at.x + 100, 900, at.z], "d": [0, -1, 0], "fast": true}); await create_timer(0.6).timeout
 		if snd._ack_at > 0.0: said = true; break
 	check("a unit answers an order on the radio", said and int(snd.played.get("radio", 0)) > 0)
 	print("ALL GOOD" if bad == 0 else "%d BAD" % bad); g._quit()

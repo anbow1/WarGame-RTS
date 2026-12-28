@@ -1,6 +1,6 @@
 class_name RtsCamera extends Camera3D
 ## Looks at a point on the ground: WSAD, arrows or the screen edge move it, the wheel zooms towards
-## the cursor, Q/E and dragging with the right button (nothing selected) turn it, the middle button drags the map.
+## the cursor, Q/E and dragging with the right button (nothing selected) turn and tilt it, the middle button drags the map.
 
 const NEAR := 14.0
 const FAR := 6500.0
@@ -10,6 +10,8 @@ var land: Land
 var target := Vector3.ZERO
 var distance := 900.0
 var yaw := 0.0
+## how much lower (-) or higher (+) it looks than usual (rad)
+var tilt := 0.0
 var edge_scroll := true
 var _goal := 900.0
 ## the ground point that stays under the cursor while zooming
@@ -31,6 +33,7 @@ func zoom(factor: float, at: Vector2) -> void:
 	_mouse = at
 
 func turn(by: float) -> void: yaw += by
+func lean(by: float) -> void: tilt = clampf(tilt + by, -0.5, 0.5)
 
 ## Moves the map so that what was under `from` lies under `to`.
 func drag(from: Vector2, to: Vector2) -> void:
@@ -67,7 +70,7 @@ func _place() -> void:
 	target.x = clampf(target.x, -lim, lim); target.z = clampf(target.z, -lim, lim); target.y = land.height(target.x, target.z)
 	# from the side close up, almost straight down from afar
 	var t := clampf(log(distance / NEAR) / log(FAR / NEAR), 0.0, 1.0)
-	var pitch := lerpf(0.28, 0.72, smoothstep(0.0, 0.42, t)) + t * 0.62
+	var pitch := clampf(lerpf(0.28, 0.72, smoothstep(0.0, 0.42, t)) + t * 0.62 + tilt, 0.06, 1.5)
 	var at := target + Vector3(0, 1.5, 0)
 	var eye := at + Basis(Vector3.UP, yaw) * Vector3(0, sin(pitch), cos(pitch)) * distance
 	eye.y = maxf(eye.y, land.height(eye.x, eye.z) + 2.0)

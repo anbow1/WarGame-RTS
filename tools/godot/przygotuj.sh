@@ -2,7 +2,7 @@
 # Copies the shared models, textures and sounds into the Godot project (they are not kept twice in git).
 set -e
 cd "$(dirname "$0")/../.."
-G=godot; mkdir -p $G/models $G/forest $G/ground $G/sounds
+G=godot; mkdir -p $G/models/base $G/models/field $G/models $G/forest $G/ground $G/sounds
 cp public/models/rts/*.glb public/models/rts/*.json $G/models/
 cp public/models/rts/base/*.glb $G/models/base/
 cp public/models/rts/field/*.glb $G/models/field/

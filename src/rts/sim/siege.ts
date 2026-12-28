@@ -34,6 +34,13 @@ export const SIEGE = {
   defenderIncome: 14,
 };
 
+/** What the menu says about each. */
+export const BATTLE_KIND_INFO: Record<BattleKind, string> = {
+  meeting: 'Bój spotkaniowy: obie strony wjeżdżają i walczą o pięć miejscowości.',
+  defend: `Obrona: trzy miejscowości, ${SIEGE.prepS / 60} min na przygotowanie, potem natarcie wroga falami.`,
+  attack: `Natarcie: zdobądź trzy umocnione miejscowości w ${SIEGE.limitS / 60} min. Każda dodaje ${SIEGE.extendS / 60} min.`,
+};
+
 export interface Siege {
   attacker: Side;
   /** when the attacker drives in, and when his time is up */

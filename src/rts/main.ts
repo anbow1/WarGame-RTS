@@ -64,7 +64,7 @@ import { WorldView } from './render/worldView';
 import { nudgeViewport, ViewportGuard } from './ui/viewportGuard';
 import { AiCommander } from './sim/ai';
 import { setupBases } from './sim/base';
-import { attackerHolds, type BattleKind, isDefender, parseBattleKind, setupSiege, SIEGE } from './sim/siege';
+import { attackerHolds, BATTLE_KIND_INFO, isDefender, parseBattleKind, setupSiege, SIEGE } from './sim/siege';
 import { loadGame, mapForSave, readSave, type SaveData, saveGame, storeSave } from './sim/save';
 import { Sim } from './sim/sim';
 import { RtsCamera } from './ui/camera';
@@ -251,11 +251,6 @@ weatherSel.onchange = () => {
 
 const KIND_KEY = 'zelazna-kurtyna-bitwa';
 const kindSel = $<HTMLSelectElement>('set-kind');
-const KIND_INFO: Record<BattleKind, string> = {
-  meeting: 'Bój spotkaniowy: obie strony wjeżdżają i walczą o pięć miejscowości.',
-  defend: `Obrona: trzy miejscowości, ${SIEGE.prepS / 60} min na przygotowanie, potem natarcie wroga falami.`,
-  attack: `Natarcie: zdobądź trzy umocnione miejscowości w ${SIEGE.limitS / 60} min. Każda dodaje ${SIEGE.extendS / 60} min.`,
-};
 const BASES_KEY = 'zelazna-kurtyna-bazy';
 const basesSel = $<HTMLSelectElement>('set-bases');
 try {
@@ -275,7 +270,7 @@ basesSel.onchange = () => {
 const showKind = () => {
   const kind = parseBattleKind(kindSel.value);
   $('wrap-bases').style.display = kind === 'meeting' ? '' : 'none';
-  $('kind-info').textContent = KIND_INFO[kind] + (kind === 'meeting' && basesSel.value === '1' ? ' Każda ma bazę, którą rozbudowuje.' : '');
+  $('kind-info').textContent = BATTLE_KIND_INFO[kind] + (kind === 'meeting' && basesSel.value === '1' ? ' Każda ma bazę, którą rozbudowuje.' : '');
 };
 try {
   kindSel.value = parseBattleKind(localStorage.getItem(KIND_KEY));

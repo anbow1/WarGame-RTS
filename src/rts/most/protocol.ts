@@ -3,10 +3,18 @@
 // object per line. The Godot side of this file is godot/rules.gd and godot/battle.gd; change them together.
 
 import type { Faction } from '../config';
+import type { Part, State as PartState } from '../map/baseLayout';
 import { CLIP_SECONDS, type ClipName } from '../render/infantryAnim';
+import type { BaseKind, BuildKind } from '../sim/base';
+import type { Formation } from '../sim/groups';
+import type { BattleKind } from '../sim/siege';
 import type { WeatherId } from '../sim/weatherRules';
+import type { BasePanel } from '../ui/basePanel';
+import type { OrderId } from '../ui/orderAvailability';
+import type { PointMode } from '../ui/playerOrders';
+import type { Detail } from '../ui/unitDetail';
 
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
 
 export const MSG = {
   /** JSON Hello, once at the start */
@@ -27,6 +35,12 @@ export const MSG = {
   ERROR: 8,
   /** JSON LoopMix (soundBank.ts): engines, rotors, fires and weather round the ear, several times a second */
   MIX: 9,
+  /** JSON Chosen: what the panel shows of the chosen units, after `select` and as it changes */
+  CHOSEN: 10,
+  /** JSON Aim: the answer to `aim` */
+  AIM: 11,
+  /** JSON Works: mines and positions on the ground, when they change */
+  WORKS: 12,
 } as const;
 
 /** Layout of a STATE message. After the head come the units, squads' men, shells, drones and jets. */
@@ -69,6 +83,18 @@ export interface Hello {
   sounds: { shots: Record<string, readonly string[]>; groups: Record<string, { gain: number; carry: number; rank: number; vary: number }>; loops: readonly string[]; pad: number };
   /** what each faction can buy */
   shop: Record<Faction, { id: string; label: string; cost: number }[]>;
+  /** the map symbols of the kinds of units: inside of an SVG picture 26 by 18 */
+  symbols: Record<string, string>;
+  /** what the buildings of a base are put together from, and the files of those models */
+  bases: Record<BaseKind | 'nest', Part[]>;
+  parts: Record<string, string>;
+  /** models that burn down to a heap */
+  burns: string[];
+  /** the bags of one breastwork: place (3), turn, brightness */
+  bags: [number, number, number, number, number][];
+  tips: Record<BuildKind, string>;
+  /** the kinds of battle in the menu, and what each is about */
+  kinds: Record<BattleKind, string>;
 }
 
 /** What does not change about a unit. */
@@ -115,6 +141,22 @@ export interface HouseDown {
   pieces: [string, number, number, number, number, number, number, number, number, number][];
 }
 
+/** An own unit in the unit bar and beside its sign. They come in the order of the bar. */
+export interface OwnUnit {
+  id: number;
+  ammo: number;
+  /** the group it belongs to (-1 none) */
+  group: number;
+  order: string;
+  /** on the map; false for those carried */
+  on: boolean;
+  rank: number;
+  /** the first of its kind in the bar */
+  first: boolean;
+  bar: string;
+  sign: string;
+}
+
 export interface Panel {
   time: number;
   /** -1 while the battle goes on */
@@ -122,15 +164,82 @@ export interface Panel {
   victory: [number, number];
   victoryGoal: number;
   points: number;
+  /** points every 10 s */
+  income: number;
+  /** what the weather is called when it matters */
+  weather: string;
+  /** the attack or the defence; null in the meeting battle. `held`: places the attacker holds; `startsIn` and `left` in seconds */
+  siege: { attacker: number; defended: number[]; held: number; startsIn: number; left: number } | null;
+  /** air support: the text of its button and whether it can be called now */
+  air: { text: string; off: boolean }[];
+  /** reconnaissance flights left */
+  recon: number;
   objectives: { name: string; x: number; z: number; r: number; owner: number; control: number; contested: boolean }[];
-  /** own units: ammunition left 0..1 and the group they belong to (-1 none) */
-  own: { id: number; ammo: number; group: number; order: string }[];
+  own: OwnUnit[];
   /** where enemies out of sight were last seen */
-  ghosts: { id: number; key: string; x: number; z: number; age: number }[];
-  /** buildings of the bases and depots the player knows of */
-  depots: { id: string; kind: string; side: number; x: number; y: number; z: number; rotation: number; hp: number; destroyed: boolean; label: string }[];
+  ghosts: { id: number; key: string; cls: string; x: number; z: number; age: number }[];
+  /** buildings of the bases and depots the player knows of; `parts`: how each part of Hello.bases looks (r real, g ghost, b burnt, h hidden) */
+  depots: { id: string; kind: string; side: number; x: number; y: number; z: number; rotation: number; hp: number; destroyed: boolean; label: string; progress: number; parts: string }[];
+  base: BasePanel | null;
   queue: { label: string; eta: number }[];
+  /** houses with men inside */
+  garrisons: { x: number; y: number; z: number; side: number; count: number; cap: number }[];
+  /** own drones and those jammed */
+  drones: { id: number; sight: number; jammed: boolean }[];
+  /** jammers that can be told of: reach, and whether it is transmitting */
+  jammers: { id: number; r: number; on: boolean }[];
+  rally: [number, number] | null;
+  kills: number;
+  losses: number;
 }
+
+/** What the panel and the map show of the chosen units. */
+export interface Chosen {
+  /** the living own ones among them */
+  ids: number[];
+  detail: Detail | null;
+  orders: OrderId[];
+  /** beside the names of the orders: salvos left, whether a switch is on */
+  smoke: number;
+  autoSmoke: boolean;
+  jam: boolean;
+  mines: number;
+  works: number;
+  hold: boolean;
+  shape: Formation | '';
+  /** ways still to go; `foe` is the unit under attack (-1 none) */
+  paths: { id: number; way: [number, number][]; attack: boolean; foe: number }[];
+  /** one of each kind: how far it reaches with direct fire and which way it aims, and with indirect fire (farthest, nearest) */
+  ranges: { id: number; direct: number; aim: number | null; far: number; near: number }[];
+  /** ordered but not finished: mines and positions */
+  jobs: { mine: boolean; x: number; z: number; corners: [number, number][] }[];
+}
+
+/** What would happen at the place under the cursor. */
+export interface Aim {
+  /** the same number as in the question */
+  q: number;
+  x: number;
+  z: number;
+  heading: number;
+  ok: boolean;
+  text: string;
+  /** outline of a minefield, or the radius of what else would be placed there (0 nothing) */
+  corners: [number, number][];
+  r: number;
+  /** the land where the building can stand, only when it changed: size of a cell, then i, j of each */
+  land?: { cell: number; cells: number[] };
+}
+
+export interface Works {
+  /** mines known to the player: where each lies, and the outline */
+  fields: { id: number; own: boolean; corners: [number, number][]; mines: [number, number, number][] }[];
+  /** positions seen: place and turn of each breastwork */
+  posts: { id: number; nests: [number, number, number][] }[];
+}
+
+/** letters of Panel.depots[].parts */
+export const PART_LETTER: Record<PartState, string> = { real: 'r', ghost: 'g', burnt: 'b', hidden: 'h' };
 
 export interface StartCommand {
   k: 'start';
@@ -138,7 +247,9 @@ export interface StartCommand {
   enemy: Faction;
   seed: number;
   difficulty: number;
+  /** only in the meeting battle: the other two have prepared positions */
   bases: boolean;
+  kind?: BattleKind;
   weather?: WeatherId;
 }
 
@@ -149,14 +260,28 @@ export interface Ack {
 }
 
 type Selected = { ids: number[] };
+/** What is under the cursor: a unit (-1 none) and the ray through it, for houses, bases and the ground. */
+type Under = { unit: number; o: [number, number, number]; d: [number, number, number] };
 
 export type Command = { n?: number } & (
   | StartCommand
   | { k: 'speed'; v: number }
   | { k: 'pause'; on: boolean }
-  /** right click: the unit under the cursor (-1 none) and the ray through it, for houses, bases and the ground */
-  | ({ k: 'click'; unit: number; o: [number, number, number]; d: [number, number, number]; queue?: boolean; fast?: boolean } & Selected)
-  | ({ k: 'assault'; x: number; z: number; fast?: boolean } & Selected)
+  /** right click */
+  | ({ k: 'click'; queue?: boolean; fast?: boolean } & Under & Selected)
+  /** an order that waits for a place, given where the ray meets the ground */
+  | ({ k: 'point'; mode: PointMode; build?: BuildKind; queue?: boolean; fast?: boolean } & Under & Selected)
+  /** what would happen there; `mode` '' with infantry chosen asks about the house under the cursor */
+  | ({ k: 'aim'; q: number; mode: PointMode | ''; build?: BuildKind } & Under & Selected)
+  /** a front from a to b: the units face to the left of it */
+  | ({ k: 'front'; a: [number, number]; b: [number, number]; queue?: boolean; fast?: boolean } & Selected)
+  /** whose panel to send (Chosen); one enemy may be looked at */
+  | ({ k: 'select' } & Selected)
+  | ({ k: 'shape'; shape: Formation } & Selected)
+  | ({ k: 'group' | 'disband' | 'rearm' | 'autoSmoke' | 'jam' } & Selected)
+  | ({ k: 'pace'; run: boolean } & Selected)
+  /** the next stage of the base */
+  | { k: 'stage' }
   | ({ k: 'stop' } & Selected)
   | ({ k: 'holdFire'; on: boolean } & Selected)
   | ({ k: 'unload' } & Selected)
