@@ -270,7 +270,7 @@ Przy okazji balansu na trudnym poziomie:
 ## Poprawki po próbie na iPadzie (2026-12-25)
 
 - Okno po zrzucie ekranu: iPadOS potrafi zostawić grze pionowe okno na poziomym ekranie (reszta czarna). Strona nie może powiększyć swojego okna. `src/rts/ui/viewportGuard.ts` prosi o nowy układ, a gdy to nie pomoże po 1,2 s, pokazuje wskazówkę „Obróć iPada do pionu i z powrotem” (`#rotate-hint`, tylko w aplikacji z ekranu początkowego). Nie sprawdzone na prawdziwym iPadzie.
-- Karabin w obu dłoniach: `src/rts/render/rifleHold.ts` poprawia kość `Rifle` przy wczytywaniu animacji (spoczynek, marsz, bieg, kucanie, obrót, przeładowanie). Punkty chwytu mierzy w animacji `aim`.
+- Karabin w obu dłoniach: poprawione są same pliki `public/models/rts/inf_*.glb` (narzędzie `tools/anim/chwyt.py`: zgięte palce, chwyt pistoletowy w prawej dłoni, lewa ręka na łożu we wszystkich animacjach). Gra, Godot i Unity czytają te same pliki. Pilnuje tego `tests/rts-rifle-hold.test.ts`. Nowy model żołnierza trzeba przepuścić przez to narzędzie raz (wpisać wymiary jego karabinu w `KARABIN`).
 - Na ustawieniach niska i minimalna drzewa i krzaki zmieniają poziom szczegółu od razu (`FOLIAGE.hardLod`). Kropkowane przejście wyglądało tam jak siatka.
 - Dom: jedno stuknięcie lub kliknięcie to marsz, dwa to bieg (`orderGarrison(..., fast)`). SI i skrypty bez tego parametru dalej biegną.
 
@@ -282,6 +282,8 @@ Przy okazji balansu na trudnym poziomie:
 - Unity zbudowało się na GitHubie (Windows i Linux). Pierwsze zdjęcia miały czarne domy i drzewa: kopiowany materiał gubił kolor, bo shader go nie wymieniał. Poprawione i sprawdzone na zdjęciach z prawdziwego Windowsa.
 - Nowy las w Godocie: 9 drzew i krzaków, paprocie, pniaki, kłody, głazy, trawa i ściółka z Poly Haven (CC0). Lekkie wersje robią `narzedzia/wypiecz-las.py` i `wypiecz-runo.py`, wynik leży w `dane/las/`. Każde drzewo samo wybiera poziom szczegółów w shaderze (`las*.gdshader`, `oko_g`), kod sceny w `godot/las.gd`.
 - Ten sam las w Unity: `narzedzia/unity_las.py` robi z `dane/las/` plik `las.bytes` i tekstury, rysuje go `Las.shader`, sceną zajmuje się `Gra.Las()`. Miejsca roślin są wspólne (`dane/las/miejsca.npz`, zapisuje je `zapisz-miejsca.py` z Godota). Zbudowane i sprawdzone na zdjęciach z Windowsa. Shader lasu nie używa SSAO, bo na cienkich kartach liści robiło czarny szum. Program ma ok. 430 MB.
+- Pomiar na komputerze użytkownika (Linux, jakość 3): Unity 185-240 kl/s. Godot pokazał 60 kl/s, ale miał włączoną synchronizację z monitorem, więc to nie był wynik; teraz jest wyłączona (`vsync_mode=0`) i trzeba zmierzyć jeszcze raz.
+- Po uwagach użytkownika (Godot z daleka wyblakły, mało szczegółów, plamy): TAA rozmazywało liście i żołnierzy, więc jest MSAA + SMAA z `alpha_to_coverage`; cieńsza mgła, mocniejszy kolor, dodatkowa faktura pól z daleka, `mesh_lod_threshold` 0.1 przy jakości 3. Mgłę i fakturę pól ma też Unity. Zdjęcia z Godota rób z co najmniej 36 klatkami: wcześniej światło odbite (SDFGI) nie jest zebrane i cienie są czarne.
 - Potem: te same ujęcia obok siebie i zalecenie.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)

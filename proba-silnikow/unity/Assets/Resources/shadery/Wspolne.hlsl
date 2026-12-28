@@ -23,7 +23,7 @@ float3 Otoczenie(float3 n)
 float3 Mgla(float3 c, float3 wp)
 {
     float3 v = wp - _WorldSpaceCameraPos; float d = length(v); v /= max(d, 1e-3);
-    float ile = 1.0 - exp(-max(0.0, d - 60.0) * 0.00017);
+    float ile = 1.0 - exp(-max(0.0, d - 60.0) * 0.00008);
     float3 L = _MainLightPosition.xyz; float s = pow(saturate(dot(v, L)), 6.0);
     return lerp(c, float3(0.60, 0.69, 0.79) + float3(0.42, 0.30, 0.14) * s, ile);
 }

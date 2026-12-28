@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_burley;
+render_mode cull_disabled, diffuse_burley, alpha_to_coverage;
 // Grass tufts kept around the camera; each takes its height and colour from the ground.
 uniform sampler2D wys : filter_nearest, repeat_disable;
 uniform sampler2D z0 : source_color, filter_linear_mipmap, repeat_disable;
@@ -42,7 +42,7 @@ void vertex() {
 void fragment() {
 	vec4 t = texture(tex, UV);
 	vec2 px = fwidth(UV) * vec2(textureSize(tex, 0));
-	if (t.a * (1.0 + 0.3 * max(0.0, log2(max(max(px.x, px.y), 1e-3)))) < 0.4) discard;
+	ALPHA = t.a * (1.0 + 0.3 * max(0.0, log2(max(max(px.x, px.y), 1e-3)))); ALPHA_SCISSOR_THRESHOLD = 0.4; ALPHA_ANTIALIASING_EDGE = 0.4; ALPHA_TEXTURE_COORDINATE = UV * 1024.0;
 	// the tuft keeps its own light and dark blades, but takes the colour of this field
 	float l = dot(t.rgb, vec3(0.3, 0.6, 0.1)) / 0.115;
 	vec3 c = mix(kol * mix(1.0, clamp(l, 0.5, 1.8), 0.8), t.rgb, 0.3 * (1.0 - smoothstep(15.0, 60.0, dalej))) * mix(0.7, 1.2, smoothstep(0.0, 0.45, gora));

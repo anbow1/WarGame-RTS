@@ -47,6 +47,13 @@ void fragment() {
 	float l = dot(fk, vec3(0.3, 0.6, 0.1));
 	float fade = 1.0 - smoothstep(40.0, 260.0, d);
 	c *= mix(1.0, clamp(0.35 + l / mix(0.13, 0.11, zielen) * 0.65, 0.4, 1.9), fade * 0.75);
+	// seen from far away: the same photographs at two larger scales, so that the fields do not turn into flat colour
+	float dal = smoothstep(60.0, 260.0, d);
+	if (dal > 0.0) {
+		vec2 a = wp.xz / 23.0, b = wp.zx / 71.0;
+		float m = dot(mix(texture(gleba_k, a).rgb + texture(gleba_k, b).rgb, texture(trawa_k, a).rgb + texture(trawa_k, b).rgb, zielen), vec3(0.15, 0.3, 0.05));
+		c *= mix(1.0, clamp(0.25 + m / mix(0.13, 0.11, zielen) * 0.75, 0.55, 1.6), dal * 0.8);
+	}
 	vec3 dn = mix(texture(gleba_n, t * 0.8).rgb, texture(trawa_n, t).rgb, zielen) * 2.0 - 1.0;
 	// forest floor: moss with twigs and patches of dry needles, with a ragged edge
 	float lm = texture(las, (wp.xz - srodek) / 2048.0 + 0.5).r;
@@ -55,6 +62,7 @@ void fragment() {
 		float pl = smoothstep(0.42, 0.7, texture(mech_k, wp.xz / 47.0).r * 1.5 + texture(mech_k, wp.zx / 13.0).r * 0.9) * 0.75;
 		vec3 lk = mix(mk * vec3(0.55, 0.68, 0.45), ik * vec3(0.42, 0.4, 0.36), pl);
 		float br = smoothstep(0.25, 0.6, lm + (l - 0.12) * 1.5);
+		lk *= mix(vec3(1.0), vec3(0.62, 0.92, 0.55), smoothstep(150.0, 450.0, d));  // from above the undergrowth between the trees looks green
 		c = mix(c, lk, br); dn = mix(dn, mix(texture(mech_n, a).rgb, texture(igly_n, a * 1.3).rgb, pl) * 2.0 - 1.0, br);
 	}
 	n = normalize(n + vec3(dn.x, 0.0, -dn.y) * 0.9 * (1.0 - smoothstep(60.0, 420.0, d)));

@@ -13,7 +13,6 @@ import unity_las
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE); PUB = os.path.join(ROOT, '..', 'public'); DANE = os.path.join(ROOT, 'dane')
 RES = os.path.join(ROOT, 'unity', 'Assets', 'Resources')
 KLUCZ = {'k2': 'mbt_k2', 't90m': 'mbt_east', 't72b3m': 'mbt_east', 'bmp3': 'ifv_bmp3', 'borsuk': 'ifv_borsuk', 'msta': 'art_msta', 'krab': 'art_krab'}
-DWIE_RECE = {'idle', 'walk', 'run', 'sprint', 'crouch_run', 'crouch_idle', 'turn'}
 HZ = 30
 for d in ('dane', 'tex', 'dzwiek'): os.makedirs(os.path.join(RES, d), exist_ok=True)
 
@@ -91,18 +90,10 @@ for plik in sorted(set(KLUCZ.values())):
     pojazdy[plik] = ([siatka(g, plik + '_' + n, next(q['mesh'] for q in g.j['nodes'] if q.get('name') == n), m0) for n in ('hull', 'turret', 'gun')], [np.array(s[q]) * Z for q in ('turretPivot', 'gunPivot', 'muzzle')])
 
 
-# ---- soldiers: clips sampled at 30 Hz, with the rifle laid through both palms (src/rts/render/rifleHold.ts)
+# ---- soldiers: clips sampled at 30 Hz (the hands were put on the rifle in the files by tools/anim/chwyt.py)
 def qm(q):
     x, y, z, v = q; return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * v), 2 * (x * z + y * v)], [2 * (x * y + z * v), 1 - 2 * (x * x + z * z), 2 * (y * z - x * v)], [2 * (x * z - y * v), 2 * (y * z + x * v), 1 - 2 * (x * x + y * y)]])
-def mq(m):
-    t = np.trace(m)
-    if t > 0: s = np.sqrt(t + 1) * 2; q = [(m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, s / 4]
-    else:
-        i = int(np.argmax(np.diag(m))); j, k = (i + 1) % 3, (i + 2) % 3; s = np.sqrt(max(1e-12, 1 + m[i, i] - m[j, j] - m[k, k])) * 2; q = [0, 0, 0, (m[k, j] - m[j, k]) / s]; q[i] = s / 4; q[j] = (m[j, i] + m[i, j]) / s; q[k] = (m[k, i] + m[i, k]) / s
-    q = np.array(q); return q / np.linalg.norm(q)
 def trs(t, q, s): m = np.eye(4); m[:3, :3] = qm(q) * s; m[:3, 3] = t; return m
-def obrot(a, b):
-    a = a / np.linalg.norm(a); b = b / np.linalg.norm(b); c = np.cross(a, b); d = a @ b; k = np.array([[0, -c[2], c[1]], [c[2], 0, -c[0]], [-c[1], c[0], 0]]); return np.eye(3) + k + k @ k / (1 + d)
 
 
 def zolnierz(plik):
@@ -117,7 +108,6 @@ def zolnierz(plik):
     kolej = []
     def dodaj(j): kolej.append(j); [dodaj(c) for c in N[j].get('children', []) if c in nr]
     [dodaj(j) for j in J if rodzic.get(j) not in nr]
-    b = lambda s: next(j for j in J if N[j]['name'].endswith(s)); rf, pr, le = b('Rifle'), b('RightHand'), b('LeftHand')
     def klip(n):
         a = next(a for a in g.j['animations'] if a['name'] == n); tor = {}; dl = 0
         for c in a['channels']:
@@ -134,20 +124,11 @@ def zolnierz(plik):
                 v = A + (B - A) * u; x[q] = v / np.linalg.norm(v) if path == 'rotation' else v
             p[j] = x
         return p
-    def swiat(p):
-        m = {}
-        for j in kolej: m[j] = (m[rodzic[j]] if rodzic.get(j) in nr else korzen) @ trs(*p[j])
-        return m
-    def dlon(m, j): a = m[j][:3, 3]; d = a - m[rodzic[j]][:3, 3]; return a + d / np.linalg.norm(d) * 0.08
-    tor, dl = klip('aim'); m = swiat(poza(tor, dl * 0.4)); inv = np.linalg.inv(m[rf]); uch = (inv @ [*dlon(m, pr), 1])[:3]; loz = (inv @ [*dlon(m, le), 1])[:3]
     klipy = []
     for n in bitwa['clips']:
         tor, dl = klip(n); ile = int(dl * HZ) + 1; dane = np.zeros((ile, len(J), 7))
         for i in range(ile):
             p = poza(tor, i / HZ)
-            if n in DWIE_RECE:
-                m = swiat(p); P, L = dlon(m, pr), dlon(m, le); G = (m[rf] @ [*uch, 1])[:3]; D = (m[rf] @ [*loz, 1])[:3] - G; r = obrot(D, L - P); M = np.eye(4); M[:3, :3] = r; M[:3, 3] = P - r @ G
-                lok = np.linalg.inv(m[rodzic[rf]]) @ M @ m[rf]; s = np.linalg.norm(lok[:3, :3], axis=0); p[rf] = [lok[:3, 3], mq(lok[:3, :3] / s), s]
             for j in J: dane[i, nr[j], :3] = p[j][0] * Z; dane[i, nr[j], 3:] = p[j][1] * [-1, -1, 1, 1]
         klipy.append((n, dane))
     print(plik, 'kości', len(J), 'klipy', [(n, len(d)) for n, d in klipy])

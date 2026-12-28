@@ -3,7 +3,6 @@ extends Node3D
 # Controls: WSAD/arrows move, wheel zoom, Q/E or right button turn, Space pause, R restart, C camera film, 1/2/3 quality, F1 help.
 
 const KLUCZ := {"k2": "mbt_k2", "t90m": "mbt_east", "t72b3m": "mbt_east", "bmp3": "ifv_bmp3", "borsuk": "ifv_borsuk", "msta": "art_msta", "krab": "art_krab"}
-const DWIE_RECE := ["idle", "walk", "run", "sprint", "crouch_run", "crouch_idle", "turn"]
 var mapa: Dictionary
 var bitwa: Dictionary
 var wysokosci: PackedFloat32Array
@@ -79,16 +78,16 @@ func _swiatlo() -> void:
 	var m := ShaderMaterial.new(); m.shader = load("res://niebo.gdshader"); var niebo := Sky.new(); niebo.sky_material = m; niebo.radiance_size = Sky.RADIANCE_SIZE_256
 	srodowisko.background_mode = Environment.BG_SKY; srodowisko.sky = niebo; srodowisko.ambient_light_source = Environment.AMBIENT_SOURCE_SKY; srodowisko.ambient_light_sky_contribution = 1.0; srodowisko.ambient_light_energy = 1.35
 	srodowisko.tonemap_mode = Environment.TONE_MAPPER_AGX; srodowisko.tonemap_exposure = 1.15
-	srodowisko.fog_enabled = true; srodowisko.fog_density = 0.00011; srodowisko.fog_light_color = Color(0.62, 0.7, 0.8); srodowisko.fog_aerial_perspective = 0.55; srodowisko.fog_sun_scatter = 0.15; srodowisko.fog_sky_affect = 0.0
-	srodowisko.adjustment_enabled = true; srodowisko.adjustment_contrast = 1.13; srodowisko.adjustment_saturation = 1.1
+	srodowisko.fog_enabled = true; srodowisko.fog_density = 0.00005; srodowisko.fog_light_color = Color(0.62, 0.7, 0.8); srodowisko.fog_aerial_perspective = 0.3; srodowisko.fog_sun_scatter = 0.15; srodowisko.fog_sky_affect = 0.0
+	srodowisko.adjustment_enabled = true; srodowisko.adjustment_contrast = 1.1; srodowisko.adjustment_saturation = 1.15
 
 func jakosc(q: int) -> void:
 	srodowisko.ssao_enabled = q >= 2; srodowisko.ssao_radius = 2.2; srodowisko.ssao_intensity = 2.0
 	srodowisko.ssil_enabled = q >= 3
 	srodowisko.sdfgi_enabled = q >= 3; srodowisko.sdfgi_use_occlusion = true; srodowisko.sdfgi_min_cell_size = 0.8; srodowisko.sdfgi_energy = 1.1
 	srodowisko.glow_enabled = q >= 2; srodowisko.glow_intensity = 0.55; srodowisko.glow_bloom = 0.03; srodowisko.glow_hdr_threshold = 1.3
-	srodowisko.volumetric_fog_enabled = q >= 3; srodowisko.volumetric_fog_density = 0.0002; srodowisko.volumetric_fog_length = 700; srodowisko.volumetric_fog_anisotropy = 0.6; srodowisko.volumetric_fog_sky_affect = 0.0
-	get_viewport().scaling_3d_scale = [0.67, 1.0, 1.0][q - 1]
+	srodowisko.volumetric_fog_enabled = q >= 3; srodowisko.volumetric_fog_density = 0.0001; srodowisko.volumetric_fog_length = 700; srodowisko.volumetric_fog_anisotropy = 0.6; srodowisko.volumetric_fog_sky_affect = 0.0
+	get_viewport().scaling_3d_scale = [0.67, 1.0, 1.0][q - 1]; get_viewport().msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q - 1]; get_viewport().mesh_lod_threshold = [1.0, 0.5, 0.1][q - 1]; get_viewport().texture_mipmap_bias = -0.25  # no TAA: it smeared the leaves and the walking soldiers
 	for n in get_tree().get_nodes_in_group("trawa"): n.multimesh.visible_instance_count = [70000, 160000, 260000][q - 1]
 	RenderingServer.global_shader_parameter_set("lod_g", [0.5, 0.8, 1.0][q - 1])
 	if napis: napis.set_meta("q", q)
@@ -160,7 +159,6 @@ func _trawa() -> void:
 
 # ---------------------------------------------------------------- units
 func _wojsko() -> void:
-	var gotowe := {}
 	for i in bitwa.units.size():
 		var u: Dictionary = bitwa.units[i]; var j := {"i": i, "u": u, "zyje": true}
 		if u.inf:
@@ -171,7 +169,6 @@ func _wojsko() -> void:
 					if q.name == "at" or q.name == "lod": q.queue_free()
 					else: q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; q.extra_cull_margin = 2; _rozjasnij(q, 1.7)
 				var ap: AnimationPlayer = z.find_children("*", "AnimationPlayer", true, false)[0]
-				if not gotowe.has(plik): _chwyt(z, ap); gotowe[plik] = true
 				ap.playback_default_blend_time = 0.2; j.ludzie.append({"n": z, "ap": ap, "klip": ""})
 		else:
 			var plik: String = KLUCZ[u.key]; var n := Node3D.new(); add_child(n); j["n"] = n
@@ -190,40 +187,6 @@ func _rozjasnij(q: MeshInstance3D, k: float) -> void:
 		if m is BaseMaterial3D and not m.has_meta("jasny"): m.set_meta("jasny", true); m.albedo_color = Color(m.albedo_color.r * k, m.albedo_color.g * k, m.albedo_color.b * k, m.albedo_color.a)
 
 func _v(a: Array) -> Vector3: return Vector3(a[0], a[1], a[2])
-
-# Lays the rifle through both palms in the resting and moving clips (as the game does).
-func _chwyt(z: Node3D, ap: AnimationPlayer) -> void:
-	var sk: Skeleton3D = z.find_children("*", "Skeleton3D", true, false)[0]
-	var nr := func(n: String) -> int:
-		for i in sk.get_bone_count():
-			if sk.get_bone_name(i).ends_with(n): return i
-		return -1
-	var rf: int = nr.call("Rifle"); var pr: int = nr.call("RightHand"); var le: int = nr.call("LeftHand")
-	if rf < 0 or pr < 0 or le < 0: return
-	var dlon := func(b: int) -> Vector3:
-		var p := sk.get_bone_global_pose(b).origin; var e := sk.get_bone_global_pose(sk.get_bone_parent(b)).origin; return p + (p - e).normalized() * 0.08 / sk.global_basis.get_scale().x
-	ap.play("aim"); ap.seek(ap.get_animation("aim").length * 0.4, true)
-	var inv := sk.get_bone_global_pose(rf).affine_inverse(); var uchwyt: Vector3 = inv * (dlon.call(pr) as Vector3); var loze: Vector3 = inv * (dlon.call(le) as Vector3)
-	for k: String in DWIE_RECE:
-		if not ap.has_animation(k): continue
-		var an := ap.get_animation(k); var tp := -1; var to := -1
-		for t in an.get_track_count():
-			if String(an.track_get_path(t)).ends_with("Rifle"):
-				if an.track_get_type(t) == Animation.TYPE_POSITION_3D: tp = t
-				elif an.track_get_type(t) == Animation.TYPE_ROTATION_3D: to = t
-		var klucze := []; var n := int(an.length * 15) + 1; ap.play(k)
-		for i in n:
-			var t := minf(i / 15.0, an.length); ap.seek(t, true)
-			var r := sk.get_bone_global_pose(rf); var p: Vector3 = dlon.call(pr); var l: Vector3 = dlon.call(le); var g := r * uchwyt
-			var q := Quaternion((r * loze - g).normalized(), (l - p).normalized()); var nowy := Transform3D(Basis(q), p) * Transform3D(Basis(), -g) * r
-			var lok := sk.get_bone_global_pose(sk.get_bone_parent(rf)).affine_inverse() * nowy; klucze.append([t, lok.origin, lok.basis.get_rotation_quaternion()])
-		for t in [tp, to]:
-			if t < 0: continue
-			for i in range(an.track_get_key_count(t) - 1, -1, -1): an.track_remove_key(t, i)
-		for q in klucze:
-			if tp >= 0: an.position_track_insert_key(tp, q[0], q[1])
-			if to >= 0: an.rotation_track_insert_key(to, q[0], q[2])
-	ap.stop()
 
 func _ustaw(t: float, dt: float) -> void:
 	var f := clampf(t * bitwa.hz, 0, bitwa.frames.size() - 1.001); var a := int(f); var k := f - a

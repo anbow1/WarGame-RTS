@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_burley;
+render_mode cull_disabled, diffuse_burley, alpha_to_coverage;
 // Ferns and seedlings: real leaves with a cut-out picture.
 global uniform vec3 oko_g;
 global uniform float lod_g;
@@ -22,7 +22,7 @@ void vertex() {
 void fragment() {
 	vec4 t = texture(tex_k, UV);
 	vec2 px = fwidth(UV) * vec2(textureSize(tex_k, 0));
-	if (t.a * (1.0 + 0.25 * max(0.0, log2(max(max(px.x, px.y), 1e-3)))) < 0.42) discard;
+	ALPHA = t.a * (1.0 + 0.25 * max(0.0, log2(max(max(px.x, px.y), 1e-3)))); ALPHA_SCISSOR_THRESHOLD = 0.42; ALPHA_ANTIALIASING_EDGE = 0.42; ALPHA_TEXTURE_COORDINATE = UV * 1024.0;
 	vec3 c = t.rgb * kol * mix(0.5, 1.0, ao);
 	ALBEDO = c; NORMAL_MAP = texture(tex_n, UV).rgb; NORMAL_MAP_DEPTH = 0.6;
 	AO = mix(0.35, 1.0, ao); ROUGHNESS = 0.8; SPECULAR = 0.2; BACKLIGHT = c * 0.4;

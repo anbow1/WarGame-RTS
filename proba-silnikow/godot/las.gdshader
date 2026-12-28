@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_burley;
+render_mode cull_disabled, diffuse_burley, alpha_to_coverage;
 // Leaves and needles photographed onto cards. Every tree picks its own detail level by its distance from the camera.
 global uniform vec3 oko_g;
 global uniform float lod_g;
@@ -29,12 +29,12 @@ void fragment() {
 	t.a *= 1.0 + 0.2 * max(0.0, log2(max(max(px.x, px.y), 1e-3)));
 	if (!IN_SHADOW_PASS) {
 		// leaves right in front of the camera would cover the battle
-		t.a *= smoothstep(0.0, 1.0, (length(VERTEX) - 3.0) / 4.0 - 0.6 * fract(52.98 * fract(dot(floor(FRAGCOORD.xy), vec2(0.0671, 0.00584)))) + 0.6);
+		if ((length(VERTEX) - 2.4) / 2.4 < fract(52.98 * fract(dot(floor(FRAGCOORD.xy), vec2(0.0671, 0.00584))))) discard;
 		// a card seen edge-on is only a line: fade it out, the crossed one takes over
 		vec3 g = normalize(cross(dFdx(VERTEX), dFdy(VERTEX)));
 		t.a *= smoothstep(0.04, 0.3, abs(dot(g, VIEW)));
 	}
-	if (t.a < 0.42) discard;
+	ALPHA = t.a; ALPHA_SCISSOR_THRESHOLD = 0.42; ALPHA_ANTIALIASING_EDGE = 0.42; ALPHA_TEXTURE_COORDINATE = UV * 1024.0;
 	vec4 q = texture(tex_n, UV);
 	NORMAL = normalize((VIEW_MATRIX * vec4(obr * (q.rgb * 2.0 - 1.0), 0.0)).xyz);
 	vec3 c = t.rgb * kol * mix(0.65, 1.12, q.a);

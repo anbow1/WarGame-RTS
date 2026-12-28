@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode cull_disabled, diffuse_burley;
+render_mode cull_disabled, diffuse_burley, alpha_to_coverage;
 // Distant trees: one picture turned to the camera, chosen from 8 sides and 2 heights.
 global uniform vec3 oko_g;
 global uniform float lod_g;
@@ -29,7 +29,7 @@ void vertex() {
 void fragment() {
 	vec4 t = texture(tex_k, UV);
 	vec2 px = fwidth(UV) * vec2(textureSize(tex_k, 0));
-	if (t.a * (1.0 + 0.22 * max(0.0, log2(max(max(px.x, px.y), 1e-3)))) < 0.42) discard;
+	ALPHA = t.a * (1.0 + 0.22 * max(0.0, log2(max(max(px.x, px.y), 1e-3)))); ALPHA_SCISSOR_THRESHOLD = 0.42; ALPHA_ANTIALIASING_EDGE = 0.42; ALPHA_TEXTURE_COORDINATE = UV * 1024.0;
 	vec4 q = texture(tex_n, UV);
 	NORMAL = normalize((VIEW_MATRIX * vec4(obr * (q.rgb * 2.0 - 1.0), 0.0)).xyz);
 	vec3 c = t.rgb * kol * mix(0.65, 1.12, q.a);
