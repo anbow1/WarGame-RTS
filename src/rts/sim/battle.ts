@@ -4,6 +4,7 @@
 import { updateMission } from '../campaign/mission';
 import { missionById } from '../campaign/missions';
 import { ECONOMY, type Package, packagesFor, type Side } from '../config';
+import { baseIncome } from './base';
 import { orderMove } from './orders';
 import { SIEGE, updateSiege } from './siege';
 import type { Objective, Sim } from './sim';
@@ -38,7 +39,7 @@ export function updateBattle(sim: Sim, dt: number): void {
 /** Command points a side gets every 10 s in a skirmish. */
 export function incomeOf(sim: Sim, side: Side): number {
   if (sim.siege) return side === sim.siege.attacker ? SIEGE.attackerIncome : SIEGE.defenderIncome;
-  return ECONOMY.baseIncome + ECONOMY.perObjective * sim.objectives.filter((o) => o.owner === side).length;
+  return ECONOMY.baseIncome + ECONOMY.perObjective * sim.objectives.filter((o) => o.owner === side).length + baseIncome(sim, side);
 }
 
 /** Units that can hold ground: everything on the ground except unarmed trucks. */

@@ -65,6 +65,18 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #shop h3 { margin: 4px 0 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #b8c4a4; }
 #shop-list button { display: flex; justify-content: space-between; width: 100%; margin-bottom: 4px; text-align: left; }
 #shop-list b { color: #ffe38a; }
+#base-panel h3 small { color: #ffe38a; letter-spacing: 0; text-transform: none; font-weight: 400; }
+#shop-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 2px 0 6px; }
+#shop-tabs button { font-weight: 600; }
+#shop-tabs button.active { color: #ffe38a; border-color: #ffe38a; }
+#base-up small { display: block; font-size: 10.5px; color: #c8d0b8; }
+#base-up { width: 100%; margin-bottom: 4px; text-align: left; display: flex; justify-content: space-between; gap: 6px; }
+#base-up b, #base-list b { color: #ffe38a; }
+#base-up.off, #base-list button.off { opacity: 0.55; }
+#base-list { display: grid; grid-template-columns: 1fr; gap: 4px; margin-bottom: 8px; }
+#shop #base-list button { display: grid; grid-template-columns: 1fr auto; column-gap: 6px; text-align: left; line-height: 1.3; touch-action: none; }
+#base-list button small { grid-column: 1 / 3; font-size: 10.5px; color: #c8d0b8; }
+#base-list button.active { border-color: #9dffd8; color: #9dffd8; }
 #queue { font-size: 11px; color: #c8d0b8; margin: 4px 0; }
 #btn-air, #btn-air2, #btn-recon-drone, #cmd-rally { width: 100%; margin-bottom: 4px; }
 

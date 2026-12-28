@@ -4,6 +4,7 @@
 
 import { AIRSTRIKE, DRONE, isIndirectWeapon, MAP_HALF_M, type Package, packagesFor, type Side, SPEC } from '../config';
 import { airstrikeReadyIn, callAirstrike } from './air';
+import { BaseBuilder } from './aiBase';
 import { type AssaultState, SiegeAssault } from './aiSiege';
 import { canReach, Tactics, type TacticsState } from './aiTactics';
 import { Specialists, type SpecialState } from './aiSpecial';
@@ -85,6 +86,8 @@ export class AiCommander {
   private readonly assault: SiegeAssault;
   /** engineers, jammers and illumination, used in a skirmish only */
   private readonly special: Specialists;
+  /** the base, in a meeting battle that has them (its state is all in the simulation) */
+  private readonly builder: BaseBuilder;
 
   constructor(
     readonly side: Side,
@@ -99,6 +102,7 @@ export class AiCommander {
     if (this.posture === 'ambush') this.nextThink = 0;
     this.tactics = new Tactics(side);
     this.special = new Specialists(side);
+    this.builder = new BaseBuilder(side);
     this.assault = new SiegeAssault(side);
   }
 
@@ -161,7 +165,7 @@ export class AiCommander {
     this.nextThink = sim.time + (this.posture === 'ambush' ? 0.5 : 2.5);
     if (this.allowBuy) {
       sim.sides[this.side].points += (this.difficulty - 1) * 3;
-      this.buy(sim);
+      if (!this.builder.update(sim)) this.buy(sim);
     }
     if (!sim.mission) this.special.update(sim, this.allowBuy);
     if (this.posture === 'defend') {

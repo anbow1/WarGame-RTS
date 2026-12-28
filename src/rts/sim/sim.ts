@@ -14,6 +14,7 @@ import { updateBattle } from './battle';
 import { blockDestroyedBridgeNav, type BridgeSimState, distToSegment, isOnDestroyedBridgeSpan } from './bridges';
 import { updateCombat } from './combat';
 import { coverProtection } from './damage';
+import { type BaseKind, besideBase, type NestSite, updateBases } from './base';
 import { type DepotState, updateDepots } from './depots';
 import { type Drone, updateDrones } from './drones';
 import {
@@ -46,7 +47,7 @@ export type SimEvent =
   | { t: 'incoming'; x: number; z: number; size: number }
   | { t: 'death'; unitId: number; catastrophic: boolean; x: number; z: number }
   | { t: 'surrender'; unitId: number; x: number; z: number }
-  | { t: 'depotDestroyed'; depotId: string; kind: DepotKind; x: number; y: number; z: number }
+  | { t: 'depotDestroyed'; depotId: string; kind: DepotKind | BaseKind; x: number; y: number; z: number }
   | { t: 'bridgeDamaged'; index: number; x: number; z: number }
   | { t: 'bridgeDestroyed'; index: number; x: number; z: number }
   | { t: 'message'; side: number; text: string };
@@ -99,6 +100,9 @@ export class Sim {
   flares: Flare[] = [];
   mineFields: MineField[] = [];
   works: Work[] = [];
+  /** a meeting battle with bases (base.ts), and the sandbag positions ordered from them */
+  bases = false;
+  nests: NestSite[] = [];
   /** weather and hour of the battle, and what they do; always clear daylight in the campaign */
   weather: WeatherId = 'storm';
   wx: WeatherRules = WEATHER_RULES.storm;
@@ -240,6 +244,7 @@ export class Sim {
     updateEngineers(this, dt);
     updateSupport(this, dt);
     updateDepots(this);
+    updateBases(this, dt);
     updateBattle(this, dt);
     if (this.tick % 300 === 0) this.prune();
   }
@@ -338,6 +343,11 @@ export class Sim {
       if (free) {
         x = free.x;
         z = free.z;
+      }
+      const beside = besideBase(this, x, z, Math.max(u.spec.size.l, u.spec.size.w) * 0.5);
+      if (beside) {
+        x = beside.x;
+        z = beside.z;
       }
     }
     const o = u.orders[0];

@@ -197,7 +197,7 @@ export function updateEngineers(sim: Sim, dt: number): void {
   }
   for (const u of sim.unitList) {
     if (!u.spec.engineer || !u.onMap || u.moving || u.garrison >= 0 || u.orders.length > 0 || u.suppression > 0.5) continue;
-    mend(sim, u, step);
+    mendAround(sim, { x: u.x, z: u.z, side: u.side, power: Math.max(0.4, u.strength()), reach: FIELD.repairM }, step);
   }
 }
 
@@ -260,15 +260,16 @@ export function needsRepair(u: Unit): 'track' | 'gun' | 'hull' | null {
   return u.immobilized ? 'track' : u.gunDamaged ? 'gun' : u.hp < u.spec.hp * FIELD.hpMax - 0.01 ? 'hull' : null;
 }
 
-function mend(sim: Sim, e: Unit, step: number): void {
+/** Mends the neediest halted vehicle within `reach` of a place: engineers, or a base's workshop. */
+export function mendAround(sim: Sim, e: { x: number; z: number; side: number; power: number; reach: number }, step: number): void {
   let best: Unit | null = null;
   let bestScore = Infinity;
-  sim.hash.query(e.x, e.z, FIELD.repairM + 6, (v) => {
+  sim.hash.query(e.x, e.z, e.reach + 6, (v) => {
     if (v.side !== e.side || v.moving) return;
     const need = needsRepair(v);
     const d = Math.hypot(v.x - e.x, v.z - e.z);
     // stay off a vehicle that is still being shot at
-    if (!need || d > FIELD.repairM + v.spec.size.l / 2 || sim.time - v.hitAt < 8) return;
+    if (!need || d > e.reach + v.spec.size.l / 2 || sim.time - v.hitAt < 8) return;
     const score = d + (need === 'track' ? 0 : need === 'gun' ? 100 : 200);
     if (score < bestScore) {
       bestScore = score;
@@ -277,7 +278,7 @@ function mend(sim: Sim, e: Unit, step: number): void {
   });
   const v = best as Unit | null;
   if (!v) return;
-  v.repairT += step * Math.max(0.4, e.strength());
+  v.repairT += step * e.power;
   v.hp = Math.min(Math.max(v.hp, v.spec.hp * FIELD.hpMax), v.hp + FIELD.hpPerS * step);
   if (v.immobilized && v.repairT >= FIELD.trackS) {
     v.immobilized = false;

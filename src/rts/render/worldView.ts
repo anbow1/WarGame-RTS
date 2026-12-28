@@ -136,6 +136,7 @@ export class WorldView {
   /** Creates and updates mission supply depot meshes, visibility (fog of war) and intact/destroyed state. */
   syncDepots(sim: Sim, playerSide: Side): void {
     for (const d of sim.depots) {
+      if (d.kind !== 'ammo' && d.kind !== 'fuel') continue; // base buildings: baseView.ts
       let view = this.depotViews.get(d.id);
       if (!view) {
         const model = glbDepot(d.kind);

@@ -4,7 +4,8 @@
 import * as THREE from 'three';
 import { segmentBox } from '../../game/damage';
 import type { DepotKind } from '../campaign/types';
-import { DEPOT, DEPOT_SECONDARY_ROUND, type Round, type Side } from '../config';
+import { BASE, DEPOT, DEPOT_SECONDARY_ROUND, type Round, type Side } from '../config';
+import { type BaseKind, isBaseKind, onBaseDestroyed } from './base';
 import { applyBlast } from './damage';
 import { creditAttacker, DEPOT_XP } from './experience';
 import type { Sim } from './sim';
@@ -15,7 +16,7 @@ export const DEPOT_ALARM_INTRUDER_RANGE_M = 600;
 
 export interface DepotState {
   id: string;
-  kind: DepotKind;
+  kind: DepotKind | BaseKind;
   side: Side;
   x: number;
   y: number;
@@ -33,13 +34,30 @@ export interface DepotState {
   campaignSupply?: boolean;
   /** Scheduled simulation times for ammo depot secondary cook-off explosions. */
   secondaryTimes?: number[];
+  /** Base buildings (base.ts): stage, start and end of the work, end of the next stage's work (0: none), last hit. */
+  level?: number;
+  startedAt?: number;
+  readyAt?: number;
+  upgradeAt?: number;
+  hitAt?: number;
+  announced?: boolean;
 }
 
-export function depotRadius(kind: DepotKind): number {
+export function depotRadius(kind: DepotState['kind']): number {
+  if (isBaseKind(kind)) return BASE.buildings[kind].radius;
   return kind === 'ammo' ? DEPOT.ammoRadius : DEPOT.fuelRadius;
 }
 
-export function depotHalfExtents(kind: DepotKind): { hx: number; hy: number; hz: number } {
+/** Boxes shots hit, narrower than the ground the buildings take up. */
+const BASE_BOX: Record<BaseKind, { hx: number; hy: number; hz: number }> = {
+  hq: { hx: 11, hy: 1.7, hz: 9 },
+  supply: { hx: 7, hy: 1.1, hz: 6 },
+  barracks: { hx: 8, hy: 1.6, hz: 8 },
+  outpost: { hx: 5, hy: 1.5, hz: 5 },
+};
+
+export function depotHalfExtents(kind: DepotState['kind']): { hx: number; hy: number; hz: number } {
+  if (isBaseKind(kind)) return BASE_BOX[kind];
   return kind === 'ammo'
     ? { hx: 6.0, hy: DEPOT.height * 0.5, hz: 4.0 }
     : { hx: 7.5, hy: DEPOT.height * 0.5, hz: 5.0 };
@@ -120,6 +138,7 @@ export function damageDepot(sim: Sim, d: DepotState, dmg: number, shooterSide: n
   if (d.destroyed || dmg <= 0) return;
   raiseDepotAlarm(sim, d);
   d.hp = Math.max(0, d.hp - dmg);
+  d.hitAt = sim.time;
   if (d.hp > 0) return;
 
   d.destroyed = true;
@@ -140,6 +159,7 @@ export function damageDepot(sim: Sim, d: DepotState, dmg: number, shooterSide: n
   sim.emit({ t: 'depotDestroyed', depotId: d.id, kind: d.kind, x: d.x, y: d.y, z: d.z });
   const playerSide = (1 - d.side) as Side;
   sim.message(playerSide, `Zniszczono: ${d.label}`);
+  onBaseDestroyed(sim, d);
 }
 
 /** Applies HE/HEAT blast damage to any intact depot whose footprint overlaps `(x, z)`. */

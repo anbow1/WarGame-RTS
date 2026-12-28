@@ -287,9 +287,19 @@ Przy okazji balansu na trudnym poziomie:
 - Żołnierze odskakują przed pojazdami: `src/rts/render/stepAside.ts` (tylko obraz, zasady walki bez zmian), to samo w `main.gd` (`_ustap`). W nagranej bitwie pojazdy przejeżdżały wcześniej przez czterech żołnierzy, teraz przez żadnego. W Unity tego nie ma.
 - Każdy żołnierz ma własne zachowanie: `src/rts/render/soldierMind.ts` (tylko obraz). Własny moment ruszenia i zatrzymania, odległość w marszu, próg padania na ziemię, serie strzałów, poza i kierunek patrzenia, wzrost i tempo. Polegli leżą tam, gdzie padli. Bitwa dla prób silników nagrana z tym na nowo (`eksport.cjs bitwa`, na końcu wpisu drużyny kierunek patrzenia każdego żołnierza).
 - Mundur `inf_ru` ma teksturę prawie 3 razy jaśniejszą niż `inf_pl`, dlatego w próbach ma inny mnożnik jasności (0,85 zamiast 1,7).
-- Pomysł użytkownika (zdjęcie wzoru): bazy rozbudowywane w trzech stopniach (obóz z namiotem, wieża i worki, bunkier), stawianie budynków na dozwolonym terenie za zaopatrzenie, okopy, skład, koszary, posterunki. Nie zaczęte, czeka na decyzję: gra czy próba w Godocie.
 - Uwagi po drugim teście (Godot): las na lewo od wsi znikał po zbliżeniu, bo dalej niż 1024 m od wsi był tylko poziom „z daleka”. Teraz `las.gd` dokłada bliskie drzewa wokół kamery na całej mapie (`doczytaj`: kwadraty 32 m dla drzew do 260 m, 64 m dla drzew do 620 m). Pierwsza wersja miała kwadraty 128 m i dalej od wsi rysowała 83 mln trójkątów; użytkownik zgłosił 1-4 kl/s. Teraz jest tam 15 mln, w lesie przy wsi 26 zamiast 43 mln (jakość 3). Miejsce do sprawdzania dalekiego lasu: -2700,3900 (strefa wsi sięga 1024 m od -3150,1900). W rogu ekranu jest nazwa karty i liczba trójkątów. Spadek do 2-3 kl/s miał drugą przyczynę: po ponownym uruchomieniu komputera użytkownika wróciło 130-180 kl/s. Ziemia poza wsią ma 1 m na piksel zamiast 4 (`dane/dal_0..3.jpg`, `eksport.cjs dal`). Spłowiałe kolory brały się z prześwietlenia przy jakości 3: jest ACES i niższa ekspozycja. Mgła słabnie, gdy kamera się oddala. Do poprawy: pnie w cieniu przy jakości 3 są prawie czarne. W Unity las poza 1024 m nadal znika z bliska i ziemia tam jest rozmazana.
 - Potem: te same ujęcia obok siebie i zalecenie.
+
+## Bazy w potyczce (2026-12-28, etap I)
+
+- Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.
+- Zasady: `src/rts/sim/base.ts`, liczby w `BASE` (`config.ts`). Budynki to wpisy `sim.depots` (`DepotState` z nowymi rodzajami `hq`, `supply`, `barracks`, `outpost`), więc wykrywanie, ostrzał i zapis działają jak dla składów z misji. Płaci się zwykłymi punktami dowodzenia.
+- Baza główna ma trzy stopnie: obóz, baza ogniowa (180 PD, wymaga zaopatrzenia lub koszar), twierdza (300 PD, wymaga posterunku, naprawia pojazdy obok). Zniszczenie bazy daje wrogowi 150 punktów zwycięstwa, można ją odbudować.
+- Punkt zaopatrzenia: +4 PD co 10 s, amunicja i paliwo. Koszary: uzupełniają drużyny. Posterunek: przy zajętym punkcie, wieża widzi do 1100 m, otwiera teren do budowy. Stanowisko z worków: to samo co robią saperzy (`sim.works`).
+- Pojazdy omijają budynki (`keepOut`, `besideBase`). SI buduje według planu w `aiBase.ts`.
+- Widok: `render/baseView.ts` (`LAYOUT` to ustawienie modeli, biały kształt = w budowie, czarny = zniszczone). Modele CC BY w `public/models/rts/base/`, z Objaverse. Panel: zakładka „Baza” obok „Wojsko”, kliknięcie i wskazanie albo przeciągnięcie (mysz i palec).
+- Balans, SI kontra SI, mapy 2025, 42, 7, 11, 99: Zachód wygrywa 9 z 10 z bazami i 8 z 10 bez baz, czyli przewaga nie bierze się z baz.
+- Jeszcze nie ma: wypadów SI na bazę gracza, widocznych ciężarówek z dowozem, kopanych okopów (brak dobrego modelu), baz w obronie i natarciu.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

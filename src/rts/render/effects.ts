@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import type { DepotKind } from '../campaign/types';
+import { type BaseKind, isBaseKind } from '../sim/base';
 import type { Side } from '../config';
 import type { Sim, SimEvent } from '../sim/sim';
 import { smokeRadius } from '../sim/support';
@@ -755,7 +756,11 @@ export class Effects {
     this.fires.push({ x, y, z, until: this.time + (catastrophic ? 150 : 70), big: catastrophic, unitId });
   }
 
-  private depotDestroyed(x: number, y: number, z: number, kind: DepotKind): void {
+  private depotDestroyed(x: number, y: number, z: number, kind: DepotKind | BaseKind): void {
+    if (isBaseKind(kind)) {
+      this.death(x, y, z, kind === 'hq' || kind === 'supply', -1);
+      return;
+    }
     this.pools?.flash(x, y + 10, z, 220, 15, 1.4);
     this.fire.spawn(x, y + 4, z, 0, 0, 0, 0.55, 32, 42, 1, 0.58, 0.22, 1);
     this.explosionCore(x, y + 2, z, 3);

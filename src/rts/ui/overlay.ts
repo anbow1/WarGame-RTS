@@ -6,7 +6,9 @@ import * as THREE from 'three';
 import { clipSegmentNearZ, sampleAreaPerimeter, type Vec3Plain } from '../campaign/missionUi';
 import type { ConvoyState } from '../campaign/convoy';
 import type { Area } from '../campaign/types';
-import { ECONOMY, FIELD, type Side, type UnitClass } from '../config';
+import { BASE, ECONOMY, FIELD, type Side, type UnitClass } from '../config';
+import { type BaseKind, buildLabel, buildProgress, buildTime, isBaseKind, STAGE_NAMES } from '../sim/base';
+import type { DepotState } from '../sim/depots';
 import { readViewportSize } from '../render/scene';
 import { detectDeviceInfo, isIosDevice } from '../render/textureBudget';
 import type { GameMap } from '../map/gameMap';
@@ -180,6 +182,7 @@ export class Overlay {
     if (controls.front) this.drawFront(sim, camera, controls.front, sel.size, controls.run);
     if (controls.mode !== 'none' && controls.mouseX >= 0) {
       this.drawWorkPreview(sim, camera, controls);
+      this.drawBuildPreview(sim, camera, controls);
       this.drawModeCursor(controls);
     }
     else {
@@ -246,8 +249,12 @@ export class Overlay {
     const scale = camDist < 400 ? 0.8 : 1;
     for (const d of sim.depots) {
       if (!d.knownTo[this.side]) continue;
-      const p = this.project(camera, d.x, d.y + 3.2, d.z);
+      const p = this.project(camera, d.x, d.y + (isBaseKind(d.kind) ? 6 : 3.2), d.z);
       if (!p) continue;
+      if (isBaseKind(d.kind)) {
+        this.drawBase(sim, d, d.kind, p[0], p[1], camDist);
+        continue;
+      }
       const [bx, by] = p;
       const x = bx;
       const y = by - 14 * scale;
@@ -292,6 +299,72 @@ export class Overlay {
       }
       ctx.restore();
     }
+  }
+
+  /** A round badge over a base building: green ours, red theirs, a ring for work in progress and a bar when hurt. */
+  private drawBase(sim: Sim, d: DepotState, kind: BaseKind, x: number, by: number, camDist: number): void {
+    const ctx = this.ctx;
+    const own = d.side === this.side;
+    if (d.destroyed && kind !== 'hq') return;
+    const r = (kind === 'hq' ? 13 : 10) * (camDist < 400 ? 0.85 : 1);
+    const y = by - r - 6;
+    const colour = d.destroyed ? '#8b8780' : own ? '#6fe3b8' : '#ff7a6c';
+    ctx.save();
+    ctx.fillStyle = 'rgba(12, 20, 18, 0.82)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    const p = d.upgradeAt ? 1 - (d.upgradeAt - sim.time) / Math.max(1, d.upgradeAt - (d.startedAt ?? 0)) : buildProgress(sim, d);
+    ctx.strokeStyle = p < 1 ? 'rgba(255,255,255,0.25)' : colour;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    if (p < 1) {
+      ctx.strokeStyle = '#ffe38a';
+      ctx.beginPath();
+      ctx.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p);
+      ctx.stroke();
+    }
+    const u = r / 13;
+    ctx.fillStyle = colour;
+    ctx.beginPath();
+    if (kind === 'hq') {
+      ctx.moveTo(x - 7 * u, y);
+      ctx.lineTo(x, y - 7 * u);
+      ctx.lineTo(x + 7 * u, y);
+      ctx.lineTo(x + 4.5 * u, y);
+      ctx.lineTo(x + 4.5 * u, y + 5.5 * u);
+      ctx.lineTo(x - 4.5 * u, y + 5.5 * u);
+      ctx.lineTo(x - 4.5 * u, y);
+    } else if (kind === 'supply') {
+      ctx.rect(x - 6 * u, y - 5 * u, 12 * u, 4.4 * u);
+      ctx.rect(x - 6 * u, y + 0.8 * u, 5.4 * u, 4.6 * u);
+      ctx.rect(x + 0.6 * u, y + 0.8 * u, 5.4 * u, 4.6 * u);
+    } else if (kind === 'barracks') {
+      ctx.moveTo(x - 7 * u, y + 5 * u);
+      ctx.lineTo(x, y - 6 * u);
+      ctx.lineTo(x + 7 * u, y + 5 * u);
+    } else {
+      ctx.rect(x - 5 * u, y - 7 * u, 10 * u, 5 * u);
+      ctx.rect(x - 4 * u, y - 2 * u, 1.8 * u, 8.5 * u);
+      ctx.rect(x + 2.2 * u, y - 2 * u, 1.8 * u, 8.5 * u);
+    }
+    ctx.fill();
+    const s = Math.max(0, Math.min(1, d.hp / Math.max(1, d.maxHp)));
+    if (!d.destroyed && s < 0.995 && p >= 1) {
+      ctx.fillStyle = 'rgba(0,0,0,0.65)';
+      ctx.fillRect(x - 14, y + r + 3, 28, 3.5);
+      ctx.fillStyle = s > 0.6 ? '#8fdc8a' : s > 0.3 ? '#e8c84a' : '#e84a4a';
+      ctx.fillRect(x - 14, y + r + 3, 28 * s, 3.5);
+    }
+    if (camDist < 1200) {
+      ctx.font = '600 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = own ? '#d6f7ea' : '#ffd6c4';
+      ctx.shadowColor = '#000';
+      ctx.shadowBlur = 3;
+      ctx.fillText(kind === 'hq' && !d.destroyed ? `${d.label}: ${STAGE_NAMES[d.level ?? 1]}` : d.label, x, y - r - 4);
+    }
+    ctx.restore();
   }
 
   /** Side-coloured flag above the roof of each occupied building (enemy only when spotted). */
@@ -673,6 +746,21 @@ export class Overlay {
     const rgb = p.ok ? '190, 255, 170' : '255, 110, 90';
     if (p.kind === 'mine') this.fieldShape(sim, camera, p, rgb, 0.9);
     else this.workShape(sim, camera, p.x, p.z, rgb, 0.9);
+  }
+
+  private drawBuildPreview(sim: Sim, camera: THREE.Camera, controls: Controls): void {
+    const p = controls.buildPreview(controls.mouseX, controls.mouseY);
+    if (!p) return;
+    const ctx = this.ctx;
+    const rgb = p.ok ? '157, 255, 216' : '255, 110, 90';
+    ctx.strokeStyle = `rgba(${rgb}, 0.95)`;
+    ctx.lineWidth = 1.8;
+    this.ring(sim, camera, p.x, p.z, BASE.buildings[p.kind].radius);
+    const line = p.ok ? `Budowa z dowozem: ${buildTime(sim, this.side, p.kind, p.x, p.z)} s` : 'Tu nie można budować';
+    ctx.font = '600 11px system-ui';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = `rgb(${rgb})`;
+    ctx.fillText(line, controls.mouseX + 16, controls.mouseY + 4);
   }
 
   /** Reach of the selected jammers, and of an enemy one in sight that is transmitting. */
@@ -1117,7 +1205,7 @@ export class Overlay {
       rally: 'PUNKT ZBIÓRKI', fireMission: 'OSTRZAŁ POŚREDNI', fireSmoke: 'ZASŁONA DYMNA',
       fireLight: 'POCISK OŚWIETLAJĄCY', layMines: 'POLE MINOWE', digIn: 'STANOWISKO Z WORKÓW',
     };
-    const label = LABEL[controls.mode] ?? '';
+    const label = controls.mode === 'build' ? `${buildLabel(controls.buildKind).toUpperCase()}  ${BASE.buildings[controls.buildKind].cost} PD` : LABEL[controls.mode] ?? '';
     const support = controls.mode === 'airstrike' || controls.mode === 'airstrike2';
     const drone = controls.mode === 'reconMission' || controls.mode === 'droneRecon';
     const smoke = controls.mode === 'fireSmoke';

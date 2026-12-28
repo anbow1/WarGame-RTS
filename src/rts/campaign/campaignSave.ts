@@ -462,7 +462,7 @@ export function recordMissionVictory(
   for (const d of sim.depots) {
     if (!d.destroyed) continue;
     if (!(d.campaignSupply || supplyDefById.get(d.id)?.campaignSupply)) continue;
-    nextSupply = applyDestroyedDepotSupply(nextSupply, d.kind);
+    if (d.kind === 'ammo' || d.kind === 'fuel') nextSupply = applyDestroyedDepotSupply(nextSupply, d.kind);
   }
   // trucks that got through feed the enemy in the missions to come
   const column = sim.mission?.enemyColumn;
