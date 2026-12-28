@@ -7,7 +7,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
 
-/// <summary>Sets the project up from nothing and builds the Windows program: -executeMethod Buduj.Windows.</summary>
+/// <summary>Sets the project up from nothing and builds the Windows and Linux programs: -executeMethod Buduj.Wszystko.</summary>
 public static class Buduj
 {
     const string Ust = "Assets/Ustawienia";
@@ -19,6 +19,7 @@ public static class Buduj
         PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow; PlayerSettings.defaultScreenWidth = 1600; PlayerSettings.defaultScreenHeight = 900; PlayerSettings.resizableWindow = true;
         PlayerSettings.SetScriptingBackend(UnityEditor.Build.NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
         PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneWindows64, false); PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneWindows64, new[] { GraphicsDeviceType.Direct3D11, GraphicsDeviceType.Direct3D12 });
+        PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.StandaloneLinux64, false); PlayerSettings.SetGraphicsAPIs(BuildTarget.StandaloneLinux64, new[] { GraphicsDeviceType.Vulkan });
 
         // renderer: Forward+, ambient occlusion from depth
         var r = ScriptableObject.CreateInstance<UniversalRendererData>(); AssetDatabase.CreateAsset(r, Ust + "/Renderer.asset"); r.renderingMode = RenderingMode.ForwardPlus;
@@ -49,14 +50,21 @@ public static class Buduj
         s.ApplyModifiedPropertiesWithoutUndo(); EditorUtility.SetDirty(o);
     }
 
-    public static void Windows()
+    static bool Program(BuildTarget t, string plik)
+    {
+        var w = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { "Assets/Proba.unity" }, locationPathName = plik, target = t, targetGroup = BuildTargetGroup.Standalone, options = BuildOptions.CompressWithLz4HC });
+        Debug.Log($"PROBA {t}: {w.summary.result}, {w.summary.totalSize / 1048576} MB, bledow {w.summary.totalErrors}, {plik}"); return w.summary.result == BuildResult.Succeeded;
+    }
+
+    public static void Wszystko()
     {
         try
         {
             string cel = "build/ZelaznaKurtyna-Unity.exe"; var arg = Environment.GetCommandLineArgs(); int k = Array.IndexOf(arg, "-customBuildPath"); if (k >= 0) cel = arg[k + 1];
             Przygotuj(); foreach (var f in Directory.GetFiles("Assets/Resources/shadery", "*.shader")) { var sh = AssetDatabase.LoadAssetAtPath<Shader>(f); if (!sh || ShaderUtil.ShaderHasError(sh)) { foreach (var m in ShaderUtil.GetShaderMessages(sh)) Debug.LogError($"PROBA {f}({m.line}): {m.message}"); throw new Exception("shader " + f); } }
-            var w = BuildPipeline.BuildPlayer(new BuildPlayerOptions { scenes = new[] { "Assets/Proba.unity" }, locationPathName = cel, target = BuildTarget.StandaloneWindows64, options = BuildOptions.CompressWithLz4HC });
-            Debug.Log($"PROBA wynik {w.summary.result}, {w.summary.totalSize / 1048576} MB, bledow {w.summary.totalErrors}"); EditorApplication.Exit(w.summary.result == BuildResult.Succeeded ? 0 : 1);
+            bool ok = Program(BuildTarget.StandaloneWindows64, cel);
+            // the Linux program goes to a folder beside the Windows one
+            ok &= Program(BuildTarget.StandaloneLinux64, Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(cel))), "StandaloneLinux64", "ZelaznaKurtyna-Unity.x86_64")); EditorApplication.Exit(ok ? 0 : 1);
         }
         catch (Exception e) { Debug.LogException(e); EditorApplication.Exit(1); }
     }

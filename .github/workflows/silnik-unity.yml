@@ -1,4 +1,4 @@
-# Engine trial (proba-silnikow/unity): builds the Windows program with Unity and takes pictures on a real Windows.
+# Engine trial (proba-silnikow/unity): builds the Windows and Linux programs with Unity and takes pictures on a real Windows.
 # Needs three repository secrets: UNITY_LICENSE (contents of Unity_lic.ulf), UNITY_EMAIL, UNITY_PASSWORD.
 # Without them it only says so and ends.
 
@@ -64,7 +64,7 @@ jobs:
           unityVersion: 6000.3.28f1
           targetPlatform: StandaloneWindows64
           buildName: ZelaznaKurtyna-Unity
-          buildMethod: Buduj.Windows
+          buildMethod: Buduj.Wszystko
           versioning: None
           allowDirtyBuild: true
 
@@ -74,6 +74,17 @@ jobs:
           path: |
             build/StandaloneWindows64
             !build/StandaloneWindows64/*DoNotShip*
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Pack the Linux program (keeps it runnable)
+        run: sudo chmod +x build/StandaloneLinux64/*.x86_64 && sudo tar czf ZelaznaKurtyna-Unity-Linux.tar.gz -C build/StandaloneLinux64 --exclude='*DoNotShip*' .
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: program-unity-linux
+          path: ZelaznaKurtyna-Unity-Linux.tar.gz
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
 
