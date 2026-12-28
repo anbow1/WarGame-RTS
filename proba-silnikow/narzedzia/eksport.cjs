@@ -102,6 +102,7 @@ const OUT = path.join(__dirname, '..', 'dane');
       O.orderMove(s, w, ...at(-40, 60), { fast: true }); O.orderMove(s, inf, ...at(-60, 40), { aggressive: true, fast: true });
       O.orderMove(s, e, ...at(70, -60), { fast: true }); O.orderMove(s, ei, ...at(20, 10), { aggressive: true, fast: true });
       const HZ = 10, SECS = 120, units = s.unitList.map((u) => ({ id: u.id, key: u.key, side: u.side, inf: u.isInfantry, men: u.soldiers.length, len: u.spec.size.l })), frames = [], events = [], clips = [];
+      const M = await import('/src/rts/render/soldierMind.ts'), minds = new Map(), lying = new Map();
       const clip = (n) => { let i = clips.indexOf(n); if (i < 0) i = clips.push(n) - 1; return i; };
       const dt = (await import('/src/rts/config.ts')).SIM_DT, every = Math.round(1 / HZ / dt); let kills = 0;
       for (let f = 0; f < HZ * SECS; f++) {
@@ -109,7 +110,16 @@ const OUT = path.join(__dirname, '..', 'dane');
         if (f === 60 || f === 420) { O.orderFireMission(s, [guns[0]], ...at(-120, 120), false); O.orderFireMission(s, [guns[1]], ...at(110, -90), false); }
         if (f === 600) O.orderFireMission(s, [guns[1]], ...at(60, -60), true);
         for (let k = 0; k < every; k++) { s.step(); for (const ev of s.events) { if (ev.t === 'message') continue; const o = { ...ev, at: +s.time.toFixed(2) }; for (const q in o) if (typeof o[q] === 'number') o[q] = +o[q].toFixed(2); if (ev.t === 'death') kills++; events.push(o); } s.events.length = 0; }
-        frames.push(units.map((q) => { const u = s.units.get(q.id); if (!u) { const z = frames.at(-1)[units.indexOf(q)].slice(); z[5] = 0; z[6] = 0; return z; } const c = [+u.x.toFixed(2), +map.groundY(u.x, u.z).toFixed(2), +u.z.toFixed(2), +u.heading.toFixed(3), +u.turretYaw.toFixed(3), u.alive ? 1 : 0, +u.speed.toFixed(1)]; if (q.inf) { u.soldiers.forEach((m, i) => { const h = ((q.id * 31 + i * 17) % 100) / 100; const a = A.pickInfantryAnim({ alive: m.alive && u.alive, speed: Math.abs(u.speed), marching: u.marching, suppression: u.suppression, wasProne: false, inCover: true, sinceFired: s.time - u.firedAt, launcher: false, hash: h }); c.push(+m.ox.toFixed(1), +m.oz.toFixed(1), clip(a.clip), u.garrison >= 0 ? 1 : 0); }); } return c; }));
+        frames.push(units.map((q) => { const u = s.units.get(q.id); if (!u) { const z = frames.at(-1)[units.indexOf(q)].slice(); z[5] = 0; z[6] = 0; return z; } const c = [+u.x.toFixed(2), +map.groundY(u.x, u.z).toFixed(2), +u.z.toFixed(2), +u.heading.toFixed(3), +u.turretYaw.toFixed(3), u.alive ? 1 : 0, +u.speed.toFixed(1)]; if (q.inf) {
+          // every man with his own behaviour, as the game draws him; the direction he looks comes after all the men
+          const sn = Math.sin(u.heading), cs = Math.cos(u.heading), look = [];
+          u.soldiers.forEach((m, i) => {
+            const h = ((q.id * 7919 + i * 104729) % 1009) / 1009, id = q.id * 100 + i, g = minds.get(id) ?? M.newMind(h, s.time); minds.set(id, g);
+            const live = m.alive && u.alive, d = live ? M.think(g, { time: s.time, dt: 1 / HZ, seed: h, vx: sn * u.speed, vz: cs * u.speed, suppression: u.suppression, sinceFired: s.time - u.firedAt, inCover: true }) : { speed: 0, suppression: 0, sinceFired: 99, look: 0 };
+            const a = A.pickInfantryAnim({ alive: live, speed: d.speed, marching: u.marching, suppression: d.suppression, wasProne: lying.get(id) ?? false, inCover: true, sinceFired: d.sinceFired, launcher: false, hash: h, pose: d.pose, kneels: d.kneels }); lying.set(id, a.prone);
+            c.push(+(m.ox + g.lagX * cs - g.lagZ * sn).toFixed(2), +(m.oz + g.lagX * sn + g.lagZ * cs).toFixed(2), clip(a.clip), u.garrison >= 0 ? 1 : 0); look.push(+d.look.toFixed(2));
+          });
+          c.push(...look); } return c; }));
       }
       const kinds = {}; for (const ev of events) kinds[ev.t] = (kinds[ev.t] ?? 0) + 1; say('bitwa', JSON.stringify(kinds), 'straty', kills, JSON.stringify(events.filter((q) => q.t === 'death').map((q) => [q.at, units.find((u) => u.id === q.unitId)?.key])));
       await json('bitwa.json', { hz: HZ, units, clips, frames, events });

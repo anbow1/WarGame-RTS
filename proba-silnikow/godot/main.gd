@@ -29,6 +29,7 @@ var dym_tex: Texture2D
 var ogien_tex: Texture2D
 var dzwieki := {}
 var args := {}
+const ziemne := {"prone_idle": 1, "fire_prone": 1, "crawl": 1}
 var karta := RenderingServer.get_video_adapter_name() + ("   UWAGA: bez karty graficznej, liczy procesor" if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_CPU else "")
 var rng := RandomNumberGenerator.new()
 
@@ -170,9 +171,9 @@ func _wojsko() -> void:
 				var z: Node3D = load("res://modele/%s.glb" % plik).instantiate(); add_child(z)
 				for q in z.find_children("*", "MeshInstance3D", true, false):
 					if q.name == "at" or q.name == "lod": q.queue_free()
-					else: q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; q.extra_cull_margin = 2; _rozjasnij(q, 1.7)
+					else: q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; q.extra_cull_margin = 2; _rozjasnij(q, 1.7 if u.side == 0 else 0.85) # the Russian uniform's picture is almost three times as bright
 				var ap: AnimationPlayer = z.find_children("*", "AnimationPlayer", true, false)[0]
-				ap.playback_default_blend_time = 0.2; j.ludzie.append({"n": z, "ap": ap, "klip": "", "obok": Vector3.ZERO, "woz": -1, "strona": 0.0})
+				z.scale = Vector3.ONE * (0.96 + fposmod((i * 8 + m) * 0.382, 1.0) * 0.08); ap.playback_default_blend_time = 0.2; j.ludzie.append({"n": z, "ap": ap, "klip": "", "obok": Vector3.ZERO, "byl": "", "padl": null, "tempo": 0.92 + fposmod((i * 8 + m) * 0.618, 1.0) * 0.16, "woz": -1, "strona": 0.0})
 		else:
 			var plik: String = KLUCZ[u.key]; var n := Node3D.new(); add_child(n); j["n"] = n
 			var g: Node3D = load("res://modele/%s.glb" % plik).instantiate(); g.rotation.y = PI; n.add_child(g)
@@ -203,15 +204,20 @@ func _ustaw(t: float, dt: float) -> void:
 		if j.u.inf:
 			var b := Basis(Vector3.UP, kier)
 			for m in j.ludzie.size():
-				var o = 7 + m * 4; var c: Dictionary = j.ludzie[m]; var x := poz + b * Vector3(p[o], 0, p[o + 1])
-				var krok := _ustap(c, x, wozy, dt) if p[5] == 1 and bitwa.clips[p[o + 2]] != "die" else 0.0; x += c.obok; x.y = ziemia(x.x, x.z)
-				c.n.position = x; c.n.rotation.y = kier + (p[4] if absf(p[6]) < 0.6 else 0.0); c.n.visible = p[o + 3] == 0
+				var o = 7 + m * 4; var c: Dictionary = j.ludzie[m]; var x := poz + b * Vector3(lerpf(p[o], q[o], k), 0, lerpf(p[o + 1], q[o + 1], k))
+				var patrzy_dalej := true; var krok := _ustap(c, x, wozy, dt) if p[5] == 1 and bitwa.clips[p[o + 2]] != "die" else 0.0; x += c.obok
+				if p[5] == 0 or bitwa.clips[p[o + 2]] == "die": # a body stays where the man fell
+					if c.padl == null: c.padl = x
+					x = c.padl; patrzy_dalej = false
+				x.y = ziemia(x.x, x.z)
+				c.n.position = x; var patrzy: float = kier + (p[4] if absf(p[6]) < 0.6 else 0.0) + p[7 + j.ludzie.size() * 4 + m]
+				if patrzy_dalej or c.klip == "": c.n.rotation.y = patrzy if dt <= 0 else lerp_angle(c.n.rotation.y, patrzy, minf(1, dt * 4)); c.n.visible = p[o + 3] == 0
 				var kl: String = bitwa.clips[p[o + 2]]
 				if krok > 0.6 and absf(p[6]) < 0.6: kl = "run"
 				if kl != c.klip:
 					c.klip = kl; var an: Animation = c.ap.get_animation(kl); an.loop_mode = Animation.LOOP_NONE if kl == "die" else Animation.LOOP_LINEAR
-					c.ap.play(kl); if kl != "die": c.ap.seek(fmod(m * 0.37, an.length))
-				c.ap.speed_scale = 0.0 if pauza else 1.0
+					c.ap.play(kl, 0.45 if ziemne.has(kl) != ziemne.has(c.byl) else 0.2); c.byl = kl; if kl != "die": c.ap.seek(fmod(m * 0.37, an.length))
+				c.ap.speed_scale = 0.0 if pauza else c.tempo
 		else:
 			var n: Node3D = j.n; var fx := Vector3(sin(kier), 0, cos(kier)); var bok := Vector3(cos(kier), 0, -sin(kier))
 			var no := Vector3(ziemia(poz.x - 3, poz.z) - ziemia(poz.x + 3, poz.z), 6, ziemia(poz.x, poz.z - 3) - ziemia(poz.x, poz.z + 3)).normalized(); j.norm = (j.norm as Vector3).lerp(no, 1.0 if dt <= 0 else minf(1, dt * 6)).normalized()

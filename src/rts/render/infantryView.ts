@@ -14,6 +14,7 @@ import {
   pickInfantryMesh, reloadsAfterBurst, TO_PRONE, TO_STAND,
 } from './infantryAnim';
 import { infantryModel, type InfantryModel } from './infantryModels';
+import { type Mind, newMind, think } from './soldierMind';
 import { type Aside, ASIDE_REACH, type Passing, stepAside } from './stepAside';
 
 /** how far men are drawn: with a far mesh in the model file, or without it */
@@ -50,7 +51,12 @@ interface ManState {
   action: boolean;
   /** how far he stands from his place because a vehicle drives through the squad */
   aside: Aside;
+  mind: Mind;
+  /** size of the man, about 1 */
+  size: number;
   diedAt: number;
+  /** where he fell: a body does not travel on with the squad */
+  fell: [number, number] | null;
   seed: number;
   yawInit: boolean;
   wasFiring: boolean;
@@ -231,7 +237,6 @@ export class InfantryView {
     const c = Math.cos(heading);
     const s = Math.sin(heading);
     const firedAgo = sim.time - u.firedAt;
-    const speed = Math.abs(u.speed);
     const hasAt = hasLauncherWeapon(u.weapons);
     const tube = u.weapons.some((w) => (w.spec.kind === 'atgm' || w.spec.kind === 'rocket') && w.ammo > 0);
     const aimYaw = heading + turret;
@@ -263,10 +268,10 @@ export class InfantryView {
       let mz = z - man.ox * s + man.oz * c;
       let stepSpeed = 0;
       if (st) {
-        // a body stays where the man fell
         if (alive) stepSpeed = stepAside(st.aside, mx, mz, vehicles, dt);
-        mx += st.aside.x;
-        mz += st.aside.z;
+        mx += st.aside.x + st.mind.lagX;
+        mz += st.aside.z + st.mind.lagZ;
+        if (!alive) [mx, mz] = st.fell ??= [mx, mz];
       }
       const my = sim.map.groundY(mx, mz);
       if (!this.visible(mx, my + 0.9, mz, MAN_RADIUS + margin)) {
@@ -280,7 +285,7 @@ export class InfantryView {
         const seed = hash01(u.id, i);
         st = {
           clip: 'idle', t: seed * 8, pv: [0, 1, 0, 0], fade: 0, yaw: heading, prone: false, queue: [], queueProne: false, action: false,
-          aside: { x: 0, z: 0, id: -1, side: 0 }, diedAt: -1, seed, yawInit: false, wasFiring: false, burst: 0, reloadAt: -1, nextThrow: -1, seenSmoke: u.smokeAt,
+          aside: { x: 0, z: 0, id: -1, side: 0 }, mind: newMind(seed, sim.time), size: 0.96 + hash01(i + 7, u.id) * 0.08, diedAt: -1, fell: null, seed, yawInit: false, wasFiring: false, burst: 0, reloadAt: -1, nextThrow: -1, seenSmoke: u.smokeAt,
         };
         states[i] = st;
       }
@@ -289,24 +294,35 @@ export class InfantryView {
         st.queue.length = 0;
         this.play(st, model, 'die', 0);
       }
-      const firing = firedAgo < 1.2;
+      let firing = firedAgo < 1.2;
+      let look = 0;
 
       if (st.diedAt >= 0) {
         // the death clip plays out and holds its last frame
         st.t += dt;
       } else {
-        const stationary = Math.max(speed, stepSpeed) <= 0.6;
         const cover = sim.map.coverAt(mx, mz);
+        const inCover = cover === COVER.FOREST || cover === COVER.TOWN;
+        const deed = think(st.mind, {
+          time: sim.time, dt, seed: st.seed, vx: Math.sin(u.heading) * u.speed, vz: Math.cos(u.heading) * u.speed,
+          suppression: u.suppression, sinceFired: firedAgo, inCover,
+        });
+        const ownSpeed = Math.max(deed.speed, stepSpeed);
+        const stationary = ownSpeed <= 0.6;
+        firing = deed.sinceFired < 1.2;
+        look = stationary ? deed.look : 0;
         const pick = pickInfantryAnim({
           alive: true,
-          speed: Math.max(speed, stepSpeed),
+          speed: ownSpeed,
           marching: u.marching,
-          suppression: u.suppression,
+          suppression: deed.suppression,
           wasProne: st.prone,
-          inCover: cover === COVER.FOREST || cover === COVER.TOWN,
-          sinceFired: firedAgo,
+          inCover,
+          sinceFired: deed.sinceFired,
           launcher: isLauncherMan(i, tube),
           hash: st.seed,
+          pose: deed.pose,
+          kneels: deed.kneels,
           clipSpeeds: model.clipSpeeds,
         });
         // a burst ends: some men reload a little later, each at his own moment
@@ -362,18 +378,20 @@ export class InfantryView {
           }
         } else {
           if (st.clip !== pick.clip) this.play(st, model, pick.clip, st.seed * (model.clips[pick.clip]?.duration ?? 1));
-          st.t += dt * pick.rate;
+          st.t += dt * pick.rate * deed.tempo;
         }
       }
       if (st.fade > 0) st.fade = Math.max(0, st.fade - dt / FADE_TIME);
 
       // face the way he moves, or his target while firing
-      const want = firing && !u.moving ? aimYaw : heading;
-      if (!st.yawInit) {
+      const want = firedAgo < 4 && !u.moving ? aimYaw : heading + look;
+      if (st.diedAt >= 0) {
+        // he does not turn any more
+      } else if (!st.yawInit) {
         st.yaw = want;
         st.yawInit = true;
       } else {
-        st.yaw += angleDiff(st.yaw, want) * Math.min(1, dt * 8);
+        st.yaw += angleDiff(st.yaw, want) * Math.min(1, dt * (look !== 0 ? 2.5 : 8));
       }
       const info = model.clips[st.clip] ?? model.clips.idle;
       if (!info) continue;
@@ -386,9 +404,10 @@ export class InfantryView {
       const cy = Math.cos(st.yaw);
       const syw = Math.sin(st.yaw);
       const o = k * 16;
-      arr[o] = cy; arr[o + 1] = 0; arr[o + 2] = -syw; arr[o + 3] = 0;
-      arr[o + 4] = 0; arr[o + 5] = 1; arr[o + 6] = 0; arr[o + 7] = 0;
-      arr[o + 8] = syw; arr[o + 9] = 0; arr[o + 10] = cy; arr[o + 11] = 0;
+      const g = st.size;
+      arr[o] = cy * g; arr[o + 1] = 0; arr[o + 2] = -syw * g; arr[o + 3] = 0;
+      arr[o + 4] = 0; arr[o + 5] = g; arr[o + 6] = 0; arr[o + 7] = 0;
+      arr[o + 8] = syw * g; arr[o + 9] = 0; arr[o + 10] = cy * g; arr[o + 11] = 0;
       arr[o + 12] = mx; arr[o + 13] = my; arr[o + 14] = mz; arr[o + 15] = 1;
       const a = k * 4;
       anim[a] = info.start;

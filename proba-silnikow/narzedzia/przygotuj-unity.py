@@ -99,7 +99,7 @@ def trs(t, q, s): m = np.eye(4); m[:3, :3] = qm(q) * s; m[:3, 3] = t; return m
 def zolnierz(plik):
     g = Glb(os.path.join(PUB, 'models/rts', plik + '.glb')); N = g.j['nodes']; skin = g.j['skins'][0]; J = skin['joints']; nr = {n: i for i, n in enumerate(J)}
     m0 = len(materialy)
-    for m in g.j['materials']: material(g, plik, m, 1.7)
+    for m in g.j['materials']: material(g, plik, m, 0.85 if plik == 'inf_ru' else 1.7)
     si = siatka(g, plik, next(n['mesh'] for n in N if 'mesh' in n and n['name'].startswith('soldier')), m0, True)
     rodzic = {c: i for i, n in enumerate(N) for c in n.get('children', [])}; ibm = g.acc(skin['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1)
     zero = {i: (np.array(N[i].get('translation', [0, 0, 0.])), np.array(N[i].get('rotation', [0, 0, 0, 1.])), np.array(N[i].get('scale', [1, 1, 1.]))) for i in range(len(N))}
