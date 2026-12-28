@@ -28,6 +28,8 @@ func build(land_: Land, terrain: ShaderMaterial) -> void:
 	var r := RandomNumberGenerator.new(); r.seed = 5
 	for i in _multi.instance_count: _multi.set_instance_transform(i, Transform3D.IDENTITY); _multi.set_instance_custom_data(i, Color(r.randf(), r.randf(), r.randf(), r.randf()))
 
+func show_trodden(picture: Texture2DArray) -> void: _look.set_shader_parameter("trodden", picture)
+
 func detail(q: int) -> void:
 	_reach = REACH[q - 1]; _multi.visible_instance_count = TUFTS[q - 1]; _look.set_shader_parameter("reach", _reach)
 	for t: Node in _tiles: t.queue_free()

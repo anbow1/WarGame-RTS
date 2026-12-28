@@ -5,6 +5,7 @@
 
 import { writeSync } from 'node:fs';
 import { type Faction, packagesFor, SIM_HZ } from '../config';
+import { GROUPS, LOOP_PAD_S, LOOPS, SHOTS } from '../render/soundBank';
 import { type Message, RemoteBattle } from './battle';
 import { CLIPS, type Command, type Hello, MSG, PROTOCOL } from './protocol';
 
@@ -46,7 +47,7 @@ function obey(line: string): void {
 }
 
 const shop = (f: Faction) => packagesFor(f).map(({ id, label, cost }) => ({ id, label, cost }));
-const hello: Hello = { protocol: PROTOCOL, hz: SIM_HZ, clips: CLIPS, shop: { pl: shop('pl'), nato: shop('nato'), ru: shop('ru') } };
+const hello: Hello = { protocol: PROTOCOL, hz: SIM_HZ, clips: CLIPS, sounds: { shots: SHOTS, groups: GROUPS, loops: LOOPS, pad: LOOP_PAD_S }, shop: { pl: shop('pl'), nato: shop('nato'), ru: shop('ru') } };
 send([[MSG.HELLO, new TextEncoder().encode(JSON.stringify(hello))]]);
 
 let text = '';

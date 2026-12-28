@@ -10,6 +10,7 @@ import type { Side } from '../config';
 import type { Sim, SimEvent } from '../sim/sim';
 import { smokeRadius } from '../sim/support';
 import { craterWidth, type Decals } from './decals';
+import { isRocketRound } from './rocketRound';
 import { HDR_OUTPUT } from './post';
 import { flareGlow, type LightPools } from './lightPools';
 import { weather } from './weather';
@@ -341,10 +342,7 @@ export function trailSpacing(highQuality: boolean): number {
   return highQuality ? 3.5 : 7;
 }
 
-/** True for rockets and missiles that leave a long white trail. */
-export function isRocketRound(round: { guided: boolean; label: string }): boolean {
-  return round.guided || round.label.startsWith('PG') || /MLRS|Homar|9M544|Carl-Gustaf/i.test(round.label);
-}
+export { isRocketRound };
 
 /** Smoke pool fill above which optional lingering puffs are skipped. */
 const SOFT_LIMIT = 0.8;

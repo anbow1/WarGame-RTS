@@ -1,160 +1,297 @@
 class_name Effects extends Node3D
-## Flashes, smoke, explosions, craters, shells in the air and sounds, from the events of the rules.
+## What the fight looks like: flashes, tracers, explosions, smoke, burning wrecks, screens, trails of rockets.
+## The recipes are those of the browser version (src/rts/render/effects.ts); the marks they leave on the
+## ground are in marks.gd, the sounds in sounds.gd.
 
-const SEEN := 2600.0
-const MOST_SOUNDS := 28
+## a round of blast size s leaves a crater this wide
+static func crater_width(s: float) -> float: return minf(26.0, 2.0 + s * 3.1)
+
+const SMALL_SEEN := 1500.0
+const LIGHTS := 12
+## tracers of the west and of the east
+const TRACER := [Color(1.0, 0.35, 0.2), Color(0.45, 1.0, 0.35)]
+
+class Fire:
+	var at: Vector3
+	var until := 0.0
+	var big := false
+	var scale := 1.0
+	## grey smoke without flames
+	var smoulder := false
+	var debt := 0.0
+
 var battle: Battle
 var land: Land
 var units: Units
+var marks: Marks
 var eye := Vector3.ZERO
-var quiet := false
 var last_shot := Vector3.ZERO
-var _puff: ImageTexture
-var _fire: ImageTexture
-var _streak: BoxMesh
+## how many puffs, sparks and clods an effect gets
+var amount := 1.0
+var smoke := Puffs.new()
+var fire := Puffs.new()
+var fires: Array[Fire] = []
+var screens: Array = []
+var flares: Array = []
+## every kind of event seen so far, for the tests
+var seen := {}
 var _shells: MultiMeshInstance3D
-var _sounds := {}
-var _playing := 0
-var _craters: Array[Decal] = []
+var _trail := {}
+var _lights: Array[OmniLight3D] = []
+var _light := 0
+var _fade := PackedFloat32Array()
 
 func _ready() -> void:
-	_puff = _cloud(3, 0.9); _fire = _cloud(9, 1.5)
-	_streak = BoxMesh.new(); _streak.size = Vector3(0.12, 0.12, 1)
-	var m := StandardMaterial3D.new(); m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.emission_enabled = true; m.albedo_color = Color(1, 0.7, 0.35); m.emission = Color(1, 0.55, 0.2); m.emission_energy_multiplier = 9; _streak.material = m
-	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = _streak; mm.instance_count = 512; mm.visible_instance_count = 0
-	_shells = MultiMeshInstance3D.new(); _shells.multimesh = mm; _shells.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_shells.custom_aabb = AABB(Vector3(-5000, -100, -5000), Vector3(10000, 6000, 10000)); add_child(_shells)
-	for n in ["cannon1", "cannon2", "cannon3", "blast1", "blast2", "blast3", "gun1", "gun2", "gun3", "mg1", "mg2", "mg3", "rifle1", "rifle2", "rifle3", "howitzer1", "howitzer2", "mortar1", "mortar2", "rocket1", "rocket2", "wreck1", "wreck2", "clang1", "clang2", "bomb1", "collapse1"]: _sounds[n] = load("res://sounds/%s.mp3" % n)
+	var n := FastNoiseLite.new(); n.seed = 7; n.noise_type = FastNoiseLite.TYPE_PERLIN; n.frequency = 0.022; n.fractal_octaves = 4
+	var im := n.get_seamless_image(256, 256); im.convert(Image.FORMAT_L8); im.generate_mipmaps(); var noise := ImageTexture.create_from_image(im); var ground := land.height_picture
+	smoke.setup("smoke", 14000, noise, ground); fire.setup("fire", 8000, noise, ground); add_child(smoke); add_child(fire); fire.sorting_offset = 50.0; smoke.sorting_offset = 20.0
+	var streak := BoxMesh.new(); streak.size = Vector3(0.12, 0.12, 1)
+	var m := StandardMaterial3D.new(); m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; m.vertex_color_use_as_albedo = true; streak.material = m
+	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.use_colors = true; mm.mesh = streak; mm.instance_count = 512; mm.visible_instance_count = 0
+	_shells = MultiMeshInstance3D.new(); _shells.multimesh = mm; _shells.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; _shells.custom_aabb = smoke.custom_aabb; add_child(_shells)
+	for i in LIGHTS: var l := OmniLight3D.new(); l.light_color = Color(1, 0.66, 0.32); l.visible = false; add_child(l); _lights.append(l); _fade.append(1.0)
 
-# A soft, ragged puff: noise inside a round mask.
-func _cloud(seed_: int, power: float) -> ImageTexture:
-	var s := FastNoiseLite.new(); s.seed = seed_; s.frequency = 0.026; s.fractal_octaves = 5; var im := Image.create(128, 128, true, Image.FORMAT_RGBA8)
-	for y in 128:
-		for x in 128:
-			var r := Vector2(x - 64, y - 64).length() / 64.0; var n := s.get_noise_2d(x, y) * 0.5 + 0.5; var a := clampf((1.0 - r) * 1.7 - (1.0 - n) * power * 0.9 + 0.12, 0, 1); a = a * a * (3 - 2 * a) * clampf((1 - r) * 6, 0, 1)
-			var w := clampf(0.72 + n * 0.5, 0, 1); im.set_pixel(x, y, Color(w, w, w, a))
-	im.generate_mipmaps(); return ImageTexture.create_from_image(im)
+static func rnd(s: float) -> float: return randf_range(-s, s)
+static func flung(s: float, up0: float, up1: float) -> Vector3: return Vector3(rnd(s), randf_range(up0, up1), rnd(s))
 
-func _particles(tex: Texture2D, count: int, life: float, from: float, to: float, c0: Color, c1: Color, rise: float, glows: bool) -> GPUParticles3D:
-	var p := GPUParticles3D.new(); p.amount = count; p.lifetime = life; p.emitting = false; p.visibility_aabb = AABB(Vector3(-60, -10, -60), Vector3(120, 140, 120)); p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var m := ParticleProcessMaterial.new(); m.direction = Vector3.UP; m.spread = 22; m.initial_velocity_min = rise * 0.6; m.initial_velocity_max = rise * 1.3; m.gravity = Vector3(0.6, 1.2, 0.2) if glows else Vector3(1.1, 0.1, 0.4); m.damping_min = 0.1; m.damping_max = 0.3
-	m.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE; m.emission_sphere_radius = from * 0.4; m.angle_max = 360; m.angular_velocity_min = -14; m.angular_velocity_max = 14
-	var c := Curve.new(); c.add_point(Vector2(0, from / to)); c.add_point(Vector2(1, 1)); var ct := CurveTexture.new(); ct.curve = c; m.scale_curve = ct; m.scale_min = to * 0.75; m.scale_max = to * 1.2
-	var g := Gradient.new(); g.set_color(0, c0); g.set_color(1, Color(c1, 0.0)); g.add_point(0.35, Color(c0.lerp(c1, 0.35), c0.a)); var gt := GradientTexture1D.new(); gt.gradient = g; gt.use_hdr = true; m.color_ramp = gt; p.process_material = m
-	var q := QuadMesh.new(); var s := StandardMaterial3D.new(); s.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; s.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES; s.billboard_keep_scale = true; s.vertex_color_use_as_albedo = true; s.albedo_texture = tex; s.cull_mode = BaseMaterial3D.CULL_DISABLED; s.proximity_fade_enabled = true; s.proximity_fade_distance = 1.5
-	if glows: s.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED; s.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	else: s.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX; s.roughness = 1.0; s.specular_mode = BaseMaterial3D.SPECULAR_DISABLED; s.backlight_enabled = true; s.backlight = Color(0.25, 0.25, 0.25)
-	q.material = s; p.draw_pass_1 = q; return p
+func _flash(x: Vector3, reach: float, power: float, fade: float) -> void:
+	if eye.distance_to(x) > 1600.0: return
+	var l := _lights[_light]; l.position = x; l.omni_range = reach; l.light_energy = power; l.visible = true; _fade[_light] = power / fade; _light = (_light + 1) % LIGHTS
 
-func dust(n: Node3D) -> GPUParticles3D:
-	var k := _particles(_puff, 28, 3.0, 1.0, 5.5, Color(0.5, 0.42, 0.31, 0.26), Color(0.55, 0.48, 0.38, 0), 0.9, false); k.position = Vector3(0, 0.4, -3.2); n.add_child(k); return k
+# ---------------------------------------------------------------- pieces
+## Fireball, sparks and a dark core of smoke: flames thrown out in a dome, sparks falling back, soot rising.
+func core(x: Vector3, k: float) -> void:
+	for i in roundi((16 * k + 6) * amount):
+		var a := randf() * TAU; var e := randf() * 1.2; var v := 3.0 + randf() * 10.0 * k; var s := (2.5 * k + 1.0) * randf_range(0.7, 1.2)
+		fire.put(x + Vector3(0, s * 0.45, 0), Vector3(cos(a) * cos(e) * v, sin(e) * v + 2, sin(a) * cos(e) * v), randf_range(0.25, 0.6), s, s * 1.6, Color(1, randf_range(0.5, 0.64), 0.16, 0.8))
+	for i in roundi(14 * k * amount):
+		var a := randf() * TAU; var v := randf_range(14, 50); fire.put(x, Vector3(cos(a) * v, randf_range(6, 26), sin(a) * v), randf_range(0.5, 1.2), 0.12, 0, Color(1, 0.8, 0.45), -14, 0, 0, Puffs.SPARK, 0.035)
+	if smoke.full(): return
+	for i in roundi(11 * k * amount):
+		var c := randf_range(0.16, 0.26); var s := (2.2 * k + 1.0) * randf_range(0.6, 1.3)
+		smoke.put(x + Vector3(rnd(1.5 * k), s * 0.4 + randf() * 2 * k, rnd(1.5 * k)), flung(2.5 * k, 2, 6), randf_range(4, 9), s, 1.4 * k, Color(c, c * 0.95, c * 0.9, 0.5), 1.1, 0.8, 0.6)
 
-## Fire and a pillar of smoke that stay with a wreck.
-func burn(n: Node3D) -> void:
-	var o := _particles(_fire, 30, 1.1, 1.6, 3.2, Color(5.0, 2.0, 0.6), Color(1.2, 0.18, 0.02), 1.7, true); o.position = Vector3(0, 1.6, 0); n.add_child(o); o.emitting = true
-	var d := _particles(_puff, 90, 13.0, 3.0, 17.0, Color(0.035, 0.032, 0.03, 0.85), Color(0.12, 0.12, 0.12, 0.0), 4.2, false); d.position = Vector3(0, 2.6, 0); n.add_child(d); d.emitting = true
-	# a wreck burns out after two minutes
-	get_tree().create_timer(120.0).timeout.connect(func() -> void:
-		if is_instance_valid(o): o.emitting = false
-		if is_instance_valid(d): d.emitting = false)
+## Clods of earth, or splinters of a wreck, thrown up in arcs.
+func debris(x: Vector3, n: float, up: float, out: float, dark: bool) -> void:
+	if smoke.full(): return
+	var c := Color(0.1, 0.1, 0.1) if dark else Color(0.3, 0.24, 0.18)
+	for i in roundi(n * amount):
+		var a := randf() * TAU; var o := out * randf_range(0.3, 1.0)
+		smoke.put(x + Vector3(0, 0.3, 0), Vector3(cos(a) * o, up * randf_range(0.5, 1.2), sin(a) * o), randf_range(1.2, 2.6), randf_range(0.25, 0.7), 0, c, -16, 0, 0, Puffs.CLOD)
 
-func _once(p: GPUParticles3D, x: Vector3, burst := 1.0) -> void:
-	p.one_shot = true; p.explosiveness = burst; p.position = x; add_child(p); p.emitting = true
-	get_tree().create_timer(p.lifetime + 0.5).timeout.connect(p.queue_free)
+## A wide, low haze that hangs over the place of a heavy hit for 20 to 30 s.
+func _haze(x: Vector3, size: float) -> void:
+	if size < 2.5 or smoke.full(): return
+	var s := minf(size, 8.0); var r := 5.0 + s * 2.0; var life := 18.0 + minf(10.0, s * 1.5)
+	for i in roundi((3 + s * 1.2) * amount):
+		var a := randf() * TAU; var d := sqrt(randf()) * r * 0.5
+		smoke.put(x + Vector3(cos(a) * d, r * 0.24 + randf() * 3, sin(a) * d), Vector3(0.5 + rnd(0.4), randf_range(0.15, 0.45), 0.3 + rnd(0.4)), life * randf_range(0.75, 1.0), r * 0.6, r * 0.05, Color(0.66, 0.61, 0.52, 0.11), 0.01, 0.6)
 
-func _flash(x: Vector3, power: float, reach: float) -> void:
-	var l := OmniLight3D.new(); l.position = x; l.light_color = Color(1, 0.66, 0.32); l.light_energy = power; l.omni_range = reach; add_child(l)
-	var t := create_tween(); t.tween_property(l, "light_energy", 0.0, 0.22); t.tween_callback(l.queue_free)
+func burn(x: Vector3, seconds: float, big: bool, k := 1.0, smoulder := false) -> Fire:
+	var f := Fire.new(); f.at = x; f.until = smoke.clock + seconds; f.big = big; f.scale = k; f.smoulder = smoulder; fires.append(f); return f
 
-func _towards(p: GPUParticles3D, dir: Vector3) -> GPUParticles3D: (p.process_material as ParticleProcessMaterial).direction = dir; return p
+## Dust behind each row of wheels or belts, taller and longer-lived with speed.
+func dust(x: Vector3, back: Vector3, speed: float, width: float, road: bool) -> void:
+	if smoke.full(): return
+	var k := clampf((speed - 3.0) / 14.0, 0, 1); var side := Vector3(-back.z, 0, back.x); var c := Color(0.72, 0.64, 0.5) if road else Color(0.66, 0.58, 0.45)
+	c.a = (0.2 + 0.18 * k) * (1.0 if road else 0.7)
+	for s: float in [-1.0, 1.0]:
+		smoke.put(x + side * s * width * 0.42 + Vector3(rnd(0.8), 0.4, rnd(0.8)), back * 1.2 + side * s * (0.6 + 1.6 * k) + Vector3(rnd(1.2), (0.4 + 1.4 * k) * randf_range(0.6, 1.4), rnd(1.2)), (4.0 + 5.0 * k) * randf_range(0.8, 1.2), (2.2 + 2.3 * k) * randf_range(0.8, 1.2), 1.4 + 1.6 * k, c, 0.08, 0.7)
 
-func explosion(x: Vector3, r: float) -> void:
-	_flash(x + Vector3(0, r * 0.4, 0), 14 * r, 12 * r)
-	_once(_particles(_fire, 16, 0.45, r * 0.5, r * 2.2, Color(9, 4.2, 1.5), Color(2, 0.35, 0.05), r * 2.2, true), x + Vector3(0, r * 0.3, 0))
-	var z := _particles(_puff, 30, 3.4, r * 0.7, r * 3.4, Color(0.16, 0.12, 0.085, 0.9), Color(0.3, 0.26, 0.21, 0), r * 3.6, false); var m: ParticleProcessMaterial = z.process_material
-	m.gravity = Vector3(0.8, -1.6, 0.3); m.spread = 34; m.damping_max = r * 1.2; _once(z, x, 0.95)
-
-func _crater(x: Vector3, r: float) -> void:
-	var d := Decal.new(); d.texture_albedo = load("res://ground/crater.webp"); d.texture_normal = load("res://ground/crater_n.webp"); d.size = Vector3(r * 3, 6, r * 3); d.position = x; d.rotation.y = randf() * TAU; d.normal_fade = 0.2; d.distance_fade_enabled = true; d.distance_fade_begin = 900; add_child(d)
-	_craters.append(d)
-	if _craters.size() > 160: _craters.pop_front().queue_free()
-
-func _sound(n: String, x: Vector3, db: float) -> void:
-	if quiet or _playing >= MOST_SOUNDS: return
-	var a := AudioStreamPlayer3D.new(); a.stream = _sounds[n]; a.position = x; a.volume_db = db; a.unit_size = 60; a.max_distance = 3500; a.pitch_scale = randf_range(0.93, 1.07); add_child(a); a.play(); _playing += 1
-	a.finished.connect(func() -> void: _playing -= 1; a.queue_free())
-
-func _tracer(a: Vector3, b: Vector3) -> void:
-	var d := a.distance_to(b)
-	if d < 1: return
-	var m := MeshInstance3D.new(); m.mesh = _streak; m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(m)
-	m.look_at_from_position(a, b, Vector3.UP if absf((b - a).normalized().y) < 0.98 else Vector3.RIGHT); m.scale = Vector3(0.8, 0.8, minf(d, 13.0))
-	var t := create_tween(); t.tween_property(m, "position", b, d / 650.0); t.tween_callback(m.queue_free)
-
-## Shells and rockets now in the air.
-func update() -> void:
-	var mm := _shells.multimesh; var n := 0
-	for id: int in battle.shell_ids():
-		if n >= mm.instance_count: break
-		var v := battle.shell_velocity(id); var l := v.length()
-		if l < 1: continue
-		var z := v / l; var x := (Vector3.UP if absf(z.y) < 0.98 else Vector3.RIGHT).cross(z).normalized()
-		mm.set_instance_transform(n, Transform3D(Basis(x * 1.4, z.cross(x) * 1.4, z * clampf(l * 0.02, 2.0, 16.0)), battle.shell_pos(id))); n += 1
-	mm.visible_instance_count = n
-
+# ---------------------------------------------------------------- events
 func event(e: Dictionary) -> void:
-	var x := Vector3(e.get("x", 0), e.get("y", 0), e.get("z", 0)); var near := eye.distance_to(x) < SEEN
+	seen[e.t] = int(seen.get(e.t, 0)) + 1
+	var x := Vector3(e.get("x", 0), e.get("y", 0), e.get("z", 0))
 	match e.t:
-		"shot": last_shot = x; _shot(e, x, near)
+		"shot": last_shot = x; _shot(e, x)
 		"tracer":
-			if near: get_tree().create_timer(maxf(0.01, e.get("delay", 0.0))).timeout.connect(_tracer.bind(x, Vector3(e.tx, e.ty, e.tz)))
-		"impact", "bomb":
-			var r := clampf(float(e.get("size", 5.0)), 0.4, 6.0)
-			if not e.get("water", false) and (e.t == "bomb" or float(e.size) >= 0.8): land.village.blast(x.x, x.z, 18.0 if e.t == "bomb" else 2.0 + float(e.size) * 2.0)
-			if r >= 0.9: _sound("bomb1" if e.t == "bomb" else "blast%d" % randi_range(1, 3), x, 5)
-			if near and r < 0.9: _once(_particles(_puff, 6, 1.1, 0.3, 1.8, Color(0.36, 0.29, 0.21, 0.5), Color(0.4, 0.34, 0.27, 0), 1.6, false), x)
-			elif near: explosion(x, clampf(r * 0.8, 1.2, 4.0))
-			if r >= 0.9 and not e.get("water", false) and x.y < land.height(x.x, x.z) + 1.5: _crater(x, clampf(r * 0.8, 1.2, 4.0))
-		"hit":
-			if near: _flash(x, 16, 14); _once(_particles(_fire, 12, 0.3, 0.4, 1.9, Color(11, 6, 2.4), Color(3, 0.7, 0.1), 6, true), x); _sound("clang%d" % randi_range(1, 2), x, 0)
+			if eye.distance_to(x) > SMALL_SEEN * 1.6: return
+			var way := Vector3(e.tx, e.ty, e.tz) - x; var d := way.length()
+			if d > 1.0: fire.put(x, way / d * 850.0, d / 850.0, 0.07, 0, TRACER[1 if int(e.side) == 1 else 0], 0, 0, 0, Puffs.STREAK, 0.016, float(e.get("delay", 0.0)))
+		"hit": _hit(x, e.pen)
+		"impact": _impact(x, float(e.size), e.water)
+		"bomb": _bomb(x)
 		"aps":
-			if near: explosion(x, 1.2)
+			fire.put(x, Vector3.ZERO, 0.15, 3, 6, Color(1, 0.95, 0.7)); _flash(x, 30, 8, 0.15)
+			for i in 5: smoke.put(x + flung(1, -1, 1), flung(4, 1, 3), 1.8, 1.2, 3, Color(0.25, 0.25, 0.25, 0.6), 0.3, 0.5)
+			for i in 9: fire.put(x, flung(16, 0, 10), randf_range(0.2, 0.4), 0.12, 0, Color(1, 0.85, 0.5), -6, 0, 0, Puffs.SPARK, 0.04)
 		"smoke":
-			var d := _particles(_puff, 46, 16, 3, 15 if e.big else 9, Color(0.82, 0.83, 0.85, 0.75), Color(0.85, 0.86, 0.88, 0), 1.0, false); (d.process_material as ParticleProcessMaterial).spread = 80; x.y = land.height(x.x, x.z) + 1; _once(d, x, 0.4)
+			for i in 26 if e.big else 16:
+				smoke.put(x + Vector3(rnd(3), 1.5, rnd(3)), flung(14, 2, 10), randf_range(3, 5), 6, 6, Color(0.93, 0.93, 0.9, 0.6), 0.2, 0.5)
+				if i % 2: fire.put(x + Vector3(0, 1.5, 0), flung(14, 5, 14), randf_range(0.6, 1.3), 0.14, 0, Color(1, 0.95, 0.8), -9, 0, 0, Puffs.SPARK, 0.05)
+			if e.big: fire.put(x + Vector3(0, 1, 0), Vector3.ZERO, 0.25, 8, 10, Color(1, 0.9, 0.7, 0.8))
+		"cloud": screens.append({"at": x, "r": float(e.r), "born": smoke.clock, "life": float(e.life), "bloom": float(e.bloom), "debt": 0.0})
+		"flare": flares.append({"at": x + Vector3(0, e.height, 0), "sink": float(e.sink), "until": smoke.clock + float(e.life), "low": x.y + 20.0, "debt": 0.0})
 		"death":
 			var card: Dictionary = battle.cards.get(int(e.unitId), {})
-			if card.get("cls", "") == "heli": _sound("wreck1", x, 6) # vehicles.gd lets it fall
-			elif card.get("cls", "") != "infantry": x.y = land.height(x.x, x.z) + 1; explosion(x, 3.2); _sound("wreck%d" % randi_range(1, 2), x, 6)
-		"houseDown": land.village.collapse(e); _fall(x, near, e.height)
-		"bridgeDamaged": land.village.bridge_state(int(e.index), "damaged")
-		"depotDestroyed", "bridgeDestroyed":
-			if e.t == "bridgeDestroyed": land.village.bridge_state(int(e.index), "destroyed")
-			x.y = land.height(x.x, x.z) + 1; explosion(x, 4.0); _sound("collapse1", x, 6)
+			# vehicles.gd lets a helicopter fall first
+			if card.get("cls", "infantry") not in ["infantry", "heli"]: x.y = land.height(x.x, x.z); death(x, e.catastrophic)
+		"houseDown": land.village.collapse(e); _fall(x, e.height)
+		"bridgeDamaged", "bridgeDestroyed":
+			var gone: bool = e.t == "bridgeDestroyed"; land.village.bridge_state(int(e.index), "destroyed" if gone else "damaged"); x.y = maxf(land.height(x.x, x.z), land.water_level()) + 4.0
+			_pall(x, 26 if gone else 9, 7.0, 6.0); debris(x, 40 if gone else 14, 14, 9, false)
+			if gone:
+				for i in 24: smoke.put(Vector3(x.x + rnd(9), land.water_level(), x.z + rnd(9)), flung(3, 8, 22), 1.8, 3, 3, Color(0.85, 0.9, 0.92, 0.7), -9)
+		"depotDestroyed": _depot(x, e.kind)
 
-## The dust of a falling house.
-func _fall(x: Vector3, near: bool, height: float) -> void:
-	_sound("collapse1", x, 6)
-	if not near: return
-	var d := _particles(_puff, 40, 7.0, 3.0, 9.0 + height * 0.4, Color(0.42, 0.38, 0.32, 0.42), Color(0.5, 0.46, 0.4, 0), 3, false); var m := d.process_material as ParticleProcessMaterial
-	m.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX; m.emission_box_extents = Vector3(6, height * 0.4, 6); _once(d, x + Vector3(0, height * 0.4, 0))
-
-func _shot(e: Dictionary, x: Vector3, near: bool) -> void:
-	var kind: String = e.kind; var small := kind == "smallarms"; var big := kind in ["gun", "howitzer", "mlrs", "mortar"]
-	var foot: bool = battle.cards.get(int(e.unitId), {}).get("cls", "") == "infantry"
-	match kind:
-		"smallarms": _sound(("rifle%d" if foot else "mg%d") % randi_range(1, 3), x, -6)
-		"gun": _sound("cannon%d" % randi_range(1, 3), x, 6)
-		"howitzer": _sound("howitzer%d" % randi_range(1, 2), x, 6)
-		"mortar": _sound("mortar%d" % randi_range(1, 2), x, 4)
-		"atgm", "rocket", "sam", "mlrs": _sound("rocket%d" % randi_range(1, 2), x, 2)
-		_: _sound("gun%d" % randi_range(1, 3), x, 0)
-	if not near: return
-	units.vehicles.kick(int(e.unitId), kind)
-	# a light right on the armour would turn the whole vehicle white
-	if small: _flash(x + Vector3(0, 1.2, 0), 0.7, 6); return
+func _shot(e: Dictionary, x: Vector3) -> void:
+	var kind: String = e.kind; var foot: bool = battle.cards.get(int(e.unitId), {}).get("cls", "") == "infantry"
+	units.vehicles.kick(int(e.unitId), kind); var far := eye.distance_to(x)
+	if kind == "smallarms":
+		if far > SMALL_SEEN: return
+		fire.put(x, Vector3.ZERO, 0.08, 1.2, 0, Color(1, 0.7, 0.3, 0.8)); return
 	var dir := Vector3.UP; var m: Variant = null if foot else units.vehicles.muzzle(int(e.unitId))
 	if m != null: x = m[0]; dir = m[1]
-	_flash(x, 40 if big else 12, 34 if big else 16)
-	_once(_towards(_particles(_fire, 9, 0.16, 0.7, 2.8 if big else 1.1, Color(12, 6.5, 2.5), Color(3, 0.7, 0.1), 5, true), dir), x)
-	if not big: return
-	var d := _towards(_particles(_puff, 24, 2.8, 1.4, 6.5, Color(0.55, 0.52, 0.47, 0.5), Color(0.6, 0.58, 0.55, 0), 6, false), dir); (d.process_material as ParticleProcessMaterial).damping_max = 5; _once(d, x + dir * 2)
+	match kind:
+		"gun", "howitzer", "autocannon", "aagun", "mortar":
+			var k: float = {"gun": 1.0, "howitzer": 1.3, "mortar": 0.6}.get(kind, 0.32); var big := k > 0.5
+			_flash(x + dir * 1.5, 80 * k, 9 * k, 0.2 if big else 0.1)
+			# a tongue of fire out of the barrel, smaller ones to the sides of a muzzle brake
+			for i in 5 if big else 2: fire.put(x + dir * i * 0.7 * k, dir * (8.0 + i * 8.0) * k, 0.12 + 0.02 * i, (3.8 - i * 0.6) * k, 7 * k, Color(1, 0.72, 0.36))
+			if kind in ["gun", "howitzer"]:
+				var side := dir.cross(Vector3.UP).normalized()
+				for s: float in [-1.0, 1.0]: fire.put(x, side * s * 16.0, 0.1, 2.0 * k, 8, Color(1, 0.7, 0.35, 0.8))
+			for i in roundi((12 if big else 2) * amount): smoke.put(x + dir * randf() * 2.0, dir * randf_range(4, 24) * k + flung(3.0 * k, 0, 2), randf_range(2.2, 4.0) if big else 1.6, 2.6 * k + 0.6, 3.0 * k + 0.6, Color(0.68, 0.66, 0.61, 0.42 if big else 0.28), 0.3, 0.8)
+			if big and x.y < land.height(x.x, x.z) + 6.0:
+				# the blast raises the dust in front of the gun
+				var g := Vector3(x.x, land.height(x.x, x.z) + 0.4, x.z)
+				for i in roundi(12 * k * amount): smoke.put(g + Vector3(rnd(4), 0, rnd(4)), flung(10, 0.3, 1.6), randf_range(2.2, 4.0), 3.2, 3.2, Color(0.56, 0.5, 0.4, 0.32), 0, 0.7)
+		"mlrs":
+			var back := Vector3(-dir.x, 0.0, -dir.z); _flash(x, 95, 9, 0.4); fire.put(x, dir * 6, 0.22, 7, 26, Color(1, 0.78, 0.35))
+			for i in 6: fire.put(x + dir * i * 2.0, dir * (18.0 + i * 5.0), 0.4, 3.5, 3, Color(1, 0.65, 0.25, 0.95))
+			for i in 16: smoke.put(x + dir * i * 1.6 + flung(1, -1, 1), dir * (10.0 + i * 1.8) + flung(2.5, -1, 1), randf_range(4.5, 6), 4, 5, Color(0.8, 0.78, 0.74, 0.55), 0.4, 0.8)
+			for i in 12: smoke.put(Vector3(x.x, land.height(x.x, x.z) + 0.6, x.z) + Vector3(rnd(3), 0, rnd(3)), back * randf_range(6, 18) + flung(6, 0.5, 2), 3.5, 4.5, 5, Color(0.6, 0.55, 0.46, 0.45), 0, 0.8)
+		_:
+			# a missile leaves with a flash forward and a cloud behind the man or the launcher
+			if m == null: dir = Vector3(sin(battle.unit_heading(int(e.unitId))), 0.1, cos(battle.unit_heading(int(e.unitId)))) if battle.has_unit(int(e.unitId)) else Vector3.UP
+			_flash(x, 34, 5, 0.12); fire.put(x, dir * 8, 0.1, 2.6, 14, Color(1, 0.7, 0.35))
+			for i in 9: smoke.put(x, -dir * randf_range(4, 16) + flung(2, 0, 1.5), randf_range(1.8, 3.2), 1.6, 2.6, Color(0.75, 0.73, 0.68, 0.45), 0.2, 0.8)
+
+func _hit(x: Vector3, pen: bool) -> void:
+	if not pen and eye.distance_to(x) > SMALL_SEEN * 1.6: return
+	for i in 22 if pen else 12: fire.put(x, flung(20, 0, 13), randf_range(0.25, 0.6), 0.1, 0, Color(1, 0.75, 0.4), -10, 0, 0, Puffs.SPARK, 0.03)
+	fire.put(x, Vector3.ZERO, 0.1, 1.4, 8, Color(1, 0.85, 0.6))
+	if not pen: smoke.put(x, Vector3.UP, 1.5, 1.0, 1.6, Color(0.45, 0.43, 0.4, 0.4), 0.2, 0.6); return
+	_flash(x + Vector3(0, 2, 0), 40, 6, 0.35); fire.put(x, Vector3.ZERO, 0.3, 5, 9, Color(1, 0.55, 0.2)); core(x, 0.4)
+	for i in 5: smoke.put(x, flung(2, 1, 3), 3.5, 2.6, 2.6, Color(0.15, 0.14, 0.13, 0.65), 0.5, 0.7)
+
+func _impact(x: Vector3, size: float, water: bool) -> void:
+	if size < 0.8 and eye.distance_to(x) > SMALL_SEEN * 1.6: return
+	if water:
+		# a column of water, then the spray that falls back
+		for i in roundi(8 + size * 14): smoke.put(x + Vector3(rnd(1), 0, rnd(1)), Vector3(rnd(2), randf_range(6, 8 + 17 * size), rnd(2)), randf_range(1.2, 2.0), 1.4 * size + 0.8, 2.2, Color(0.88, 0.92, 0.94, 0.75), -13)
+		for i in roundi(10 * size): smoke.put(x, flung(5 * size, 4, 12 * size), 1.6, 0.35, 0.2, Color(0.9, 0.94, 0.96), -16, 0, 0, Puffs.CLOD)
+		return
+	for i in roundi((6 + size * 10) * maxf(0.6, amount)):
+		smoke.put(x + Vector3(rnd(1), 0, rnd(1)), Vector3(rnd(4) * size, 5 + randf() * 14 * size, rnd(4) * size), randf_range(1.6, 2.8), 2.2 * size + 0.8, 3 * size, Color(0.36, 0.3, 0.22, 0.75), -2, 0.3)
+	if size <= 0.5: return
+	if size >= 0.8: land.village.blast(x.x, x.z, 2.0 + size * 2.0)
+	_flash(x + Vector3(0, 3, 0), 28 + 32 * size, 5 + 2 * size, 0.35 + 0.12 * size); fire.put(x + Vector3(0, 1, 0), Vector3.ZERO, 0.18, 4 * size, 15, Color(1, 0.6, 0.25))
+	core(x + Vector3(0, 0.6, 0), minf(2.5, size * 0.7)); debris(x, 10 + size * 12, 14 + size * 6, 4 + size * 3, false); marks.crater(x, crater_width(size)); _haze(x, size)
+
+func _bomb(x: Vector3) -> void:
+	land.village.blast(x.x, x.z, 18.0); _flash(x + Vector3(0, 10, 0), 190, 14, 0.9); fire.put(x + Vector3(0, 4, 0), Vector3.ZERO, 0.5, 26, 40, Color(1, 0.55, 0.2)); core(x + Vector3(0, 2, 0), 3.0); debris(x, 60, 30, 16, false); marks.crater(x, crater_width(8))
+	for i in 16: fire.put(x + Vector3(rnd(5), 3, rnd(5)), flung(14, 0, 18), 0.7, 7, 6, Color(1, 0.45, 0.12, 0.9))
+	for i in roundi(34 * amount): smoke.put(x + Vector3(rnd(6), 2, rnd(6)), flung(12, 6, 26), randf_range(4, 8), 9, 7, Color(0.36, 0.32, 0.27, 0.7), -1, 0.5)
+	_haze(x, 8)
+
+## A vehicle, or a building of a base, blows up and burns.
+func death(x: Vector3, bad: bool) -> void:
+	_flash(x + Vector3(0, 5, 0), 130 if bad else 70, 12 if bad else 8, 0.9 if bad else 0.6); fire.put(x + Vector3(0, 2, 0), Vector3.ZERO, 0.45, 18 if bad else 9, 20, Color(1, 0.55, 0.2)); core(x + Vector3(0, 1.5, 0), 2.5 if bad else 1.0)
+	debris(x + Vector3(0, 1, 0), 60 if bad else 16, 22 if bad else 12, 16 if bad else 7, true); marks.scorch(x, 11 if bad else 7)
+	for i in 26 if bad else 10: fire.put(x + Vector3(rnd(2), 2, rnd(2)), flung(10, 5, 19), 0.8, 4, 3, Color(1, 0.5, 0.15, 0.9))
+	for i in 14: smoke.put(x + Vector3(rnd(3), 2, rnd(3)), flung(5, 4, 10), randf_range(4, 6.5), 7, 5, Color(0.18, 0.17, 0.16, 0.65), 0.5, 0.7)
+	burn(x, 150 if bad else 70, bad)
+
+func _depot(x: Vector3, kind: String) -> void:
+	x.y = land.height(x.x, x.z)
+	if kind not in ["fuel", "ammo"]: death(x, kind in ["hq", "supply"]); return
+	_bomb(x); marks.scorch(x, 20)
+	if kind == "fuel": burn(x - Vector3(2.5, 0, 0), 300, true, 2.2); burn(x + Vector3(2.5, 0, 0), 300, true, 2.0)
+	else: burn(x, 45, true, 1.3)
+
+func _pall(x: Vector3, n: int, r: float, h: float) -> void:
+	for i in roundi(n * amount):
+		var a := randf() * TAU; var o := sqrt(randf()) * r; var c := randf_range(0.5, 0.64); var v := randf_range(5, 14)
+		smoke.put(x + Vector3(cos(a) * o, randf() * h * 0.6, sin(a) * o), Vector3(cos(a) * v, rnd(1.5) + 0.5, sin(a) * v), randf_range(7, 16), randf_range(4, 8) + r * 0.2, randf_range(1.1, 2.1), Color(c, c * 0.95, c * 0.86, 0.55), 0.35, 0.8, 0.3)
+
+## A house comes down: dust rolls out from under it, then the ruin smoulders for a while.
+func _fall(x: Vector3, height: float) -> void:
+	_pall(x, 26, 6.0, height); debris(x + Vector3(0, height * 0.4, 0), 26, 9, 10, false)
+	burn(x + Vector3(rnd(2.5), 0, rnd(2.5)), randf_range(90, 150), true, 1.0, true)
+	if randf() < 0.5: burn(x + Vector3(rnd(3), 0, rnd(3)), randf_range(40, 70), false)
+
+# ---------------------------------------------------------------- every frame
+## `dt` is time of the battle: nothing moves while it is paused.
+func update(dt: float) -> void:
+	smoke.update(dt); fire.update(dt)
+	for i in LIGHTS:
+		var l := _lights[i]
+		if l.visible: l.light_energy -= _fade[i] * maxf(dt, 0.0); l.visible = l.light_energy > 0.0
+	_rounds()
+	if dt <= 0.0: return
+	fires = fires.filter(func(f: Fire) -> bool: return f.until > smoke.clock)
+	for f in fires: _burning(f, dt)
+	for id: int in battle.unit_ids():
+		if battle.unit_flag(id, Battle.Flag.BURNING) and battle.unit_flag(id, Battle.Flag.ALIVE):
+			var p := battle.unit_pos(id)
+			if randf() < dt * 5.0: smoke.put(p + Vector3(rnd(0.5), 2.2, rnd(0.5)), flung(0.8, 2, 3), 7, 1.8, 1.4, Color(0.1, 0.1, 0.1, 0.6), 3, 0.8, 0.6)
+			if randf() < dt * 7.0: fire.put(p + Vector3(rnd(0.7), 1.8, rnd(0.7)), Vector3(0, 2.2, 0), 0.5, 1.2, 0.5, Color(1, 0.5, 0.15, 0.9))
+	for id: int in battle.drone_ids():
+		if battle.drone_info(id).z == 1 and randf() < dt * 26.0: var p := battle.drone_pos(id); _falling(p, 1.0)
+	for id: int in battle.jet_ids():
+		if battle.jet_shot_down(id): for i in 2: _falling(battle.jet_pos(id) + flung(2, -2, 2), 2.6)
+	_screens(dt)
+
+## Smoke and flames behind a helicopter going down.
+func trailing(p: Vector3, dt: float) -> void: if randf() < dt * 30.0: _falling(p + Vector3(rnd(1), 2, rnd(1)), 1.6)
+
+func _falling(p: Vector3, k: float) -> void:
+	fire.put(p, flung(1.5, -1.5, 1.5), 0.3, 2.2 * k, 1.5, Color(1, 0.5, 0.15, 0.9)); smoke.put(p, flung(1.2, 0.5, 1.5), 2.6 * k, 2.0 * k, 2.2, Color(0.2, 0.19, 0.18, 0.6), 0.4, 0.4)
+
+func _burning(f: Fire, dt: float) -> void:
+	var k := f.scale; var fuel := k > 1.5; var left := minf(1.0, (f.until - smoke.clock) / 25.0)
+	f.debt += dt * (7.0 if f.big else 4.0) * minf(2.0, k) * (0.35 + 0.65 * left) * lerpf(0.6, 1.0, amount)
+	while f.debt > 1.0:
+		f.debt -= 1.0; var c := 0.34 if f.smoulder else (0.055 if fuel else randf_range(0.1, 0.17))
+		smoke.put(f.at + Vector3(rnd(0.7 * k), 2 * minf(1.5, k), rnd(0.7 * k)), flung(1.2, 4, 8) * Vector3(1, 1.5 if fuel else 1.0, 1), randf_range(13, 21) * (1.4 if fuel else 1.0), randf_range(2.2, 3.4) * k, (1.7 if f.big else 1.2) * minf(1.5, k) * randf_range(0.7, 1.3), Color(c, c * 0.97, c * 0.93, (0.7 if fuel else (0.32 if f.smoulder else 0.55)) * randf_range(0.75, 1.15)), (4.6 if f.big else 3.4) * minf(1.6, k) * randf_range(0.75, 1.25), 1.0, 0.35 if fuel else 0.75)
+	if f.smoulder: return
+	for i in 2: if randf() < dt * (9.0 if f.big else 4.0) * minf(2.0, k) * left: fire.put(f.at + Vector3(rnd(0.9 * k), 1.2, rnd(0.9 * k)), Vector3(rnd(0.3), 2.8 * minf(1.8, k), rnd(0.3)), randf_range(0.45, 0.8), 1.9 * k, 0.5 * k, Color(1, 0.45, 0.12, 0.9), 2.0)
+
+func _screens(dt: float) -> void:
+	screens = screens.filter(func(s: Dictionary) -> bool: return smoke.clock < s.born + s.life)
+	for s: Dictionary in screens:
+		var age: float = smoke.clock - s.born; var r: float = s.r * minf(1.0, 0.25 + age / s.bloom) * minf(1.0, (s.life - age) / 10.0)
+		if r < 2.0: continue
+		s.debt += dt * r * 1.6
+		while s.debt > 1.0:
+			s.debt -= 1.0; var a := randf() * TAU; var d := sqrt(randf()) * r * 0.85; var c := randf_range(0.82, 0.92)
+			smoke.put(s.at + Vector3(cos(a) * d, 1 + randf() * r * 0.6, sin(a) * d), flung(0.8, 0.2, 0.6), randf_range(7, 10), r * 0.8, r * 0.08, Color(c, c, c * 0.98, 0.55), 0.05, 0.1)
+	flares = flares.filter(func(f: Dictionary) -> bool: return smoke.clock < f.until)
+	for f: Dictionary in flares:
+		f.at.y = maxf(f.low, f.at.y - f.sink * dt); fire.put(f.at, Vector3.ZERO, 0.09, 8, 0, Color(1, 0.97, 0.85)); fire.put(f.at, Vector3.ZERO, 0.09, 26, 0, Color(1, 0.9, 0.7, 0.35))
+		if randf() < dt * 5.0: smoke.put(f.at + Vector3(0, 2, 0), flung(0.4, 0.4, 0.8), 7, 1.6, 1.1, Color(0.9, 0.9, 0.88, 0.35), 0.05, 0.8)
+
+# Shells and rockets now in the air, and the trails of the rockets.
+func _rounds() -> void:
+	var mm := _shells.multimesh; var n := 0; var now := {}
+	for id: int in battle.shell_ids():
+		var p := battle.shell_pos(id)
+		if battle.shell_is_rocket(id):
+			now[id] = p
+			if _trail.has(id): now[id] = _smoke_way(_trail[id], p)
+		if n >= mm.instance_count: continue
+		var v := battle.shell_velocity(id); var l := v.length()
+		if l < 1: continue
+		# never thinner than a point of the screen
+		var z := v / l; var x := (Vector3.UP if absf(z.y) < 0.98 else Vector3.RIGHT).cross(z).normalized(); var w := maxf(1.2, eye.distance_to(p) * 0.009)
+		mm.set_instance_transform(n, Transform3D(Basis(x * w, z.cross(x) * w, z * clampf(l * 0.02, 2.0, 16.0)), p)); mm.set_instance_color(n, battle.shell_tone(id) * 7.0); n += 1
+	mm.visible_instance_count = n; _trail = now
+
+# Puffs along the way flown since the last one; returns where that is.
+func _smoke_way(from: Vector3, to: Vector3) -> Vector3:
+	var way := to - from; var d := way.length(); var step := 3.5 if amount >= 1.0 else 7.0
+	if d < step: return from
+	var n := mini(12, int(d / step)); step = maxf(step, d / 12.0) if d / step > 12.0 else step; var dir := way / d
+	for i in n: smoke.put(from + dir * step * (i + 1), flung(0.2, 0.05, 0.25), randf_range(6, 10), 0.9, 1.1, Color(0.92, 0.92, 0.9, 0.45), 0.02, 0.8)
+	fire.put(to, Vector3.ZERO, 0.06, 1.6, 0, Color(1, 0.75, 0.4)); return from + dir * step * n

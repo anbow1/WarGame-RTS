@@ -4,15 +4,11 @@
 
 import type { Sim, SimEvent } from '../sim/sim';
 import type { WeatherId } from '../sim/weatherRules';
-import { AIRSTRIKE, MISSION_JETS } from '../config';
-import { airCutoff, type Cue, cuesFor, gainAt, GROUPS, type Listener, LOOP_PAD_S, LOOPS, type LoopName, loopMix, passesIn, SHOTS } from './soundBank';
+import { airCutoff, type Cue, cuesFor, gainAt, GROUPS, jetCue, type Listener, LOOP_PAD_S, LOOPS, type LoopName, loopMix, SHOTS, SPEED_OF_SOUND } from './soundBank';
 
-const SPEED_OF_SOUND = 343;
 const BASE = `${import.meta.env.BASE_URL}sounds/`;
 /** most recordings playing at once; the quieter kinds stop earlier (by rank) */
 const MAX_VOICES = 30;
-/** the loudest part of a jet's fly-by recording comes this long after its start (s) */
-const JET_PEAK_S = 2.4;
 
 export class BattleSound {
   private ctx: AudioContext | null = null;
@@ -167,11 +163,10 @@ export class BattleSound {
   private jets(sim: Sim, me: Listener, rightX: number, rightZ: number): void {
     for (const s of sim.airstrikes) {
       if (this.jetsHeard.has(s.id) || s.shotDown) continue;
-      const spec = s.aircraft ? MISSION_JETS[s.aircraft] : AIRSTRIKE[sim.factions[s.side]];
-      const { t, d } = passesIn(s.x, s.z, s.dx, s.dz, spec.speed, me);
-      if (t + d / SPEED_OF_SOUND > JET_PEAK_S) continue;
+      const heard = jetCue(sim, s, me);
+      if (!heard) continue;
       this.jetsHeard.add(s.id);
-      if (t > -2) this.play({ group: 'jet', x: me.x + (s.x - me.x) * 0.2 + s.dx * d * 0.5, z: me.z + (s.z - me.z) * 0.2 + s.dz * d * 0.5, gain: gainAt(d, 3000) / Math.max(0.05, gainAt(d * 0.5, 6000)), rate: 1 }, me, rightX, rightZ, null, 0);
+      if (heard.cue) this.play(heard.cue, me, rightX, rightZ, null, 0);
     }
   }
 

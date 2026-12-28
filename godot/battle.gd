@@ -5,7 +5,7 @@ class_name Battle extends Node
 const HEAD := 9
 const UNIT := 11
 const MAN := 5
-const SHELL := 7
+const SHELL := 11
 const DRONE := 8
 const JET := 9
 enum Flag { ALIVE = 1, INSIDE = 2, HOLD_FIRE = 4, SUPPRESSED = 8, FIRING = 16, BURNING = 32, DUG_IN = 64, AIRBORNE = 128, BLOWN = 256, SURRENDERED = 512 }
@@ -105,6 +105,10 @@ func shell_pos(id: int) -> Vector3: return _place(id, _a.shells, _b.shells)
 func shell_velocity(id: int) -> Vector3:
 	var o: int = _b.shells[id]
 	return Vector3(_b.data[o + 4], _b.data[o + 5], _b.data[o + 6])
+
+func shell_is_rocket(id: int) -> bool: return _b.data[int(_b.shells[id]) + 7] > 0.0
+## colour of its tracer
+func shell_tone(id: int) -> Color: var o: int = _b.shells[id]; return Color(_b.data[o + 8], _b.data[o + 9], _b.data[o + 10])
 
 func drone_ids() -> Array: return _b.drones.keys()
 func drone_pos(id: int) -> Vector3: return _place(id, _a.drones, _b.drones)

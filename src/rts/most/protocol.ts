@@ -6,7 +6,7 @@ import type { Faction } from '../config';
 import { CLIP_SECONDS, type ClipName } from '../render/infantryAnim';
 import type { WeatherId } from '../sim/weatherRules';
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 export const MSG = {
   /** JSON Hello, once at the start */
@@ -21,10 +21,12 @@ export const MSG = {
   CARDS: 5,
   /** JSON Panel, a few times a second */
   PANEL: 6,
-  /** JSON OrderMark: where an order went */
+  /** JSON OrderMark: where an order went, and `ack`, the unit's answer (Ack) */
   MARK: 7,
   /** JSON { text }: the rules stopped on an error */
   ERROR: 8,
+  /** JSON LoopMix (soundBank.ts): engines, rotors, fires and weather round the ear, several times a second */
+  MIX: 9,
 } as const;
 
 /** Layout of a STATE message. After the head come the units, squads' men, shells, drones and jets. */
@@ -39,8 +41,8 @@ export const STATE = {
   /** a squad: id, number of men; then per man: x and z from the squad's place, the way he faces, clip (CLIPS, -1 not there), seconds into it */
   SQUAD: 2,
   MAN: 5,
-  /** id, x, y, z, vx, vy, vz */
-  SHELL: 7,
+  /** id, x, y, z, vx, vy, vz, a rocket or missile that leaves a trail of smoke (0 or 1), colour of its tracer (3) */
+  SHELL: 11,
   /** id, x, y, z, heading, kind (DRONE_KINDS), side, shot down */
   DRONE: 8,
   /** id, x, y, z, dir x, dir z, side, aircraft (0 the side's usual one, 1 F-35), shot down */
@@ -63,6 +65,8 @@ export interface Hello {
   protocol: number;
   hz: number;
   clips: string[];
+  /** the recordings (soundBank.ts): names of each kind, how loud they are and how far they carry, and those that go on and on */
+  sounds: { shots: Record<string, readonly string[]>; groups: Record<string, { gain: number; carry: number; rank: number; vary: number }>; loops: readonly string[]; pad: number };
   /** what each faction can buy */
   shop: Record<Faction, { id: string; label: string; cost: number }[]>;
 }
@@ -83,9 +87,25 @@ export interface UnitCard {
   launcher: boolean;
 }
 
+/** What is heard of an event: kind of recording, loudness, playing speed. Every event may carry some as `cues`. */
+export type EventCue = [group: string, gain: number, rate: number];
+
+/** Among the events: what the browser version reads straight from the battle. */
+export type ToldEvent =
+  | HouseDown
+  /** a smoke screen opens: it grows to `r` metres in `bloom` seconds and is gone after `life` */
+  | { t: 'cloud'; x: number; y: number; z: number; r: number; life: number; bloom: number }
+  /** an illumination round opens `height` metres up and sinks */
+  | { t: 'flare'; x: number; y: number; z: number; life: number; height: number; sink: number }
+  /** a jet is about to pass the listener (command `ear`); heard at once */
+  | { t: 'jet'; x: number; z: number; cues: EventCue[] }
+  /** a report of the player's own units; `text` is empty when it is already in the messages; one of `clips` is the voice, if there is any */
+  | { t: 'radio'; text: string; speech: string; clips: readonly string[]; x: number; z: number };
+
 /** Sent among the events when a house collapses: which one, how tall it stood and what is left lying there. */
 export interface HouseDown {
   t: 'houseDown';
+  cues: EventCue[];
   index: number;
   height: number;
   x: number;
@@ -122,6 +142,12 @@ export interface StartCommand {
   weather?: WeatherId;
 }
 
+/** The answer to an order, sent with its mark on the map. */
+export interface Ack {
+  speech: string;
+  clips: readonly string[];
+}
+
 type Selected = { ids: number[] };
 
 export type Command = { n?: number } & (
@@ -137,6 +163,8 @@ export type Command = { n?: number } & (
   | ({ k: 'leave' } & Selected)
   | ({ k: 'smoke' } & Selected)
   | { k: 'buy'; pkg: string }
+  /** where the player listens: over the ground the camera looks at, `h` metres up */
+  | { k: 'ear'; x: number; z: number; h: number }
   /**
    * Steering one unit by hand (stage J8 of docs/PLAN-GODOT.md), sent as often as the player's hands
    * move. The latest one counts. The rules keep it but do not act on it yet.

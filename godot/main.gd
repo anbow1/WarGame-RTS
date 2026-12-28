@@ -11,6 +11,8 @@ var battle := Battle.new()
 var land: Land
 var units: Units
 var effects: Effects
+var traces: Marks
+var sounds: Sounds
 var camera: RtsCamera
 var hud: Hud
 var menu: Menu
@@ -27,6 +29,7 @@ var sign_at := {}
 var box := Rect2()
 var _shop := {}
 var _clips := []
+var _heard := {}
 var _args := {}
 var _left := Vector2.INF
 var _right := Vector2.INF
@@ -43,12 +46,13 @@ func _ready() -> void:
 	menu = Menu.new(); add_child(menu); menu.chosen.connect(_begin)
 	add_child(battle); add_child(rules)
 	rules.hello.connect(func(info: Dictionary) -> void:
-		_shop = info.shop; _clips = info.clips; battle.step = 1.0 / float(info.hz)
+		_shop = info.shop; _clips = info.clips; _heard = info.sounds; battle.step = 1.0 / float(info.hz)
 		if _args.has("start"): var s: PackedStringArray = _args.start.split(","); _begin({"k": "start", "player": s[0], "enemy": s[1], "seed": int(s[2]), "difficulty": 1.0, "bases": true}))
 	rules.map_came.connect(_build)
 	rules.cards_came.connect(battle.add_cards); rules.state_came.connect(battle.add_state); rules.panel_came.connect(_panel)
 	rules.events_came.connect(_events); rules.failed.connect(_failed)
-	rules.mark_came.connect(func(m: Dictionary) -> void: m["left"] = 1.5; marks.append(m))
+	rules.mark_came.connect(func(m: Dictionary) -> void: m["left"] = 1.5; marks.append(m); if m.ack != null and sounds: sounds.answer(m.ack.clips))
+	rules.mix_came.connect(func(m: Dictionary) -> void: if sounds: sounds.mix = m)
 	if not rules.start(): _failed("Brakuje programu zasad obok gry:\n" + Rules.program_path())
 
 func _begin(s: Dictionary) -> void:
@@ -70,9 +74,11 @@ func _notification(what: int) -> void:
 func _build(header: Dictionary, data: PackedByteArray) -> void:
 	var t0 := Time.get_ticks_msec()
 	_light(); land = Land.new(); add_child(land); land.build(header, data)
-	effects = Effects.new(); units = Units.new(); effects.battle = battle; effects.land = land; land.village.battle = battle; effects.units = units; effects.quiet = _args.has("shot")
+	effects = Effects.new(); units = Units.new(); effects.battle = battle; effects.land = land; land.village.battle = battle; effects.units = units
+	traces = Marks.new(); traces.land = land; traces.battle = battle; add_child(traces); traces.build(); effects.marks = traces
 	units.battle = battle; units.land = land; units.effects = effects; units.west = start.player if side == 0 else start.enemy
 	add_child(effects); add_child(units); units.build(_clips)
+	sounds = Sounds.new(); add_child(sounds); sounds.setup(_heard, _args.has("shot")); sounds.rules = rules
 	camera = RtsCamera.new(); camera.land = land; camera.edge_scroll = not _args.has("shot"); add_child(camera); camera.current = true
 	hud = Hud.new(); hud.game = self; add_child(hud); hud.setup(_shop[start.player], land.ground_picture)
 	hud.ordered.connect(_order); hud.to_menu.connect(_menu); hud.paused.connect(_pause)
@@ -95,7 +101,11 @@ func _events(list: Array) -> void:
 	if not effects: return
 	for e: Dictionary in list:
 		if e.t == "message": hud.news(e.text)
+		elif e.t == "radio":
+			if e.text != "": hud.news(e.text)
+			sounds.report(e.clips)
 		else: effects.event(e)
+		sounds.event(e)
 
 func ammo(id: int) -> float:
 	for u: Dictionary in battle.panel.get("own", []): if int(u.id) == id: return u.ammo
@@ -118,7 +128,7 @@ func quality(q: int) -> void:
 	sky.sdfgi_enabled = i >= 2; sky.sdfgi_use_occlusion = true; sky.sdfgi_min_cell_size = 0.8; sky.sdfgi_energy = 1.1
 	sky.glow_enabled = i >= 1; sky.glow_intensity = 0.55; sky.glow_bloom = 0.03; sky.glow_hdr_threshold = 1.3
 	v.scaling_3d_scale = [0.67, 1.0, 1.0][i]; v.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][i]; v.mesh_lod_threshold = [1.0, 0.5, 0.1][i]; v.texture_mipmap_bias = -0.25
-	var far: float = [0.5, 0.8, 1.0][i]; RenderingServer.global_shader_parameter_set("lod_g", far); land.forest.detail(far); land.village.detail(far); land.grass.detail(q); units.men.full = [120.0, 200.0, 320.0][i]
+	var far: float = [0.5, 0.8, 1.0][i]; RenderingServer.global_shader_parameter_set("lod_g", far); land.forest.detail(far); land.village.detail(far); land.grass.detail(q); units.men.full = [120.0, 200.0, 320.0][i]; effects.amount = [0.5, 1.0, 1.7][i]
 
 var _placed := false
 func _process(dt: float) -> void:
@@ -130,7 +140,8 @@ func _process(dt: float) -> void:
 		if _args.has("unload"): rules.send({"k": "unload", "ids": battle.unit_ids().filter(_mine)})
 		if _args.has("attack"): rules.send({"k": "assault", "ids": battle.unit_ids().filter(_mine), "x": 0, "z": 0, "fast": true})
 	camera.update(dt, true); effects.eye = camera.global_position; land.forest.follow(camera.global_position, camera.global_position.y - land.height(camera.global_position.x, camera.global_position.z), _args.has("shot"))
-	units.update(dt, camera); land.village.update(dt); land.grass.follow(camera.global_position); effects.update()
+	units.update(dt, camera); land.village.update(dt); land.grass.follow(camera.global_position); effects.update(dt * battle.speed); traces.update()
+	sounds.listen(camera, land, battle.speed == 0.0 or _over, dt)
 	for id: int in selected.keys():
 		if not battle.has_unit(id) or not battle.unit_flag(id, Battle.Flag.ALIVE): selected.erase(id)
 	for m: Dictionary in marks: m.left -= dt

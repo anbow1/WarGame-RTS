@@ -191,6 +191,46 @@ describe('the battle behind the bridge', () => {
     for (const [, x, , z] of told[0]!.pieces) expect(Math.hypot(x - h.x, z - h.z)).toBeLessThan(Math.hypot(h.w, h.d) / 2 + 4);
   });
 
+  it('tells of what is heard, of smoke, flares and rockets, and nothing of it from enemies out of sight', () => {
+    const b = new RemoteBattle({ ...START, bases: false }, map);
+    const { sim } = b;
+    type Told = { t: string; x: number; z: number; cues?: [string, number, number][]; r?: number; life?: number };
+    const events = () => only(b.take(), MSG.EVENTS).flatMap((e) => parse<Told[]>(e));
+    const mine = sim.unitList.find((u) => u.side === 0 && u.key === 'k2')!;
+    const foe = sim.unitList.find((u) => u.side === 1 && u.onMap && !u.isAir)!;
+    b.take();
+    const shot = (u: typeof mine) => ({ t: 'shot' as const, x: u.x, y: 3, z: u.z, kind: 'gun' as const, side: u.side, unitId: u.id });
+    sim.events.push(shot(mine), shot(foe), { t: 'impact', x: 10, y: 3, z: 20, size: 3, water: false });
+    sim.smokes.push({ x: 5, y: 1, z: 6, radius: 20, until: sim.time + 40 } as (typeof sim.smokes)[number]);
+    b.advance(SIM_DT);
+    const told = events();
+    const shots = told.filter((e) => e.t === 'shot');
+    expect(shots.length).toBe(1);
+    expect(shots[0]).toMatchObject({ x: mine.x, cues: [['gun', 1, 1]] });
+    expect(told.find((e) => e.t === 'impact')!.cues![0]![0]).toBe('shell');
+    const cloud = told.filter((e) => e.t === 'cloud');
+    expect(cloud.length).toBe(1);
+    expect(cloud[0]!.life).toBeGreaterThan(38);
+    b.advance(SIM_DT);
+    expect(events().filter((e) => e.t === 'cloud')).toEqual([]);
+  });
+
+  it('mixes the steady sounds only for a player who listens, and units answer orders', () => {
+    const b = new RemoteBattle({ ...START, bases: false }, map);
+    b.take();
+    run(b, 1);
+    expect(only(b.take(), MSG.MIX)).toEqual([]);
+    const mine = b.sim.unitList.find((u) => u.side === 0 && u.key === 'k2')!;
+    b.command({ k: 'ear', x: mine.x, z: mine.z, h: 40 });
+    run(b, 1);
+    const mixes = only(b.take(), MSG.MIX).map((m) => parse<Record<string, { gain: number; rate: number }>>(m));
+    expect(mixes.length).toBeGreaterThan(3);
+    expect(mixes.length).toBeLessThan(9);
+    expect(mixes[0]!.tank!.gain).toBeGreaterThan(0);
+    b.command({ k: 'assault', ids: [mine.id], x: 0, z: 0, fast: true });
+    expect(parse<{ ack: { speech: string; clips: string[] } }>(only(b.take(), MSG.MARK)[0]!).ack.speech).not.toBe('');
+  });
+
   it('obeys only for the player’s own units, and a click finds the ground or a house', () => {
     const b = new RemoteBattle({ ...START, bases: false }, map);
     const { sim } = b;

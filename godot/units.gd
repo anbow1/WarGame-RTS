@@ -58,7 +58,7 @@ func show_bases(list: Array) -> void:
 				g.position.y = land.height((root.transform * g.position).x, (root.transform * g.position).z) - root.position.y
 				for q: MeshInstance3D in g.find_children("*", "MeshInstance3D", true, false): Models.paint(q, 1.5); q.visible = not String(q.name).begins_with("destroyed")
 		if d.destroyed and not _bases[id].down:
-			_bases[id].down = true; effects.burn(_bases[id].root)
+			_bases[id].down = true
 			var parts: Array = _bases[id].root.find_children("*", "MeshInstance3D", true, false)
 			# models with a burnt version of their own show that one, the others are sooted
 			for q: MeshInstance3D in parts:

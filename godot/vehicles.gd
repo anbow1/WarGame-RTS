@@ -29,7 +29,7 @@ class Ride:
 	var wrecked := false
 	var falling := false
 	var drop := 0.0
-	var dust: GPUParticles3D
+	var dust := 0.0             # seconds since the last puff of dust
 
 var battle: Battle
 var land: Land
@@ -53,8 +53,7 @@ func update(dt: float, eye: Camera3D) -> void:
 func _new(id: int) -> Ride:
 	var card: Dictionary = battle.cards[id]; var r := Ride.new(); r.craft = Models.make(card.key); add_child(r.craft.node)
 	r.flies = card.cls == "heli"; r.length = card.size[0]; r.width = card.size[1]; r.hull = card.size[2]
-	if not r.flies: r.dust = effects.dust(r.craft.node)
-	elif battle.unit_flag(id, Battle.Flag.AIRBORNE): r.spin = 1.0
+	if r.flies and battle.unit_flag(id, Battle.Flag.AIRBORNE): r.spin = 1.0
 	rides[id] = r; return r
 
 # Speed, turn and push of this moment from where the unit was drawn before.
@@ -68,7 +67,7 @@ func _feel(id: int, r: Ride, yaw: float, dt: float) -> void:
 func _drive(id: int, r: Ride, p: Vector3, dt: float, near: bool) -> void:
 	var c := r.craft; var yaw := battle.unit_heading(id); var turret := battle.unit_turret(id); var v := battle.unit_speed(id)
 	var fresh := not r.at.is_finite() or r.at.distance_squared_to(p) > 400.0
-	if r.dust: r.dust.emitting = near and absf(v) > 2.5 and battle.speed > 0
+	if near and v > 3.0: _dust(id, r, p, yaw, v, dt)
 	if not near and not fresh:
 		# only where it is; it is put right when it comes into view
 		c.node.position = p; c.node.rotation.y = yaw; r.at = Vector3.INF; return
@@ -96,6 +95,14 @@ func _drive(id: int, r: Ride, p: Vector3, dt: float, near: bool) -> void:
 		c.gun.rotation.x = up; c.gun.position = c.gun_at + Vector3(0, -sin(up), cos(up)) * s
 	# a launcher box without a gun of its own rises as a whole
 	if c.turret: c.turret.basis = Basis(Vector3.UP, turret) * Basis(Vector3.RIGHT, up if not c.gun and battle.cards[id].cls == "artillery" else 0.0)
+
+## Dust behind the vehicle on earth, none on paving, in water or under trees.
+func _dust(id: int, r: Ride, p: Vector3, yaw: float, v: float, dt: float) -> void:
+	r.dust += dt
+	if r.dust < 0.22: return
+	r.dust = 0.0; var road := land.road_kind(p.x, p.z)
+	if road == 2 or p.y < land.water_level() + 0.5 or p.y > land.height(p.x, p.z) + 0.8 or land.forest.wood(p.x, p.z) > 0.5: return
+	var back := Vector3(-sin(yaw), 0, -cos(yaw)); effects.dust(p + back * r.length * 0.5, back, v, r.width, road == 1)
 
 func _ground(p: Vector3, r: Ride) -> float:
 	var h := land.height(p.x, p.z)
@@ -135,13 +142,13 @@ func _lost(id: int, r: Ride, p: Vector3, dt: float) -> void:
 		if not r.falling:
 			# a wreck seen for the first time already lies there
 			r.falling = r.at.is_finite() and r.at.y > floor_ + 4.0
-			if r.falling: effects.explosion(r.at, 2.0)
+			if r.falling: effects.core(r.at, 1.6); effects.debris(r.at, 20, 8, 10, true)
 		if r.falling:
 			r.drop += 9.8 * dt; r.at.y -= r.drop * dt; r.lean = r.lean.lerp(Vector2(0.35, 0.5), minf(1.0, dt)); r.yaw += minf(r.drop, 5.0) * dt
-			r.at.x = p.x; r.at.z = p.z; r.spin = maxf(0.2, r.spin - dt * 0.25); _rotors(r, dt)
+			effects.trailing(r.at, dt); r.at.x = p.x; r.at.z = p.z; r.spin = maxf(0.2, r.spin - dt * 0.25); _rotors(r, dt)
 			n.transform = Transform3D(Basis.from_euler(Vector3(r.lean.x, r.yaw, r.lean.y)), r.at)
 			if r.at.y > floor_ + 0.5: return
-			effects.explosion(Vector3(p.x, floor_ + 0.5, p.z), 3.4)
+			effects.death(Vector3(p.x, floor_, p.z), true)
 		# the legs have given way: it lies on its belly, the tail on the ground
 		p.y = floor_ - 0.9
 		n.transform = Transform3D(_stand(p, r.yaw if r.falling else battle.unit_heading(id)) * Basis.from_euler(Vector3(0.02, 0, 0.16)), p)
@@ -159,13 +166,11 @@ func _wreck(id: int, r: Ride) -> void:
 	r.wrecked = true; var c := r.craft
 	for q in c.meshes: q.material_override = Models.burnt()
 	for a: Array in c.rotors: (a[0] as Node3D).visible = false
-	if r.dust: r.dust.emitting = false
 	if c.gun: c.gun.position = c.gun_at; c.gun.rotation.x = -0.07
 	if c.turret:
 		c.turret.basis = Basis(Vector3.UP, battle.unit_turret(id))
 		# an ammunition fire lifts the turret off its ring
 		if battle.unit_flag(id, Battle.Flag.BLOWN): c.turret.basis *= Basis.from_euler(Vector3(0.1, 0.5, 0.35)); c.turret.position += Vector3(0.5, 0.55, 0.3)
-	effects.burn(c.node)
 
 ## The gun and the hull of a unit that has just fired.
 func kick(id: int, kind: String) -> void:

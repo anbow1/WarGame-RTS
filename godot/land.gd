@@ -13,7 +13,9 @@ var _heights: PackedFloat32Array
 var _grid := 1025
 var _cell := 8.0
 var _lane: PackedByteArray
+var _aux: PackedByteArray
 var _water := 0.0
+var height_picture: ImageTexture
 
 func build(header: Dictionary, data: PackedByteArray) -> void:
 	info = header; half = header.size / 2.0; _grid = int(header.gridN); _cell = header.cell; _water = header.water
@@ -21,7 +23,7 @@ func build(header: Dictionary, data: PackedByteArray) -> void:
 	forest = Forest.new(); add_child(forest)
 	var kinds := {}
 	for k in ["spruce1", "spruce2", "broadleaf"]: kinds[k] = part(data, "trees_" + k).to_float32_array()
-	_lane = part(data, "lane"); forest.free = off_road; forest.ground = height; forest.build(kinds, part(data, "bushes").to_float32_array())
+	_aux = part(data, "aux"); _lane = part(data, "lane"); forest.free = off_road; forest.ground = height; forest.build(kinds, part(data, "bushes").to_float32_array())
 	_ground(data)
 	grass = Grass.new(); add_child(grass); grass.build(self, _material)
 	village = Village.new(); add_child(village); village.build(self, part(data, "props").to_float32_array())
@@ -38,6 +40,12 @@ func height(x: float, z: float) -> float:
 func water_level() -> float: return _water
 
 func normal(x: float, z: float, r := 3.0) -> Vector3: return Vector3(height(x - r, z) - height(x + r, z), 2 * r, height(x, z - r) - height(x, z + r)).normalized()
+
+## 0 in the open, 1 on a dirt road, 2 on a street.
+func road_kind(x: float, z: float) -> int:
+	var n := int(info.groundN); var o := (clampi(int((z + half) / half / 2 * n), 0, n - 1) * n + clampi(int((x + half) / half / 2 * n), 0, n - 1))
+	if _aux[o * 4] > 60: return 0
+	return 2 if _aux[o * 4 + 1] > 128 else 1
 
 ## At least 6 m from the middle of any road.
 func off_road(x: float, z: float) -> bool:
@@ -68,7 +76,7 @@ func _picture(bytes: PackedByteArray, n: int, mipmaps: bool) -> ImageTexture:
 func _ground(data: PackedByteArray) -> void:
 	var m := ShaderMaterial.new(); m.shader = load("res://terrain.gdshader"); _material = m
 	ground_picture = _picture(part(data, "ground"), int(info.groundN), true)
-	m.set_shader_parameter("heights", ImageTexture.create_from_image(Image.create_from_data(_grid, _grid, false, Image.FORMAT_RF, part(data, "heights"))))
+	height_picture = ImageTexture.create_from_image(Image.create_from_data(_grid, _grid, false, Image.FORMAT_RF, part(data, "heights"))); m.set_shader_parameter("heights", height_picture)
 	m.set_shader_parameter("ground", ground_picture)
 	m.set_shader_parameter("aux", _picture(part(data, "aux"), int(info.groundN), false))
 	var n := int(info.groundN); m.set_shader_parameter("lane", ImageTexture.create_from_image(Image.create_from_data(n, n, false, Image.FORMAT_RG8, _lane)))

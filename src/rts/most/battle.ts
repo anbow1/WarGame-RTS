@@ -1,13 +1,16 @@
 // One battle played from outside: takes the player's commands, steps the rules and the opponent, and
 // writes what the player may know as messages. No input or output of its own, so tests drive it directly.
 
-import { ECONOMY, factionSide, packagesFor, type Side, SIM_DT, START_FORCE } from '../config';
+import { ECONOMY, factionSide, FLARE, packagesFor, type Side, SIM_DT, SMOKE, START_FORCE } from '../config';
 import { GameMap } from '../map/gameMap';
 import { CHURCH_H, type HousePlacement, placeHouses } from '../map/housePlacement';
 import { ruinLayout } from '../map/ruinLayout';
 import { CLIP_SECONDS, type ClipName, DEFAULT_CLIP_SPEED, hasLauncherWeapon } from '../render/infantryAnim';
+import { RADIO_CLIPS } from '../render/radioSound';
+import { cuesFor, jetCue, type Cue, type Listener, loopMix } from '../render/soundBank';
 import { type Clips, type ManState, newMan, SquadNow } from '../render/squadMen';
 import { rotorSpunUp, VehiclePose } from '../render/vehicleMotion';
+import { isRocketRound } from '../render/rocketRound';
 import { AiCommander } from '../sim/ai';
 import { setupBases } from '../sim/base';
 import { buyPackage } from '../sim/battle';
@@ -16,10 +19,12 @@ import { type DepotState, segmentVsDepot } from '../sim/depots';
 import { raycastBuildings } from '../sim/garrison';
 import { orderExitBuilding, orderMove, orderStop, orderUnload } from '../sim/orders';
 import { Sim, type SimEvent } from '../sim/sim';
-import { popSmoke } from '../sim/support';
+import { popSmoke, type SmokeCloud } from '../sim/support';
 import type { Unit } from '../sim/unit';
+import type { Flare } from '../sim/weatherRules';
+import { acknowledge, type RadioKind, RadioNet } from '../ui/radio';
 import { encodeMap, HOUSE_CATALOG } from './map';
-import { CLIPS, type Command, DRONE_KINDS, type HouseDown, MSG, type Panel, type StartCommand, STATE, UNIT_FLAG, type UnitCard } from './protocol';
+import { type Ack, CLIPS, type Command, DRONE_KINDS, type EventCue, type HouseDown, MSG, type Panel, type StartCommand, STATE, type ToldEvent, UNIT_FLAG, type UnitCard } from './protocol';
 
 export type Message = [kind: number, body: Uint8Array];
 
@@ -28,6 +33,8 @@ export const MAX_SPEED = 4;
 const MAX_STEPS = 12;
 const PANEL_EVERY_S = 0.2;
 const RAY_M = 40000;
+/** the steady sounds are mixed anew this often (s, real time) */
+const MIX_EVERY_S = 0.15;
 /** loose brick heaps around a ruin */
 const RUIN_HEAPS = 5;
 /** the fallen lie on the ground this long */
@@ -64,6 +71,14 @@ export class RemoteBattle {
   private readonly men = new Map<number, (Placed | undefined)[]>();
   private readonly poses = new Map<number, VehiclePose>();
   private boarding = new Set<number>();
+  /** seconds the program has run, for what goes by the player's clock: the radio and the mix of sounds */
+  private real = 0;
+  private mixAt = -Infinity;
+  private ear: Listener | null = null;
+  private readonly radio: RadioNet;
+  private readonly weather: StartCommand['weather'];
+  private readonly jetsHeard = new Set<number>();
+  private readonly toldOf = new WeakSet<SmokeCloud | Flare>();
 
   constructor(start: StartCommand, map = new GameMap(start.seed)) {
     this.side = factionSide(start.player);
@@ -76,6 +91,8 @@ export class RemoteBattle {
     if (start.bases) setupBases(sim);
     if (start.weather) sim.setWeather(start.weather);
     this.ai = new AiCommander((1 - this.side) as Side, start.difficulty);
+    this.radio = new RadioNet(this.side);
+    this.weather = start.weather ?? 'fair';
     this.houses = placeHouses(map, HOUSE_CATALOG);
     this.out.push([MSG.MAP, encodeMap(map, this.houses)]);
     this.move();
@@ -89,6 +106,11 @@ export class RemoteBattle {
 
   /** Lets `seconds` of real time pass. */
   advance(seconds: number): void {
+    this.real += seconds;
+    if (this.ear && this.real - this.mixAt >= MIX_EVERY_S) {
+      this.mixAt = this.real;
+      this.out.push([MSG.MIX, json(loopMix(this.sim, this.side, this.ear, this.weather!))]);
+    }
     if (this.paused || this.sim.winner >= 0) return;
     this.acc = Math.min(this.acc + seconds * this.speed, MAX_STEPS * SIM_DT);
     while (this.acc >= SIM_DT && this.sim.winner < 0) {
@@ -125,13 +147,13 @@ export class RemoteBattle {
             return g ? [g[0], g[2]] : null;
           },
         }, c.queue === true, c.fast === true);
-        if (mark) this.out.push([MSG.MARK, json(mark)]);
+        if (mark) this.out.push([MSG.MARK, json({ ...mark, ack: this.ack(mark.kind, c.ids) })]);
         break;
       }
       case 'assault':
         if (!Number.isFinite(c.x) || !Number.isFinite(c.z)) break;
         orderMove(sim, this.own(c.ids), c.x, c.z, { aggressive: true, fast: c.fast === true });
-        this.out.push([MSG.MARK, json({ x: c.x, z: c.z, kind: 'attack' })]);
+        this.out.push([MSG.MARK, json({ x: c.x, z: c.z, kind: 'attack', ack: this.ack('attack', c.ids) })]);
         break;
       case 'stop':
         orderStop(sim, this.own(c.ids));
@@ -153,6 +175,9 @@ export class RemoteBattle {
         if (pkg) buyPackage(sim, side, pkg);
         break;
       }
+      case 'ear':
+        if ([c.x, c.z, c.h].every(Number.isFinite)) this.ear = { x: c.x, z: c.z, h: Math.max(0, c.h) };
+        return;
       case 'steer':
         this.steer = this.own([c.id]).length > 0 ? c : null;
         break;
@@ -164,6 +189,12 @@ export class RemoteBattle {
     }
     // while paused no step would show the new speed, orders or purchase
     if (this.paused) this.report(true);
+  }
+
+  /** What the first of the units answers to an order; null when it says nothing. */
+  private ack(mark: string, ids: number[]): Ack | null {
+    const a = acknowledge(mark, this.own(ids)[0]?.spec.cls);
+    return a && { speech: a.speech, clips: this.voices(a.kind) };
   }
 
   /** The player's living units among the ids: nobody else's can be ordered about. */
@@ -265,13 +296,50 @@ export class RemoteBattle {
     }
     if (cards.length > 0) this.out.push([MSG.CARDS, json(cards)]);
     this.out.push([MSG.STATE, this.state(units)]);
-    const events = [...sim.events.filter((e) => this.told(e)), ...this.collapsed()];
-    sim.events.length = 0;
+    const events = this.events();
     if (events.length > 0) this.out.push([MSG.EVENTS, json(events)]);
     if (panel || sim.winner >= 0 || sim.time - this.panelAt >= PANEL_EVERY_S * this.speed) {
       this.panelAt = sim.time;
       this.out.push([MSG.PANEL, json(this.panel())]);
     }
+  }
+
+  /** All that is seen, heard or reported since the last call. */
+  private events(): object[] {
+    const { sim } = this;
+    const cues = (list: Cue[]): EventCue[] => list.map((c) => [c.group, Math.round(c.gain * 100) / 100, Math.round(c.rate * 100) / 100]);
+    const out: object[] = [];
+    for (const e of sim.events) {
+      if (!this.told(e)) continue;
+      const heard = cuesFor(e, e.t === 'shot' || e.t === 'death' ? sim.units.get(e.unitId) : undefined);
+      out.push(heard.length > 0 ? { ...e, cues: cues(heard) } : e);
+    }
+    const more: ToldEvent[] = this.collapsed();
+    for (const c of sim.smokes) {
+      if (this.toldOf.has(c)) continue;
+      this.toldOf.add(c);
+      more.push({ t: 'cloud', x: c.x, y: c.y, z: c.z, r: c.radius, life: c.until - sim.time, bloom: SMOKE.bloom });
+    }
+    for (const f of sim.flares) {
+      if (this.toldOf.has(f)) continue;
+      this.toldOf.add(f);
+      more.push({ t: 'flare', x: f.x, y: f.y, z: f.z, life: f.until - sim.time, height: FLARE.height, sink: FLARE.sinkPerS });
+    }
+    for (const s of this.ear ? sim.airstrikes : []) {
+      const heard = this.jetsHeard.has(s.id) || s.shotDown ? null : jetCue(sim, s, this.ear!);
+      if (!heard) continue;
+      this.jetsHeard.add(s.id);
+      if (heard.cue) more.push({ t: 'jet', x: heard.cue.x, z: heard.cue.z, cues: cues([heard.cue]) });
+    }
+    const r = this.radio.update(sim, this.real);
+    if (r) more.push({ t: 'radio', text: r.text, speech: r.speech, clips: this.voices(r.kind), x: r.x, z: r.z });
+    sim.events.length = 0;
+    return [...out, ...more];
+  }
+
+  /** Recorded voices of the player's army for a report. */
+  private voices(kind: RadioKind): readonly string[] {
+    return RADIO_CLIPS[this.sim.factions[this.side]]?.[kind] ?? [];
   }
 
   /** Houses that came down since the last call, with their rubble laid out as in the browser version. */
@@ -294,7 +362,7 @@ export class RemoteBattle {
         const y = p.outside ? sim.map.heightAt(x, z) - 0.12 : h.y + 0.2;
         return [p.kind, r(x), r(y), r(z), r(b.rot + p.yaw), r(p.tilt), r(p.sx), r(p.sy), r(p.sz), r(p.shade)];
       });
-      out.push({ t: 'houseDown', index, height: r(height), x: r(b.x), y: r(h.y), z: r(b.z), pieces });
+      out.push({ t: 'houseDown', index, height: r(height), x: r(b.x), y: r(h.y), z: r(b.z), pieces, cues: [['collapse', 1, 1]] });
     });
     return out;
   }
@@ -351,7 +419,7 @@ export class RemoteBattle {
         else put(m.x - u.x, m.z - u.z, m.st.yaw, CLIPS.indexOf(m.st.clip), m.st.t);
       }
     }
-    for (const p of shells) put(p.id, p.x, p.y, p.z, p.vx, p.vy, p.vz);
+    for (const p of shells) put(p.id, p.x, p.y, p.z, p.vx, p.vy, p.vz, isRocketRound(p.round) ? 1 : 0, ...p.round.tracer);
     for (const d of drones) put(d.id, d.x, d.y, d.z, d.heading, DRONE_KINDS.indexOf(d.kind), d.side, d.shotDown ? 1 : 0);
     for (const j of jets) put(j.id, j.x, j.y, j.z, j.dx, j.dz, j.side, j.aircraft === 'f35' ? 1 : 0, j.shotDown ? 1 : 0);
     return new Uint8Array(a.buffer);

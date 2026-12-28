@@ -8,6 +8,7 @@ uniform sampler2D aux : filter_linear, repeat_disable;
 uniform sampler2D woods : filter_linear, repeat_disable;
 uniform sampler2D tufts : source_color, filter_linear_mipmap_anisotropic, repeat_disable; // 8 photographed tufts
 uniform float reach = 80.0;
+uniform sampler2DArray trodden : filter_linear, repeat_disable; // 16 x 16 squares of 512 m: how far the ground is run over
 #include "res://field.gdshaderinc"
 const float TILE = 24.0;
 varying vec3 tone;
@@ -40,6 +41,9 @@ void vertex() {
 	float patch_ = step(0.5, rnd(floor(c / 5.3)) * 0.6 + rnd(floor(c / 1.7)) * 0.4);
 	z = mix(z, patch_ * 0.75, smoothstep(0.3, 0.7, w));
 	k = mix(k, vec3(0.075, 0.1, 0.032), smoothstep(0.3, 0.7, w));
+	// flattened by vehicles, gone in craters
+	vec2 q16 = u * 16.0; float bare = textureLod(trodden, vec3(fract(q16), floor(q16.y) * 16.0 + floor(q16.x)), 0.0).r;
+	z *= 1.0 - smoothstep(0.15 + 0.35 * INSTANCE_CUSTOM.z, 0.5 + 0.5 * INSTANCE_CUSTOM.z, bare) * (0.72 + 0.28 * step(0.9, bare));
 	// off the roads and out of the water, lower on the verge
 	z *= smoothstep(3.7, 6.5, a.r * 16.0) * smoothstep(0.7, 1.5, y);
 	float s = z * (1.0 - smoothstep(reach * 0.6, reach, d)) * (0.42 + INSTANCE_CUSTOM.z * 0.42);
