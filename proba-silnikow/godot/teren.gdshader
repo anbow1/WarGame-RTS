@@ -11,6 +11,11 @@ uniform sampler2D trawa_k : source_color, filter_linear_mipmap_anisotropic, repe
 uniform sampler2D trawa_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D gleba_k : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D gleba_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D mech_k : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D mech_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D igly_k : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D igly_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D las : filter_linear, repeat_disable;
 uniform vec2 srodek;
 uniform float pol;
 uniform float mokro = 0.0;
@@ -43,6 +48,15 @@ void fragment() {
 	float fade = 1.0 - smoothstep(40.0, 260.0, d);
 	c *= mix(1.0, clamp(0.35 + l / mix(0.13, 0.11, zielen) * 0.65, 0.4, 1.9), fade * 0.75);
 	vec3 dn = mix(texture(gleba_n, t * 0.8).rgb, texture(trawa_n, t).rgb, zielen) * 2.0 - 1.0;
+	// forest floor: moss with twigs and patches of dry needles, with a ragged edge
+	float lm = texture(las, (wp.xz - srodek) / 2048.0 + 0.5).r;
+	if (lm > 0.01) {
+		vec2 a = wp.xz / 3.7; vec3 mk = texture(mech_k, a).rgb, ik = texture(igly_k, a * 1.3).rgb;
+		float pl = smoothstep(0.42, 0.7, texture(mech_k, wp.xz / 47.0).r * 1.5 + texture(mech_k, wp.zx / 13.0).r * 0.9) * 0.75;
+		vec3 lk = mix(mk * vec3(0.55, 0.68, 0.45), ik * vec3(0.42, 0.4, 0.36), pl);
+		float br = smoothstep(0.25, 0.6, lm + (l - 0.12) * 1.5);
+		c = mix(c, lk, br); dn = mix(dn, mix(texture(mech_n, a).rgb, texture(igly_n, a * 1.3).rgb, pl) * 2.0 - 1.0, br);
+	}
 	n = normalize(n + vec3(dn.x, 0.0, -dn.y) * 0.9 * (1.0 - smoothstep(60.0, 420.0, d)));
 	ALBEDO = c * mix(1.0, 0.6, mokro);
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);

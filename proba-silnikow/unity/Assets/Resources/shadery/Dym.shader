@@ -1,7 +1,7 @@
 // Smoke, dust and fire: soft billboards; smoke is lit by the sun, fire glows. Craters use it flat on the ground.
 Shader "Proba/Dym"
 {
-    Properties { _Tex ("Tekstura", 2D) = "white" {} [Enum(UnityEngine.Rendering.BlendMode)] _Dst ("Dst", Float) = 10 _Odsun ("Odsuniecie", Float) = 0 }
+    Properties { _Tex ("Tekstura", 2D) = "white" {} [Enum(UnityEngine.Rendering.BlendMode)] _Dst ("Dst", Float) = 10 _Odsun ("Odsuniecie", Float) = 0 _Swieci ("Swieci", Float) = 0 _Miekko ("Miekko", Float) = 0 }
     SubShader
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Transparent" "Queue" = "Transparent" }

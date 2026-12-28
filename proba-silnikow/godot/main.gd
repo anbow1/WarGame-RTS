@@ -21,6 +21,7 @@ var odl := 260.0
 var kat := 0.75
 var film := false
 var trawa_mat: ShaderMaterial
+var las: Node3D
 var napis: Label
 var pociski: Array = []
 var smuga_mesh: BoxMesh
@@ -41,7 +42,7 @@ func _ready() -> void:
 	wysokosci = FileAccess.get_file_as_bytes("res://dane/wysokosci.f32").to_float32_array()
 	wys_tex = ImageTexture.create_from_image(Image.create_from_data(1025, 1025, false, Image.FORMAT_RF, wysokosci.to_byte_array()))
 	cel = Vector3(mapa.srodek[0], 0, mapa.srodek[1])
-	_swiatlo(); _teren(); _czesci(); _drzewa(); _trawa(); _efekty_przygotuj(); _wojsko(); _hud()
+	_swiatlo(); las = preload("res://las.gd").new(); add_child(las); las.zbuduj(self); _teren(); _czesci(); las.rysuj(); _trawa(); _efekty_przygotuj(); _wojsko(); _hud()
 	kam = Camera3D.new(); kam.fov = 42; kam.near = 0.5; kam.far = 9000; add_child(kam); kam.make_current()
 	jakosc(int(args.get("jakosc", "3")))
 	print("wczytane ms ", Time.get_ticks_msec() - t0)
@@ -77,15 +78,17 @@ func _swiatlo() -> void:
 	srodowisko.background_mode = Environment.BG_SKY; srodowisko.sky = niebo; srodowisko.ambient_light_source = Environment.AMBIENT_SOURCE_SKY; srodowisko.ambient_light_sky_contribution = 1.0; srodowisko.ambient_light_energy = 1.35
 	srodowisko.tonemap_mode = Environment.TONE_MAPPER_AGX; srodowisko.tonemap_exposure = 1.15
 	srodowisko.fog_enabled = true; srodowisko.fog_density = 0.00011; srodowisko.fog_light_color = Color(0.62, 0.7, 0.8); srodowisko.fog_aerial_perspective = 0.55; srodowisko.fog_sun_scatter = 0.15; srodowisko.fog_sky_affect = 0.0
-	srodowisko.adjustment_enabled = true; srodowisko.adjustment_contrast = 1.06; srodowisko.adjustment_saturation = 1.12
+	srodowisko.adjustment_enabled = true; srodowisko.adjustment_contrast = 1.13; srodowisko.adjustment_saturation = 1.1
 
 func jakosc(q: int) -> void:
 	srodowisko.ssao_enabled = q >= 2; srodowisko.ssao_radius = 2.2; srodowisko.ssao_intensity = 2.0
 	srodowisko.ssil_enabled = q >= 3
-	srodowisko.sdfgi_enabled = q >= 3; srodowisko.sdfgi_use_occlusion = true; srodowisko.sdfgi_min_cell_size = 0.8; srodowisko.sdfgi_energy = 1.2
+	srodowisko.sdfgi_enabled = q >= 3; srodowisko.sdfgi_use_occlusion = true; srodowisko.sdfgi_min_cell_size = 0.8; srodowisko.sdfgi_energy = 1.1
 	srodowisko.glow_enabled = q >= 2; srodowisko.glow_intensity = 0.55; srodowisko.glow_bloom = 0.03; srodowisko.glow_hdr_threshold = 1.3
 	srodowisko.volumetric_fog_enabled = q >= 3; srodowisko.volumetric_fog_density = 0.0002; srodowisko.volumetric_fog_length = 700; srodowisko.volumetric_fog_anisotropy = 0.6; srodowisko.volumetric_fog_sky_affect = 0.0
 	get_viewport().scaling_3d_scale = [0.67, 1.0, 1.0][q - 1]
+	for n in get_tree().get_nodes_in_group("trawa"): n.multimesh.visible_instance_count = [70000, 160000, 260000][q - 1]
+	RenderingServer.global_shader_parameter_set("lod_g", [0.5, 0.8, 1.0][q - 1])
 	if napis: napis.set_meta("q", q)
 
 func _teren() -> void:
@@ -94,7 +97,9 @@ func _teren() -> void:
 	for i in 4: m.set_shader_parameter("z%d" % i, load("res://dane/ziemia_%d.jpg" % i))
 	m.set_shader_parameter("trawa_k", load("res://ziemia/meadow_col.jpg")); m.set_shader_parameter("trawa_n", load("res://ziemia/meadow_nrm.jpg"))
 	m.set_shader_parameter("gleba_k", load("res://ziemia/mud_col.jpg")); m.set_shader_parameter("gleba_n", load("res://ziemia/mud_nrm.jpg"))
-	m.set_shader_parameter("srodek", Vector2(mapa.srodek[0], mapa.srodek[1])); m.set_shader_parameter("pol", mapa.pol)
+	m.set_shader_parameter("srodek", Vector2(mapa.srodek[0], mapa.srodek[1])); m.set_shader_parameter("pol", mapa.pol); m.set_shader_parameter("las", las.maska)
+	for q in [["mech", "forrest_ground_01"], ["igly", "forrest_ground_03"]]:
+		m.set_shader_parameter(q[0] + "_k", load("res://las/%s_k.webp" % q[1])); m.set_shader_parameter(q[0] + "_n", load("res://las/%s_n.webp" % q[1]))
 	var siatka := PlaneMesh.new(); siatka.size = Vector2(1024, 1024); siatka.subdivide_width = 127; siatka.subdivide_depth = 127; siatka.material = m
 	for j in 8:
 		for i in 8:
@@ -111,10 +116,6 @@ func _mm(mesh: Mesh, tr: Array, kol: Array) -> MultiMeshInstance3D:
 		if kol.size() > 0: mm.set_instance_color(i, kol[i])
 	var n := MultiMeshInstance3D.new(); n.multimesh = mm; return n
 
-func _lisc_mat(src: BaseMaterial3D, wiatr: float, przesw: float, prog := 0.42) -> ShaderMaterial:
-	var m := ShaderMaterial.new(); m.shader = load("res://lisc.gdshader"); m.set_shader_parameter("tex", src.albedo_texture)
-	m.set_shader_parameter("wiatr", wiatr); m.set_shader_parameter("przeswit", przesw); m.set_shader_parameter("prog", prog); return m
-
 func _czesci() -> void:
 	var s: Node = (load("res://dane/czesci.glb") as PackedScene).instantiate(); var uklad: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://dane/uklad.json"))
 	for c in s.find_children("*", "MeshInstance3D", true, false): czesci[String(c.name)] = c.mesh
@@ -130,71 +131,30 @@ func _czesci() -> void:
 			if c.size() > 0: kol.append(Color(c[i * 3], c[i * 3 + 1], c[i * 3 + 2]))
 		var mat: BaseMaterial3D = mesh.surface_get_material(0)
 		if g.begins_with("krzak"):
-			mesh.surface_set_material(0, _lisc_mat(mat, 1.2, 0.5))
-			# bushes in cells, so that the detail levels switch by distance
-			var kom := {}
-			for i in tr.size():
-				var k := Vector2i(floori(tr[i].origin.x / 96.0), floori(tr[i].origin.z / 96.0))
-				if not kom.has(k): kom[k] = [[], []]
-				kom[k][0].append(tr[i]); kom[k][1].append(kol[i])
-			for k in kom:
-				var q := _mm(mesh, kom[k][0], kom[k][1]); q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-				if g.ends_with("full"): q.visibility_range_end = 260
-				else: q.visibility_range_begin = 260; q.visibility_range_end = 2200
-				add_child(q)
+			# the game's bushes, now grown from the new models; half of each is hidden in the ground, so only the crown shows
+			if g.ends_with("full"):
+				for i in tr.size():
+					var sk: float = tr[i].basis.x.length(); var x: Transform3D = tr[i]; x.origin.y -= 1.15 * sk
+					las.postaw("krzak_a" if (int(x.origin.x) + int(x.origin.z)) % 2 == 0 else "krzak_b", x, Color(kol[i].r, kol[i].g, kol[i].b) / maxf(kol[i].g, 0.2))
 		else:
 			if mat: mat.vertex_color_use_as_albedo = true
 			var n := _mm(mesh, tr, kol); n.gi_mode = GeometryInstance3D.GI_MODE_STATIC if g == "dom" else GeometryInstance3D.GI_MODE_DISABLED; add_child(n)
 	s.free()
 
-func _drzewa() -> void:
-	var c := Vector2(mapa.srodek[0], mapa.srodek[1])
-	for nazwa in ["swierk1", "swierk2", "brzoza"]:
-		var d := FileAccess.get_file_as_bytes("res://dane/drzewa_%s.f32" % nazwa).to_float32_array()
-		var blisko := {}; var daleko := {}
-		for i in d.size() / 9:
-			var o := i * 9; var p := Vector3(d[o], d[o + 1], d[o + 2])
-			var b := Basis(Vector3.UP, d[o + 3]).scaled_local(Vector3(d[o + 4], d[o + 5], d[o + 4])); var t := Transform3D(b, p); var k := Color(d[o + 6], d[o + 7], d[o + 8])
-			if maxf(absf(p.x - c.x), absf(p.z - c.y)) < 1100:
-				var kb := Vector2i(floori(p.x / 128.0), floori(p.z / 128.0))
-				if not blisko.has(kb): blisko[kb] = [[], []]
-				blisko[kb][0].append(t); blisko[kb][1].append(k)
-			var kd := Vector2i(floori(p.x / 512.0), floori(p.z / 512.0))
-			if maxf(absf(p.x - c.x), absf(p.z - c.y)) < 1100: kd = Vector2i(1000 + floori(p.x / 128.0), 1000 + floori(p.z / 128.0))
-			if not daleko.has(kd): daleko[kd] = [[], []]
-			daleko[kd][0].append(t); daleko[kd][1].append(k)
-		var cz := {}
-		for n: String in czesci:
-			for r in ["full_korona", "full_pien", "lite_korona", "lite_pien", "daleko"]:
-				if n.begins_with("drzewo_%s_%s" % [nazwa, r]): cz[r] = czesci[n]
-		var iglaste: bool = nazwa != "brzoza"
-		for r in ["full_korona", "lite_korona", "daleko"]:
-			cz[r].surface_set_material(0, _lisc_mat(cz[r].surface_get_material(0), 0.35, 0.3 if iglaste else 0.55, 0.38 if r == "daleko" else 0.42))
-		for r in ["full_pien", "lite_pien"]: (cz[r].surface_get_material(0) as BaseMaterial3D).vertex_color_use_as_albedo = true
-		for kb in blisko:
-			for r in ["full_korona", "full_pien", "lite_korona", "lite_pien"]:
-				var q := _mm(cz[r], blisko[kb][0], blisko[kb][1]); q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-				if r.begins_with("full"): q.visibility_range_end = 230
-				else: q.visibility_range_begin = 230; q.visibility_range_end = 700
-				add_child(q)
-		for kd in daleko:
-			var q := _mm(cz["daleko"], daleko[kd][0], daleko[kd][1]); q.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-			if kd.x > 500: q.visibility_range_begin = 700
-			else: q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			add_child(q)
-
 func _trawa() -> void:
+	# a tuft: three crossed photographs of real grass
 	var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in 6:
-		var a := i * 1.05; var r := 0.16 + 0.08 * (i % 3); var p := Vector3(cos(a) * r, 0, sin(a) * r); var s := Vector3(-sin(a), 0, cos(a)) * 0.03; var g := p * 1.9 + Vector3(0, 0.36 + 0.12 * (i % 2), 0)
-		st.add_vertex(p - s); st.add_vertex(p + s); st.add_vertex(g)
+	for i in 3:
+		var a := i * PI / 3 + 0.2; var x := Vector3(cos(a), 0, sin(a)) * 0.5; var y := Vector3.UP; var o := Vector3(-sin(a), 0, cos(a)) * 0.06 * (i - 1)
+		for w in [[-1, 0], [1, 0], [1, 1], [-1, 0], [1, 1], [-1, 1]]: st.set_uv(Vector2(w[0] * 0.5 + 0.5, 1 - w[1])); st.add_vertex(x * w[0] + y * w[1] + o)
 	var mesh := st.commit(); trawa_mat = ShaderMaterial.new(); trawa_mat.shader = load("res://trawa.gdshader"); mesh.surface_set_material(0, trawa_mat)
+	trawa_mat.set_shader_parameter("tex", load("res://las/trawa_k.webp")); trawa_mat.set_shader_parameter("las", las.maska)
 	trawa_mat.set_shader_parameter("wys", wys_tex); trawa_mat.set_shader_parameter("srodek", Vector2(mapa.srodek[0], mapa.srodek[1])); trawa_mat.set_shader_parameter("pol", mapa.pol)
 	for i in 4: trawa_mat.set_shader_parameter("z%d" % i, load("res://dane/ziemia_%d.jpg" % i))
-	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.use_custom_data = true; mm.mesh = mesh; mm.instance_count = 160000
+	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.use_custom_data = true; mm.mesh = mesh; mm.instance_count = 260000
 	rng.seed = 5
 	for i in mm.instance_count: mm.set_instance_transform(i, Transform3D.IDENTITY); mm.set_instance_custom_data(i, Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
-	var n := MultiMeshInstance3D.new(); n.multimesh = mm; n.custom_aabb = AABB(Vector3(-4096, -50, -4096), Vector3(8192, 400, 8192)); n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; n.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; n.name = "Trawa"; add_child(n)
+	var n := MultiMeshInstance3D.new(); n.multimesh = mm; n.custom_aabb = AABB(Vector3(-4096, -50, -4096), Vector3(8192, 400, 8192)); n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; n.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; n.name = "Trawa"; n.add_to_group("trawa"); add_child(n)
 
 # ---------------------------------------------------------------- units
 func _wojsko() -> void:
@@ -415,7 +375,7 @@ func _kamera(dt: float) -> void:
 	var patrz := Vector3(cel.x, y + 1.5, cel.z)
 	if args.has("kamera"):
 		var k: PackedFloat64Array = args.kamera.split_floats(","); p = Vector3(k[0], k[1], k[2]); patrz = Vector3(k[3], k[4], k[5]); kam.fov = k[6]
-	kam.look_at_from_position(p, patrz); trawa_mat.set_shader_parameter("oko", p)
+	kam.look_at_from_position(p, patrz); trawa_mat.set_shader_parameter("oko", p); RenderingServer.global_shader_parameter_set("oko_g", p)
 
 func _hud() -> void:
 	var c := CanvasLayer.new(); add_child(c); napis = Label.new(); napis.position = Vector2(14, 10); napis.add_theme_font_size_override("font_size", 17); napis.add_theme_constant_override("outline_size", 5); napis.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8)); c.add_child(napis); c.visible = not args.has("zdjecie")

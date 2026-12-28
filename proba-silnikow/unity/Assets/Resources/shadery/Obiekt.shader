@@ -1,7 +1,9 @@
 // Houses, fences, vehicles, soldiers, trees and bushes. INSTANCJE takes places from the shared buffer.
 Shader "Proba/Obiekt"
 {
-    Properties { _Tex ("Tekstura", 2D) = "white" {} _A2C ("Krawedzie", Float) = 0 }
+    Properties { _Tex ("Tekstura", 2D) = "white" {} _A2C ("Krawedzie", Float) = 0
+        // listed here, because a copied material keeps only listed values
+        _Kolor ("Kolor", Vector) = (1,1,1,1) _Gladkosc ("Gladkosc", Float) = 0.1 _Metal ("Metal", Float) = 0 _Wiatr ("Wiatr", Float) = 0 _Przeswit ("Przeswit", Float) = 0 _Prog ("Prog", Float) = 0.42 }
     SubShader
     {
         Tags { "RenderPipeline" = "UniversalPipeline" "RenderType" = "Opaque" "Queue" = "Geometry" }

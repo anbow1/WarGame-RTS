@@ -270,7 +270,7 @@ public class Gra : MonoBehaviour
         var z = p.sizeOverLifetime; z.enabled = true; z.size = new ParticleSystem.MinMaxCurve(1, AnimationCurve.Linear(0, od / doo, 1, 1));
         var gr = new Gradient(); gr.SetKeys(new[] { new GradientColorKey(k0.gamma, 0), new GradientColorKey(k1.gamma, 1) }, new[] { new GradientAlphaKey(k0.a, 0), new GradientAlphaKey(k0.a, 0.35f), new GradientAlphaKey(0, 1) }); var c = p.colorOverLifetime; c.enabled = true; c.color = gr;
         var si = p.forceOverLifetime; si.enabled = true; si.space = ParticleSystemSimulationSpace.World; si.x = swieci ? 0.6f : 1.1f; si.y = swieci ? 1.2f : 0.1f; si.z = swieci ? -0.2f : -0.4f;
-        var ro = p.rotationOverLifetime; ro.enabled = true; ro.z = new ParticleSystem.MinMaxCurve(-0.24f, 0.24f); var l = p.limitVelocityOverLifetime; l.enabled = true; l.limit = 1000; l.drag = swieci ? 0 : 0.2f;
+        var ro = p.rotationOverLifetime; ro.enabled = true; ro.z = new ParticleSystem.MinMaxCurve(-0.24f, 0.24f); var l = p.limitVelocityOverLifetime; l.enabled = true; l.limit = 1000; l.drag = swieci ? 0 : 0.2f; l.multiplyDragByParticleSize = false; l.multiplyDragByParticleVelocity = false;
         var r = g.GetComponent<ParticleSystemRenderer>(); r.sharedMaterial = mat; r.shadowCastingMode = ShadowCastingMode.Off; r.maxParticleSize = 10; r.sortMode = ParticleSystemSortMode.Distance; g.SetActive(true); p.Play(); return p;
     }
 
@@ -280,7 +280,7 @@ public class Gra : MonoBehaviour
     }
 
     void Blysk(Vector3 x, float moc, float zasieg) { var l = new GameObject("blysk").AddComponent<Light>(); l.transform.position = x; l.type = LightType.Point; l.color = new Color(1, 0.66f, 0.32f); l.range = zasieg; StartCoroutine(Gasnij(l, moc * 6)); }
-    static IEnumerator Gasnij(Light l, float moc) { for (float t = 0; t < 0.22f; t += Time.deltaTime) { l.intensity = moc * (1 - t / 0.22f); yield return null; } Destroy(l.gameObject); }
+    static IEnumerator Gasnij(Light l, float moc) { for (float t = 0; t < 0.22f; t += Time.deltaTime) { if (!l) yield break; l.intensity = moc * (1 - t / 0.22f); yield return null; } if (l) Destroy(l.gameObject); }
 
     static readonly Color Ziem = new(0.16f, 0.12f, 0.085f, 0.9f), Kurz = new(0.5f, 0.42f, 0.31f, 0.4f);
     void Wybuch(Vector3 x, float r)
@@ -306,7 +306,7 @@ public class Gra : MonoBehaviour
     {
         if (zwloka > 0) yield return new WaitForSeconds(zwloka); float dl = Vector3.Distance(a, b); if (dl < 1) yield break;
         var l = new GameObject("smuga").AddComponent<LineRenderer>(); l.sharedMaterial = smuga; l.startWidth = 0.09f; l.endWidth = 0.02f; l.positionCount = 2; l.shadowCastingMode = ShadowCastingMode.Off; l.startColor = l.endColor = new Color(1, 0.62f, 0.28f);
-        var k = (b - a) / dl; for (float s = 0; s < dl; s += 650 * Time.deltaTime) { l.SetPosition(0, a + k * Mathf.Min(dl, s + 13)); l.SetPosition(1, a + k * s); yield return null; } Destroy(l.gameObject);
+        var k = (b - a) / dl; for (float s = 0; s < dl; s += 650 * Time.deltaTime) { if (!l) yield break; l.SetPosition(0, a + k * Mathf.Min(dl, s + 13)); l.SetPosition(1, a + k * s); yield return null; } if (l) Destroy(l.gameObject);
     }
 
     static string Los(string n) => n + Random.Range(1, 4);
