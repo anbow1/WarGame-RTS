@@ -304,7 +304,7 @@ Przy okazji balansu na trudnym poziomie:
 - Test, który gra myszą i klawiszami: `godot --headless --path godot --script res://tests/play.gd -- start=pl,ru,42`. Zdjęcia: opcje po `--` opisane na początku `main.gd`.
 - Zmierzone: mapa z programu zasad ok. 3 s, rysowanie mapy ok. 2 s, rozkaz do nowego stanu ok. 30 ms, skrypty poniżej 1 ms na klatkę. Po `kill -9` Godota program zasad znika sam. Na Windowsie nieuruchamiane.
 - Etap J2: to, co i gdzie stoi, liczą zasady i jest wspólne z przeglądarką: `src/rts/map/housePlacement.ts` (który model domu, jak obrócony), `farmPlacement.ts`, `carPlacement.ts`, `bushPlacement.ts`, `ruinLayout.ts` (gruz). Pliki w `render/` tylko rysują. Mapa niesie też `lane` (z której strony osi drogi jest punkt, stąd czyste koleiny).
-- Zawalony dom przychodzi jako zdarzenie `houseDown` z gotowym ułożeniem gruzu. Płoty i auta rozjeżdża Godot sam (`village.gd`), tak jak przeglądarka.
+- Zawalony dom przychodzi jako zdarzenie `houseDown` z gotowym ułożeniem gruzu (jak się wali: etap O niżej). Płoty i auta rozjeżdża Godot sam (`village.gd`), tak jak przeglądarka.
 - Runo leśne (paprocie, siewki, pnie) powstaje przy kamerze z samego miejsca, zasady o nim nie wiedzą. Krzaków na brzegu lasu z `_thicket` w przeglądarce nie ma.
 - Z zestawów `rural`, `brown`, `down` do Godota idą tylko domy z `HOUSE_CATALOG` (`tools/godot/domy.py`). Nowy dozwolony dom trzeba dopisać w `przygotuj.sh`.
 - Poprawiony generator map (`mapgen.ts`, `finishHalves`): gdy środek miasteczka wypadał w rzece i wszystkie drogi szły na jeden brzeg, powstawało pół mostu (6 z 16 sprawdzonych map). Teraz most sięga drugiego brzegu i ma tam krótką ulicę z domami. Mapa kampanii bez zmian.
@@ -381,6 +381,19 @@ Przy okazji balansu na trudnym poziomie:
 - `render/wetLook.ts` (`soak`): gdy pogoda jest mokra, każdy pobrany model dostaje ciemniejszy kolor i warstwę wody. Wywołuje go `cloneMaterials` w `glbModels.ts`. Żołnierze tylko ciemnieją. W suchą pogodę materiały są bez zmian.
 - Trawa: wysoki pas przy drogach wiejskich (`verge` w `grassView.ts`), na poziomach, które mają trawę.
 - Testy: `rts-roadside.test.ts`, `rts-roadside-view.test.ts`.
+
+## Grafika w Godocie: niszczenie budynków (2026-12-29, etap O)
+
+- Zasady walki bez zmian: dom ma tę samą wytrzymałość i pada w tej samej chwili. Zmienił się tylko obraz.
+- `src/rts/map/houseHits.ts` (wspólne dla obu wersji) porównuje wytrzymałość domów z wybuchami z tej samej chwili i mówi, gdzie dom oberwał. Do Godota idzie zdarzenie `houseHurt` (ile zostało, miejsca trafień), a `houseDown` niesie `hit`, czyli ostatni cios. Protokół 8.
+- Zapis gry nie pamięta miejsc trafień. Po wczytaniu Godot sam wybiera dziury z numeru domu, zawsze te same.
+- `godot/house_damage.gd`: ostrzelany dom wychodzi z `MultiMesh` i jest rysowany osobno. Dziury (najwyżej 10) i okopcenie liczy `ruin.gdshader`, miejsce na ścianie daje promień w siatkę modelu. Poniżej 62% wytrzymałości dom dymi, poniżej 30% się pali.
+- Zawalenie: dom dzieli się w shaderze na kawałki własnych ścian i dachu (`piece`, `chunks`), każdy ma swój ruch. Mały dom: ściana od strony ciosu wylatuje, dach wpada do środka. Blok (powyżej 11 m) siada piętrami. Na końcu zostają stare poszarpane ściany i gruz z `ruinLayout.ts`.
+- Odłamki to pocięty model `slab` z `ruins.glb` (najwyżej 384 naraz, odbijają się od ziemi). Kurz rozchodzi się dalej ulicą niż na sąsiednie domy (`Village.open_way`).
+- Testy: `tests/rts-house-hits.test.ts`, `godot/tests/houses.gd`. Zdjęcia: `godot/tests/fall_look.gd` (domy na płaskim polu, kolejne chwile), `air_look.gd` miejsca `siege1`, `siege3`, `siege30`.
+- `ruin.gdshader`: miejsce, w którym dom jest ucięty (`cut`, granice kawałków), liczy się celowo bez rozgałęzień. Z `if` sterownik programowy (llvmpipe) kończył grę błędem pamięci na wysokiej jakości, w pełnej scenie, nie na płaskim polu. Gdyby coś takiego wróciło: `air_look.gd` z `skip=damage,rubble steps=none,walls,chunks,...` pokazuje części po kolei.
+- Zostało w tym etapie: wszystkie testy Godota, zdjęcia przed i po, programy na Windows i Linuksa.
+- Nie zrobione: osobny wygląd pożaru drewnianych domów, stacja paliw, lżejsza wersja w przeglądarce (tam kościoły nadal zostają całe).
 
 ## Bazy w potyczce (2026-12-28, etap I)
 

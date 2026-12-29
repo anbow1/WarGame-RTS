@@ -90,7 +90,7 @@ func _notification(what: int) -> void:
 func _build(header: Dictionary, data: PackedByteArray) -> void:
 	var t0 := Time.get_ticks_msec()
 	weather = Weather.new(); add_child(weather); weather.setup(hello.weathers, start.weather); land = Land.new(); add_child(land); land.build(header, data)
-	effects = Effects.new(); units = Units.new(); effects.battle = battle; effects.land = land; land.village.battle = battle; effects.units = units
+	effects = Effects.new(); units = Units.new(); effects.battle = battle; effects.land = land; land.village.battle = battle; land.village.damage.effects = effects; effects.units = units
 	traces = Marks.new(); traces.land = land; traces.battle = battle; add_child(traces); traces.build(); effects.marks = traces
 	units.battle = battle; units.land = land; units.effects = effects; units.west = start.factions[0]
 	add_child(effects); add_child(units); units.build(hello.clips)
@@ -159,7 +159,7 @@ func quality(p: Dictionary) -> void:
 	var s: int = p.shadows; weather.sun.shadow_enabled = s > 0
 	if s > 0: RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 8192, 8192][s - 1], s < 3); RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][s - 1]); weather.sun.directional_shadow_max_distance = [500, 800, 900, 1300][s - 1]
 	var far: float = p.far; v.mesh_lod_threshold = 1.0 if far < 0.6 else (0.5 if far < 0.9 else 0.1); v.texture_mipmap_bias = -0.25
-	_reach = 1.0; reach(crew.reach() if crew.on else 1.0, true); land.grass.detail(p.grass); units.men.full = 120.0 if far < 0.6 else (200.0 if far < 0.9 else 320.0 * far); effects.amount = [0.5, 1.0, 1.7][p.fx - 1]
+	_reach = 1.0; reach(crew.reach() if crew.on else 1.0, true); land.grass.detail(p.grass); units.men.full = 120.0 if far < 0.6 else (200.0 if far < 0.9 else 320.0 * far); effects.amount = [0.5, 1.0, 1.7][p.fx - 1]; land.village.damage.amount = effects.amount
 
 var _reach := 1.0
 ## Full trees and houses farther off than usual: a sight brings them near.

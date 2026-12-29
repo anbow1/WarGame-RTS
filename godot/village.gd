@@ -6,6 +6,7 @@ const SETS := ["pl_set", "church_pl", "rural", "brown", "down"]
 const HOUSE_CELL := 256.0
 const PROP_CELL := 128.0
 const HASH := 16.0
+const NEAR := 24.0
 ## how near (m) a vehicle has to come to flatten a thing, by its model; cars and the rest 2.6
 const CRUSH := {"farm/fence_picket": 2.8, "farm/bale": 2.2}
 const BURNT := Color(0.16, 0.15, 0.14)
@@ -19,7 +20,8 @@ var _house_mesh := {}      # model -> [mesh, its place inside the model]
 var _house_at := {}        # building -> [multimesh, index, transform, model]
 var _bridges: Array = []
 var _rubble := {}          # kind -> [mesh, place]
-var _broken := {}          # surface material and height -> material
+var _near := {}            # square -> houses, for the dust in the streets
+var damage := HouseDamage.new()
 var _props := PackedFloat32Array()
 var _prop_at: Array = []   # thing -> [multimeshes, index]
 var _prop_parts: Array = []
@@ -28,7 +30,7 @@ var _wait := 0.0
 var _prop_nodes: Array = []
 
 func build(land_: Land, props: PackedFloat32Array, names: Array) -> void:
-	land = land_; _names = names; _load_houses(); _houses(); _build_bridges(); _props = props; _place_props()
+	land = land_; _names = names; damage.village = self; damage.land = land; add_child(damage); _load_houses(); _houses(); _build_bridges(); _props = props; _place_props()
 
 ## Every mesh below a node with its place relative to it.
 static func parts(root: Node3D) -> Array:
@@ -65,7 +67,7 @@ func _load_houses() -> void:
 			if _house_mesh.has(String(n.name)): _dull(_house_mesh[String(n.name)][0])
 		root.free()
 
-func _multi(mesh: Mesh, places: Array, colours := false) -> MultiMeshInstance3D:
+static func many(mesh: Mesh, places: Array, colours := false) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.use_colors = colours; mm.mesh = mesh; mm.instance_count = places.size()
 	for i in places.size():
 		mm.set_instance_transform(i, places[i])
@@ -81,16 +83,22 @@ func _houses() -> void:
 		var k := "%s|%d|%d" % [name_, floori(h[1] / HOUSE_CELL), floori(h[3] / HOUSE_CELL)]
 		if not cells.has(k): cells[k] = []
 		cells[k].append([int(h[0]), t])
+		for i in [-6.0, 6.0]: for j in [-6.0, 6.0]:
+			var q := Vector2i(floori((h[1] + i) / NEAR), floori((h[3] + j) / NEAR)); if not _near.has(q): _near[q] = []
+			if h not in _near[q]: _near[q].append(h)
 	for k: String in cells:
 		var name_ := k.get_slice("|", 0); var part: Array = _house_mesh[name_]
-		var n := _multi(part[0], cells[k].map(func(e: Array) -> Transform3D: return e[1] * part[1])); add_child(n)
+		var n := many(part[0], cells[k].map(func(e: Array) -> Transform3D: return e[1] * part[1])); add_child(n)
 		for i in cells[k].size(): _house_at[cells[k][i][0]] = [n.multimesh, i, cells[k][i][1] * part[1], name_]
 
-## A house came down: its own walls broken off at a ragged height, with rubble where the rules laid it.
-func collapse(e: Dictionary) -> void:
-	var at: Array = _house_at.get(int(e.index), [])
-	if at.is_empty(): return
-	_house_at.erase(int(e.index)); (at[0] as MultiMesh).set_instance_transform(at[1], Transform3D(Basis.from_scale(Vector3.ZERO), at[2].origin))
+## Takes a house out of the crowd, to be drawn by itself: [its multimesh, index, place, model], or nothing when it is gone.
+func lift(index: int) -> Array:
+	var at: Array = _house_at.get(index, [])
+	if not at.is_empty(): _house_at.erase(index); (at[0] as MultiMesh).set_instance_transform(at[1], Transform3D(Basis.from_scale(Vector3.ZERO), at[2].origin))
+	return at
+
+## A downloaded piece of rubble by its kind: [mesh, its place in the model].
+func piece(kind: String) -> Array:
 	if _rubble.is_empty():
 		var root := _scene("ruins/ruins")
 		for n in root.get_children(): var list := parts(n); _rubble[String(n.name)] = [n.mesh, Transform3D.IDENTITY] if n is MeshInstance3D else list[0]
@@ -98,26 +106,29 @@ func collapse(e: Dictionary) -> void:
 			_dull(_rubble[k][0])
 			for i in (_rubble[k][0] as Mesh).get_surface_count(): var m := (_rubble[k][0] as Mesh).surface_get_material(i) as StandardMaterial3D; if m: m.vertex_color_use_as_albedo = true
 		root.free()
-	var mesh: Mesh = at[0].mesh; var walls := MeshInstance3D.new(); walls.mesh = mesh; walls.transform = at[2]; add_child(walls)
-	for i in mesh.get_surface_count(): walls.set_surface_override_material(i, _broken_walls(mesh.surface_get_material(i), e.height))
-	var kinds := {}
+	return _rubble[kind]
+
+## Lays out the rubble of a fallen house where the rules put it; returns the heaps, which are not there before it falls.
+func rubble(e: Dictionary) -> Array[Node3D]:
+	var kinds := {}; var loose: Array[Node3D] = []
 	for p: Array in e.pieces:
 		var t := Transform3D((Basis(Vector3.UP, p[4]) * Basis(Vector3(0, 0, 1), p[5])).scaled_local(Vector3(p[6], p[7], p[8])), Vector3(p[1], p[2], p[3]))
 		if not kinds.has(p[0]): kinds[p[0]] = [[], []]
-		kinds[p[0]][0].append(t * _rubble[p[0]][1]); kinds[p[0]][1].append(Color(p[9], p[9], p[9]))
+		kinds[p[0]][0].append(t * piece(p[0])[1]); kinds[p[0]][1].append(Color(p[9], p[9], p[9]))
 	for k: String in kinds:
-		var n := _multi(_rubble[k][0], kinds[k][0], true)
+		var n := many(piece(k)[0], kinds[k][0], true)
 		for i in kinds[k][1].size(): n.multimesh.set_instance_color(i, kinds[k][1][i])
 		n.visibility_range_end = 1500; add_child(n)
+		if k in ["bricks", "heap"]: loose.append(n)
+	return loose
 
-func _broken_walls(src: Material, height: float) -> ShaderMaterial:
-	var h := roundf(height * 2) / 2; var k := [src, h]
-	if not _broken.has(k):
-		var m := ShaderMaterial.new(); m.shader = load("res://ruin.gdshader"); m.set_shader_parameter("tall", h)
-		var s := src as StandardMaterial3D
-		if s: m.set_shader_parameter("tint", s.albedo_color); m.set_shader_parameter("picture", s.albedo_texture)
-		_broken[k] = m
-	return _broken[k]
+## How far (m, at most `far`) one gets from here before the next house.
+func open_way(from: Vector3, way: Vector3, far: float) -> float:
+	var d := 0.0
+	while d < far:
+		d += 2.0; var p := from + way * d
+		for h: Array in _near.get(Vector2i(floori(p.x / NEAR), floori(p.z / NEAR)), []): if Vector2(h[1] - p.x, h[3] - p.z).length() < 6.0: return d
+	return far
 
 # ---------------------------------------------------------------- bridges
 func _build_bridges() -> void:
@@ -153,7 +164,7 @@ func _place_props() -> void:
 	for k: Vector3i in cells:
 		var multis := []
 		for p: Array in _prop_parts[k.x]:
-			var n := _multi(p[0], cells[k].map(func(i: int) -> Transform3D: return _stand(i, false) * p[1]), true); multis.append(n.multimesh)
+			var n := many(p[0], cells[k].map(func(i: int) -> Transform3D: return _stand(i, false) * p[1]), true); multis.append(n.multimesh)
 			n.set_meta("reach", _far(names[k.x])); add_child(n); _prop_nodes.append(n)
 		for i in cells[k].size(): _prop_at[cells[k][i]] = [multis, i]
 

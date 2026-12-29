@@ -8,6 +8,7 @@ import { TRAINING } from '../campaign/trainingMission';
 import type { CampaignDifficulty, MissionDef } from '../campaign/types';
 import { FACTION_NAME, factionSide, FLARE, type Side, SIM_DT, SMOKE } from '../config';
 import { GameMap } from '../map/gameMap';
+import { type HouseHit, HouseHits } from '../map/houseHits';
 import { CHURCH_H, type HousePlacement, placeHouses } from '../map/housePlacement';
 import { ruinLayout } from '../map/ruinLayout';
 import { CLIP_SECONDS, type ClipName, DEFAULT_CLIP_SPEED, hasLauncherWeapon } from '../render/infantryAnim';
@@ -47,6 +48,7 @@ const RAY_M = 40000;
 const MIX_EVERY_S = 0.15;
 /** loose brick heaps around a ruin */
 const RUIN_HEAPS = 5;
+const cm = (h: HouseHit): HouseHit => h.map((v) => Math.round(v * 100) / 100) as HouseHit;
 /** the fallen lie on the ground this long */
 const BODY_S = 120;
 /** the soldier models' clips; the ground speeds are those the browser version measures from their feet */
@@ -97,6 +99,7 @@ export class RemoteBattle {
   private panelAt = -Infinity;
   private readonly carded = new Set<number>();
   private readonly houses: HousePlacement[];
+  private readonly hits = new HouseHits();
   /** houses the player has been told are down */
   private readonly down = new Set<number>();
   private readonly out: Message[] = [];
@@ -140,7 +143,7 @@ export class RemoteBattle {
     if (job.loaded) for (const u of sim.unitList) if (!u.alive) this.fallen.add(u.id);
     this.out.push([MSG.BEGIN, json(this.beginning())]);
     this.out.push([MSG.MAP, encodeMap(sim.map, this.houses)]);
-    if (job.loaded) this.out.push([MSG.EVENTS, json([...this.collapsed().map((h) => ({ ...h, old: true, cues: [] })), ...this.brokenBridges()])]);
+    if (job.loaded) this.out.push([MSG.EVENTS, json([...this.struck([]).map((h) => ({ ...h, old: true, cues: [] })), ...this.brokenBridges()])]);
     this.move();
     this.report();
   }
@@ -531,7 +534,7 @@ export class RemoteBattle {
       const heard = cuesFor(e, e.t === 'shot' || e.t === 'death' ? sim.units.get(e.unitId) : undefined);
       out.push(heard.length > 0 ? { ...e, cues: cues(heard) } : e);
     }
-    const more: ToldEvent[] = this.collapsed();
+    const more: ToldEvent[] = this.struck(sim.events);
     for (const c of sim.smokes) {
       if (this.toldOf.has(c)) continue;
       this.toldOf.add(c);
@@ -557,6 +560,23 @@ export class RemoteBattle {
   /** Recorded voices of the player's army for a report. */
   private voices(kind: RadioKind): readonly string[] {
     return RADIO_CLIPS[this.sim.factions[this.side]]?.[kind] ?? [];
+  }
+
+  /** Houses struck since the last call, and those that came down. */
+  private struck(events: readonly SimEvent[]): ToldEvent[] {
+    const { sim } = this;
+    const hurt = this.hits.take(sim.map.buildings, sim.buildings, events);
+    const blow = new Map(hurt.map((h) => [h.index, h.hits.at(-1)]));
+    const down = this.collapsed().map((h): HouseDown => (blow.get(h.index) ? { ...h, hit: cm(blow.get(h.index)!) } : h));
+    const standing = hurt.filter((h) => !sim.buildings[h.index]!.wrecked);
+    return [
+      ...standing.map((h): ToldEvent => {
+        const b = sim.map.buildings[h.index]!;
+        const [x, y, z] = cm([b.x, sim.map.heightAt(b.x, b.z), b.z, 0]);
+        return { t: 'houseHurt', index: h.index, hp: Math.round(h.hp * 100) / 100, hits: h.hits.map(cm), x, y, z };
+      }),
+      ...down,
+    ];
   }
 
   /** Houses that came down since the last call, with their rubble laid out as in the browser version. */
