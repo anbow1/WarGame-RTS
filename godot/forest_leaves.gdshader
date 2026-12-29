@@ -3,6 +3,7 @@ render_mode cull_disabled, diffuse_burley, alpha_to_coverage;
 // Leaves and needles photographed onto cards. Every tree picks its own detail level by its distance from the camera.
 global uniform vec3 oko_g;
 global uniform float lod_g;
+#include "res://cloud.gdshaderinc"
 uniform sampler2D tex_k : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D tex_n : filter_linear_mipmap, repeat_disable; // normal in the tree's own space, a = sky seen from there
 uniform float od = 0.0;
@@ -21,7 +22,7 @@ void vertex() {
 	v.z += b * 0.4 * sin(TIME * 1.7 + f * 1.3) + 0.03 * wiatr * sin(TIME * 3.1 + VERTEX.x * 2.1 + f);
 	VERTEX = d < od || d >= do_ ? vec3(0.0) : v;
 	obr = mat3(normalize(MODEL_MATRIX[0].xyz), normalize(MODEL_MATRIX[1].xyz), normalize(MODEL_MATRIX[2].xyz));
-	kol = COLOR.rgb;
+	kol = COLOR.rgb * cloud_shade(o.xz);
 }
 void fragment() {
 	vec4 t = texture(tex_k, UV);

@@ -52,7 +52,7 @@ Stan testów po etapie 6: 285 na 285.
 - Skrypt: `blender -b --python tools/blender/prep_bridge.py -- --preview-dir tools/blender/out`. Blender 5.3 z snap (`/snap/bin/blender`).
 - W grze: `render/bridgeView.ts`, a `WorldView.setBridgeState(index, stan)` przełącza wersję. Szare klocki zostają tylko do czasu wczytania modelu.
 - `findBridges` pomija drugi most w tym samym miejscu (wcześniej mapy miały podwójne mosty).
-- Następny krok: misja 6 albo mechanika zniszczalnego mostu do misji 7.
+- Misja 6 i zniszczalny most w misji 7 są gotowe (niżej).
 
 ## Misja 6 (stan)
 
@@ -342,6 +342,17 @@ Przy okazji balansu na trudnym poziomie:
 - Czołg: wieża idzie za wzrokiem ze zwykłą prędkością, komputer dodaje poprawkę na odległość, dalmierz (R) śledzi cel i dodaje wyprzedzenie. Śmigłowiec: nos za wzrokiem, puszczony zawisa, sam trzyma wysokość; rakieta wymaga widocznego celu i prawie zawisu. Dron rozpoznawczy: bateria 240 s (zapamiętana po oddaniu), zasięg 3 km, oznaczony cel jest znany 30 s. FPV: leci tam, gdzie się patrzy, i wybucha na tym, czego dotknie.
 - Godot: `crew.gd` (kamera, klawisze, przejęcie i powrót), `sight.gd` (celownik i stan maszyny). Enter przejmuje i oddaje, Shift + Enter bierze drona FPV. Mocne przybliżenie włącza dalsze szczegóły lasu (`main.gd reach()`). Wnętrz pojazdów nie ma, bo nie ma do nich pobranych modeli.
 - Równowaga: `tests/rts-hands-balance.test.ts` porównuje maszynę na rozkazach z idealnie celującą ręką: wyniki prawie równe. Testy: `tests/rts-hands.test.ts`, Godot `tests/crew.gd` (`only=tank|drone|heli`), zdjęcia `tests/crew_look.gd`.
+
+## Grafika w Godocie, pakiet 1: odbicia, mgła, chmury, mokre pojazdy (2026-12-29, etap K)
+
+- Zamówienie użytkownika po dwóch filmach. Kolejność: pakiet 1 (ten), potem pakiet 2 (krople na obiektywie, wstrząsy i lekkie rozmycie za sterami, podmuch śmigłowca), potem pakiet 3 (słupy z drutami i bogatsze pobocza, tylko pobrane modele). Wersji w przeglądarce to nie dotyczy.
+- Dwie nowe opcje w `settings.gd`: `air` („Chmury i mgła”) i `mirror` („Odbicia w wodzie i kałużach”), 0 do 3. Niska 0, średnia 1, wysoka 2, ultra 3.
+- Chmury: `sky.gdshader` z `#define DEEP` (promień przez chmury, w połowie rozdzielczości). Kształt bierze z `godot/clouds.bin` (robi go `tools/godot/chmury.py`, plik jest w repo; eksport ma `*.bin` w `include_filter`). Niska i odbicia w przedmiotach mają stare płaskie chmury. Ile nieba zajmują: `cover` w `weather.gd`.
+- Cienie chmur na ziemi, trawie i lesie: `cloud.gdshaderinc` (`cloud_shade`), te same chmury co na niebie, siła w `shade`. Domy i pojazdy ich nie mają.
+- Mgła z głębią (`air` od 2): `mist.gdshader`, leży na ziemi, gęstsza w dolinach i lesie, słońce rysuje w niej smugi. Liczby w `mist` w `weather.gd`. Tylko gdy kamera jest niżej niż 700 m. To sam obraz, zasady widzenia są bez zmian.
+- Rzeka: `water.gdshader` z `#define MIRROR` szuka odbicia w narysowanym już obrazie. Mokra ziemia, kałuże i pancerz korzystają z odbić silnika (SSR), włączanych tylko przy mokrej pogodzie.
+- Mokre: cały pojazd ma teraz `vehicle.gdshader` (oprócz szyb i świateł), film wody zależy od `wet_g`. Domy: `Village.soak`. Wraki i żołnierze też ciemnieją.
+- Zdjęcia do porównań: `tests/air_look.gd` (miejsca i pogoda w `shots=`), samo niebo `tests/sky_look.gd`.
 
 ## Bazy w potyczce (2026-12-28, etap I)
 

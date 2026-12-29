@@ -37,10 +37,18 @@ static func parts(root: Node3D) -> Array:
 		for c in n.get_children(): me.call(c, t, me)
 	walk.call(root, Transform3D.IDENTITY, walk); return out
 
+static var _dry := {}
+## Rain on roofs and walls, 0..1: darker and smoother.
+static func soak(k: float) -> void:
+	for m: StandardMaterial3D in _dry:
+		if not m.has_meta("dry"): m.set_meta("dry", [m.albedo_color, m.roughness])
+		var was: Array = m.get_meta("dry"); var c: Color = was[0]; var d := 1.0 - 0.26 * k; m.albedo_color = Color(c.r * d, c.g * d, c.b * d, c.a); m.roughness = lerpf(was[1], 0.58, k); m.metallic_specular = lerpf(0.3, 0.4, k)
+
 ## Dull walls: a model's own shine makes whole roofs flash in the sun.
 static func _dull(mesh: Mesh, bright := 1.0) -> void:
 	for i in mesh.get_surface_count():
 		var m := mesh.surface_get_material(i) as StandardMaterial3D
+		if m and not _dry.has(m): _dry[m] = 0.0
 		if m: m.metallic = minf(m.metallic, 0.1); m.roughness = maxf(m.roughness, 0.8); m.metallic_specular = 0.3; m.albedo_color = Color(m.albedo_color.r * bright, m.albedo_color.g * bright, m.albedo_color.b * bright, m.albedo_color.a)
 
 func _scene(path: String) -> Node3D: return (load("res://models/%s.glb" % path) as PackedScene).instantiate()

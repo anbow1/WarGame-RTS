@@ -41,6 +41,13 @@ func height(x: float, z: float) -> float:
 func show_area(a: Rect2) -> void: _material.set_shader_parameter("area", Vector4(a.position.x, a.position.y, a.end.x, a.end.y))
 
 func water_level() -> float: return _water
+func ground_look(what: String) -> Variant: return _material.get_shader_parameter(what)
+var _river: ShaderMaterial
+static var _mirrors: Shader
+## How well the water mirrors the banks, as "mirror" in Settings.OPTIONS.
+func mirror(how: int) -> void:
+	if how > 0 and not _mirrors: _mirrors = Shader.new(); _mirrors.code = (load("res://water.gdshader") as Shader).code.replace("/*MIRROR*/", "#define MIRROR")
+	_river.shader = _mirrors if how > 0 else load("res://water.gdshader"); _river.set_shader_parameter("steps", [0, 18, 26, 34][how])
 
 func normal(x: float, z: float, r := 3.0) -> Vector3: return Vector3(height(x - r, z) - height(x + r, z), 2 * r, height(x, z - r) - height(x, z + r)).normalized()
 
@@ -94,7 +101,7 @@ func _ground(data: PackedByteArray) -> void:
 			var k := MeshInstance3D.new(); k.mesh = plate; k.position = Vector3(-half + 512 + i * 1024, 0, -half + 512 + j * 1024)
 			k.custom_aabb = AABB(Vector3(-512, -60, -512), Vector3(1024, 360, 1024)); add_child(k)
 	var w := MeshInstance3D.new(); var sheet := PlaneMesh.new(); sheet.size = Vector2(half * 2, half * 2); w.mesh = sheet; w.position.y = _water
-	var wm := ShaderMaterial.new(); wm.shader = load("res://water.gdshader")
+	var wm := ShaderMaterial.new(); wm.shader = load("res://water.gdshader"); _river = wm
 	var waves := NoiseTexture2D.new(); waves.seamless = true; waves.as_normal_map = true; waves.width = 512; waves.height = 512
 	var noise := FastNoiseLite.new(); noise.frequency = 0.02; waves.noise = noise
 	wm.set_shader_parameter("waves", waves); wm.set_shader_parameter("heights", m.get_shader_parameter("heights")); sheet.material = wm; w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(w)

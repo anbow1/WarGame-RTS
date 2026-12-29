@@ -14,7 +14,7 @@ func _run() -> void:
 		for id: String in what.split("+"): await _shoot(id, out + id + (str(i) if i else ""))
 	g._quit()
 func _shoot(id: String, file: String) -> void:
-	g.weather.free(); var w := Weather.new(); g.weather = w; g.add_child(w); w.setup(g.hello.weathers, id); w.effects = g.effects; w.camera = g.camera; w.sounds = g.sounds; g.apply(); g.hud.visible = not g._args.has("bare")
+	g.weather.free(); var w := Weather.new(); g.weather = w; g.add_child(w); w.setup(g.hello.weathers, id); w.land = g.land; w.effects = g.effects; w.camera = g.camera; w.sounds = g.sounds; g.apply(); g.hud.visible = not g._args.has("bare")
 	if w.night() and g._args.has("flare"): g.effects.flares.append({"at": g.camera.target + Vector3(60, 90, -40), "until": g.effects.smoke.clock + 30.0, "sink": 0.0, "low": 0.0, "debt": 0.0})
 	for i in 4: await process_frame
 	await RenderingServer.frame_post_draw; print("picture ", file, " ", error_string(root.get_texture().get_image().save_png(file + ".png")))

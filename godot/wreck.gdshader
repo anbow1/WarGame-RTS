@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_disabled, diffuse_burley;
 // Burnt-out hulls: soot, rust where the paint burned off, and pale ash on the upper faces
 // (the same sums as src/rts/render/wreckMaterial.ts).
+global uniform float wet_g;
 varying vec3 at;
 varying float up;
 float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -26,5 +27,5 @@ void fragment() {
 	float r = smoothstep(0.42, 0.66, big * 0.6 + mid * 0.4);
 	float a = smoothstep(0.35, 0.95, up) * smoothstep(0.40, 0.72, mid * 0.55 + big * 0.25 + fine * 0.2);
 	ALBEDO = mix(mix(soot, rust, r * 0.85), ash, a * 0.7);
-	ROUGHNESS = 0.95; SPECULAR = 0.2;
+	ALBEDO *= 1.0 - 0.3 * wet_g; ROUGHNESS = mix(0.95, 0.45, wet_g * (0.4 + 0.6 * max(up, 0.0))); SPECULAR = mix(0.2, 0.45, wet_g);
 }

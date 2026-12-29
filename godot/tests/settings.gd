@@ -20,8 +20,8 @@ func put(o: OptionButton, i: int) -> void: o.select(i); o.item_selected.emit(i)
 
 func _run() -> void:
 	check("the first screen", await until(func() -> bool: return g.menu != null and not g.menu.home.is_empty())); g.menu.show_page("settings"); await process_frame
-	var o: Array = options(); check("everything can be chosen", o.size() == 15); put(o[0], 3); check("ultra", Settings.quality == 4 and Settings.picture == Settings.LEVELS[3] and o[3].text == "ultra")
-	put(o[6], 0); check("less grass makes a mixture of one's own", Settings.quality == 0 and Settings.picture.grass == 0 and o[0].text == "własna"); put(o[6], 4); check("and back again it is ultra", Settings.quality == 4 and o[0].text.begins_with("ultra"))
+	var o: Array = options(); check("everything can be chosen", o.size() == 17); put(o[0], 3); check("ultra", Settings.quality == 4 and Settings.picture == Settings.LEVELS[3] and o[3].text == "ultra")
+	put(o[8], 0); check("less grass makes a mixture of one's own", Settings.quality == 0 and Settings.picture.grass == 0 and o[0].text == "własna"); put(o[8], 4); check("and back again it is ultra", Settings.quality == 4 and o[0].text.begins_with("ultra"))
 	# kept in the file
 	var had := FileAccess.get_file_as_bytes(Settings.FILE) if FileAccess.file_exists(Settings.FILE) else PackedByteArray(); Settings.testing = false; Settings.change("shadows", 0); Settings.limit = 120; Settings.sync = false; Settings.write(); Settings.level(1); Settings.limit = 0; Settings.sync = true; Settings.read()
 	check("the mixture is kept", Settings.quality == 0 and Settings.picture.shadows == 0 and Settings.picture.light == 4 and Settings.limit == 120 and not Settings.sync)

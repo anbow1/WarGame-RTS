@@ -55,12 +55,13 @@ static func paint(q: MeshInstance3D, k: float) -> void:
 	for i in q.mesh.get_surface_count(): q.set_surface_override_material(i, brighter(q.mesh.surface_get_material(i), k))
 
 # The shader for moving parts, with only the steps this material needs.
-static func _shader(cut: bool, relief: bool) -> Shader:
-	var id := "%s%s" % [cut, relief]
+static func _shader(cut: bool, relief: bool, thin := true) -> Shader:
+	var id := "%s%s%s" % [cut, relief, thin]
 	if not _shaders.has(id):
 		var s := Shader.new(); s.code = (load("res://vehicle.gdshader") as Shader).code
 		if cut: s.code = s.code.replace("/*CUT*/", "if (c.a < 0.5) discard;")
 		if relief: s.code = s.code.replace("/*RELIEF*/", "NORMAL_MAP = texture(relief, UV).rgb;")
+		if not thin: s.code = s.code.replace("/*SIDES*/cull_disabled", "cull_back")
 		_shaders[id] = s
 	return _shaders[id]
 
@@ -71,16 +72,19 @@ static func _moves(mesh: Mesh, surface: int) -> bool:
 		_made[id] = parts != null and Array(parts).any(func(p: Vector2) -> bool: return p.x > 0.5)
 	return _made[id]
 
+## All of a vehicle but its glass and lights has this shader: wheels roll, belts run, rain makes it shine.
 static func _rolling(m: BaseMaterial3D, mesh: Mesh, surface: int, side: Dictionary, e: Dictionary) -> Material:
-	if not _moves(mesh, surface): return m
-	var id := "%d roll %s" % [m.get_instance_id(), e.file]
+	var rolls: bool = side.get("anim", {}).has("groups") and _moves(mesh, surface)
+	if not rolls and (m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA or m.emission_enabled or m.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED): return m
+	var id := "%d roll %s %s" % [m.get_instance_id(), e.file, rolls]
 	if _made.has(id): return _made[id]
-	var s := ShaderMaterial.new(); s.shader = _shader(m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED, m.normal_enabled and m.normal_texture != null)
+	var s := ShaderMaterial.new(); s.shader = _shader(m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED, m.normal_enabled and m.normal_texture != null, rolls or m.cull_mode == BaseMaterial3D.CULL_DISABLED)
 	s.set_shader_parameter("tint", m.albedo_color); s.set_shader_parameter("roughness", m.roughness); s.set_shader_parameter("metal", m.metallic)
 	s.set_shader_parameter("painted", 1.0 if m.vertex_color_use_as_albedo else 0.0)
 	if m.albedo_texture: s.set_shader_parameter("picture", m.albedo_texture)
 	if m.roughness_texture: s.set_shader_parameter("dull", m.roughness_texture)
 	if m.normal_texture: s.set_shader_parameter("relief", m.normal_texture)
+	if not rolls: _made[id] = s; return s
 	var g := PackedVector3Array(); g.resize(64); g.fill(Vector3(0, 0, 1)); var given: Array = side.anim.groups
 	for i in mini(64, given.size()): g[i] = vec(given[i])
 	s.set_shader_parameter("groups", g); s.set_shader_parameter("belt", Vector2(1, 0) if e.get("trackAxis", "v") == "u" else Vector2(0, 1))
@@ -101,16 +105,14 @@ static func make(key: String) -> Craft:
 	if e.is_empty(): push_warning("no model for " + key); return c
 	var file := String(e.file).get_basename(); var side := _sidecar(file)
 	var g: Node3D = (load("res://models/%s.glb" % file) as PackedScene).instantiate(); c.node.add_child(g)
-	var names := {}; var groups: bool = side.get("anim", {}).has("groups"); c.scroll = e.get("trackScroll", 0.25); c.unit = side.get("anim", {}).get("unit", 1.0)
+	var names := {}; c.scroll = e.get("trackScroll", 0.25); c.unit = side.get("anim", {}).get("unit", 1.0)
 	for q: MeshInstance3D in g.find_children("*", "MeshInstance3D", true, false):
 		names[String(q.name).to_lower()] = q; c.meshes.append(q); q.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
 		paint(q, e.get("bright", clampf(0.15 / maxf(0.02, float(side.get("albedo", 0.12))), 1.0, 2.6)))
-		if not groups: continue
 		for i in q.mesh.get_surface_count():
 			var m := _rolling(q.get_surface_override_material(i), q.mesh, i, side, e)
-			if m is ShaderMaterial:
-				q.set_surface_override_material(i, m)
-				if not c.moving.has(q): c.moving.append(q)
+			if m is ShaderMaterial: q.set_surface_override_material(i, m)
+			if m is ShaderMaterial and side.get("anim", {}).has("groups") and _moves(q.mesh, i) and not c.moving.has(q): c.moving.append(q)
 	if e.has("length"):
 		var b := bounds(g); g.scale = Vector3.ONE * (float(e.length) / maxf(b.size.x, b.size.z))
 	else: g.scale = Vector3.ONE * float(e.get("scale", 1))

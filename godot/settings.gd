@@ -5,10 +5,10 @@ const FILE := "user://ustawienia.cfg"
 ## the ready levels of the picture: low, medium, high, ultra. What each number means is said in OPTIONS;
 ## main.gd quality() puts it to work.
 const LEVELS := [
-	{"scale": 0.67, "smooth": 1, "shadows": 1, "light": 0, "far": 0.5, "grass": 1, "fx": 1},
-	{"scale": 1.0, "smooth": 2, "shadows": 2, "light": 1, "far": 0.8, "grass": 2, "fx": 2},
-	{"scale": 1.0, "smooth": 3, "shadows": 3, "light": 3, "far": 1.0, "grass": 3, "fx": 3},
-	{"scale": 1.0, "smooth": 3, "shadows": 4, "light": 4, "far": 1.5, "grass": 4, "fx": 3},
+	{"scale": 0.67, "smooth": 1, "shadows": 1, "light": 0, "air": 0, "mirror": 0, "far": 0.5, "grass": 1, "fx": 1},
+	{"scale": 1.0, "smooth": 2, "shadows": 2, "light": 1, "air": 1, "mirror": 1, "far": 0.8, "grass": 2, "fx": 2},
+	{"scale": 1.0, "smooth": 3, "shadows": 3, "light": 3, "air": 2, "mirror": 2, "far": 1.0, "grass": 3, "fx": 3},
+	{"scale": 1.0, "smooth": 3, "shadows": 4, "light": 4, "air": 3, "mirror": 3, "far": 1.5, "grass": 4, "fx": 3},
 ]
 const LEVEL_NAMES := ["własna", "niska", "średnia", "wysoka", "ultra"]
 const OPTIONS := [
@@ -16,6 +16,8 @@ const OPTIONS := [
 	["smooth", "Wygładzanie krawędzi", [["wyłączone", 0], ["szybkie", 1], ["dobre", 2], ["najlepsze", 3]]],
 	["shadows", "Cienie", [["wyłączone", 0], ["niskie", 1], ["średnie", 2], ["wysokie", 3], ["ultra", 4]]],
 	["light", "Światło odbite", [["wyłączone", 0], ["zacienienia", 1], ["zacienienia i odblask", 2], ["pełne", 3], ["pełne, dokładne", 4]]],
+	["air", "Chmury i mgła", [["proste", 0], ["chmury z głębią", 1], ["chmury i mgła z głębią", 2], ["najlepsze", 3]]],
+	["mirror", "Odbicia w wodzie i kałużach", [["wyłączone", 0], ["szybkie", 1], ["dobre", 2], ["najlepsze", 3]]],
 	["far", "Zasięg szczegółów", [["bliski", 0.5], ["średni", 0.8], ["daleki", 1.0], ["bardzo daleki", 1.5]]],
 	["grass", "Trawa", [["wyłączona", 0], ["rzadka", 1], ["średnia", 2], ["gęsta", 3], ["bardzo gęsta", 4]]],
 	["fx", "Dym i wybuchy", [["mniej", 1], ["średnio", 2], ["pełne", 3]]],

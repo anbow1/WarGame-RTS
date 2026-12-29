@@ -39,6 +39,14 @@ wet_g={
 "type": "float",
 "value": 0.0
 }
+cloud_g={
+"type": "sampler3D",
+"value": ""
+}
+shade_g={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 
 [importer_defaults]
 
