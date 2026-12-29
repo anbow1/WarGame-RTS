@@ -6,7 +6,9 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { Building } from '../map/mapgen';
 import { type RuinPieceKind, ruinLayout } from '../map/ruinLayout';
+import type { HouseBox } from '../map/houseFall';
 import { applyTextureBudget, type QualityPreset, type TextureBudget } from './textureBudget';
+import { soak } from './wetLook';
 
 const URL_RUINS = `${import.meta.env.BASE_URL}models/rts/ruins/ruins.glb`;
 
@@ -17,8 +19,13 @@ export function ruinHeaps(preset: QualityPreset): number {
   return preset === 'ultra' ? 9 : preset === 'high' ? 5 : preset === 'low' ? 3 : 1;
 }
 
+/** Height the break line is reckoned from: in half metres, so that houses alike share a material. */
+export function ruinHeight(height: number): number {
+  return Math.round(height * 2) / 2;
+}
+
 /** Ragged break line of the walls and the look of their insides, shared by the colour and shadow passes. */
-const BREAK_GLSL = /* glsl */ `
+export const BREAK_GLSL = /* glsl */ `
   varying vec3 vRuin;
   varying vec2 vRuinSeed;
   uniform float uRuinH;
@@ -75,6 +82,12 @@ export interface RuinSite {
   /** ground level the model stands on and its height (m) */
   y: number;
   height: number;
+  /** where the model stands, how it is turned and stretched, and its walls in metres of its own */
+  x: number;
+  z: number;
+  yaw: number;
+  scale: THREE.Vector3;
+  box: HouseBox;
   /** parts of the building's model with their placement */
   parts: { geometry: THREE.BufferGeometry; material: THREE.Material; matrix: THREE.Matrix4 }[];
 }
@@ -111,17 +124,29 @@ export class RuinView {
     for (const c of this.cells.values()) c.group.traverse((o) => this.shade(o));
   }
 
-  private shade(o: THREE.Object3D): void {
+  /** A model of the rubble, for the bits that fly about. */
+  piece(kind: RuinPieceKind): { geometry: THREE.BufferGeometry; material: THREE.Material } | undefined {
+    return this.pieces.get(kind);
+  }
+
+  shade(o: THREE.Object3D): void {
     if (!(o as THREE.Mesh).isMesh) return;
     o.castShadow = this.shadows;
     o.receiveShadow = this.shadows;
   }
 
-  /** Adds a ruin to map cell `key`; returns the cell's group when it is new. */
-  add(key: string, site: RuinSite): THREE.Group | null {
-    let cell = this.cells.get(key);
-    const fresh = !cell;
-    if (!cell) this.cells.set(key, (cell = { group: new THREE.Group(), rubble: [], matrices: new Map() }));
+  /** Everything of the ruins in map cell `key`; `fresh` when it was just made and still has to be shown. */
+  cell(key: string): { group: THREE.Group; fresh: boolean } {
+    const old = this.cells.get(key);
+    if (old) return { group: old.group, fresh: false };
+    const cell: RuinCell = { group: new THREE.Group(), rubble: [], matrices: new Map() };
+    this.cells.set(key, cell);
+    return { group: cell.group, fresh: true };
+  }
+
+  /** The broken walls of a house that came down. */
+  addWalls(key: string, site: RuinSite): void {
+    const { group } = this.cell(key);
     for (const p of site.parts) {
       const mats = this.brokenMaterial(p.material, site.height);
       const mesh = new THREE.Mesh(p.geometry, mats.colour);
@@ -129,8 +154,14 @@ export class RuinView {
       mesh.matrixAutoUpdate = false;
       mesh.matrix.copy(p.matrix);
       this.shade(mesh);
-      cell.group.add(mesh);
+      group.add(mesh);
     }
+  }
+
+  /** What is left lying in and around it. */
+  addRubble(key: string, site: RuinSite): void {
+    this.cell(key);
+    const cell = this.cells.get(key)!;
     const b = site.building;
     const cos = Math.cos(b.rot);
     const sin = Math.sin(b.rot);
@@ -145,7 +176,6 @@ export class RuinView {
       list.push({ m, shade: p.shade });
     }
     this.rebuild(cell);
-    return fresh ? cell.group : null;
   }
 
   private rebuild(cell: RuinCell): void {
@@ -168,8 +198,8 @@ export class RuinView {
     }
   }
 
-  private brokenMaterial(src: THREE.Material, height: number): { colour: THREE.Material; depth: THREE.Material } {
-    const h = Math.round(height * 2) / 2;
+  brokenMaterial(src: THREE.Material, height: number): { colour: THREE.Material; depth: THREE.Material } {
+    const h = ruinHeight(height);
     const key = `${src.uuid}|${h}`;
     let m = this.materials.get(key);
     if (!m) {
@@ -178,6 +208,7 @@ export class RuinView {
       const depth = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide });
       breakWalls(colour, h, true);
       breakWalls(depth, h, false);
+      soak(colour);
       this.materials.set(key, (m = { colour, depth }));
     }
     return m;

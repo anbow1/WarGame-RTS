@@ -392,8 +392,10 @@ Przy okazji balansu na trudnym poziomie:
 - Odłamki to pocięty model `slab` z `ruins.glb` (najwyżej 384 naraz, odbijają się od ziemi). Kurz rozchodzi się dalej ulicą niż na sąsiednie domy (`Village.open_way`).
 - Testy: `tests/rts-house-hits.test.ts`, `godot/tests/houses.gd`. Zdjęcia: `godot/tests/fall_look.gd` (domy na płaskim polu, kolejne chwile), `air_look.gd` miejsca `siege1`, `siege3`, `siege30`.
 - `ruin.gdshader`: miejsce, w którym dom jest ucięty (`cut`, granice kawałków), liczy się celowo bez rozgałęzień. Z `if` sterownik programowy (llvmpipe) kończył grę błędem pamięci na wysokiej jakości, w pełnej scenie, nie na płaskim polu. Gdyby coś takiego wróciło: `air_look.gd` z `skip=damage,rubble steps=none,walls,chunks,...` pokazuje części po kolei.
-- Zostało w tym etapie: wszystkie testy Godota, zdjęcia przed i po, programy na Windows i Linuksa.
-- Nie zrobione: osobny wygląd pożaru drewnianych domów, stacja paliw, lżejsza wersja w przeglądarce (tam kościoły nadal zostają całe).
+- Przeglądarka ma to samo w lżejszej wersji: `render/houseDamage.ts` (dziury, sadza, spadanie, cegły) i `map/houseFall.ts` (podział na kawałki i ich ruch, same obliczenia, test `tests/rts-house-fall.test.ts`). Najwyżej 2 do 4 kawałki na bok domu, każda część modelu to jedno rysowanie z kilkunastoma kopiami. Ile dziur, domów i cegieł, mówi `houseDetail` (poziom grafiki). Ponad limit dom od razu staje się ruiną, jak dawniej.
+- `WorldView.syncBuildings` musi iść przed wyczyszczeniem `sim.events`, bo z nich wie, skąd przyszedł cios. Ruina (`ruinView.ts`) powstaje w dwóch krokach: ściany od razu, gruz dopiero pod kurzem (`onRubble`).
+- `HouseDamage.prepare` robi po jednym niewidocznym modelu z każdego rodzaju materiału, a `view.compile(world.damage.samples)` buduje z nich shadery przy wczytaniu. Geometria kawałków dzieli bufory z domem: przed `dispose` trzeba odpiąć wszystko poza `aPiece`.
+- Nie zrobione: osobny wygląd pożaru drewnianych domów, stacja paliw.
 
 ## Bazy w potyczce (2026-12-28, etap I)
 

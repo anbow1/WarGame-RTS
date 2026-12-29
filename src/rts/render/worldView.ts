@@ -6,6 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { hash2 } from '../../core/rng';
 import { MAP_HALF_M, MAP_SIZE_M, type Side, WATER_LEVEL_M } from '../config';
 import type { GameMap } from '../map/gameMap';
+import { type HouseHit, HouseHits } from '../map/houseHits';
 import { WRECKED_HEIGHT_SCALE } from '../sim/garrison';
 import type { Sim } from '../sim/sim';
 import { type BridgeState, BridgeView, loadBridgeTemplate } from './bridgeView';
@@ -14,7 +15,8 @@ import { BushView } from './bushView';
 import { FOLIAGE } from './foliageShader';
 import { ForestView, type ForestQuality } from './forestView';
 import { glbDepot } from './glbModels';
-import { RuinView, ruinHeaps } from './ruinView';
+import { HouseDamage, houseDetail } from './houseDamage';
+import { type RuinSite, RuinView, ruinHeaps } from './ruinView';
 import type { RtsQuality } from './scene';
 import { buildWater } from './waterView';
 import { computeTextureBudget, type TextureBudget } from './textureBudget';
@@ -37,8 +39,15 @@ export class WorldView {
   private glbRefs: BuildingInstanceRef[][] | null = null;
   private readonly wreckedApplied = new Set<number>();
   private readonly ruins: RuinView;
-  /** called when a building collapses during play (not for ruins of a loaded save) */
-  onCollapse: ((x: number, y: number, z: number, w: number, d: number, h: number) => void) | null = null;
+  /** houses that were struck or are falling */
+  readonly damage: HouseDamage;
+  private readonly hits = new HouseHits();
+  private readonly lastBlow = new Map<number, HouseHit>();
+  private readonly sites = new Map<number, RuinSite>();
+  /** called when a building gives way during play (not for ruins of a loaded save) */
+  onCollapse: ((x: number, z: number) => void) | null = null;
+  /** called when its mass comes down: at once for a house that is not seen falling */
+  onRubble: ((x: number, y: number, z: number, w: number, d: number, h: number) => void) | null = null;
   private ruinsSynced = false;
   private readonly depotViews = new Map<string, { root: THREE.Group; intact: THREE.Object3D | null; destroyed: THREE.Object3D | null }>();
 
@@ -55,6 +64,8 @@ export class WorldView {
     const preset = quality.farShadows ? 'ultra' : quality.ground === 'full' ? 'high' : quality.ground === 'lite' ? 'low' : 'minimal';
     const effectiveBudget = budget ?? computeTextureBudget(preset);
     this.ruins = new RuinView((x, z) => map.heightAt(x, z), ruinHeaps(preset), quality.shadows);
+    this.damage = new HouseDamage((x, z) => map.heightAt(x, z), this.ruins, houseDetail(preset));
+    this.group.add(this.damage.group, this.damage.samples);
     this.ready = Promise.all([
       this.loadBuildingModels(map, effectiveBudget),
       this.loadBridgeModels(map, effectiveBudget),
@@ -91,46 +102,91 @@ export class WorldView {
     }
   }
 
-  /** Turns any newly wrecked buildings into ruins. */
-  syncBuildings(sim: Sim): void {
+  /** Shows what the last blasts did to the houses: call it while the events are still there. `dt`: battle time (s). */
+  syncBuildings(sim: Sim, dt: number): void {
     if (!this.glbRefs) return; // loading: applied once the models are in
+    if (this.ruins.ready) {
+      for (const hurt of this.hits.take(this.map.buildings, sim.buildings, sim.events)) {
+        if (hurt.hp <= 0) {
+          const blow = hurt.hits.at(-1);
+          if (blow) this.lastBlow.set(hurt.index, blow);
+        } else if (this.damage.mayWound(hurt.index)) {
+          const site = this.lift(hurt.index);
+          if (site) this.damage.wound(site, this.cellGroup(hurt.index), hurt, !this.ruinsSynced);
+        }
+      }
+    }
     for (let bi = 0; bi < sim.buildings.length; bi++) {
       if (!sim.buildings[bi]?.wrecked || this.wreckedApplied.has(bi)) continue;
       this.wreckedApplied.add(bi);
       const b = this.map.buildings[bi]!;
-      const key = buildingCell(b.x, b.z);
-      const cell = this.houseCells.get(key);
+      const cell = this.houseCells.get(buildingCell(b.x, b.z));
       if (cell) wreckHouse(cell, bi);
-      const refs = this.glbRefs[bi] ?? [];
-      if (this.ruins.ready && refs.length > 0) this.addRuin(b, bi, key, cell, refs);
-      else for (const ref of refs) flatten(ref, WRECKED_HEIGHT_SCALE);
-      if (this.ruinsSynced) this.onCollapse?.(b.x, this.map.heightAt(b.x, b.z), b.z, b.w, b.d, b.h);
+      const rubble = () => this.onRubble?.(b.x, this.map.heightAt(b.x, b.z), b.z, b.w, b.d, b.h);
+      const site = this.ruins.ready ? this.lift(bi) : null;
+      let falls = false;
+      if (site) {
+        const key = this.ruinKey(bi);
+        const group = this.cellGroup(bi);
+        this.ruins.addWalls(key, site);
+        falls = this.ruinsSynced && this.damage.fall(site, group, this.lastBlow.get(bi), () => {
+          this.ruins.addRubble(key, site);
+          rubble();
+        });
+        if (!falls) this.ruins.addRubble(key, site);
+      } else for (const ref of this.glbRefs[bi] ?? []) flatten(ref, WRECKED_HEIGHT_SCALE);
+      if (!this.ruinsSynced) continue;
+      this.onCollapse?.(b.x, b.z);
+      if (!falls) rubble();
     }
     this.ruinsSynced = true;
+    this.damage.update(dt);
   }
 
-  /** Swaps the instances of a building's model for its broken walls and rubble. */
-  private addRuin(b: GameMap['buildings'][number], bi: number, key: string, cell: HouseCell | undefined, refs: BuildingInstanceRef[]): void {
-    const parts = [];
-    let height = b.h;
-    let y = refs[0]!.y;
-    for (const ref of refs) {
-      if (ref.mesh.userData.plinth) continue; // the foundation stays
+  private ruinKey(bi: number): string {
+    const b = this.map.buildings[bi]!;
+    return b.kind === 5 ? 'churches' : buildingCell(b.x, b.z);
+  }
+
+  /** Group of the struck houses and ruins near building `bi`, shown and hidden with the models around it. */
+  private cellGroup(bi: number): THREE.Group {
+    const b = this.map.buildings[bi]!;
+    const { group, fresh } = this.ruins.cell(this.ruinKey(bi));
+    if (!fresh) return group;
+    this.houses.add(group);
+    const cell = this.houseCells.get(buildingCell(b.x, b.z));
+    if (!cell || b.kind === 5) return group; // churches: always shown
+    group.visible = !cell.mesh.visible;
+    cell.models.push(group);
+    return group;
+  }
+
+  /** Takes a building's model out of the instanced crowd, to be drawn on its own from now on. */
+  private lift(bi: number): RuinSite | null {
+    const old = this.sites.get(bi);
+    if (old) return old;
+    const refs = (this.glbRefs?.[bi] ?? []).filter((ref) => !ref.mesh.userData.plinth); // the foundation stays
+    const first = refs[0];
+    if (!first) return null;
+    const box = new THREE.Box3();
+    const parts = refs.map((ref) => {
       const matrix = new THREE.Matrix4();
       ref.mesh.getMatrixAt(ref.index, matrix);
       const geometry = ref.mesh.geometry;
       if (!geometry.boundingBox) geometry.computeBoundingBox();
-      height = Math.max(parts.length === 0 ? 0 : height, geometry.boundingBox!.max.y * ref.sy);
-      y = ref.y;
-      parts.push({ geometry, material: ref.mesh.material as THREE.Material, matrix });
+      box.union(geometry.boundingBox!);
       flatten(ref, 0);
-    }
-    const group = this.ruins.add(b.kind === 5 ? 'churches' : key, { index: bi, building: b, y, height, parts });
-    if (!group) return;
-    this.houses.add(group);
-    if (!cell || b.kind === 5) return; // churches: always shown
-    group.visible = !cell.mesh.visible;
-    cell.models.push(group);
+      return { geometry, material: ref.mesh.material as THREE.Material, matrix };
+    });
+    const scale = new THREE.Vector3(first.sx, first.sy, first.sz);
+    box.min.multiply(scale);
+    box.max.multiply(scale);
+    const site: RuinSite = {
+      index: bi, building: this.map.buildings[bi]!, x: first.x, y: first.y, z: first.z, yaw: first.yaw, scale, parts, height: box.max.y,
+      box: { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z, tall: Math.max(2.5, box.max.y) },
+    };
+    this.sites.set(bi, site);
+    return site;
   }
 
   /** Creates and updates mission supply depot meshes, visibility (fog of war) and intact/destroyed state. */
@@ -202,6 +258,11 @@ export class WorldView {
       }
       this.glbRefs = refs;
       this.houses.add(glbBuildings);
+      if (this.ruins.ready) {
+        const parts = new Map<THREE.BufferGeometry, { geometry: THREE.BufferGeometry; material: THREE.Material }>();
+        for (const ref of refs.flat()) if (!ref.mesh.userData.plinth) parts.set(ref.mesh.geometry, { geometry: ref.mesh.geometry, material: ref.mesh.material as THREE.Material });
+        this.damage.prepare(parts.values());
+      }
     } catch (err) {
       console.warn('Building glTF models unavailable, keeping procedural buildings:', err);
     }

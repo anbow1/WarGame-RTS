@@ -753,21 +753,66 @@ export class Effects {
     this.lingeringCloud(x, y, z, 8);
   }
 
-  /** A building comes down: dust billows out from its footprint, then the ruin smoulders for a while. */
+  // ------------------------------------------------------------- houses under fire (HouseFx)
+  /** Plaster and dust out of a wall that was struck. */
+  houseStruck(x: number, y: number, z: number, ox: number, oz: number, size: number): void {
+    if (this.smoke.fill > SOFT_LIMIT) return;
+    const k = Math.max(0.3, Math.min(3, size));
+    for (let i = 0; i < Math.round((3 + 4 * k) * this.amount); i++) {
+      const v = (2 + Math.random() * 5) * k;
+      const c = 0.46 + Math.random() * 0.14;
+      this.smoke.spawn(x + ox * 0.4, y, z + oz * 0.4, ox * v + rnd(1.5 * k), rnd(1.5), oz * v + rnd(1.5 * k), 2 + Math.random() * 2.5, 1 + k, 1.6 + k * 0.5, c, c * 0.93, c * 0.84, 0.5, 0.1, -1e5, 0.5, 0.3);
+    }
+  }
+
+  /** A struck house that smokes, or burns when little is left of it. */
+  houseSmoke(x: number, y: number, z: number, flames: boolean): { until: number } {
+    const f: Fire = { x, y, z, until: this.time + 60 + Math.random() * 50, big: false, unitId: -1, scale: flames ? 0.65 : 0.75, smoulder: !flames };
+    this.fires.push(f);
+    return f;
+  }
+
+  /** The last blow: a flash inside, fire and dust out of the windows, most of it on the side that was struck. */
+  houseBlown(x: number, y: number, z: number, w: number, d: number, h: number, ox: number, oz: number): void {
+    this.pools?.flash(x + ox * w * 0.4, y + h * 0.5, z + oz * d * 0.4, 30 + h * 2, 8, 0.5);
+    this.explosionCore(x + ox * w * 0.35, y + h * 0.4, z + oz * d * 0.35, Math.min(2, 0.6 + h * 0.06));
+    for (let i = 0; i < Math.round((10 + h) * this.amount); i++) {
+      const a = Math.random() * Math.PI * 2;
+      const c = Math.cos(a);
+      const s = Math.sin(a);
+      const at = y + (0.2 + Math.random() * 0.6) * h;
+      const v = (3 + Math.random() * 6) * (1 + Math.max(0, c * ox + s * oz));
+      this.fire.spawn(x + c * w * 0.5, at, z + s * d * 0.5, c * v, Math.random() * 3, s * v, 0.22 + Math.random() * 0.3, 1.2 + Math.random() * 1.2, 3.5, 1, 0.52, 0.16, 0.85);
+      const g = 0.44 + Math.random() * 0.12;
+      this.smoke.spawn(x + c * w * 0.5, at, z + s * d * 0.5, c * v * 1.2, rnd(1.5), s * v * 1.2, 3 + Math.random() * 3, 1.8, 3, g, g * 0.94, g * 0.85, 0.5, -0.2, -1e5, 0.7, 0.3);
+    }
+  }
+
+  /** Dust from a piece of a house on its way down. */
+  houseTrail(x: number, y: number, z: number, size: number): void {
+    if (this.smoke.fill > SOFT_LIMIT) return;
+    const c = 0.46 + Math.random() * 0.14;
+    this.smoke.spawn(x, y, z, rnd(1), 0, rnd(1), 2.5 + Math.random() * 2, 0.8 + size * 0.8, 2.4, c, c * 0.94, c * 0.86, 0.5, -0.1, -1e5, 0.5, 0.3);
+  }
+
+  /** Its mass comes down: dust billows up and rolls out over the ground, then the ruin smoulders for a while. */
   collapse(x: number, y: number, z: number, w: number, d: number, h: number): void {
     const q = this.amount;
     const r = Math.max(w, d) / 2;
     const n = Math.round(Math.min(34, 12 + r * 1.4) * q);
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const o = Math.sqrt(Math.random());
+      const a = ((i + Math.random()) / n) * Math.PI * 2;
       const shade = 0.5 + Math.random() * 0.14;
       const size = 4 + Math.random() * 4 + r * 0.2;
+      // two of three roll away along the ground, the rest stands over the ruin
+      const rolls = i % 3 > 0;
+      const o = rolls ? 0.8 + Math.random() * 0.2 : Math.sqrt(Math.random()) * 0.8;
+      const v = rolls ? 8 + Math.random() * 9 + h * 0.3 : 1 + Math.random() * 3;
       this.smoke.spawn(
-        x + Math.cos(a) * o * w * 0.5, y + 1 + Math.random() * h * 0.6, z + Math.sin(a) * o * d * 0.5,
-        Math.cos(a) * (5 + Math.random() * 9), Math.random() * 3 - 1, Math.sin(a) * (5 + Math.random() * 9),
-        7 + Math.random() * 9, size, 1.1 + Math.random(),
-        shade, shade * 0.95, shade * 0.86, 0.5, 0.35, y, 0.8, 0.3,
+        x + Math.cos(a) * o * w * 0.5, y + (rolls ? 0.8 : 1 + Math.random() * h * 0.5), z + Math.sin(a) * o * d * 0.5,
+        Math.cos(a) * v, rolls ? Math.random() * 0.6 : 2 + Math.random() * 3, Math.sin(a) * v,
+        7 + Math.random() * 9, rolls ? size * 0.75 : size, 1.1 + Math.random() * (rolls ? 1.6 : 1),
+        shade, shade * 0.95, shade * 0.86, 0.5, rolls ? 0.15 : 0.35, y, 0.8, 0.3,
       );
     }
     this.debris(x, y + h * 0.4, z, 26, 9, 10, false);
