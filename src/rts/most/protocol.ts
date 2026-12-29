@@ -6,6 +6,7 @@ import type { BattleEnd, Briefing, CampaignMenu, MissionStart, Refit, RefitAct }
 import type { CampaignDifficulty, CampaignId, WestFaction } from '../campaign/types';
 import type { Faction } from '../config';
 import type { Part, State as PartState } from '../map/baseLayout';
+import type { HouseHit } from '../map/houseHits';
 import { CLIP_SECONDS, type ClipName } from '../render/infantryAnim';
 import type { Weather } from '../render/weather';
 import type { BaseKind, BuildKind } from '../sim/base';
@@ -18,7 +19,7 @@ import type { OrderId } from '../ui/orderAvailability';
 import type { PointMode } from '../ui/playerOrders';
 import type { Detail } from '../ui/unitDetail';
 
-export const PROTOCOL = 7;
+export const PROTOCOL = 8;
 
 export const MSG = {
   /** JSON Hello, once at the start */
@@ -191,6 +192,8 @@ export type EventCue = [group: string, gain: number, rate: number];
 /** Among the events: what the browser version reads straight from the battle. */
 export type ToldEvent =
   | HouseDown
+  /** a house still stands but was struck: strength left (1 to 0) and where; `old` as in HouseDown */
+  | { t: 'houseHurt'; index: number; hp: number; hits: HouseHit[]; x: number; y: number; z: number; old?: boolean }
   /** a smoke screen opens: it grows to `r` metres in `bloom` seconds and is gone after `life` */
   | { t: 'cloud'; x: number; y: number; z: number; r: number; life: number; bloom: number }
   /** an illumination round opens `height` metres up and sinks */
@@ -208,6 +211,8 @@ export interface HouseDown {
   cues: EventCue[];
   index: number;
   height: number;
+  /** the blow that brought it down, if known */
+  hit?: HouseHit;
   x: number;
   y: number;
   z: number;

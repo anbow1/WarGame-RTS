@@ -31,7 +31,7 @@ func _run() -> void:
 		"hit": {"pen": true, "cues": [["clang", 1.0, 1.0]]}, "impact": {"size": 2.0, "water": false, "cues": [["shell", 1.0, 1.0]]}, "bomb": {"cues": [["bomb", 1.0, 1.0]]},
 		"smoke": {"big": true, "cues": [["mortar", 0.8, 1.5]]}, "aps": {"unitId": id, "cues": boom}, "incoming": {"size": 3.0}, "death": {"unitId": id, "catastrophic": true, "cues": [["wreck", 1.0, 1.0]]},
 		"depotDestroyed": {"depotId": "x", "kind": "fuel", "cues": [["wreck", 1.0, 1.0]]}, "bridgeDamaged": {"index": 0}, "bridgeDestroyed": {"index": 0, "cues": [["collapse", 1.0, 1.0]]},
-		"message": {"side": 0, "text": "próba"}, "houseDown": {"index": 0, "height": 8.0, "pieces": [], "cues": [["collapse", 1.0, 1.0]]}, "cloud": {"r": 20.0, "life": 40.0, "bloom": 4.0}, "flare": {"life": 30.0, "height": 300.0, "sink": 3.0},
+		"message": {"side": 0, "text": "próba"}, "houseDown": {"index": 0, "height": 8.0, "pieces": [], "cues": [["collapse", 1.0, 1.0]]}, "houseHurt": {"index": 1, "hp": 0.4, "hits": [[0.0, 4.0, 0.0, 1.2]]}, "cloud": {"r": 20.0, "life": 40.0, "bloom": 4.0}, "flare": {"life": 30.0, "height": 300.0, "sink": 3.0},
 		"jet": {"cues": [["jet", 1.0, 1.0]]}, "radio": {"text": "Melduję kontakt", "speech": "", "clips": ["us_engaging1"]},
 	}
 	var told := kinds("src/rts/sim/sim.ts", "export type SimEvent", ";\n\n", "\\{ t: '(\\w+)'") + kinds("src/rts/most/protocol.ts", "ToldEvent", "interface", "\\{ t: '(\\w+)'") + ["houseDown"]

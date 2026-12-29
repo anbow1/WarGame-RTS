@@ -452,10 +452,10 @@ export class RtsScene {
     this.renderer.setRenderTarget(null);
   }
 
-  /** Compiles every material for the target it will be drawn to. */
-  compile(): void {
+  /** Compiles every material in the scene, or only in `part` of it, for the target it will be drawn to. */
+  compile(part: THREE.Object3D = this.scene): void {
     this.renderer.setRenderTarget(this.post?.scene ?? null);
-    this.renderer.compile(this.scene, this.camera);
+    this.renderer.compile(part, this.camera, this.scene);
     this.renderer.setRenderTarget(null);
   }
 

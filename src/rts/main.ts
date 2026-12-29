@@ -668,10 +668,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   const rain = weather().rain ? new Rain(preset === 'ultra' ? 9000 : preset === 'high' ? 5000 : preset === 'low' ? 2800 : 1400, weather().smokeLight) : null;
   if (rain) view.scene.add(rain.lines);
   const collapsed: [number, number][] = [];
-  world.onCollapse = (x, y, z, w, d, h) => {
-    effects.collapse(x, y, z, w, d, h);
-    collapsed.push([x, z]);
-  };
+  world.onCollapse = (x, z) => collapsed.push([x, z]);
+  world.onRubble = (x, y, z, w, d, h) => effects.collapse(x, y, z, w, d, h);
+  world.damage.fx = effects;
   const units = new UnitView(side, effects);
   if (preset === 'ultra') units.infantry.lodDistance = INFANTRY_LOD_DISTANCE_ULTRA;
   const cars = new ParkedCars(map, carDensity(preset), quality.shadows, carDistance(preset));
@@ -941,6 +940,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
     sound.ambient(sim, side, ear, weather().id, paused || menuOpen || sim.winner >= 0);
     sound.updateDroneBuzz(sim.drones, view.camera.position.x, view.camera.position.y, view.camera.position.z);
     units.handleEvents(sim.events);
+    world.syncBuildings(sim, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!);
     sim.events.length = 0;
 
     cam.apply(view.camera);
@@ -953,7 +953,6 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
     fieldWorks.update(sim, side, view.camera.position, dt);
     bases?.update(sim, side, view.camera.position, controls.mouseX >= 0 ? controls.buildPreview(controls.mouseX, controls.mouseY) : null, controls.mode === 'build' ? controls.buildKind : null);
     marks.cull(view.camera.position);
-    world.syncBuildings(sim);
     world.syncDepots(sim, side);
     grass?.update(view.camera.position, cam.tx, cam.tz, cam.ty, decals);
     decals.setFocus(cam.tx, cam.tz);
@@ -1024,11 +1023,13 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
       textures: loadedInfantryTextures(),
     });
   void world.ready.finally(() => {
+    // the first shell into a house must not stop the picture while its look is being built
+    view.compile(world.damage.samples);
     THREE.Cache.clear();
     mem();
   });
   requestAnimationFrame(loop);
-  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, decals, cars, farm, roadside, mem };
+  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, decals, cars, farm, roadside, world, mem };
 }
 
 function showEnd(end: BattleEnd): void {

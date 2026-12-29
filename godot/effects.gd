@@ -152,8 +152,8 @@ func event(e: Dictionary) -> void:
 			# vehicles.gd lets a helicopter fall first
 			if card.get("cls", "infantry") not in ["infantry", "heli"]: x.y = land.height(x.x, x.z); death(x, e.catastrophic)
 		"houseDown":
-			land.village.collapse(e)
-			if not e.get("old", false): _fall(x, e.height)
+			land.village.damage.collapse(e)
+		"houseHurt": land.village.damage.wound(e)
 		"bridgeDamaged", "bridgeDestroyed":
 			var gone: bool = e.t == "bridgeDestroyed"; land.village.bridge_state(int(e.index), "destroyed" if gone else "damaged")
 			if e.get("old", false): return
@@ -244,16 +244,10 @@ func _pall(x: Vector3, n: int, r: float, h: float) -> void:
 		var a := randf() * TAU; var o := sqrt(randf()) * r; var c := randf_range(0.5, 0.64); var v := randf_range(5, 14)
 		smoke.put(x + Vector3(cos(a) * o, randf() * h * 0.6, sin(a) * o), Vector3(cos(a) * v, rnd(1.5) + 0.5, sin(a) * v), randf_range(7, 16), randf_range(4, 8) + r * 0.2, randf_range(1.1, 2.1), Color(c, c * 0.95, c * 0.86, 0.55), 0.35, 0.8, 0.3)
 
-## A house comes down: dust rolls out from under it, then the ruin smoulders for a while.
-func _fall(x: Vector3, height: float) -> void:
-	_pall(x, 26, 6.0, height); debris(x + Vector3(0, height * 0.4, 0), 26, 9, 10, false)
-	burn(x + Vector3(rnd(2.5), 0, rnd(2.5)), randf_range(90, 150), true, 1.0, true)
-	if randf() < 0.5: burn(x + Vector3(rnd(3), 0, rnd(3)), randf_range(40, 70), false)
-
 # ---------------------------------------------------------------- every frame
 ## `dt` is time of the battle: nothing moves while it is paused.
 func update(dt: float) -> void:
-	smoke.update(dt); fire.update(dt)
+	smoke.update(dt); fire.update(dt); land.village.damage.update(dt)
 	for i in LIGHTS:
 		var l := _lights[i]
 		if l.visible: l.light_energy -= _fade[i] * maxf(dt, 0.0); l.visible = l.light_energy > 0.0
