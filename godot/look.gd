@@ -57,6 +57,13 @@ const DRAWN := {
 	"broken": '<circle cx="12" cy="12" r="4"/><path d="M12 3V7M12 17V21M3 12H7M17 12H21M6 6L8.5 8.5M15.5 15.5L18 18M18 6L15.5 8.5M8.5 15.5L6 18"/>',
 	"fuel": '<path d="M5 21V4H14V21ZM14 9L19 12V18"/>',
 	"down": '<path d="M12 4V19M6 13L12 19L18 13"/>',
+	"done": '<rect x="3" y="3" width="18" height="18"/><path d="M7 12L11 16L17 8" stroke-width="2.6"/>',
+	"failed": '<rect x="3" y="3" width="18" height="18"/><path d="M8 8L16 16M16 8L8 16" stroke-width="2.6"/>',
+	"todo": '<rect x="3" y="3" width="18" height="18"/>',
+	"dot": '<circle cx="12" cy="12" r="3.4" fill="K"/>',
+	"save": '<path d="M4 4H17L20 7V20H4ZM8 4V9H15V4M8 20V14H16V20"/>',
+	"slow": '<path d="M6 12H18M14 8L18 12L14 16"/>',
+	"detour": '<path d="M4 18V12A6 6 0 0 1 16 12V15M12 12L16 16L20 12"/>',
 }
 ## signs in the words of the rules that a letter picture may lack, and what is drawn for them
 const GLYPH := {"⌂": "house", "∅": "empty", "✸": "shooting", "▶": "going", "⏸": "hold", "⚙": "broken", "⛽": "fuel", "↓": "down"}

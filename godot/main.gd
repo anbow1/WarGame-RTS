@@ -1,7 +1,7 @@
 extends Node3D
 ## The battle on any map, with the rules in their own program (docs/PLAN-GODOT.md). Here everything is put
 ## together; choosing and ordering is in commander.gd, the panels in hud.gd.
-## For tests: -- start=pl,ru,42[,kind] [nobases] [speed=3] [after=20] [shot=file.png] [cam=x,z,distance,yaw | cam=fight,distance,yaw] [attack] [unload] [events=file.json] [quality=1] [log]
+## For tests: -- start=pl,ru,42[,kind[,weather]] or mission=m1-lipnik[,pl] [nobases] [saves=folder] [speed=3] [after=20] [shot=file.png] [cam=x,z,distance,yaw | cam=fight,distance,yaw] [attack] [unload] [events=file.json] [quality=1] [log]
 
 var rules := Rules.new()
 var battle := Battle.new()
@@ -13,10 +13,12 @@ var sounds: Sounds
 var camera: RtsCamera
 var hud: Hud
 var menu: Menu
-var sun: DirectionalLight3D
-var sky: Environment
+var weather: Weather
 var side := 0
+## whose battle it is and where to look first (Begin in src/rts/most/protocol.ts)
 var start := {}
+## the lesson of the training mission now, null outside it
+var lesson: Variant = null
 var hand: Commander
 var bases: Bases
 ## mines and positions the player knows of
@@ -24,17 +26,26 @@ var works := {}
 ## what the rules said of themselves at the start
 var hello := {}
 var over := false
+## asked of the rules after going back to the first screen: the next mission, another try, the saved game
+static var next := {}
 var _args := {}
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args(): var kv := a.split("=", true, 1); _args[kv[0]] = kv[1] if kv.size() > 1 else ""
 	get_tree().auto_accept_quit = false
 	Settings.testing = not _args.is_empty(); Settings.read(); Settings.show_full(); if _args.has("quality"): Settings.quality = int(_args.quality)
-	menu = Menu.new(); add_child(menu); menu.chosen.connect(_begin)
+	menu = Menu.new(); add_child(menu); menu.chosen.connect(_begin); menu.asks.connect(func(c: Dictionary) -> void: rules.send(c))
 	add_child(battle); add_child(rules)
 	rules.hello.connect(func(info: Dictionary) -> void:
-		hello = info; Look.symbols = info.symbols; battle.step = 1.0 / float(info.hz); menu.tell_kinds(info.kinds)
-		if _args.has("start"): var s: PackedStringArray = _args.start.split(","); _begin({"k": "start", "player": s[0], "enemy": s[1], "seed": int(s[2]), "difficulty": 1.0, "bases": not _args.has("nobases"), "kind": s[3] if s.size() > 3 else "meeting"}))
+		hello = info; Look.symbols = info.symbols; battle.step = 1.0 / float(info.hz); menu.tell(info)
+		if _args.has("start"): _begin(_asked(_args.start.split(",")))
+		elif _args.has("mission"): var m: PackedStringArray = _args.mission.split(","); _begin({"k": "mission", "id": m[0], "faction": m[1] if m.size() > 1 else "pl", "difficulty": "normal"})
+		elif next.get("k") in ["mission", "load"]: _begin(next)
+		else: rules.send(next if not next.is_empty() else {"k": "home"})
+		next = {})
+	rules.begin_came.connect(func(b: Dictionary) -> void: start = b; side = int(b.side))
+	rules.screen_came.connect(func(s: Dictionary) -> void: (hud if hud else menu).show_screen(s))
+	rules.lesson_came.connect(func(l: Variant) -> void: lesson = l; if hud: hud.show_lesson(l))
 	rules.map_came.connect(_build)
 	rules.cards_came.connect(battle.add_cards); rules.state_came.connect(battle.add_state); rules.panel_came.connect(_panel)
 	rules.events_came.connect(_events); rules.failed.connect(_failed)
@@ -42,16 +53,20 @@ func _ready() -> void:
 	rules.mix_came.connect(func(m: Dictionary) -> void: if sounds: sounds.mix = m)
 	rules.chosen_came.connect(func(c: Dictionary) -> void: battle.chosen = c)
 	rules.works_came.connect(func(w: Dictionary) -> void: works = w; if bases: bases.show_works(w))
+	if _args.has("saves"): rules.saves = _args.saves
 	if not rules.start(): _failed("Brakuje programu zasad obok gry:\n" + Rules.program_path())
 
-func _begin(s: Dictionary) -> void:
-	start = s; side = 1 if s.player == "ru" else 0
+# start=player,enemy,number of the map,kind of battle,weather
+func _asked(s: PackedStringArray) -> Dictionary:
+	return {"k": "start", "player": s[0], "enemy": s[1], "seed": int(s[2]), "difficulty": 1.0, "bases": not _args.has("nobases"), "kind": s[3] if s.size() > 3 else "meeting", "weather": s[4] if s.size() > 4 else "fair"}
+
+func _begin(command: Dictionary) -> void:
 	# nothing moves until the map is drawn
-	menu.say("Przygotowuję mapę…"); rules.send(s); rules.send({"k": "pause", "on": true})
+	menu.say("Przygotowuję pole walki…"); rules.send(command); rules.send({"k": "pause", "on": true})
 
 func _failed(text: String) -> void:
 	push_error(text)
-	if hud: over = true; hud.notice("Bitwa przerwana", [text])
+	if hud: over = true; hud.notice("Bitwa przerwana", text)
 	else: menu.say(text)
 	if _args.has("shot"): _quit()
 
@@ -62,22 +77,25 @@ func _notification(what: int) -> void:
 
 func _build(header: Dictionary, data: PackedByteArray) -> void:
 	var t0 := Time.get_ticks_msec()
-	_light(); land = Land.new(); add_child(land); land.build(header, data)
+	weather = Weather.new(); add_child(weather); weather.setup(hello.weathers, start.weather); land = Land.new(); add_child(land); land.build(header, data)
 	effects = Effects.new(); units = Units.new(); effects.battle = battle; effects.land = land; land.village.battle = battle; effects.units = units
 	traces = Marks.new(); traces.land = land; traces.battle = battle; add_child(traces); traces.build(); effects.marks = traces
-	units.battle = battle; units.land = land; units.effects = effects; units.west = start.player if side == 0 else start.enemy
+	units.battle = battle; units.land = land; units.effects = effects; units.west = start.factions[0]
 	add_child(effects); add_child(units); units.build(hello.clips)
 	sounds = Sounds.new(); add_child(sounds); sounds.setup(hello.sounds, _args.has("shot")); sounds.rules = rules
-	camera = RtsCamera.new(); camera.land = land; add_child(camera); camera.current = true
+	camera = RtsCamera.new(); camera.land = land; if start.area != null: camera.area = Rect2(start.area.x0, start.area.z0, start.area.x1 - start.area.x0, start.area.z1 - start.area.z0); land.show_area(camera.area)
+	add_child(camera); camera.current = true
 	bases = Bases.new(); bases.battle = battle; bases.land = land; bases.marks = traces; add_child(bases); bases.build(hello)
 	if not works.is_empty(): bases.show_works(works)
-	hud = Hud.new(); hud.game = self; hand = Commander.new(); hand.setup(self); hud.hand = hand; add_child(hand); add_child(hud); hud.setup(hello.shop[start.player])
-	hud.to_menu.connect(_menu); hud.shop.bought.connect(func(id: String) -> void: rules.send({"k": "buy", "pkg": id}))
-	rules.send({"k": "pause", "on": false}); menu.queue_free(); apply()
+	hud = Hud.new(); hud.game = self; hand = Commander.new(); hand.setup(self); hud.hand = hand; add_child(hand); add_child(hud); hud.setup(start.shop)
+	hud.to_menu.connect(go_on); hud.shop.bought.connect(func(id: String) -> void: rules.send({"k": "buy", "pkg": id}))
+	for line: String in start.news: hud.news(line)
+	weather.effects = effects; weather.camera = camera; weather.sounds = sounds; rules.send({"k": "pause", "on": false}); menu.queue_free(); menu = null; apply()
 	if _args.has("speed"): rules.send({"k": "speed", "v": float(_args.speed)})
 	print("map built in %d ms" % (Time.get_ticks_msec() - t0))
 
-func _menu() -> void: rules.stop(); get_tree().reload_current_scene()
+## Leaves the battle; `what` is asked of the rules next: {} for the first screen.
+func go_on(what := {}) -> void: next = what; rules.stop(); get_tree().reload_current_scene()
 ## The settings have changed.
 func apply() -> void: quality(Settings.quality); sounds.loudness(Settings.volume); camera.edge_scroll = Settings.edge and not _args.has("shot")
 
@@ -85,12 +103,8 @@ func _panel(p: Dictionary) -> void:
 	battle.add_panel(p)
 	if not hud: return
 	hud.update_panel(p); bases.show_bases(p.depots)
-	if int(p.winner) >= 0 and not over: over = true; hud.notice("Zwycięstwo" if int(p.winner) == side else "Porażka", _account(p))
-
-## What the battle came to.
-func _account(p: Dictionary) -> PackedStringArray:
-	var s: Variant = p.siege; var out := PackedStringArray(["Czas bitwy: %s" % Hud.clock(p.time), "Zniszczone jednostki wroga: %d" % int(p.kills), "Straty własne: %d" % int(p.losses)])
-	out.append("Punkty zwycięstwa: %d do %d" % [int(p.victory[side]), int(p.victory[1 - side])] if s == null else "Miejscowości w rękach napastnika: %d z %d" % [int(s.held), s.defended.size()]); return out
+	# the account of it comes in a message of its own
+	if int(p.winner) >= 0: over = true
 
 func _events(list: Array) -> void:
 	if not effects: return
@@ -103,24 +117,24 @@ func _events(list: Array) -> void:
 		else: effects.event(e)
 		sounds.event(e)
 
-func _light() -> void:
-	sun = DirectionalLight3D.new(); add_child(sun); sun.look_at_from_position(Vector3(-0.52, 0.62, 0.38), Vector3.ZERO)
-	sun.light_color = Color(1.0, 0.93, 0.82); sun.light_energy = 2.4; sun.shadow_enabled = true; sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS; sun.directional_shadow_max_distance = 900
-	sun.directional_shadow_split_1 = 0.06; sun.directional_shadow_split_2 = 0.18; sun.directional_shadow_split_3 = 0.45; sun.directional_shadow_blend_splits = true; sun.light_angular_distance = 0.5; sun.shadow_normal_bias = 1.4
-	sky = Environment.new(); var we := WorldEnvironment.new(); we.environment = sky; add_child(we)
-	var m := ShaderMaterial.new(); m.shader = load("res://sky.gdshader"); var s := Sky.new(); s.sky_material = m; s.radiance_size = Sky.RADIANCE_SIZE_256
-	sky.background_mode = Environment.BG_SKY; sky.sky = s; sky.ambient_light_source = Environment.AMBIENT_SOURCE_SKY; sky.tonemap_mode = Environment.TONE_MAPPER_ACES
-	sky.fog_enabled = true; sky.fog_density = 0.00005; sky.fog_light_color = Color(0.62, 0.7, 0.8); sky.fog_aerial_perspective = 0.3; sky.fog_sun_scatter = 0.15; sky.fog_sky_affect = 0.0
-	sky.adjustment_enabled = true; sky.adjustment_contrast = 1.05; sky.adjustment_saturation = 1.08
-
 func quality(q: int) -> void:
 	var i := clampi(q, 1, 3) - 1; var v := get_viewport()
-	sky.tonemap_exposure = [0.72, 0.75, 0.62][i]; sky.ambient_light_energy = [1.2, 1.2, 1.15][i]
+	var sky := weather.sky; weather.quality(q)
 	sky.ssao_enabled = i >= 1; sky.ssao_radius = 2.2; sky.ssao_intensity = 2.0; sky.ssil_enabled = i >= 2
 	sky.sdfgi_enabled = i >= 2; sky.sdfgi_use_occlusion = true; sky.sdfgi_min_cell_size = 0.8; sky.sdfgi_energy = 1.1
 	sky.glow_enabled = i >= 1; sky.glow_intensity = 0.55; sky.glow_bloom = 0.03; sky.glow_hdr_threshold = 1.3
 	v.scaling_3d_scale = [0.67, 1.0, 1.0][i]; v.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][i]; v.mesh_lod_threshold = [1.0, 0.5, 0.1][i]; v.texture_mipmap_bias = -0.25
 	var far: float = [0.5, 0.8, 1.0][i]; RenderingServer.global_shader_parameter_set("lod_g", far); land.forest.detail(far); land.village.detail(far); land.grass.detail(q); units.men.full = [120.0, 200.0, 320.0][i]; effects.amount = [0.5, 1.0, 1.7][i]
+
+## Where the camera looks, as the rules keep it.
+func view() -> Dictionary: return {"x": camera.target.x, "z": camera.target.z, "dist": camera.distance, "yaw": camera.yaw, "tilt": camera.tilt}
+func save() -> void: rules.send({"k": "save", "cam": view()})
+
+var _taught := 0.0
+# the lessons look at the camera and at what the player does
+func _teach(dt: float) -> void:
+	_taught -= dt
+	if start.training and _taught <= 0.0 and not hud.asking(): _taught = 0.1; rules.send({"k": "look", "cam": view(), "groups": hand.groups.size()})
 
 var _placed := false
 func _process(dt: float) -> void:
@@ -134,7 +148,7 @@ func _process(dt: float) -> void:
 	camera.update(dt, not hud.asking()); effects.eye = camera.global_position; land.forest.follow(camera.global_position, camera.global_position.y - land.height(camera.global_position.x, camera.global_position.z), _args.has("shot"))
 	units.update(dt, camera); land.village.update(dt); land.grass.follow(camera.global_position); effects.update(dt * battle.speed); traces.update()
 	sounds.listen(camera, land, battle.speed == 0.0 or over, dt)
-	hand.update(dt); bases.show_cursor(hand.build, hand.aim if hand.mode == "build" else null); bases.show_land(hand.land if hand.mode == "build" and hand.land.get("kind") == hand.build else {})
+	weather.update(dt, battle.speed); _teach(dt); hand.update(dt); bases.show_cursor(hand.build, hand.aim if hand.mode == "build" else null); bases.show_land(hand.land if hand.mode == "build" and hand.land.get("kind") == hand.build else {})
 	hud.update(dt)
 	if _args.has("shot") and battle.clock >= float(_args.get("after", "5")): _args.erase("shot"); _photo()
 
@@ -153,6 +167,8 @@ func _photo() -> void:
 # over the player's own units, looking at the enemy
 func _first_look() -> void:
 	if _args.has("cam"): _test_look(_args.cam.split(",")); return
+	var v: Dictionary = start.view
+	if start.mission != null or start.loaded: camera.look_at_place(Vector3(v.x, 0, v.z), v.dist); camera.yaw = v.yaw; camera.tilt = v.tilt; return
 	# the thickest group of them
 	var mine := battle.unit_ids().filter(func(id: int) -> bool: return battle.is_mine(id, side)); var best := Vector3.ZERO; var most := 0
 	for a: int in mine:

@@ -72,7 +72,16 @@ func _draw() -> void:
 	var b: Battle = game.battle; var h: float = game.land.half
 	draw_rect(Rect2(Vector2.ZERO, size), Color("0b0e0a")); draw_texture_rect(game.land.ground_picture, Rect2(spot(-h, -h), Vector2.ONE * h * 2 * _k()), false, Color(1.25, 1.25, 1.2)); draw_texture_rect(relief, Rect2(spot(-h, -h), Vector2.ONE * h * 2 * _k()), false)
 	for road: Array in game.land.info.roads: _line(road, Color(0.85, 0.8, 0.62, 0.55), 1.6 if big else 1.0)
+	var area: Rect2 = game.camera.area
+	if area.has_area():
+		var a := Rect2(spot(area.position.x, area.position.y), area.size * _k())
+		for q: Rect2 in [Rect2(0, 0, size.x, a.position.y), Rect2(0, a.end.y, size.x, size.y - a.end.y), Rect2(0, a.position.y, a.position.x, a.size.y), Rect2(a.end.x, a.position.y, size.x - a.end.x, a.size.y)]: if q.size.x > 0 and q.size.y > 0: draw_rect(q, Color(0, 0, 0, 0.45))
+		draw_rect(a, Color(1, 0.76, 0.35, 0.9), false, 1.5)
 	if not b.ready_to_draw(): return
+	var mission: Variant = b.panel.get("mission")
+	if mission != null: for c: Dictionary in mission.columns: var col := Signs.column_colour(c); _line(c.way, Color(col, 0.7), 1.6); draw_arc(spot(c.x, c.z), maxf(4.0, c.r * _k()), 0, TAU, 24, col, 1.6, true)
+	var lesson: Variant = game.lesson
+	if lesson != null and lesson.mark != null: draw_arc(spot(lesson.mark.x, lesson.mark.z), maxf(6.0, lesson.mark.r * _k()), 0, TAU, 24, Look.GOLD, 2.0, true)
 	var known := hand.chosen(); var kind: String = game.hud.signs.ranges()
 	for o: Dictionary in b.panel.get("objectives", []):
 		var col := Look.side(int(o.owner), game.side); draw_arc(spot(o.x, o.z), maxf(5.0, o.r * _k()), 0, TAU, 28, col, 1.6, true)

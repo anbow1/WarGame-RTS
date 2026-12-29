@@ -13,6 +13,8 @@ var yaw := 0.0
 ## how much lower (-) or higher (+) it looks than usual (rad)
 var tilt := 0.0
 var edge_scroll := true
+## the ground of a mission: the view stays within 150 m of it; empty on the whole map
+var area := Rect2()
 var _goal := 900.0
 ## the ground point that stays under the cursor while zooming
 var _hold := Vector3.INF
@@ -67,7 +69,9 @@ func update(dt: float, keys: bool) -> void:
 
 func _place() -> void:
 	var lim := land.half - 60.0
-	target.x = clampf(target.x, -lim, lim); target.z = clampf(target.z, -lim, lim); target.y = land.height(target.x, target.z)
+	var free := Rect2(-lim, -lim, lim * 2, lim * 2)
+	if area.has_area(): free = free.intersection(area.grow(150))
+	target.x = clampf(target.x, free.position.x, free.end.x); target.z = clampf(target.z, free.position.y, free.end.y); target.y = land.height(target.x, target.z)
 	# from the side close up, almost straight down from afar
 	var t := clampf(log(distance / NEAR) / log(FAR / NEAR), 0.0, 1.0)
 	var pitch := clampf(lerpf(0.28, 0.72, smoothstep(0.0, 0.42, t)) + t * 0.62 + tilt, 0.06, 1.5)

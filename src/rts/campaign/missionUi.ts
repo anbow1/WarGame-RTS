@@ -1,6 +1,6 @@
 // Pure UI helpers for campaign briefing, mission HUD panel, and area overlay geometry.
 
-import { AIRSTRIKE, type Faction, FACTION_NAME, MISSION_JETS, type MissionJetId, type Side, SPEC, type UnitKey } from '../config';
+import { ECONOMY, AIRSTRIKE, type Faction, FACTION_NAME, MISSION_JETS, type MissionJetId, type Side, SPEC, type UnitKey } from '../config';
 import { dilutedXp, RANK_NAME, RANK_XP, rankOf } from '../sim/experience';
 import { airstrikeReadyIn } from '../sim/air';
 import type { Sim } from '../sim/sim';
@@ -462,3 +462,11 @@ export function clipSegmentNearZ(a: Vec3Plain, b: Vec3Plain, nearZ: number): [Ve
   };
   return aIn ? [a, mid] : [mid, b];
 }
+
+/** How the player's convoy goes. */
+export function convoyStatus(c: { stopped: boolean; slow: boolean; detour: boolean }): string {
+  return `${c.stopped ? 'Zatrzymany' : c.slow ? 'Wolno' : 'Jazda'}${c.detour ? ' · Objazd' : ''}`;
+}
+
+/** Points the player gets every 10 s in the mission. */
+export const missionIncome = (sim: Sim): number => (missionById(sim.mission?.defId ?? '')?.player.income ? ECONOMY.baseIncome : 0);

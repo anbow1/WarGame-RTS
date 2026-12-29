@@ -17,6 +17,7 @@ import { clampFuel } from './fuel';
 import { BattleGroup } from './groups';
 import { Projectile } from './projectiles';
 import type { Siege } from './siege';
+import type { StorageLike } from '../campaign/campaignSave';
 import { Sim } from './sim';
 import { Unit } from './unit';
 import { parseWeather } from './weatherRules';
@@ -222,18 +223,28 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   return { sim, ai };
 }
 
-export function storeSave(data: SaveData): boolean {
+function browserStorage(): StorageLike | null {
   try {
-    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeSave(data: SaveData, storage = browserStorage()): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(SAVE_KEY, JSON.stringify(data));
     return true;
   } catch {
     return false;
   }
 }
 
-export function readSave(): SaveData | null {
+export function readSave(storage = browserStorage()): SaveData | null {
+  if (!storage) return null;
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = storage.getItem(SAVE_KEY);
     if (!raw) return null;
     const d = JSON.parse(raw) as SaveData;
     return d.version === VERSION || d.version === 4 ? d : null;

@@ -80,6 +80,10 @@ func _cue(c: Array, e: Dictionary, at_once: bool) -> void:
 	_last[n] = _now + wait; played[c[0]] = int(played.get(c[0], 0)) + 1
 	_coming.append([_now + wait, _songs[n], at, loud, c[2] * randf_range(1.0 - g.vary, 1.0 + g.vary), _bus(d), int(g.rank)])
 
+func thunder(loud: float) -> void:
+	played["thunder"] = int(played.get("thunder", 0)) + 1; var side := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized() * 300.0
+	_coming.append([_now, _songs[_info.shots.thunder.pick_random()], _ear * Vector3(1, 0, 1) + side, _info.groups.thunder.gain * loud * randf_range(0.6, 1.0), randf_range(0.85, 1.05), "Air2", 3])
+
 ## The falling whistle of a shell in its last two seconds.
 func _fall(e: Dictionary) -> void:
 	var d := Vector3(e.x - _ear.x, _ear.y, e.z - _ear.z).length(); var loud: float = minf(1.0, 220.0 / maxf(60.0, d)) * 0.18 * e.size

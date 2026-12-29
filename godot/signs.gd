@@ -48,7 +48,7 @@ func _corners(list: Array) -> Array: return (list + [list[0]]).map(func(q: Array
 func _draw() -> void:
 	_b = game.battle; _cam = game.camera; _land = game.land
 	if not _b.ready_to_draw(): return
-	_places(); _bases(); _houses(); _fields(); _ghosts(); _orders(); _units(); _drones()
+	_ground_of_mission(); _places(); _bases(); _houses(); _fields(); _ghosts(); _orders(); _units(); _drones()
 	for m: Dictionary in hand.marks:
 		var k: float = m.left / 1.5; var p := _on(Vector3(m.x, ground(m.x, m.z), m.z))
 		if p.is_finite(): draw_arc(p, 6 + (1.0 - k) * 20, 0, TAU, 28, mark_colour(m.kind, k), 2.0, true)
@@ -58,6 +58,27 @@ func _draw() -> void:
 		if p.is_finite(): draw_texture_rect(Look.icon("rally", Look.GOLD), Rect2(p - Vector2(7, 22), Vector2(24, 24)), false); Look.centred(self, p + Vector2(0, 14), "Zbiórka", 11, Look.GOLD)
 	if hand.box.size != Vector2.ZERO: var r := hand.box.abs(); draw_rect(r, Color(0.59, 1, 0.63, 0.08)); draw_rect(r, Color(0.59, 1, 0.63, 0.9), false, 1.0)
 	_front(); _cursor()
+
+# The edge of a mission's ground, the ways of convoys, and what the lesson points at.
+func _ground_of_mission() -> void:
+	var a := _cam.area
+	if a.has_area(): _way(_edge(a), 3.0, Color(1, 0.76, 0.35, 0.8), 2.0, 11.0)
+	var m: Variant = _b.panel.get("mission")
+	if m != null:
+		for c: Dictionary in m.columns:
+			var col := column_colour(c); _way(c.way.map(func(q: Array) -> Vector2: return Vector2(q[0], q[1])), 2.0, Color(col, 0.55), 2.0, 9.0); _ring(c.x, c.z, c.r, Color(col, 0.75), 2.0, 8.0)
+			var p := _on(Vector3(c.x, ground(c.x, c.z) + 28, c.z))
+			if p.is_finite(): var w := ThemeDB.fallback_font.get_string_size(c.label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x + 16; draw_rect(Rect2(p - Vector2(w / 2, 42), Vector2(w, 21)), Color(0.04, 0.055, 0.047, 0.72)); Look.centred(self, p - Vector2(0, 27), c.label, 13, col)
+	var l: Variant = game.lesson
+	if l != null and l.mark != null:
+		var k := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.005); _ring(l.mark.x, l.mark.z, l.mark.r + k * 2.0, Color(1, 0.85, 0.3, 0.6 + 0.4 * k), 3.0)
+		var p := _on(Vector3(l.mark.x, ground(l.mark.x, l.mark.z) + 6, l.mark.z)); if p.is_finite(): draw_texture_rect(Look.icon("down", Look.GOLD), Rect2(p - Vector2(15, 48 + 8 * k), Vector2(30, 30)), false)
+
+static func column_colour(c: Dictionary) -> Color: return Color("ff9080") if c.foe else (Color("ffc85a") if c.detour else Color("80e0a8"))
+static func _edge(a: Rect2) -> Array:
+	var out := []; var c := [a.position, Vector2(a.end.x, a.position.y), a.end, Vector2(a.position.x, a.end.y), a.position]
+	for i in 4: for k in 24: out.append((c[i] as Vector2).lerp(c[i + 1], k / 24.0))
+	out.append(a.position); return out
 
 func _places() -> void:
 	var taken := []; var known := {}; var eye := _cam.global_position; var high := maxf(1.0, eye.y - ground(eye.x, eye.z)); var siege: Variant = _b.panel.get("siege")

@@ -75,7 +75,7 @@ func _choice() -> void:
 	key(KEY_1, false, true); check("a squad has its button", await until(func() -> bool: return g.hud._squads.get_child_count() > 1, 3)); key(KEY_ESCAPE); await frames(2); check("Escape lets go", h.selected.is_empty()); press(g.hud._squads.get_child(0)); check("the button chooses the squad", h.selected.has(id)); h.clear()
 
 func _engineers() -> void:
-	var id := -1; var pkg: String = g.hello.shop[g.start.player].filter(func(p: Dictionary) -> bool: return String(p.label).contains("Saperzy"))[0].id
+	var id := -1; var pkg: String = g.start.shop.filter(func(p: Dictionary) -> bool: return String(p.label).contains("Saperzy"))[0].id
 	check("points for engineers", await until(func() -> bool: return panel().points >= 95, 25))
 	for b in g.hud.shop._army.get_children(): if b is Button and b.text.contains("Saperzy"): press(b)
 	check("bought (%s)" % pkg, await until(func() -> bool: return not panel().queue.is_empty(), 3))
@@ -109,4 +109,4 @@ func _map() -> void:
 func _menu() -> void:
 	key(KEY_ESCAPE); check("the menu opens and the battle waits", g.hud.asking() and await until(func() -> bool: return g.battle.speed == 0.0, 3)); g.hud.ask_keys(); await frames(2); key(KEY_ESCAPE); check("the battle goes on", not g.hud.asking() and await until(func() -> bool: return g.battle.speed > 0.0, 3))
 	Settings.quality = 1; g.apply(); check("settings take hold", g.get_viewport().scaling_3d_scale < 0.9)
-	var end := panel().duplicate(true); end.winner = g.side; g._panel(end); await frames(2); check("the end is told", g.over and g.hud.asking())
+	g.hud.show_screen({"s": "end", "campaign": null, "mission": null, "end": {"title": "Zwycięstwo", "won": true, "text": "Tekst", "objectives": [], "stats": [["Czas", "1:00"]], "more": "", "points": [], "carry": null, "done": "", "next": "none"}}); check("the end is told", await until(func() -> bool: return g.over and g.hud.asking(), 3))

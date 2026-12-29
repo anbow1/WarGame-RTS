@@ -2,7 +2,8 @@ class_name Hud extends CanvasLayer
 ## The panels of the battle, put together: points and time, messages, small and big map, unit bar, orders,
 ## shop, and what covers the whole screen: the menu of the game and the end of the battle.
 
-signal to_menu()
+## Leaves the battle; `what` is asked of the rules next ({} for the first screen).
+signal to_menu(what: Dictionary)
 
 const KEYS := [
 	["Lewy przycisk", "wybierz; dwa razy: wszystkie takie; trzy razy: wszystkie na ekranie"], ["Lewy, przeciągnięcie", "ramka (Alt: bez całych zgrupowań)"], ["Shift / Ctrl + lewy", "dodaj / odejmij"],
@@ -31,6 +32,20 @@ var _rate: Label
 var _speeds := {}
 var _pause: Button
 var _news: BoxContainer
+var _task: PanelContainer
+var _task_list: BoxContainer
+var _task_text := ""
+var _convoy: BoxContainer
+var _convoy_buttons := {}
+var _folded := false
+var _lesson: PanelContainer
+var _lesson_parts := {}
+## what the lesson is about, lit up
+var _lit: Array[Control] = []
+var _glow: Control
+## in the menu of the game: the saved game and what came of saving
+var _saved: Label
+var _load: Button
 var _squads: BoxContainer
 var _squads_text := ""
 var _cover: Control
@@ -42,7 +57,8 @@ func setup(list: Array) -> void:
 	_root = Control.new(); _root.set_anchors_preset(Control.PRESET_FULL_RECT); _root.mouse_filter = Control.MOUSE_FILTER_IGNORE; _root.theme = Look.theme(); _root.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS; add_child(_root)
 	signs = Signs.new(); signs.game = game; signs.hand = hand; _root.add_child(signs); _top()
 	_rate = Look.label("", 11, Color(Look.SOFT, 0.8), true); _rate.position = Vector2(12, 8); _root.add_child(_rate)
-	_news = Look.box(true, 3); _news.position = Vector2(12, 30); _news.custom_minimum_size.x = 400; _news.mouse_filter = Control.MOUSE_FILTER_IGNORE; _root.add_child(_news)
+	var left := Look.box(true, 8); left.position = Vector2(12, 30); left.mouse_filter = Control.MOUSE_FILTER_IGNORE; _root.add_child(left); _mission(left); _school(left)
+	_news = Look.box(true, 3); _news.custom_minimum_size.x = 400; _news.mouse_filter = Control.MOUSE_FILTER_IGNORE; left.add_child(_news)
 	shop = Shop.new(); shop.game = game; shop.hand = hand; shop.setup(list); shop.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT); shop.grow_horizontal = Control.GROW_DIRECTION_BEGIN; shop.offset_right = -8; shop.offset_top = 8; _root.add_child(shop); _panels.append(shop)
 	var relief := Minimap.picture(game.land); map = _map(false); map.size = Vector2(220, 220); map.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_KEEP_SIZE, 8)
 	var low := Look.box(true, 5); low.set_anchors_preset(Control.PRESET_BOTTOM_WIDE); low.offset_left = 236; low.offset_right = -278; low.offset_bottom = -8; low.offset_top = -8; low.grow_vertical = Control.GROW_DIRECTION_BEGIN; low.mouse_filter = Control.MOUSE_FILTER_IGNORE; _root.add_child(low)
@@ -50,8 +66,58 @@ func setup(list: Array) -> void:
 	orders = OrdersPanel.new(); orders.game = game; orders.hand = hand; orders.size_flags_horizontal = Control.SIZE_EXPAND_FILL; low.add_child(orders); _panels.append(orders)
 	bar = UnitBar.new(); bar.game = game; bar.hand = hand; low.add_child(bar); _panels.append(bar)
 	big_map = _map(true); map.relief = relief; big_map.relief = relief; big_map.visible = false; big_map.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); big_map.offset_left = 236; big_map.offset_right = -278; big_map.offset_top = 74; _root.move_child(big_map, low.get_index()); low.resized.connect(func() -> void: big_map.offset_bottom = -low.size.y - 14)
+	_glow = Control.new(); _glow.set_anchors_preset(Control.PRESET_FULL_RECT); _glow.mouse_filter = Control.MOUSE_FILTER_IGNORE; _glow.draw.connect(_light_up); _root.add_child(_glow)
 
 func _map(big: bool) -> Minimap: var m := Minimap.new(); m.game = game; m.hand = hand; m.big = big; _root.add_child(m); _panels.append(m); return m
+
+# The tasks of a mission; a click on its name folds them.
+func _mission(to: Control) -> void:
+	_task = PanelContainer.new(); _task.custom_minimum_size.x = 330; _task.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; _task.visible = false; to.add_child(_task); _panels.append(_task); var v := Look.box(true, 6); _task.add_child(v)
+	_task_list = Look.box(true, 5); _task_list.mouse_filter = Control.MOUSE_FILTER_PASS; v.add_child(_task_list); _task.gui_input.connect(func(e: InputEvent) -> void: if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and e.position.y < 34: _folded = not _folded; _task_text = "")
+	_convoy = Look.box(true, 4); v.add_child(_convoy); var row := Look.box(false, 4); _convoy.add_child(Look.label("", 13, Look.GOLD)); _convoy.add_child(row)
+	for q: Array in [["go", "Jedź", "play"], ["slow", "Wolno", "slow"], ["stop", "Stój", "stop"], ["detour", "Objazd", "detour"]]: var b := Look.button(q[1], func() -> void: game.rules.send({"k": "convoy", "act": q[0]}), q[2]); b.toggle_mode = true; b.add_theme_font_size_override("font_size", 13); row.add_child(b); _convoy_buttons[q[0]] = b
+
+func _show_mission(m: Variant) -> void:
+	_task.visible = m != null and not game.start.training
+	if m == null: return
+	var c: Variant = m.convoy; _convoy.visible = c != null
+	if c != null: Look.say(_convoy.get_child(0), "Konwój: %s" % c.text); for k: String in _convoy_buttons: _convoy_buttons[k].set_pressed_no_signal({"go": not c.stopped and not c.slow, "slow": c.slow and not c.stopped, "stop": c.stopped, "detour": c.detour}[k])
+	var text := JSON.stringify([m.title, m.objectives, m.notes, _folded])
+	if text == _task_text: return
+	_task_text = text
+	for l in _task_list.get_children(): _task_list.remove_child(l); l.queue_free()
+	var name_ := Look.label(m.title, 16, Look.GOLD); name_.tooltip_text = "Klik zwija albo rozwija"; _task_list.add_child(name_)
+	if not _folded:
+		Screens.tasks(_task_list, m.objectives, 14)
+		for n: String in m.notes: _task_list.add_child(Look.label(n, 13, Look.SOFT))
+
+
+func _school(to: Control) -> void:
+	_lesson = PanelContainer.new(); _lesson.custom_minimum_size.x = 400; _lesson.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN; _lesson.visible = false; to.add_child(_lesson); _panels.append(_lesson); var v := Look.box(true, 6); _lesson.add_child(v)
+	var step := Look.label("", 13, Look.SOFT); var title := Look.label("", 20, Look.GOLD); var text := Screens.text("", 15); text.custom_minimum_size.x = 370
+	var bar_ := ProgressBar.new(); bar_.show_percentage = false; bar_.custom_minimum_size.y = 6; bar_.add_theme_stylebox_override("background", Look.flat(Color("222820"), Color("444444"), 0)); bar_.add_theme_stylebox_override("fill", Look.flat(Look.GOOD, Look.GOOD, 0))
+	var skip := Look.button("Pomiń krok", func() -> void: game.rules.send({"k": "skip"})); skip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	for c: Control in [step, title, text, bar_, skip]: v.add_child(c)
+	_lesson_parts = {"step": step, "title": title, "text": text, "bar": bar_, "skip": skip}
+
+## The lesson of the training; null when they are over.
+func show_lesson(l: Variant) -> void:
+	_lesson.visible = l != null; _lit.clear()
+	if l == null: return
+	var p := _lesson_parts; p.step.text = "Krok %d z %d" % [int(l.step), int(l.total)]; p.title.text = l.title + ("  (zrobione)" if l.praise else ""); p.title.add_theme_color_override("font_color", Look.GOOD if l.praise else Look.GOLD); p.text.text = l.text
+	p.bar.value = 100.0 * (l.step - (0 if l.praise else 1)) / l.total; p.skip.visible = l.skippable and not l.praise
+	if l.praise: return
+	for id: String in l.hud:
+		match id:
+			"btn-pause": _lit.append(_pause)
+			"clock": _lit.append_array(_speeds.values())
+			"ctrl-groups": _lit.append(_squads)
+			"shop": _lit.append(shop)
+			_: _lit.append(orders.buttons[id.trim_prefix("cmd-")])
+
+func _light_up() -> void:
+	var k := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
+	for c in _lit: if c.is_visible_in_tree() and c.size.x > 0: _glow.draw_rect(c.get_global_rect().grow(3 + 2 * k), Color(1, 0.85, 0.3, 0.55 + 0.45 * k), false, 3.0)
 
 func _top() -> void:
 	var top := PanelContainer.new(); top.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP); top.grow_horizontal = Control.GROW_DIRECTION_BOTH; top.offset_top = 6; _root.add_child(top); _panels.append(top)
@@ -85,6 +151,10 @@ func news(text: String, at := Vector3.INF) -> void:
 	get_tree().create_timer(10.0).timeout.connect(func() -> void: if is_instance_valid(l): l.queue_free())
 
 func update_panel(p: Dictionary) -> void:
+	_show_mission(p.mission)
+	if p.mission != null:
+		for c: Control in _score + _bars: c.visible = false
+		Look.say(_sub, "%d PD" % int(p.points) + ("  (+%d co 10 s)" % int(p.income) if p.income > 0 else "")); shop.update(p); return
 	var me: int = game.side; var s: Variant = p.siege
 	for i in 2:
 		var whose := me if i == 0 else 1 - me; var name_ := "My" if i == 0 else "Wróg"
@@ -102,6 +172,7 @@ func update(dt: float) -> void:
 	Look.say(_rate, "%d kl/s, %s, jakość %d (F1-F3)" % [Engine.get_frames_per_second(), RenderingServer.get_video_adapter_name(), Settings.quality]); var b: Battle = game.battle; Look.say(_clock, clock(b.clock)); _pause.icon = Look.icon("play" if b.speed == 0.0 else "pause")
 	for v: float in _speeds: _speeds[v].set_pressed_no_signal(is_equal_approx(b.speed, v))
 	signs.queue_redraw()
+	if game.lesson != null: _glow.queue_redraw()
 	if map_open(): big_map.queue_redraw()
 	# the rest changes slowly: ten times a second is enough, and at once when another unit is chosen
 	_wait -= dt; var now := hand.selected.hash()
@@ -126,6 +197,7 @@ func asking() -> bool: return _cover != null
 
 func _ask(title: String, small := "") -> BoxContainer:
 	if _cover: _cover.queue_free()
+	_saved = null; _load = null
 	_cover = ColorRect.new(); _cover.color = Color(0.02, 0.024, 0.02, 0.6); _cover.set_anchors_preset(Control.PRESET_FULL_RECT); _root.add_child(_cover)
 	var c := CenterContainer.new(); c.set_anchors_preset(Control.PRESET_FULL_RECT); _cover.add_child(c); var p := PanelContainer.new(); p.add_theme_stylebox_override("panel", Look.flat(Color(0.07, 0.086, 0.067, 0.97), Look.LINE, 24)); c.add_child(p)
 	var v := Look.box(true, 9); v.custom_minimum_size.x = 330; p.add_child(v); v.add_child(Look.label(title, 26)); if small != "": v.add_child(Look.label(small, 15, Look.SOFT))
@@ -139,7 +211,30 @@ func ask_menu() -> void:
 	if game.over: return
 	if not asking(): _was_still = game.battle.speed == 0.0; game.rules.send({"k": "pause", "on": true})
 	var v := _ask("Pauza"); v.add_child(Look.button("Wróć do gry", close, "play")); v.add_child(HSeparator.new()); v.add_child(Settings.rows(game.apply)); v.add_child(HSeparator.new())
-	v.add_child(Look.button("Mysz i klawisze", ask_keys)); v.add_child(Look.button("Menu główne", func() -> void: to_menu.emit())); v.add_child(Look.button("Wyjdź z gry", game._quit))
+	_saved = Screens.text("", 12, Look.SOFT); _load = Look.button("Wczytaj grę", func() -> void: to_menu.emit({"k": "load"}), "", "Wraca do zapisanej bitwy"); _load.disabled = true
+	v.add_child(Look.button("Zapisz grę", game.save, "save")); v.add_child(_load); v.add_child(_saved); v.add_child(HSeparator.new())
+	v.add_child(Look.button("Mysz i klawisze", ask_keys))
+	if game.start.mission != null: v.add_child(Look.button("Zacznij misję od nowa", _again))
+	v.add_child(Look.button("Menu główne", func() -> void: to_menu.emit({}))); v.add_child(Look.button("Zapisz i wyjdź z gry", func() -> void: _leaving = true; game.save())); v.add_child(Look.button("Wyjdź z gry bez zapisu", game._quit)); game.rules.send({"k": "home"})
+
+var _leaving := false
+func _again() -> void: to_menu.emit(game.start.mission.merged({"k": "mission", "retry": true}))
+
+## What the rules answer to the menu, and the account of the battle at its end.
+func show_screen(s: Dictionary) -> void:
+	match s.s:
+		"home": if _saved: _load.disabled = s.save == ""; _saved.text = "Zapis: " + s.save if s.save != "" else "Nie ma jeszcze zapisanej gry"
+		"saved":
+			if _leaving and s.ok: game._quit(); return
+			_leaving = false
+			if _saved: _saved.text = ("Zapisano: " if s.ok else "") + s.text; _load.disabled = _load.disabled and not s.ok
+		"end": game.over = true; get_tree().create_timer(0.1 if Settings.testing else 2.5).timeout.connect(_ending.bind(s))
+
+func _ending(s: Dictionary) -> void:
+	var list := [["Wyjdź z gry", game._quit], ["Menu główne", func() -> void: to_menu.emit({})]]; var e: Dictionary = s.end
+	if e.next == "retry": list.append(["Powtórz misję", _again])
+	if e.next == "refit": list.append(["Uzupełnienia", func() -> void: to_menu.emit({"k": "campaign", "id": s.campaign, "act": "go"})])
+	var v := _ask(""); v.get_child(0).queue_free(); var wide := s.mission != null; v.custom_minimum_size = Vector2(1040, 620) if wide else Vector2(520, 330); Screens.ending(v, e, list)
 
 func ask_keys() -> void:
 	var v := _ask("Mysz i klawisze"); var g := GridContainer.new(); g.columns = 4; g.add_theme_constant_override("h_separation", 16); g.add_theme_constant_override("v_separation", 7); v.add_child(g); var half := ceili(KEYS.size() / 2.0)
@@ -148,8 +243,7 @@ func ask_keys() -> void:
 
 func _unhandled_key_input(e: InputEvent) -> void: if asking() and not game.over and e.is_pressed() and e.keycode == KEY_ESCAPE: close(); get_viewport().set_input_as_handled()
 
-## A notice that ends the game.
-func notice(title: String, lines: PackedStringArray) -> void:
-	var v := _ask(title)
-	for l in lines: v.add_child(Look.label(l, 16, Look.SOFT))
-	v.add_child(Look.button("Menu główne", func() -> void: to_menu.emit())); v.add_child(Look.button("Wyjdź z gry", game._quit))
+## The battle cannot go on.
+func notice(title: String, text: String) -> void:
+	var v := _ask(title); var l := Screens.text(text, 16, Look.SOFT); l.custom_minimum_size.x = 560; v.add_child(l)
+	v.add_child(Look.button("Menu główne", func() -> void: to_menu.emit({}))); v.add_child(Look.button("Wyjdź z gry", game._quit))

@@ -3,34 +3,17 @@
 
 import * as THREE from 'three';
 import { CAMPAIGN_LAYOUT } from './campaign/campaignMap';
-import {
-  applyMissionFloor,
-  buyRefitPackage,
-  commitPreMissionSnapshot,
-  createNewCampaign,
-  needsRearm,
-  readCampaignSave,
-  rearmAllUnits,
-  rearmUnit,
-  recordMissionVictory,
-  splitLeftBehind,
-  refillUnit,
-  refitPackagesForMission,
-  repairUnit,
-  restorePreMissionSnapshot,
-  storeCampaignSave,
-  unitRearmCost,
-  infantryRefillCost,
-  vehicleRepairCost,
-} from './campaign/campaignSave';
-import { setupMission } from './campaign/mission';
-import { describeCarriedForces, describeConvoyForces, describeFixedForces, describeMissionForces, decodeRetryFlag, encodeRetryFlag, experienceLabel, formatCarriedUnitSummary, formatClock, formatEnemySupplyChanges, formatPocketCutOffLine, missionBriefing, objectiveStatusMark, parseCampaignDifficulty, parseCampFaction, parseWest, refillExperienceNote, unitAmmoFraction, campaignAiDifficulty, campaignDifficultyLabel, campaignSides } from './campaign/missionUi';
-import { campaignCatalog, campaignMissions, campaignOf, campaignTotal, missionById } from './campaign/missions';
+import { applyMissionFloor, commitPreMissionSnapshot, createNewCampaign, readCampaignSave, restorePreMissionSnapshot, storeCampaignSave } from './campaign/campaignSave';
+import { campaignAiDifficulty, decodeRetryFlag, encodeRetryFlag, objectiveStatusMark, parseCampaignDifficulty, parseCampFaction, parseWest } from './campaign/missionUi';
+import { campaignMissions, campaignOf, missionById } from './campaign/missions';
 import { factionOnSide } from './campaign/roles';
+import {
+  type BattleEnd, briefingOf, campaignMenu, describeSave, type MissionStart, missionEnd, nextMission, type RefitAct, refitAct, refitOf, settleVictory, skirmishEnd,
+} from './campaign/screens';
 import { Training } from './campaign/training';
 import { TRAINING } from './campaign/trainingMission';
 import type { CampaignDifficulty, CampaignId, CampaignSave, MissionDef, WestFaction } from './campaign/types';
-import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, START_FORCE, type UnitKey } from './config';
+import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, type UnitKey } from './config';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
 import { Decals, decalBudget } from './render/decals';
@@ -49,7 +32,7 @@ import { LightPools } from './render/lightPools';
 import { Rain } from './render/rain';
 import { parseWeather, setWeather, weather } from './render/weather';
 import { rankSvg } from './ui/unitBar';
-import { rankOf } from './sim/experience';
+import type { Rank } from './sim/experience';
 import { WEATHER_RULES } from './sim/weatherRules';
 import { computeTextureBudget, isRich, logTextureMemory, type QualityPreset } from './render/textureBudget';
 import { parseRadioMode, polishVoice, RADIO_CLIP_NAMES, RadioSound } from './render/radioSound';
@@ -62,11 +45,11 @@ import { WaterMirror } from './render/waterMirror';
 import { unitModel } from './render/unitModels';
 import { WorldView } from './render/worldView';
 import { nudgeViewport, ViewportGuard } from './ui/viewportGuard';
-import { AiCommander } from './sim/ai';
-import { setupBases } from './sim/base';
-import { attackerHolds, BATTLE_KIND_INFO, isDefender, parseBattleKind, setupSiege, SIEGE } from './sim/siege';
+import type { AiCommander } from './sim/ai';
+import { missionFight, openingView, saveMeta, skirmish } from './sim/launch';
+import { BATTLE_KIND_INFO, parseBattleKind } from './sim/siege';
 import { loadGame, mapForSave, readSave, type SaveData, saveGame, storeSave } from './sim/save';
-import { Sim } from './sim/sim';
+import type { Sim } from './sim/sim';
 import { RtsCamera } from './ui/camera';
 import { Controls } from './ui/controls';
 import { Hud } from './ui/hud';
@@ -312,83 +295,51 @@ function currentCampaign(def: MissionDef): CampaignSave | null {
   return activeCampaign?.campaign === id ? activeCampaign : readCampaignSave(undefined, id);
 }
 
+function textEl(tag: string, text: string, cls = ''): HTMLElement {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+
 function renderCampaignMenu(): void {
   const id = menuCampaign();
-  const total = campaignTotal(id);
-  const camp = readCampaignSave(undefined, id);
-  const progressEl = $('camp-progress');
+  const menu = campaignMenu(id, readCampaignSave(undefined, id));
+  $('camp-progress').textContent = menu.progress;
   const continueBtn = $<HTMLButtonElement>('btn-camp-continue');
-  const trackEl = $('camp-track');
+  continueBtn.style.display = menu.go ? '' : 'none';
+  continueBtn.disabled = menu.go?.off ?? true;
+  continueBtn.textContent = menu.go?.text ?? '';
+  continueBtn.onclick = () => {
+    const fresh = readCampaignSave(undefined, id);
+    if (!fresh || fresh.phase === 'complete') return;
+    activeCampaign = fresh;
+    if (fresh.phase === 'refit') openRefit(fresh);
+    else openBriefing(nextMission(fresh) ?? campaignMissions(id)[0]!, fresh.faction, fresh.difficulty, fresh, false);
+  };
 
-  if (camp) {
-    if (camp.phase === 'complete') {
-      const more = camp.completedMissions.length < total ? 'Kolejne misje wkrótce' : 'Kampania ukończona';
-      progressEl.textContent = `Ukończono ${camp.completedMissions.length} z ${total} misji (${campaignSides(id, camp.faction)}, ${campaignDifficultyLabel(camp.difficulty)}, ${camp.points} pkt) — ${more}`;
-      continueBtn.style.display = '';
-      continueBtn.disabled = true;
-      continueBtn.textContent = camp.completedMissions.length < total ? 'Kontynuuj kampanię — kolejne misje wkrótce' : 'Kampania ukończona';
-      continueBtn.onclick = null;
-    } else {
-      const mNum = Math.min(camp.missionIndex, total);
-      progressEl.textContent = `Misja ${mNum} z ${total} (${campaignSides(id, camp.faction)}, ${campaignDifficultyLabel(camp.difficulty)}, ${camp.points} pkt)`;
-      continueBtn.style.display = '';
-      continueBtn.disabled = false;
-      continueBtn.textContent =
-        camp.phase === 'refit'
-          ? `Kontynuuj kampanię (Uzupełnienia przed misją ${mNum})`
-          : `Kontynuuj kampanię (Misja ${mNum} z ${total})`;
-      continueBtn.onclick = () => {
-        const fresh = readCampaignSave(undefined, id);
-        if (!fresh || fresh.phase === 'complete') return;
-        activeCampaign = fresh;
-        if (fresh.phase === 'refit') {
-          openRefit(fresh);
-          return;
-        }
-        const def = campaignMissions(id).find((m) => m.index === fresh.missionIndex) ?? campaignMissions(id)[0]!;
-        openBriefing(def, fresh.faction, fresh.difficulty, fresh, false);
-      };
-    }
-  } else {
-    progressEl.textContent = `Postęp: misja 1 z ${total}`;
-    continueBtn.style.display = 'none';
-    continueBtn.onclick = null;
-  }
-
-  trackEl.replaceChildren();
-  for (const entry of campaignCatalog(id)) {
-    const row = document.createElement('div');
-    const done = Boolean(camp?.completedMissions.includes(entry.id));
-    const current = Boolean(camp && camp.phase !== 'complete' && camp.missionIndex === entry.index);
-    // a mission past the campaign's progress is not open yet, even when it is built
-    const reachedIndex = camp ? camp.missionIndex : 1;
-    const locked = !entry.available || (!done && !current && entry.index > reachedIndex);
-    row.className = `camp-track-item${done ? ' done' : current ? ' current' : locked ? ' locked' : ''}`;
-    const label = document.createElement('span');
-    label.textContent = entry.title;
-    const badge = document.createElement('small');
-    badge.textContent = done ? '✓' : current ? '▶ Teraz' : locked ? '🔒 Zablokowana' : 'Dostępna';
-    row.append(label, badge);
-    trackEl.append(row);
-  }
+  $('camp-track').replaceChildren(
+    ...menu.track.map((entry) => {
+      const row = document.createElement('div');
+      row.className = `camp-track-item${entry.state === 'open' ? '' : ` ${entry.state}`}`;
+      row.append(textEl('span', entry.title), textEl('small', entry.badge));
+      return row;
+    }),
+  );
 
   $('campaign-list').replaceChildren(
-    ...campaignMissions(id).map((def) => {
+    ...menu.missions.map((m) => {
       const btn = document.createElement('button');
       btn.className = 'camp-btn';
-      const idx = document.createElement('small');
-      idx.textContent = `Misja ${def.index}`;
-      const title = document.createElement('span');
-      title.textContent = def.title;
-      btn.append(idx, title);
-      btn.onclick = () => openBriefing(def, menuWest(), parseCampaignDifficulty(campDiffSel.value), null);
+      btn.append(textEl('small', `Misja ${m.index}`), textEl('span', m.title));
+      btn.onclick = () => openBriefing(missionById(m.id)!, menuWest(), parseCampaignDifficulty(campDiffSel.value), null);
       return btn;
     }),
   );
 }
 
 function openRefit(camp: CampaignSave): void {
-  const nextDef = campaignMissions(camp.campaign).find((m) => m.index === camp.missionIndex);
+  const nextDef = nextMission(camp);
   if (!nextDef) {
     $('refit').style.display = 'none';
     $('menu').style.display = '';
@@ -402,149 +353,64 @@ function openRefit(camp: CampaignSave): void {
   $('hud').style.display = 'none';
   $('refit').style.display = '';
 
+  const act = (what: RefitAct, id: string) => {
+    if (!refitAct(camp, nextDef, what, id)) return;
+    storeCampaignSave(camp);
+    render();
+  };
+  const button = (text: string, off: boolean, what: RefitAct, id: string) => {
+    const b = document.createElement('button');
+    b.textContent = text;
+    b.disabled = off;
+    b.onclick = () => act(what, id);
+    return b;
+  };
   const render = () => {
-    $('refit-sub').textContent = `Przed: ${nextDef.title} · Frakcja: ${campaignSides(camp.campaign, camp.faction)} · Poziom: ${campaignDifficultyLabel(camp.difficulty)}`;
-    $('refit-points').textContent = `Punkty kampanii: ${camp.points} pkt`;
-
+    const refit = refitOf(camp, nextDef);
+    $('refit-sub').textContent = refit.sub;
+    $('refit-points').textContent = refit.points;
     const rearmAllBtn = $<HTMLButtonElement>('btn-refit-rearm-all');
-    const anyNeedsRearm = camp.survivors.some(needsRearm);
-    rearmAllBtn.style.display = anyNeedsRearm ? '' : 'none';
-    rearmAllBtn.onclick = () => {
-      rearmAllUnits(camp);
-      storeCampaignSave(camp);
-      render();
-    };
+    rearmAllBtn.style.display = refit.rearmAll ? '' : 'none';
+    rearmAllBtn.onclick = () => act('rearmAll', '');
 
     const unitsBox = $('refit-units');
-    unitsBox.replaceChildren();
-    if (camp.survivors.length === 0) {
-      const empty = document.createElement('p');
-      empty.className = 'sub';
-      empty.textContent = 'Brak ocalałych jednostek z poprzedniej misji. Dowództwo zapewni podstawowe siły przed walką.';
-      unitsBox.append(empty);
-    } else {
-      for (const u of camp.survivors) {
-        const spec = SPEC[u.key];
+    unitsBox.replaceChildren(
+      ...refit.units.map((u) => {
         const card = document.createElement('div');
         card.className = 'refit-unit';
-
         const top = document.createElement('div');
         top.className = 'refit-unit-top';
-        const nameEl = document.createElement('span');
-        nameEl.textContent = spec.name;
-        const badgeEl = document.createElement('span');
-        badgeEl.className = 'refit-badge';
-        badgeEl.textContent = u.carrierIndex !== undefined ? 'desant w pojeździe' : '';
-        const rankEl = document.createElement('span');
-        rankEl.className = 'rank-mark';
-        rankEl.innerHTML = rankSvg(rankOf(u.xp));
+        const nameEl = textEl('span', u.name);
+        const rankEl = textEl('span', '', 'rank-mark');
+        rankEl.innerHTML = rankSvg(u.rank as Rank);
         nameEl.append(rankEl);
-        top.append(nameEl, badgeEl);
-
+        top.append(nameEl, textEl('span', u.carried ? 'desant w pojeździe' : '', 'refit-badge'));
         const stats = document.createElement('div');
         stats.className = 'refit-unit-stats';
-        const ammoPct = Math.round(unitAmmoFraction(u) * 100);
-        if (spec.cls === 'infantry') {
-          const menSpan = document.createElement('span');
-          menSpan.className = u.men < spec.hp ? 'warn' : '';
-          menSpan.textContent = `Ludzie: ${u.men}/${spec.hp}`;
-          stats.append(menSpan);
-        } else {
-          const hpPct = Math.round((u.hp / spec.hp) * 100);
-          const hpSpan = document.createElement('span');
-          hpSpan.className = hpPct < 100 || u.immobilized || u.gunDamaged ? 'warn' : '';
-          const crits: string[] = [];
-          if (u.immobilized) crits.push('unieruch.');
-          if (u.gunDamaged) crits.push('uszk. działo');
-          hpSpan.textContent = `Stan: ${hpPct}%${crits.length > 0 ? ` (${crits.join(', ')})` : ''}`;
-          stats.append(hpSpan);
-        }
-        const ammoSpan = document.createElement('span');
-        ammoSpan.className = ammoPct < 100 ? 'warn' : '';
-        ammoSpan.textContent = `Amunicja: ${ammoPct}%`;
-        stats.append(ammoSpan);
-        const expSpan = document.createElement('span');
-        expSpan.className = u.promoted ? 'good' : '';
-        expSpan.textContent = `${u.promoted ? 'Awans' : 'Załoga'}: ${experienceLabel(u.xp)}`;
-        if (spec.cls === 'infantry' && !u.promoted) expSpan.textContent = `Drużyna: ${experienceLabel(u.xp)}`;
-        stats.append(expSpan);
-
-        const btns = document.createElement('div');
-        btns.className = 'refit-unit-btns';
-
-        const repCost = vehicleRepairCost(u);
-        if (repCost > 0) {
-          const b = document.createElement('button');
-          b.textContent = `Napraw (${repCost} pkt)`;
-          b.disabled = camp.points < repCost;
-          b.onclick = () => {
-            if (repairUnit(camp, u.id).ok) {
-              storeCampaignSave(camp);
-              render();
-            }
-          };
-          btns.append(b);
-        }
-
-        const refCost = infantryRefillCost(u);
-        if (refCost > 0) {
-          const b = document.createElement('button');
-          const note = refillExperienceNote(u);
-          b.textContent = `Uzupełnij ludzi (${refCost} pkt${note ? `, ${note}` : ''})`;
-          b.disabled = camp.points < refCost;
-          b.onclick = () => {
-            if (refillUnit(camp, u.id).ok) {
-              storeCampaignSave(camp);
-              render();
-            }
-          };
-          btns.append(b);
-        }
-
-        if (needsRearm(u)) {
-          const rCost = unitRearmCost(u);
-          const b = document.createElement('button');
-          b.textContent = `Amunicja (${rCost} pkt)`;
-          b.disabled = camp.points < rCost;
-          b.onclick = () => {
-            if (rearmUnit(camp, u.id).ok) {
-              storeCampaignSave(camp);
-              render();
-            }
-          };
-          btns.append(b);
-        }
-
+        stats.append(...u.stats.map((q) => textEl('span', q.text, q.tone)));
         card.append(top, stats);
-        if (btns.childElementCount > 0) card.append(btns);
-        unitsBox.append(card);
-      }
-    }
-
-    const shopBox = $('refit-shop');
-    shopBox.replaceChildren();
-    for (const item of refitPackagesForMission(nextDef, camp.faction)) {
-      const row = document.createElement('div');
-      row.className = 'refit-shop-item';
-      const meta = document.createElement('div');
-      meta.className = 'refit-shop-meta';
-      const title = document.createElement('strong');
-      title.textContent = item.pkg.label;
-      const price = document.createElement('small');
-      price.textContent = `${item.cost} pkt`;
-      meta.append(title, price);
-      const buyBtn = document.createElement('button');
-      buyBtn.textContent = 'Kup';
-      buyBtn.disabled = camp.points < item.cost;
-      buyBtn.onclick = () => {
-        if (buyRefitPackage(camp, nextDef, item.role).ok) {
-          storeCampaignSave(camp);
-          render();
+        if (u.acts.length > 0) {
+          const btns = document.createElement('div');
+          btns.className = 'refit-unit-btns';
+          btns.append(...u.acts.map((a) => button(a.text, a.off, a.act, u.id)));
+          card.append(btns);
         }
-      };
-      row.append(meta, buyBtn);
-      shopBox.append(row);
-    }
+        return card;
+      }),
+    );
+    if (refit.empty) unitsBox.append(textEl('p', refit.empty, 'sub'));
+
+    $('refit-shop').replaceChildren(
+      ...refit.shop.map((item) => {
+        const row = document.createElement('div');
+        row.className = 'refit-shop-item';
+        const meta = document.createElement('div');
+        meta.className = 'refit-shop-meta';
+        meta.append(textEl('strong', item.label), textEl('small', item.price));
+        row.append(meta, button('Kup', item.off, 'buy', item.role));
+        return row;
+      }),
+    );
   };
 
   render();
@@ -576,79 +442,19 @@ function openBriefing(
   backToRefit = false,
 ): void {
   activeCampaign = campaign;
-  $('briefing-title').textContent = def.title;
-  const sides = campaignSides(campaignOf(def), faction);
-  $('briefing-faction').textContent = def === TRAINING ? `Frakcja: ${sides}` : `Frakcja: ${sides} | Poziom: ${campaignDifficultyLabel(difficulty)}`;
-  briefingStartBtn.textContent = def === TRAINING ? 'Zacznij' : 'Do boju';
-
-  const textBox = $('briefing-text');
-  textBox.replaceChildren();
-  for (const para of missionBriefing(def, difficulty)) {
-    const p = document.createElement('p');
-    p.textContent = para;
-    textBox.append(p);
-  }
-
-  const primaryList = $('briefing-primary');
-  const secondaryList = $('briefing-secondary');
-  primaryList.replaceChildren();
-  secondaryList.replaceChildren();
-  for (const obj of def.objectives) {
-    const li = document.createElement('li');
-    li.textContent = obj.label;
-    (obj.primary ? primaryList : secondaryList).append(li);
-  }
-  $('briefing-secondary-wrap').style.display = secondaryList.childElementCount > 0 ? '' : 'none';
-
-  const noteEl = $('briefing-reinforce-note');
-  const forcesList = $('briefing-forces');
-  forcesList.replaceChildren();
-  if (campaign && def.index > 1) {
-    const split = splitLeftBehind(def, campaign.survivors);
-    const floorRes = applyMissionFloor(def, split.taken, faction);
-    if (floorRes.toppedUp) {
-      noteEl.style.display = '';
-      noteEl.textContent = 'Dowództwo przysłało uzupełnienia';
-    } else {
-      noteEl.style.display = 'none';
-      noteEl.textContent = '';
-    }
-    for (const line of describeCarriedForces(floorRes.units)) {
-      const li = document.createElement('li');
-      li.textContent = line;
-      forcesList.append(li);
-    }
-    for (const line of describeFixedForces(def, faction)) {
-      const li = document.createElement('li');
-      li.textContent = `${line} (dołączy na miejscu)`;
-      forcesList.append(li);
-    }
-    for (const line of describeCarriedForces(split.behind)) {
-      const li = document.createElement('li');
-      li.textContent = `${line} (nie bierze udziału, wróci w następnej misji)`;
-      forcesList.append(li);
-    }
-    for (const line of describeConvoyForces(def, faction)) {
-      const li = document.createElement('li');
-      li.textContent = `${line} (konwój)`;
-      forcesList.append(li);
-    }
-  } else {
-    noteEl.style.display = 'none';
-    noteEl.textContent = '';
-    for (const line of describeMissionForces(def, faction)) {
-      const li = document.createElement('li');
-      li.textContent = line;
-      forcesList.append(li);
-    }
-  }
-
-  const holdObj = def.objectives.find((o) => o.kind === 'hold');
-  $('briefing-time').textContent = def.fail.timeLimit !== undefined
-    ? `Limit czasu: ${Math.round(def.fail.timeLimit / 60)} min`
-    : holdObj
-      ? `Czas obrony: ${Math.round(holdObj.seconds / 60)} min`
-      : '';
+  const b = briefingOf(def, faction, difficulty, campaign);
+  $('briefing-title').textContent = b.title;
+  $('briefing-faction').textContent = b.sides;
+  briefingStartBtn.textContent = b.go;
+  const fill = (id: string, tag: string, lines: string[]) => $(id).replaceChildren(...lines.map((l) => textEl(tag, l)));
+  fill('briefing-text', 'p', b.text);
+  fill('briefing-primary', 'li', b.primary);
+  fill('briefing-secondary', 'li', b.secondary);
+  fill('briefing-forces', 'li', b.forces);
+  $('briefing-secondary-wrap').style.display = b.secondary.length > 0 ? '' : 'none';
+  $('briefing-reinforce-note').style.display = b.note ? '' : 'none';
+  $('briefing-reinforce-note').textContent = b.note;
+  $('briefing-time').textContent = b.time;
   briefingStatus.textContent = '';
 
   briefingStartBtn.onclick = () => {
@@ -702,27 +508,7 @@ try {
 
 renderCampaignMenu();
 
-function describeSave(d: SaveData): string {
-  const t = Math.floor(Number(d.sim.time));
-  const when = new Date(d.meta.savedAt).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' });
-  const playerFaction = d.meta.factions[d.meta.side];
-  if (d.meta.mission) {
-    const def = missionById(d.meta.mission.id);
-    const title = def ? def.title : d.meta.mission.id;
-    return `${title} (${FACTION_NAME[playerFaction]}), ${Math.floor(t / 60)} min — zapisano ${when}`;
-  }
-  return `${FACTION_NAME[playerFaction]}, ${Math.floor(t / 60)} min bitwy — zapisano ${when}`;
-}
-
-interface MissionLaunch {
-  id: string;
-  /** the western side: the player's own, or Russia's opponent */
-  faction: WestFaction;
-  difficulty: CampaignDifficulty;
-  campaign?: boolean;
-}
-
-function launch(saved: SaveData | null, missionOpt?: MissionLaunch): void {
+function launch(saved: SaveData | null, missionOpt?: MissionStart): void {
   if (battleLaunched && missionOpt?.campaign) {
     const def = missionById(missionOpt.id);
     sessionStorage.setItem(CAMPAIGN_LAUNCH_FLAG, def ? campaignOf(def) : 'west');
@@ -782,7 +568,7 @@ function qualityKey(v: string): QualityPreset {
   return v === 'low' || v === 'minimal' || (v === 'ultra' && ultraAllowed()) ? v : 'high';
 }
 
-async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promise<void> {
+async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise<void> {
   battleLaunched = true;
   const savedMissionId = saved?.meta.mission?.id ?? (saved?.sim.mission as { defId?: string } | undefined)?.defId;
   const missionDef = savedMissionId
@@ -896,7 +682,6 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   if (grass) view.scene.add(grass.group);
   if (quality.mirror) view.mirror = new WaterMirror(map.heights, [world.water, marks.group, decals.group, ...(grass ? [grass.group] : []), ...(rain ? [rain.lines] : [])]);
 
-  const enemy = (1 - side) as Side;
   let sim: Sim;
   let ai: AiCommander;
   if (saved) {
@@ -910,31 +695,10 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
       activeCampaign = missionDef ? readCampaignSave(undefined, campaignOf(missionDef)) : null;
     }
   } else if (missionOpt && missionDef) {
-    sim = new Sim(map, CAMPAIGN_LAYOUT.seed * 31 + 7, factions, missionDef);
-    sim.playerSide = side;
     activeDifficulty = missionOpt.difficulty;
-    const isCampaign = Boolean(missionOpt.campaign);
-    const camp = isCampaign ? currentCampaign(missionDef) : null;
-    const carriedUnits = isCampaign && camp && missionDef.index > 1 ? splitLeftBehind(missionDef, camp.survivors).taken : undefined;
-    setupMission(sim, missionDef, missionOpt.faction, missionOpt.difficulty, {
-      campaign: isCampaign,
-      carriedUnits,
-      enemySupply: camp?.enemySupply,
-    });
-    ai = new AiCommander(enemy, campaignAiDifficulty(missionOpt.difficulty), {
-      posture: missionDef.enemy.posture,
-      buy: missionDef.enemy.buy,
-      defendSites: missionDef.enemy.defendSites,
-    });
+    ({ sim, ai } = missionFight(map, missionDef, missionOpt, missionOpt.campaign ? currentCampaign(missionDef) : null));
   } else {
-    sim = new Sim(map, seed * 31 + 7, factions);
-    sim.playerSide = side;
-    const kind = parseBattleKind(kindSel.value);
-    if (kind === 'meeting') for (const s of [0, 1] as Side[]) START_FORCE[factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
-    if (kind === 'meeting' && basesSel.value === '1') setupBases(sim);
-    if (kind !== 'meeting') setupSiege(sim, kind === 'attack' ? side : enemy, kind === 'attack' ? 0 : SIEGE.prepS);
-    ai = new AiCommander(enemy, difficulty);
-    sim.setWeather(weatherId);
+    ({ sim, ai } = skirmish(map, { seed, side, factions, difficulty, kind: parseBattleKind(kindSel.value), bases: basesSel.value === '1', weather: weatherId }));
   }
   const bases = sim.bases ? new BaseView(map, preset, quality.shadows, decals, [farm, cars]) : null;
   if (bases) {
@@ -950,31 +714,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
     cam.dist = c.dist;
     cam.yaw = c.yaw;
     cam.tilt = c.tilt;
-  } else if (missionOpt) {
-    const ownUnits = sim.unitList.filter((u) => u.side === side && u.onMap);
-    if (ownUnits.length > 0) {
-      // open on the first force (the columns may come in on roads far apart)
-      cam.lookAt(ownUnits[0]!.x, ownUnits[0]!.z);
-    } else {
-      const firstEntry = map.entries.filter((e) => e.side === side)[0]!;
-      const opening = map.alongEntryRoad(firstEntry, 450);
-      cam.lookAt(opening.x, opening.z);
-    }
-    cam.yaw = side === 0 ? Math.PI / 2 : -Math.PI / 2;
-    cam.dist = 900;
-  } else if (isDefender(sim, side)) {
-    // open on the place nearest the enemy
-    const front = sim.siege!.defended.map((i) => sim.objectives[i]!.site).sort((a, b) => (side === 0 ? b.x - a.x : a.x - b.x))[0]!;
-    cam.lookAt(front.x, front.z);
-    cam.yaw = side === 0 ? Math.PI / 2 : -Math.PI / 2;
-    cam.dist = 1000;
   } else {
-    // open on the player's first column, on its entry road
-    const firstEntry = map.entries.filter((e) => e.side === side)[0]!;
-    const opening = map.alongEntryRoad(firstEntry, 450);
-    cam.lookAt(opening.x, opening.z);
-    cam.yaw = side === 0 ? Math.PI / 2 : -Math.PI / 2;
-    cam.dist = 900;
+    const v = openingView(sim, side);
+    cam.lookAt(v.x, v.z);
+    cam.yaw = v.yaw;
+    cam.dist = v.dist;
   }
   cam.ty = Math.max(0, map.heightAt(cam.tx, cam.tz));
 
@@ -1023,21 +767,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   $('btn-menu').onclick = () => setMenu(!menuOpen);
   $('ig-resume').onclick = () => setMenu(false);
   const buildSaveData = (): SaveData =>
-    saveGame(sim, ai, {
-      seed, side, factions, difficulty, savedAt: Date.now(),
-      camera: { tx: cam.tx, tz: cam.tz, dist: cam.dist, yaw: cam.yaw, tilt: cam.tilt },
-      ...(sim.mission
-        ? {
-            mission: {
-              id: sim.mission.defId,
-              faction: sim.mission.playerFaction,
-              difficulty: activeDifficulty,
-              ...(sim.mission.campaign ? { campaign: true } : {}),
-              ...(missionDef?.fail.timeLimit !== undefined ? { timeLimit: missionDef.fail.timeLimit } : {}),
-            },
-          }
-        : {}),
-    });
+    saveGame(sim, ai, saveMeta(sim, side, seed, difficulty, activeDifficulty, missionDef, { tx: cam.tx, tz: cam.tz, dist: cam.dist, yaw: cam.yaw, tilt: cam.tilt }, Date.now()));
   $('ig-save').onclick = () => {
     const data = buildSaveData();
     igStatus.textContent = storeSave(data) ? 'Zapisano' : 'Przeglądarka nie przyjęła zapisu';
@@ -1250,150 +980,31 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
 
     if (sim.winner >= 0 && !ended) {
       ended = true;
-      const me = sim.sides[side];
-      if (sim.mission) {
-        const mState = sim.mission;
-        const def = missionById(mState.defId);
-        const won = mState.result === 1;
-        $('end-title').textContent = training ? 'Szkolenie ukończone' : won ? 'Misja wykonana' : 'Misja nieudana';
+      let camp: CampaignSave | null = null;
+      if (sim.mission && missionDef) {
         if (training) remember(TRAINING_KEY, '1');
-        const endText = $('end-text');
-        endText.style.display = '';
-        if (won) {
-          endText.textContent = def?.debriefWin ?? '';
-        } else {
-          const reason = mState.failReason ? `${mState.failReason} ` : '';
-          endText.textContent = `${reason}${def?.debriefLose ?? ''}`;
+        camp = sim.mission.campaign ? currentCampaign(missionDef) : null;
+        const settled = settleVictory(sim, missionDef, activeDifficulty, camp);
+        if (settled) {
+          storeCampaignSave(settled);
+          camp = activeCampaign = settled;
         }
-        const endObjs = $('end-objectives');
-        endObjs.style.display = '';
-        endObjs.replaceChildren();
-        if (def) {
-          for (const objDef of def.objectives) {
-            const prog = mState.objectives.find((o) => o.id === objDef.id);
-            const st = prog?.status ?? 'active';
-            const li = document.createElement('li');
-            li.className = `${st}${objDef.primary ? '' : ' secondary'}`;
-            li.textContent = `${objectiveStatusMark(st)} ${objDef.label}`;
-            endObjs.append(li);
-          }
+      }
+      showEnd(sim.mission && missionDef ? missionEnd(sim, missionDef, camp) : skirmishEnd(sim, side));
+      const retry = sim.mission;
+      $('btn-end-refit').onclick = () => camp && openRefit(camp);
+      $('btn-end-retry').onclick = () => {
+        if (!retry || !missionDef) return;
+        if (retry.campaign && camp) {
+          restorePreMissionSnapshot(camp);
+          storeCampaignSave(camp);
         }
-        const pocketLine = formatPocketCutOffLine(mState);
-        const pocketStat = pocketLine ? `<br>${pocketLine}` : '';
-        $('end-stats').innerHTML = `Czas misji: ${formatClock(sim.time)}<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b>${pocketStat}`;
+        sessionStorage.setItem(RETRY_FLAG, encodeRetryFlag({ missionId: retry.defId, faction: retry.playerFaction, difficulty: activeDifficulty, campaign: Boolean(retry.campaign) }));
+        location.reload();
+      };
+      if (sim.mission) {
         $('btn-end-new').style.display = 'none';
-        const ptsBox = $('end-campaign-points');
-        const carryBox = $('end-carryover');
-        const doneNote = $('end-campaign-done');
-        const refitBtn = $<HTMLButtonElement>('btn-end-refit');
-        const retryBtn = $<HTMLButtonElement>('btn-end-retry');
-        ptsBox.style.display = 'none';
-        carryBox.style.display = 'none';
-        doneNote.style.display = 'none';
-        refitBtn.style.display = 'none';
-        retryBtn.style.display = 'none';
-
-        if (mState.campaign && def) {
-          if (won) {
-            const camp = currentCampaign(def) ?? createNewCampaign(mState.playerFaction, activeDifficulty, campaignOf(def));
-            let pointsEarned = camp.lastSummary?.missionId === def.id ? camp.lastSummary.pointsEarned : null;
-            let supplyChanged = camp.lastSummary?.missionId === def.id ? camp.lastSummary.supplyChanged : undefined;
-            let survivors = camp.survivors;
-            if (!camp.completedMissions.includes(def.id) || camp.missionIndex === def.index) {
-              const rec = recordMissionVictory(camp, def, sim, mState.objectives, mState.startVehicleIds);
-              pointsEarned = rec.pointsEarned;
-              supplyChanged = rec.supplyChanged;
-              survivors = rec.survivors;
-              storeCampaignSave(camp);
-              activeCampaign = camp;
-            }
-            if (pointsEarned) {
-              ptsBox.style.display = '';
-              ptsBox.replaceChildren();
-              const h = document.createElement('h3');
-              h.textContent = 'Punkty kampanii';
-              const list = document.createElement('ul');
-              const addLine = (txt: string) => {
-                const li = document.createElement('li');
-                li.textContent = txt;
-                list.append(li);
-              };
-              addLine(`Wykonanie misji: +${pointsEarned.win} pkt`);
-              if (pointsEarned.secondaryDone > 0) {
-                addLine(`Cele dodatkowe (${pointsEarned.secondaryDone}): +${pointsEarned.secondary} pkt`);
-              }
-              if (pointsEarned.noVehicleLosses > 0) {
-                addLine(`Premia bez strat pojazdów: +${pointsEarned.noVehicleLosses} pkt`);
-              }
-              if (pointsEarned.escortBonus && pointsEarned.escortBonus > 0) {
-                addLine(`Dodatkowe ciężarówki (${pointsEarned.escortExtraCount ?? 0}): +${pointsEarned.escortBonus} pkt`);
-              }
-              addLine(`Razem zdobyto: +${pointsEarned.total} pkt (saldo: ${camp.points} pkt)`);
-              for (const line of formatEnemySupplyChanges(Boolean(supplyChanged?.ammo), Boolean(supplyChanged?.fuel), camp.lastSummary?.supplyDropPct)) {
-                addLine(line);
-              }
-              ptsBox.append(h, list);
-            }
-            carryBox.style.display = '';
-            carryBox.replaceChildren();
-            const ch = document.createElement('h3');
-            ch.textContent = `Ocalałe siły przechodzące dalej (${survivors.length})`;
-            carryBox.append(ch);
-            if (survivors.length === 0) {
-              const p = document.createElement('p');
-              p.textContent = 'Brak ocalałych jednostek.';
-              carryBox.append(p);
-            } else {
-              const ul = document.createElement('ul');
-              for (const cu of survivors) {
-                const li = document.createElement('li');
-                li.textContent = formatCarriedUnitSummary(cu);
-                ul.append(li);
-              }
-              carryBox.append(ul);
-            }
-            if (camp.phase === 'refit') {
-              refitBtn.style.display = '';
-              refitBtn.onclick = () => openRefit(camp);
-            } else {
-              doneNote.style.display = '';
-              doneNote.textContent = camp.completedMissions.length < campaignTotal(camp.campaign) ? 'Kolejne misje wkrótce' : 'Kampania ukończona';
-            }
-          } else {
-            retryBtn.style.display = '';
-            retryBtn.onclick = () => {
-              const camp = currentCampaign(def);
-              if (camp) {
-                restorePreMissionSnapshot(camp);
-                storeCampaignSave(camp);
-              }
-              sessionStorage.setItem(
-                RETRY_FLAG,
-                encodeRetryFlag({ missionId: mState.defId, faction: mState.playerFaction, difficulty: activeDifficulty, campaign: true }),
-              );
-              location.reload();
-            };
-          }
-        } else {
-          retryBtn.style.display = '';
-          retryBtn.onclick = () => {
-            sessionStorage.setItem(
-              RETRY_FLAG,
-              encodeRetryFlag({ missionId: mState.defId, faction: mState.playerFaction, difficulty: activeDifficulty, campaign: false }),
-            );
-            location.reload();
-          };
-        }
         $('btn-end-menu').style.display = '';
-      } else {
-        const won = sim.winner === side;
-        $('end-title').textContent = won ? 'Zwycięstwo' : 'Porażka';
-        const them = sim.sides[enemy];
-        $('end-stats').innerHTML = `Czas bitwy: ${Math.floor(sim.time / 60)} min<br>Zniszczone jednostki wroga: <b>${me.kills}</b><br>Własne straty: <b>${me.losses}</b><br>${
-          sim.siege
-            ? `Miejscowości zdobyte przez nacierających: ${attackerHolds(sim)} z ${sim.siege.defended.length}`
-            : `Punkty zwycięstwa: ${Math.floor(me.victory)} : ${Math.floor(them.victory)}`
-        }`;
       }
       setTimeout(() => ($('end').style.display = ''), 2500);
     }
@@ -1411,6 +1022,29 @@ async function start(saved: SaveData | null, missionOpt?: MissionLaunch): Promis
   });
   requestAnimationFrame(loop);
   (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, decals, cars, farm, mem };
+}
+
+function showEnd(end: BattleEnd): void {
+  const list = (lines: string[]) => {
+    const ul = document.createElement('ul');
+    ul.append(...lines.map((l) => textEl('li', l)));
+    return ul;
+  };
+  const show = (id: string, on: boolean) => ($(id).style.display = on ? '' : 'none');
+  $('end-title').textContent = end.title;
+  $('end-text').textContent = end.text;
+  show('end-text', end.objectives.length > 0);
+  $('end-objectives').replaceChildren(...end.objectives.map((o) => textEl('li', `${objectiveStatusMark(o.status)} ${o.text}`, `${o.status}${o.secondary ? ' secondary' : ''}`)));
+  show('end-objectives', end.objectives.length > 0);
+  $('end-stats').innerHTML = [...end.stats.map(([name, value]) => `${name}: <b>${value}</b>`), ...(end.more ? [end.more] : [])].join('<br>');
+  $('end-campaign-points').replaceChildren(textEl('h3', 'Punkty kampanii'), list(end.points));
+  show('end-campaign-points', end.points.length > 0);
+  $('end-carryover').replaceChildren(textEl('h3', end.carry?.title ?? ''), list(end.carry?.lines ?? []));
+  show('end-carryover', end.carry !== null);
+  $('end-campaign-done').textContent = end.done;
+  show('end-campaign-done', end.done !== '');
+  show('btn-end-refit', end.next === 'refit');
+  show('btn-end-retry', end.next === 'retry');
 }
 
 function nextFrame(): Promise<void> {

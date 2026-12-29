@@ -2,9 +2,12 @@
 // them. To Godot: frames of [u32 body length][u8 kind][body], little endian. From Godot: one JSON
 // object per line. The Godot side of this file is godot/rules.gd and godot/battle.gd; change them together.
 
+import type { BattleEnd, Briefing, CampaignMenu, MissionStart, Refit, RefitAct } from '../campaign/screens';
+import type { CampaignDifficulty, CampaignId, WestFaction } from '../campaign/types';
 import type { Faction } from '../config';
 import type { Part, State as PartState } from '../map/baseLayout';
 import { CLIP_SECONDS, type ClipName } from '../render/infantryAnim';
+import type { Weather } from '../render/weather';
 import type { BaseKind, BuildKind } from '../sim/base';
 import type { Formation } from '../sim/groups';
 import type { BattleKind } from '../sim/siege';
@@ -14,7 +17,7 @@ import type { OrderId } from '../ui/orderAvailability';
 import type { PointMode } from '../ui/playerOrders';
 import type { Detail } from '../ui/unitDetail';
 
-export const PROTOCOL = 4;
+export const PROTOCOL = 5;
 
 export const MSG = {
   /** JSON Hello, once at the start */
@@ -41,6 +44,12 @@ export const MSG = {
   AIM: 11,
   /** JSON Works: mines and positions on the ground, when they change */
   WORKS: 12,
+  /** JSON Screen: what a screen round the battle shows, in answer to the commands that ask for one */
+  SCREEN: 13,
+  /** JSON Begin: whose battle it is and where to look, before its map */
+  BEGIN: 14,
+  /** JSON LessonCard or null: the lesson of the training mission, when it changes */
+  LESSON: 15,
 } as const;
 
 /** Layout of a STATE message. After the head come the units, squads' men, shells, drones and jets. */
@@ -95,6 +104,66 @@ export interface Hello {
   tips: Record<BuildKind, string>;
   /** the kinds of battle in the menu, and what each is about */
   kinds: Record<BattleKind, string>;
+  /** the look of each weather and what it does to the fighting */
+  weathers: (Weather & { name: string; hint: string })[];
+}
+
+/** A place to look from, in Godot's own angles. */
+export interface View {
+  x: number;
+  z: number;
+  dist: number;
+  yaw: number;
+  tilt: number;
+}
+
+export interface Begin {
+  side: number;
+  factions: [Faction, Faction];
+  weather: WeatherId;
+  /** what the player can buy */
+  shop: { id: string; label: string; cost: number }[];
+  view: View;
+  /** what is said at the start */
+  news: string[];
+  /** the ground of a mission; nobody goes beyond it */
+  area: { x0: number; z0: number; x1: number; z1: number } | null;
+  /** null in a skirmish */
+  mission: MissionStart | null;
+  training: boolean;
+  /** goes on from a saved game */
+  loaded: boolean;
+}
+
+/** `back`: where the button back leads. */
+export type Screen =
+  | { s: 'home'; west: CampaignMenu; east: CampaignMenu; save: string; training: string; trained: boolean }
+  | { s: 'brief'; brief: Briefing; back: 'home' | 'refit' }
+  | { s: 'refit'; campaign: CampaignId; refit: Refit }
+  | { s: 'saved'; ok: boolean; text: string }
+  /** `mission`: what to send to try again; `campaign`: the one the mission belongs to */
+  | { s: 'end'; end: BattleEnd; mission: MissionStart | null; campaign: CampaignId | null };
+
+export interface LessonCard {
+  step: number;
+  total: number;
+  title: string;
+  text: string;
+  praise: boolean;
+  skippable: boolean;
+  /** buttons to light up (ids of the browser's HUD) */
+  hud: readonly string[];
+  mark: { x: number; z: number; r: number } | null;
+}
+
+/** The tasks of a mission and how they stand. */
+export interface MissionPanel {
+  title: string;
+  objectives: { text: string; status: string; secondary: boolean }[];
+  notes: string[];
+  convoy: { text: string; stopped: boolean; slow: boolean; detour: boolean } | null;
+  /** columns with a way to go: the player's convoy, the enemy's */
+  columns: { foe: boolean; detour: boolean; way: [number, number][]; x: number; z: number; r: number; label: string }[];
 }
 
 /** What does not change about a unit. */
@@ -131,6 +200,8 @@ export type ToldEvent =
 /** Sent among the events when a house collapses: which one, how tall it stood and what is left lying there. */
 export interface HouseDown {
   t: 'houseDown';
+  /** it lay in ruins already when the saved game was loaded */
+  old?: boolean;
   cues: EventCue[];
   index: number;
   height: number;
@@ -189,6 +260,7 @@ export interface Panel {
   /** jammers that can be told of: reach, and whether it is transmitting */
   jammers: { id: number; r: number; on: boolean }[];
   rally: [number, number] | null;
+  mission: MissionPanel | null;
   kills: number;
   losses: number;
 }
@@ -296,5 +368,21 @@ export type Command = { n?: number } & (
    */
   | { k: 'steer'; id: number; drive: number; turn: number; climb: number; aim: [number, number, number]; fire: boolean }
   | { k: 'release' }
+  /** the first screen: both campaigns, the saved game, the training */
+  | { k: 'home' }
+  /** goes on with a campaign where it stands; `new` begins it anew, `brief` goes from the refit to the briefing and `refit` back */
+  | { k: 'campaign'; id: CampaignId; act: 'go' | 'new' | 'brief' | 'refit'; west?: WestFaction; difficulty?: CampaignDifficulty }
+  /** buys something between missions; `what`: the unit or the role */
+  | { k: 'refit'; id: CampaignId; act: RefitAct; what: string }
+  /** the briefing of a single mission or of the training */
+  | { k: 'brief'; id: string; west: WestFaction; difficulty: CampaignDifficulty }
+  /** `retry`: the campaign goes back to how it stood before the mission */
+  | ({ k: 'mission'; retry?: boolean } & MissionStart)
+  | { k: 'save'; cam: View }
+  | { k: 'load' }
+  | { k: 'convoy'; act: 'stop' | 'go' | 'slow' | 'detour' }
+  /** in the training: where the player looks and how many sets of units are remembered, several times a second */
+  | { k: 'look'; cam: View; groups: number }
+  | { k: 'skip' }
   | { k: 'quit' }
 );

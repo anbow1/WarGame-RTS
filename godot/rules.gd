@@ -13,11 +13,15 @@ signal mix_came(mix: Dictionary)
 signal chosen_came(chosen: Dictionary)
 signal aim_came(aim: Dictionary)
 signal works_came(works: Dictionary)
+signal screen_came(screen: Dictionary)
+signal begin_came(begin: Dictionary)
+## null after the last lesson
+signal lesson_came(lesson: Variant)
 ## The program is gone or stopped on an error; the battle cannot go on.
 signal failed(text: String)
 
-const PROTOCOL := 4
-enum Msg { HELLO = 1, MAP, STATE, EVENTS, CARDS, PANEL, MARK, ERROR, MIX, CHOSEN, AIM, WORKS }
+const PROTOCOL := 5
+enum Msg { HELLO = 1, MAP, STATE, EVENTS, CARDS, PANEL, MARK, ERROR, MIX, CHOSEN, AIM, WORKS, SCREEN, BEGIN, LESSON }
 
 var _pipe: Dictionary = {}
 var _thread := Thread.new()
@@ -25,12 +29,14 @@ var _lock := Mutex.new()
 var _inbox: Array = []
 var _closing := false
 var _count := 0
+## where saved games are kept
+var saves := ProjectSettings.globalize_path("user://zapisy")
 
 ## Starts the program; false when it is missing.
 func start(path := "") -> bool:
 	if path == "": path = program_path()
 	if not FileAccess.file_exists(path): return false
-	_pipe = OS.execute_with_pipe(path, PackedStringArray())
+	_pipe = OS.execute_with_pipe(path, PackedStringArray([saves]))
 	if _pipe.is_empty(): return false
 	_thread.start(_listen)
 	return true
@@ -114,6 +120,9 @@ func _process(_dt: float) -> void:
 			Msg.CHOSEN: chosen_came.emit(_json(body))
 			Msg.AIM: aim_came.emit(_json(body))
 			Msg.WORKS: works_came.emit(_json(body))
+			Msg.SCREEN: screen_came.emit(_json(body))
+			Msg.BEGIN: begin_came.emit(_json(body))
+			Msg.LESSON: lesson_came.emit(_json(body))
 			Msg.ERROR: failed.emit("Błąd w zasadach gry:\n" + str(_json(body).text))
 			0:
 				if not _closing: failed.emit("Program zasad przestał działać.")

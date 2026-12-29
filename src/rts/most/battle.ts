@@ -1,7 +1,12 @@
 // One battle played from outside: takes the player's commands, steps the rules and the opponent, and
 // writes what the player may know as messages. No input or output of its own, so tests drive it directly.
 
-import { factionSide, FLARE, packagesFor, type Side, SIM_DT, SMOKE, START_FORCE } from '../config';
+import { sendConvoyDetour, setConvoySlow, setConvoyStopped } from '../campaign/convoy';
+import { missionPackages } from '../campaign/mission';
+import { Training } from '../campaign/training';
+import { TRAINING } from '../campaign/trainingMission';
+import type { CampaignDifficulty, MissionDef } from '../campaign/types';
+import { FACTION_NAME, factionSide, FLARE, type Side, SIM_DT, SMOKE } from '../config';
 import { GameMap } from '../map/gameMap';
 import { CHURCH_H, type HousePlacement, placeHouses } from '../map/housePlacement';
 import { ruinLayout } from '../map/ruinLayout';
@@ -11,16 +16,16 @@ import { cuesFor, jetCue, type Cue, type Listener, loopMix } from '../render/sou
 import { type Clips, type ManState, newMan, SquadNow } from '../render/squadMen';
 import { rotorSpunUp, VehiclePose } from '../render/vehicleMotion';
 import { isRocketRound } from '../render/rocketRound';
-import { AiCommander } from '../sim/ai';
-import { setupBases, startStage } from '../sim/base';
+import type { AiCommander } from '../sim/ai';
+import { startStage } from '../sim/base';
 import { buyPackage } from '../sim/battle';
 import { type ClickTarget, contextOrder } from '../sim/contextOrder';
 import { type DepotState, segmentVsDepot } from '../sim/depots';
 import { canGarrison, raycastBuildings } from '../sim/garrison';
 import { FORMATION_LABEL } from '../sim/groups';
 import { disbandSelection, formGroup, orderExitBuilding, orderFront, orderRearm, orderStop, orderUnload } from '../sim/orders';
-import { setupSiege, SIEGE } from '../sim/siege';
-import { Sim, type SimEvent } from '../sim/sim';
+import { type Fight, type OpeningView, openingView, skirmish } from '../sim/launch';
+import type { Sim, SimEvent } from '../sim/sim';
 import type { SmokeCloud } from '../sim/support';
 import type { Unit } from '../sim/unit';
 import type { Flare } from '../sim/weatherRules';
@@ -28,7 +33,7 @@ import { frontHeading, POINT_MODES, pointOrder, type PointTarget, setPace, smoke
 import { acknowledge, type RadioKind, RadioNet } from '../ui/radio';
 import { encodeMap, HOUSE_CATALOG } from './map';
 import { aimOf, chosenOf, landKey, landOf, panelOf, worksKey, worksOf } from './panels';
-import { type Ack, CLIPS, type Command, DRONE_KINDS, type EventCue, type HouseDown, MSG, type StartCommand, STATE, type ToldEvent, UNIT_FLAG, type UnitCard } from './protocol';
+import { type Ack, type Begin, CLIPS, type Command, DRONE_KINDS, type EventCue, type HouseDown, type LessonCard, MSG, type StartCommand, STATE, type ToldEvent, UNIT_FLAG, type UnitCard } from './protocol';
 
 export type Message = [kind: number, body: Uint8Array];
 
@@ -58,7 +63,28 @@ interface Placed {
   z: number;
 }
 
+/** A battle ready to be fought, new or loaded, and what its save has to remember. */
+export interface BattleJob {
+  fight: Fight;
+  seed: number;
+  level: CampaignDifficulty;
+  /** the mission, if it is one */
+  def?: MissionDef;
+  /** first look at the field, in the browser's angles */
+  camera: OpeningView & { tilt?: number };
+  loaded: boolean;
+}
+
+function skirmishJob(s: StartCommand, map: GameMap): BattleJob {
+  // the same battle as in the browser (main.ts): the west is always side 0
+  const west = s.player === 'ru' ? (s.enemy === 'nato' ? 'nato' : 'pl') : s.player;
+  const fight = skirmish(map, { seed: s.seed, side: factionSide(s.player), factions: [west, 'ru'], difficulty: s.difficulty, kind: s.kind ?? 'meeting', bases: s.bases, weather: s.weather ?? 'fair' });
+  return { fight, seed: s.seed, level: 'normal', camera: openingView(fight.sim, fight.side), loaded: false };
+}
+
 export class RemoteBattle {
+  readonly job: BattleJob;
+  readonly fight: Fight;
   readonly sim: Sim;
   readonly ai: AiCommander;
   readonly side: Side;
@@ -83,7 +109,12 @@ export class RemoteBattle {
   private mixAt = -Infinity;
   private ear: Listener | null = null;
   private readonly radio: RadioNet;
-  private readonly weather: StartCommand['weather'];
+  /** the lessons, in the training mission; they go on while the battle is paused */
+  private readonly training: Training | null;
+  private look: Extract<Command, { k: 'look' }> | null = null;
+  private lessonKey = '';
+  /** enemies that lay dead before a saved game was loaded */
+  private readonly fallen = new Set<number>();
   private readonly jetsHeard = new Set<number>();
   private readonly toldOf = new WeakSet<SmokeCloud | Flare>();
   /** the units whose panel the player looks at */
@@ -94,25 +125,46 @@ export class RemoteBattle {
   private worksKey = '';
   private landKey = '';
 
-  constructor(start: StartCommand, map = new GameMap(start.seed)) {
-    this.side = factionSide(start.player);
-    // the same battle as in the browser (main.ts): the west is always side 0
-    const west = start.player === 'ru' ? (start.enemy === 'nato' ? 'nato' : 'pl') : start.player;
-    const sim = new Sim(map, start.seed * 31 + 7, [west, 'ru']);
+  constructor(start: StartCommand | BattleJob, map?: GameMap) {
+    const job = 'fight' in start ? start : skirmishJob(start, map ?? new GameMap(start.seed));
+    const { sim, ai, side } = job.fight;
+    this.job = job;
+    this.fight = job.fight;
     this.sim = sim;
-    sim.playerSide = this.side;
-    const kind = start.kind ?? 'meeting';
-    if (kind === 'meeting') for (const s of [0, 1] as Side[]) START_FORCE[sim.factions[s]].forEach((pkg, i) => sim.spawnPackage(pkg, s, i, Math.floor(i / 2) * 100));
-    if (kind === 'meeting' && start.bases) setupBases(sim);
-    if (kind !== 'meeting') setupSiege(sim, kind === 'attack' ? this.side : ((1 - this.side) as Side), kind === 'attack' ? 0 : SIEGE.prepS);
-    if (start.weather) sim.setWeather(start.weather);
-    this.ai = new AiCommander((1 - this.side) as Side, start.difficulty);
-    this.radio = new RadioNet(this.side);
-    this.weather = start.weather ?? 'fair';
-    this.houses = placeHouses(map, HOUSE_CATALOG);
-    this.out.push([MSG.MAP, encodeMap(map, this.houses)]);
+    this.ai = ai;
+    this.side = side;
+    this.radio = new RadioNet(side);
+    this.training = job.def === TRAINING && sim.mission ? new Training(sim, sim.mission) : null;
+    this.houses = placeHouses(sim.map, HOUSE_CATALOG);
+    // wrecks and ruins of a loaded battle are there from the start
+    if (job.loaded) for (const u of sim.unitList) if (!u.alive) this.fallen.add(u.id);
+    this.out.push([MSG.BEGIN, json(this.beginning())]);
+    this.out.push([MSG.MAP, encodeMap(sim.map, this.houses)]);
+    if (job.loaded) this.out.push([MSG.EVENTS, json([...this.collapsed().map((h) => ({ ...h, old: true, cues: [] })), ...this.brokenBridges()])]);
     this.move();
     this.report();
+  }
+
+  private beginning(): Begin {
+    const { sim, side, job } = this;
+    const { def, camera: c } = job;
+    const news = def ? (this.training ? [] : [`${def.title}. Wykonaj cele misji.`])
+      : [`Dowodzisz siłami: ${FACTION_NAME[sim.factions[side]]}.${sim.siege ? '' : ' Zdobądź i utrzymaj punkty kontrolne.'}`, ...(sim.wx.hint ? [sim.wx.hint] : [])];
+    return {
+      side, factions: [sim.factions[0], sim.factions[1]], weather: sim.weather, news, area: sim.area,
+      shop: missionPackages(sim, side).map(({ id, label, cost }) => ({ id, label, cost })),
+      // Godot counts the angle from where the camera stands, the browser from where it looks
+      view: { x: c.x, z: c.z, dist: c.dist, yaw: c.yaw + Math.PI, tilt: c.tilt ?? 0 },
+      mission: sim.mission && def ? { id: def.id, faction: sim.mission.playerFaction, difficulty: job.level, campaign: sim.mission.campaign === true } : null,
+      training: this.training !== null, loaded: job.loaded,
+    };
+  }
+
+  private brokenBridges(): object[] {
+    return this.sim.bridges.flatMap((b) => {
+      const m = this.sim.map.bridges[b.index]!;
+      return b.state === 'intact' ? [] : [{ t: b.state === 'destroyed' ? 'bridgeDestroyed' : 'bridgeDamaged', index: b.index, x: (m.ax + m.bx) / 2, z: (m.az + m.bz) / 2, old: true }];
+    });
   }
 
   /** Messages written since the last call. */
@@ -125,8 +177,9 @@ export class RemoteBattle {
     this.real += seconds;
     if (this.ear && this.real - this.mixAt >= MIX_EVERY_S) {
       this.mixAt = this.real;
-      this.out.push([MSG.MIX, json(loopMix(this.sim, this.side, this.ear, this.weather!))]);
+      this.out.push([MSG.MIX, json(loopMix(this.sim, this.side, this.ear, this.sim.weather))]);
     }
+    this.teach(seconds);
     if (this.paused || this.sim.winner >= 0) return;
     this.acc = Math.min(this.acc + seconds * this.speed, MAX_STEPS * SIM_DT);
     while (this.acc >= SIM_DT && this.sim.winner < 0) {
@@ -136,6 +189,23 @@ export class RemoteBattle {
       this.move();
       this.report();
     }
+  }
+
+  private teach(seconds: number): void {
+    const { training: t, look } = this;
+    if (!t || !look) return;
+    const { x, z, dist, yaw } = look.cam;
+    t.update(Math.min(0.1, seconds), { cam: { tx: x, tz: z, dist, yaw }, selection: this.own(this.chosen), paused: this.paused, speed: this.speed, groups: look.groups });
+    const card = t.card();
+    const mark = t.mark();
+    const r = (v: number) => Math.round(v * 10) / 10;
+    const text = JSON.stringify(card && {
+      step: card.step, total: card.total, title: card.lesson.title, text: card.lesson.desk ?? card.lesson.mouse, praise: card.praise, skippable: card.skippable,
+      hud: card.lesson.hud ?? [], mark: mark && { x: r(mark.x), z: r(mark.z), r: mark.r },
+    } satisfies LessonCard | null);
+    if (text === this.lessonKey) return;
+    this.lessonKey = text;
+    this.out.push([MSG.LESSON, new TextEncoder().encode(text)]);
   }
 
   command(c: Command): void {
@@ -233,12 +303,26 @@ export class RemoteBattle {
         smokeGrenades(sim, side, this.own(c.ids));
         break;
       case 'buy': {
-        const pkg = packagesFor(sim.factions[side]).find((p) => p.id === c.pkg);
+        const pkg = missionPackages(sim, side).find((p) => p.id === c.pkg);
         if (pkg && buyPackage(sim, side, pkg)) sim.message(side, `Zamówiono: ${pkg.label}`);
         break;
       }
       case 'ear':
         if ([c.x, c.z, c.h].every(Number.isFinite)) this.ear = { x: c.x, z: c.z, h: Math.max(0, c.h) };
+        return;
+      case 'convoy':
+        if (c.act === 'detour') sendConvoyDetour(sim, !sim.mission?.convoy?.detour);
+        else if (c.act === 'slow') setConvoySlow(sim, true);
+        else {
+          if (c.act === 'go') setConvoySlow(sim, false);
+          setConvoyStopped(sim, c.act === 'stop');
+        }
+        break;
+      case 'look':
+        if ([c.cam.x, c.cam.z, c.cam.dist, c.cam.yaw].every(Number.isFinite)) this.look = c;
+        return;
+      case 'skip':
+        this.training?.skip();
         return;
       case 'steer':
         this.steer = this.own([c.id]).length > 0 ? c : null;
@@ -343,7 +427,7 @@ export class RemoteBattle {
   private shown(u: Unit): boolean {
     if (u.escaped || u.carrierId >= 0) return false;
     if (u.side === this.side) return true;
-    return u.alive ? u.visibleTo[this.side] : this.carded.has(u.id);
+    return u.alive ? u.visibleTo[this.side] : this.carded.has(u.id) || this.fallen.has(u.id);
   }
 
   /** On foot in the open, with men to draw. */

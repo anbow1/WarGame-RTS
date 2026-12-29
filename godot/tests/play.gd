@@ -74,5 +74,5 @@ func _run() -> void:
 	g.rules.stop(); print("FAILED %d" % bad if bad else "ALL GOOD"); quit(1 if bad else 0)
 
 func _cheap() -> String:
-	for p: Dictionary in g.hello.shop[g.start.player]: if p.cost <= g.battle.panel.points: return p.id
+	for p: Dictionary in g.start.shop: if p.cost <= g.battle.panel.points: return p.id
 	return ""

@@ -126,9 +126,13 @@ func event(e: Dictionary) -> void:
 			var card: Dictionary = battle.cards.get(int(e.unitId), {})
 			# vehicles.gd lets a helicopter fall first
 			if card.get("cls", "infantry") not in ["infantry", "heli"]: x.y = land.height(x.x, x.z); death(x, e.catastrophic)
-		"houseDown": land.village.collapse(e); _fall(x, e.height)
+		"houseDown":
+			land.village.collapse(e)
+			if not e.get("old", false): _fall(x, e.height)
 		"bridgeDamaged", "bridgeDestroyed":
-			var gone: bool = e.t == "bridgeDestroyed"; land.village.bridge_state(int(e.index), "destroyed" if gone else "damaged"); x.y = maxf(land.height(x.x, x.z), land.water_level()) + 4.0
+			var gone: bool = e.t == "bridgeDestroyed"; land.village.bridge_state(int(e.index), "destroyed" if gone else "damaged")
+			if e.get("old", false): return
+			x.y = maxf(land.height(x.x, x.z), land.water_level()) + 4.0
 			_pall(x, 26 if gone else 9, 7.0, 6.0); debris(x, 40 if gone else 14, 14, 9, false)
 			if gone:
 				for i in 24: smoke.put(Vector3(x.x + rnd(9), land.water_level(), x.z + rnd(9)), flung(3, 8, 22), 1.8, 3, 3, Color(0.85, 0.9, 0.92, 0.7), -9)

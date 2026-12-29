@@ -29,6 +29,7 @@ func _run() -> void:
 		send_out()
 		if Time.get_ticks_msec() - told > 30000: told = Time.get_ticks_msec(); print("%s  points %s  own %d  worst frame %.0f ms  nodes %d  memory %d MB" % [g.hud._time.text if "_time" in g.hud else str(int(g.battle.clock)), str(p.points), p.own.size(), most, Performance.get_monitor(Performance.OBJECT_NODE_COUNT), OS.get_static_memory_usage() >> 20]); most = 0.0
 	await rest(1.0)
+	for i in 60: await process_frame
 	check("the battle ended, winner %d after %d s" % [g.battle.panel.winner, int(g.battle.clock)], g.battle.panel.winner >= 0); check("the end is shown", g.over and g.hud.asking())
 	check("bought %d, built %s, stages %d" % [bought, built.keys(), stages], bought > 3 and built.size() == 2 and stages > 0)
 	print("ALL GOOD" if bad == 0 else "FAILED %d" % bad); g.rules.stop(); quit(1 if bad else 0)

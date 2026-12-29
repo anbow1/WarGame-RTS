@@ -1,7 +1,8 @@
 // What the Godot version's panels and map signs show, worked out from the battle: the same things in
 // the same words as the browser's HUD and overlay, whose pure parts these call.
 
-import { getAirSupportPanelState } from '../campaign/missionUi';
+import type { ConvoyState } from '../campaign/convoy';
+import { buildMissionPanel, convoyStatus, getAirSupportPanelState, missionIncome } from '../campaign/missionUi';
 import { BASE, ECONOMY, FIELD, type Side } from '../config';
 import { CELL, landCells, LAYOUT, partStates, progressOf } from '../map/baseLayout';
 import { mineSpots, nestSpots, seesWork, type Spot } from '../map/fieldSpots';
@@ -19,7 +20,7 @@ import { placeBuilding, placeWork, type PointMode } from '../ui/playerOrders';
 import { aimAngle, unitRanges } from '../ui/rangeDisplay';
 import { barEntries } from '../ui/unitBar';
 import { barMark, selectionDetail, signMark } from '../ui/unitDetail';
-import { type Aim, type Chosen, type OwnUnit, type Panel, PART_LETTER, type Works } from './protocol';
+import { type Aim, type Chosen, type MissionPanel, type OwnUnit, type Panel, PART_LETTER, type Works } from './protocol';
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const sum = (units: readonly Unit[], f: (u: Unit) => number) => units.reduce((a, u) => a + f(u), 0);
@@ -68,6 +69,27 @@ function garrisons(sim: Sim, side: Side): Panel['garrisons'] {
   return [...inside.values()];
 }
 
+function missionPanel(sim: Sim): MissionPanel | null {
+  const p = buildMissionPanel(sim);
+  const m = sim.mission;
+  if (!p || !m) return null;
+  const column = (c: ConvoyState, foe: boolean, label: string): MissionPanel['columns'][number] => ({
+    foe, detour: c.detour, way: c.activeRoute().map((w): [number, number] => [w.x, w.z]), x: c.destination.x, z: c.destination.z, r: c.destination.radius, label,
+  });
+  const { convoy: own, enemyColumn: foe } = m;
+  return {
+    title: p.title,
+    // Godot draws the mark itself
+    objectives: p.objectives.map((o) => ({ text: o.text.replace(/^[☐☑☒] /, ''), status: o.status, secondary: o.secondary })),
+    notes: [p.timeLeft, p.losses, p.escaped].filter((n): n is string => Boolean(n)),
+    convoy: own ? { text: convoyStatus(own), stopped: own.stopped, slow: own.slow, detour: own.detour } : null,
+    columns: [
+      ...(own ? [column(own, false, `Strefa konwoju (${own.arrivedIds.length}/${own.truckIds.length})`)] : []),
+      ...(foe ? [column(foe.convoy, true, `Cel kolumny wroga (${foe.through}/${foe.trucks})`)] : []),
+    ],
+  };
+}
+
 export function panelOf(sim: Sim, side: Side): Panel {
   const st = sim.sides[side];
   const s = sim.siege;
@@ -75,7 +97,7 @@ export function panelOf(sim: Sim, side: Side): Panel {
   const jets = !air.offered ? [] : air.kind === 'jets' ? [air.first, ...(air.second ? [air.second] : [])] : [air];
   return {
     time: sim.time, winner: sim.winner, victory: [sim.sides[0].victory, sim.sides[1].victory], victoryGoal: ECONOMY.victoryPoints,
-    points: Math.floor(st.points), income: incomeOf(sim, side), weather: sim.wx.on ? sim.wx.name : '',
+    points: Math.floor(st.points), income: sim.mission ? missionIncome(sim) : incomeOf(sim, side), weather: sim.wx.on ? sim.wx.name : '',
     siege: s && { attacker: s.attacker, defended: s.defended, held: attackerHolds(sim), startsIn: Math.max(0, s.startsAt - sim.time), left: siegeTimeLeft(sim, s) },
     air: jets.map((j) => ({ text: j.text, off: j.disabled })),
     recon: st.reconMissions,
@@ -96,6 +118,7 @@ export function panelOf(sim: Sim, side: Side): Panel {
       return u.side === side || (u.visibleTo[side] && on) ? [{ id: u.id, r: u.spec.jammer.radius, on }] : [];
     }),
     rally: st.rally ? [st.rally.x, st.rally.z] : null,
+    mission: missionPanel(sim),
     kills: st.kills, losses: st.losses,
   };
 }

@@ -16,6 +16,10 @@ uniform sampler2D track_c : source_color, filter_linear_mipmap_anisotropic, repe
 uniform sampler2D moss_c : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D needles_c : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 #include "res://field.gdshaderinc"
+// rain on the ground, 0..1
+global uniform float wet_g;
+// the ground of a mission (west, north, east, south): it is darker outside
+uniform vec4 area = vec4(-1e6, -1e6, 1e6, 1e6);
 varying vec3 wp;
 float h(vec2 p) { return texelFetch(heights, clamp(ivec2(round((p + 4096.0) / 8.0)), ivec2(0), ivec2(1024)), 0).r; }
 float hs(vec2 p) { vec2 g = (p + 4096.0) / 8.0; vec2 f = fract(g); vec2 b = floor(g) * 8.0 - 4096.0; return mix(mix(h(b), h(b + vec2(8, 0)), f.x), mix(h(b + vec2(0, 8)), h(b + vec2(8, 8)), f.x), f.y); }
@@ -66,6 +70,7 @@ void fragment() {
 	vec3 dn = mix(texture(soil_n, t * 0.8).rgb + texture(soil_n, t2).rgb, texture(grass_n, t).rgb + texture(grass_n, t2).rgb, green) - 1.0;
 	float rough = 0.95;
 	// forest floor
+	float street_wet = 0.0;
 	float w = texture(woods, u).r;
 	if (w > 0.01) {
 		vec2 f = wp.xz / 3.7;
@@ -92,13 +97,19 @@ void fragment() {
 		asphalt *= 1.0 + 0.16 * (1.0 - smoothstep(0.3, 0.8, abs(line - 1.6))) * single;
 		asphalt = mix(asphalt, vec3(0.19, 0.18, 0.165) * (0.7 + l * 2.2), smoothstep(2.95 - fine_r, 2.95 + fine_r, line));
 		c = mix(c, mix(dirt, asphalt, street), on);
-		dn *= 1.0 - on * 0.6; rough = mix(rough, 0.85, on * street);
+		dn *= 1.0 - on * 0.6; rough = mix(rough, 0.85, on * street); street_wet = on * mix(0.45, 1.0, street);
 	}
 	// wet edge of the river
 	float bank = wp.y + (l - 0.12) * 3.0;
 	c = mix(c, vec3(0.13, 0.105, 0.07) * (0.6 + l * 3.0), (1.0 - smoothstep(0.7, 1.7, bank)) * 0.85);
 	float wet = 1.0 - smoothstep(0.1, 0.7, bank);
 	c *= mix(1.0, 0.5, wet); rough = mix(rough, 0.4, wet);
+	if (wet_g > 0.0) {
+		// soaked ground, streets that shine, puddles in the hollows of dirt roads
+		float pool = street_wet * smoothstep(0.50, 0.62, texture(moss_c, wp.xz / 23.0).g * 2.2 + texture(moss_c, wp.zx / 9.0).r * 1.6) * smoothstep(0.3, 0.9, wet_g);
+		c *= mix(1.0, 0.68, wet_g); c *= mix(1.0, 0.6, pool); rough = mix(rough, 0.72, wet_g * 0.6); rough = mix(rough, 0.34, street_wet * wet_g); rough = mix(rough, 0.08, pool); dn *= 1.0 - 0.8 * pool;
+	}
+	vec2 beyond = max(area.xy - wp.xz, wp.xz - area.zw); c *= mix(1.0, 0.45, smoothstep(0.0, 60.0, max(beyond.x, beyond.y)));
 	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(n + vec3(dn.x, 0.0, -dn.y) * 0.8 * (1.0 - smoothstep(20.0, 170.0, d))), 0.0)).xyz);
 	ALBEDO = c;
 	ROUGHNESS = rough;

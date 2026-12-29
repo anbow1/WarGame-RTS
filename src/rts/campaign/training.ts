@@ -54,6 +54,8 @@ export interface Lesson {
   title: string;
   mouse: string;
   touch: string;
+  /** for the Godot version, where its panels differ from the browser's */
+  desk?: string;
   /** ids of HUD elements to light up */
   hud?: readonly string[];
   mark?: (c: Ctx) => TrainingMark | null;
@@ -141,6 +143,7 @@ export const LESSONS: readonly Lesson[] = [
     id: 'speed',
     title: 'Zmień prędkość gry',
     mouse: 'Kliknij zegar u góry albo użyj klawiszy [ i ]. Przydaje się, gdy jednostki daleko jadą.',
+    desk: 'Kliknij inne tempo u góry (×2, ×3) albo użyj klawiszy [ i ]. Przydaje się, gdy jednostki daleko jadą.',
     touch: 'Stuknij zegar u góry. Przydaje się, gdy jednostki daleko jadą.',
     hud: ['clock'],
     done: (c) => c.v.speed !== c.start.speed,
@@ -220,6 +223,7 @@ export const LESSONS: readonly Lesson[] = [
     id: 'shop',
     title: 'Zamów posiłki',
     mouse: 'W panelu „Posiłki” po prawej kliknij wybraną jednostkę. Płacisz punktami dowodzenia (PD), a jednostka przyjedzie drogą.',
+    desk: 'W panelu po prawej kliknij wybraną jednostkę. Płacisz punktami dowodzenia (PD), a jednostka przyjedzie drogą.',
     touch: 'W panelu „Posiłki” po prawej stuknij wybraną jednostkę. Płacisz punktami dowodzenia (PD), a jednostka przyjedzie drogą.',
     hud: ['shop'],
     enter: (c) => {
