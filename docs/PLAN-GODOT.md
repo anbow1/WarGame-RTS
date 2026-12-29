@@ -76,6 +76,8 @@ Po J5 wersja Godota może zastąpić obecny program na Windows (Electron). Osobn
 
 Tylko w wersji na PC. Pomysł użytkownika z 28 grudnia 2026.
 
+Zrobione 29 grudnia 2026. W próbach maszyna prowadzona ręką, która zawsze celuje dobrze, niszczy mniej więcej tyle samo co na rozkazach. Czy tak samo jest z prawdziwym graczem, pokaże dopiero gra. Wnętrz pojazdów nie ma.
+
 - Zaznaczona jednostka i „Przejmij”. Widok z celownika albo zza pojazdu. Reszta wojsk wykonuje ostatnie rozkazy. Powrót do dowodzenia w każdej chwili, a po stracie pojazdu sam.
 - Te same zasady co dla komputera: amunicja, pancerz, widoczność, zagłuszanie.
 - **Dron:** lot, kamera i oznaczanie celów z gry Tanks (`tanks/src/game/drone.ts`).

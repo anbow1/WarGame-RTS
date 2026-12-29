@@ -12,6 +12,7 @@ const KEYS := [
 	["1-9, Ctrl + 1-9", "wybierz oddział, zapisz oddział; dwa razy: pokaż go"], ["F5-F8, Ctrl + F5-F8", "zapamiętane widoki"], ["Home, Backspace", "pokaż wybrane, pokaż ostatni meldunek"], ["Ctrl + A", "wszystkie jednostki"],
 	["H, F, B, O", "stój, atak w ruchu, marsz albo bieg, ogień"], ["U, Shift + U", "wysadź, wysadź tam"], ["G, Shift + G; Z, C, V", "połącz, rozwiąż; kolumna, linia, klin"], ["J, Shift + J, Shift + L", "ostrzał, zasłona dymna, oświetlenie"], ["M, Shift + M", "dym, dym automatyczny"],
 	["Y, Shift + Y", "miny, stanowisko z worków"], ["I, L", "dron rozpoznawczy, dron FPV"], ["N, P, K", "lotnictwo, drugi samolot, lot rozpoznawczy"], ["R, Shift + O, T", "uzbrój śmigłowce, zakłócanie, punkt zbiórki"], ["F1-F4", "jakość obrazu"],
+	["Enter, Shift + Enter", "za stery czołgu, śmigłowca albo drona, drona FPV; Enter wraca do dowodzenia"], ["Za sterami", "klawisze są wypisane na dole ekranu"],
 ]
 
 var game: Node3D
@@ -148,7 +149,7 @@ func news(text: String, at := Vector3.INF) -> void:
 	var l := Look.label(Look.plain(text), 14, Color("cfe3b0") if at.is_finite() else Look.TEXT, true); l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; l.custom_minimum_size.x = 400; _news.add_child(l)
 	if at.is_finite(): l.mouse_filter = Control.MOUSE_FILTER_STOP; l.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND; l.gui_input.connect(func(e: InputEvent) -> void: if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT: game.camera.look_at_place(at))
 	if _news.get_child_count() > 8: _news.get_child(0).free()
-	get_tree().create_timer(10.0).timeout.connect(func() -> void: if is_instance_valid(l): l.queue_free())
+	l.create_tween().tween_callback(l.queue_free).set_delay(10.0)
 
 func update_panel(p: Dictionary) -> void:
 	_show_mission(p.mission)
@@ -247,6 +248,13 @@ func measured(rows: Array, best: int, text: String) -> void:
 	v.add_child(Screens.text("Polecana jakość: " + Settings.LEVEL_NAMES[best], 18, Look.GOLD)); v.add_child(HSeparator.new())
 	v.add_child(Look.button("Ustaw: " + Settings.LEVEL_NAMES[best], func() -> void: Settings.level(best); Settings.write(); to_menu.emit({})))
 	v.add_child(Look.button("Skopiuj wynik", func() -> void: DisplayServer.clipboard_set(text))); v.add_child(Look.button("Zostaw, jak jest", func() -> void: to_menu.emit({})))
+
+## The view from a machine: its sight over the field, and only the panels that serve there.
+func seat(crew: Crew) -> void:
+	_root.add_child(crew.sight); _root.move_child(crew.sight, signs.get_index() + 1)
+	crew.changed.connect(func(on: bool) -> void:
+		shop.visible = not on; bar.visible = not on; _squads.visible = not on
+		if on: show_map(false))
 
 func counter(on: bool) -> void: _rate.visible = on
 func ask_settings() -> void: var v := _ask("Ustawienia"); v.add_child(Settings.rows(game.apply)); v.add_child(HSeparator.new()); v.add_child(Look.button("Wróć", ask_menu))

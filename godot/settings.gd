@@ -34,6 +34,9 @@ static var volume := 0.7
 static var radio := "voice"
 static var edge := true
 static var full := false
+## how fast the mouse turns the view at the controls of a machine, and whether up is down there
+static var mouse := 1.0
+static var flip := false
 ## the last choices in the menu
 static var menu := {}
 ## nothing is written down while testing
@@ -55,13 +58,13 @@ static func read() -> void:
 	if own is Dictionary and not own.is_empty(): for o: Array in OPTIONS: if o[2].any(func(q: Array) -> bool: return typeof(q[1]) == typeof(own.get(o[0])) and q[1] == own[o[0]]): change(o[0], own[o[0]])
 	sync = bool(c.get_value("obraz", "synchronizacja", sync)); limit = maxi(0, int(c.get_value("obraz", "limit", limit))); counter = bool(c.get_value("obraz", "licznik", counter))
 	full = bool(c.get_value("obraz", "pelny", full)); volume = clampf(float(c.get_value("dzwiek", "glosnosc", volume)), 0, 1)
-	radio = String(c.get_value("dzwiek", "radio", radio)); edge = bool(c.get_value("kamera", "krawedz", edge)); var m: Variant = c.get_value("menu", "wybor", {}); menu = m if m is Dictionary else {}
+	radio = String(c.get_value("dzwiek", "radio", radio)); edge = bool(c.get_value("kamera", "krawedz", edge)); mouse = clampf(float(c.get_value("stery", "mysz", mouse)), 0.2, 3.0); flip = bool(c.get_value("stery", "odwrotnie", flip)); var m: Variant = c.get_value("menu", "wybor", {}); menu = m if m is Dictionary else {}
 
 static func write() -> void:
 	if testing: return
 	var c := ConfigFile.new(); c.set_value("obraz", "jakosc", maxi(1, quality)); c.set_value("obraz", "synchronizacja", sync); c.set_value("obraz", "limit", limit); c.set_value("obraz", "licznik", counter); c.set_value("obraz", "pelny", full)
 	if quality == 0: c.set_value("obraz", "wlasna", picture)
-	c.set_value("dzwiek", "glosnosc", volume); c.set_value("dzwiek", "radio", radio); c.set_value("kamera", "krawedz", edge); c.set_value("menu", "wybor", menu); c.save(FILE)
+	c.set_value("dzwiek", "glosnosc", volume); c.set_value("dzwiek", "radio", radio); c.set_value("kamera", "krawedz", edge); c.set_value("stery", "mysz", mouse); c.set_value("stery", "odwrotnie", flip); c.set_value("menu", "wybor", menu); c.save(FILE)
 
 ## How often the picture is drawn; on the first screens 60 a second is plenty.
 static func pace(fighting: bool) -> void:
@@ -94,6 +97,8 @@ static func rows(changed: Callable) -> Control:
 	pick.call("Licznik klatek", [["widoczny", true], ["ukryty", false]], counter, func(x: bool) -> void: counter = x)
 	pick.call("Meldunki przez radio", [["głos", "voice"], ["szum i tekst", "noise"], ["sam tekst", "text"], ["wyłączone", "off"]], radio, func(x: String) -> void: radio = x)
 	pick.call("Przesuwanie mapy krawędzią", [["włączone", true], ["wyłączone", false]], edge, func(x: bool) -> void: edge = x)
+	pick.call("Za sterami: góra i dół myszy", [["zwykłe", false], ["odwrócone", true]], flip, func(x: bool) -> void: flip = x)
+	var m := HSlider.new(); m.min_value = 0.2; m.max_value = 3.0; m.step = 0.1; m.value = mouse; m.focus_mode = Control.FOCUS_NONE; m.value_changed.connect(func(x: float) -> void: mouse = x; done.call()); _row(v, "Za sterami: czułość myszy", m)
 	var s := HSlider.new(); s.max_value = 1; s.step = 0.05; s.value = volume; s.focus_mode = Control.FOCUS_NONE; s.value_changed.connect(func(x: float) -> void: volume = x; done.call()); _row(v, "Głośność", s); return v
 
 static func _row(v: Control, name_: String, what: Control) -> void:

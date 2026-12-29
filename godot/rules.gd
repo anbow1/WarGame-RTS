@@ -17,11 +17,13 @@ signal screen_came(screen: Dictionary)
 signal begin_came(begin: Dictionary)
 ## null after the last lesson
 signal lesson_came(lesson: Variant)
+## the machine steered by hand as its crew sees it; null when it is given back or lost
+signal crew_came(crew: Variant)
 ## The program is gone or stopped on an error; the battle cannot go on.
 signal failed(text: String)
 
-const PROTOCOL := 5
-enum Msg { HELLO = 1, MAP, STATE, EVENTS, CARDS, PANEL, MARK, ERROR, MIX, CHOSEN, AIM, WORKS, SCREEN, BEGIN, LESSON }
+const PROTOCOL := 6
+enum Msg { HELLO = 1, MAP, STATE, EVENTS, CARDS, PANEL, MARK, ERROR, MIX, CHOSEN, AIM, WORKS, SCREEN, BEGIN, LESSON, CREW }
 
 var _pipe: Dictionary = {}
 var _thread := Thread.new()
@@ -123,6 +125,7 @@ func _process(_dt: float) -> void:
 			Msg.SCREEN: screen_came.emit(_json(body))
 			Msg.BEGIN: begin_came.emit(_json(body))
 			Msg.LESSON: lesson_came.emit(_json(body))
+			Msg.CREW: crew_came.emit(_json(body))
 			Msg.ERROR: failed.emit("Błąd w zasadach gry:\n" + str(_json(body).text))
 			0:
 				if not _closing: failed.emit("Program zasad przestał działać.")

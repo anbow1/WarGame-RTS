@@ -167,6 +167,7 @@ export class VehiclePose {
   }
 
   private elevationTarget(sim: Sim, u: Unit, time: number): number {
+    if (sim.hands?.id === u.id) return sim.hands.elev;
     let indirect = false;
     for (const w of u.weapons) {
       if (!isIndirectWeapon(w.spec.kind)) continue;

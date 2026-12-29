@@ -29,6 +29,9 @@ const ORDERS := {
 	"jam": ["Zakłócanie", "Shift+O", "", "Wóz zakłóceń: włącz albo wyłącz"],
 	"drone-recon": ["Dron rozp.", "I", "droneRecon", "Drużyna piechoty: dron rozpoznawczy, do 3 km"],
 	"drone-fpv": ["Dron FPV", "L", "droneFpv", "Drużyna piechoty: dron uderzeniowy, do 5 km"],
+	"take": ["Przejmij", "Enter", "", "Siądź za sterami tego czołgu albo śmigłowca. Reszta wojska wykonuje ostatnie rozkazy"],
+	"take-recon": ["Steruj dronem", "Enter", "", "Prowadź ręcznie drona rozpoznawczego: obserwacja, oznaczanie celów, ogień artylerii"],
+	"take-fpv": ["Steruj FPV", "Shift+Enter", "", "Prowadź ręcznie drona uderzeniowego aż do celu"],
 }
 ## what the cursor says in each mode
 const SAYS := {
@@ -165,6 +168,7 @@ func order(what: String) -> void:
 		"column", "line", "wedge": _tell("shape", {"shape": what})
 		"exit": _tell("leave")
 		"smoke-auto": _tell("autoSmoke")
+		"take", "take-recon", "take-fpv": game.crew.take(what)
 		_: _tell(what)
 
 func _refuse(what: String) -> void:
@@ -279,7 +283,7 @@ func _input(e: InputEvent) -> void:
 	if (_left.is_finite() or _right.is_finite()) and (e is InputEventMouseMotion or (e is InputEventMouseButton and not e.pressed)): _unhandled_input(e); get_viewport().set_input_as_handled()
 
 func _unhandled_input(e: InputEvent) -> void:
-	if not camera or game.over or game.hud.asking(): return
+	if not camera or game.over or game.hud.asking() or game.crew.on: return
 	if e is InputEventMouseButton: _button(e)
 	elif e is InputEventMouseMotion: _move(e)
 	elif e is InputEventKey and e.pressed and not e.echo: _key(e)
@@ -353,6 +357,7 @@ func _key(e: InputEventKey) -> void:
 		KEY_V: order("wedge")
 		KEY_R: order("rearm")
 		KEY_T: order("rally")
+		KEY_ENTER, KEY_KP_ENTER: order("take-fpv" if up or not (can("take") or can("take-recon")) else ("take" if can("take") else "take-recon"))
 		KEY_HOME: centre()
 		KEY_BACKSPACE: report_place()
 		KEY_TAB: game.hud.show_map(not game.hud.map_open())

@@ -32,6 +32,7 @@ import { type Shell, type SmokeCloud, smokeBlocks, updateSupport } from './suppo
 import { updateSpotting } from './spotting';
 import { Unit } from './unit';
 import { avoidMines, type MineField, updateEngineers, type Work, workAt } from './engineers';
+import { type Hands, updateHands } from './hands';
 import { updateJamming } from './jamming';
 import type { Siege } from './siege';
 import { type Flare, WEATHER_RULES, type WeatherId, type WeatherRules } from './weatherRules';
@@ -111,6 +112,8 @@ export class Sim {
   readonly threat = new ThreatMap();
   /** the human player's side (not saved; set by the game screen). Its idle squads only shuffle a short way to cover. */
   playerSide: Side | null = null;
+  /** the machine the player steers by hand (hands.ts; not saved), null as a rule */
+  hands: Hands | null = null;
   /** the unit whose fire is doing damage right now (experience.ts; -1 between shots, not saved) */
   attackerId = -1;
   /** last sim time each side received the counter-battery radar warning */
@@ -221,6 +224,7 @@ export class Sim {
     for (const u of this.unitList) u.savePrev();
     this.hash.rebuild(this.unitList);
     updateSpotting(this, this.tick);
+    if (this.hands) updateHands(this);
     for (const g of [...this.groups.values()]) updateGroup(this, g, dt);
     updateOrders(this, dt);
     if (this.mission?.activeHeliSupports.length) updateMissionAirSupport(this);

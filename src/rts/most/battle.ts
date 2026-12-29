@@ -23,6 +23,7 @@ import { type ClickTarget, contextOrder } from '../sim/contextOrder';
 import { type DepotState, segmentVsDepot } from '../sim/depots';
 import { canGarrison, raycastBuildings } from '../sim/garrison';
 import { FORMATION_LABEL } from '../sim/groups';
+import { callFire, canTake, releaseControls, setControls, takeControls } from '../sim/hands';
 import { disbandSelection, formGroup, orderExitBuilding, orderFront, orderRearm, orderStop, orderUnload } from '../sim/orders';
 import { type Fight, type OpeningView, openingView, skirmish } from '../sim/launch';
 import type { Sim, SimEvent } from '../sim/sim';
@@ -32,7 +33,7 @@ import type { Flare } from '../sim/weatherRules';
 import { frontHeading, POINT_MODES, pointOrder, type PointTarget, setPace, smokeGrenades, switchAutoSmoke, switchJamming } from '../ui/playerOrders';
 import { acknowledge, type RadioKind, RadioNet } from '../ui/radio';
 import { encodeMap, HOUSE_CATALOG } from './map';
-import { aimOf, chosenOf, landKey, landOf, panelOf, worksKey, worksOf } from './panels';
+import { aimOf, chosenOf, crewOf, landKey, landOf, panelOf, worksKey, worksOf } from './panels';
 import { type Ack, type Begin, CLIPS, type Command, DRONE_KINDS, type EventCue, type HouseDown, type LessonCard, MSG, type StartCommand, STATE, type ToldEvent, UNIT_FLAG, type UnitCard } from './protocol';
 
 export type Message = [kind: number, body: Uint8Array];
@@ -90,8 +91,7 @@ export class RemoteBattle {
   readonly side: Side;
   speed = 1;
   paused = false;
-  /** the unit steered by hand, with the latest movement of the player's hands */
-  steer: Extract<Command, { k: 'steer' }> | null = null;
+  private crewed = false;
   private acc = 0;
   private lastCommand = 0;
   private panelAt = -Infinity;
@@ -325,10 +325,21 @@ export class RemoteBattle {
         this.training?.skip();
         return;
       case 'steer':
-        this.steer = this.own([c.id]).length > 0 ? c : null;
+        if (sim.hands?.id === c.id) setControls(sim.hands, c);
+        return;
+      case 'take': {
+        const own = this.own(c.ids);
+        const u = own.find((k) => canTake(sim, k, c.drone)) ?? own[0];
+        if (u && !this.training && takeControls(sim, side, u, c.drone)) this.speed = 1;
+        this.tellCrew();
+        break;
+      }
+      case 'callFire':
+        if (callFire(sim) > 0) this.mark({ x: sim.hands!.at[0], z: sim.hands!.at[2], kind: 'attack' }, []);
         break;
       case 'release':
-        this.steer = null;
+        releaseControls(sim);
+        this.tellCrew();
         break;
       default:
         return;
@@ -372,10 +383,18 @@ export class RemoteBattle {
     const { sim, side } = this;
     const enemy = this.chosen.length === 1 ? sim.units.get(this.chosen[0]!) : undefined;
     const looked = enemy?.alive && enemy.side !== side && enemy.visibleTo[side] ? enemy : undefined;
-    const text = JSON.stringify(chosenOf(sim, side, this.own(this.chosen).filter((u) => u.carrierId < 0), looked));
+    const text = JSON.stringify(chosenOf(sim, side, this.own(this.chosen).filter((u) => u.carrierId < 0), looked, this.training !== null));
     if (text === this.chosenKey) return;
     this.chosenKey = text;
     this.out.push([MSG.CHOSEN, new TextEncoder().encode(text)]);
+  }
+
+  /** What the crew sees of its machine, after every tick with one in the player's hands. */
+  private tellCrew(): void {
+    const c = crewOf(this.sim);
+    if (!c && !this.crewed) return;
+    this.crewed = c !== null;
+    this.out.push([MSG.CREW, json(c)]);
   }
 
   private tellWorks(): void {
@@ -491,6 +510,7 @@ export class RemoteBattle {
     }
     if (cards.length > 0) this.out.push([MSG.CARDS, json(cards)]);
     this.out.push([MSG.STATE, this.state(units)]);
+    this.tellCrew();
     const events = this.events();
     if (events.length > 0) this.out.push([MSG.EVENTS, json(events)]);
     if (panel || sim.winner >= 0 || sim.time - this.panelAt >= PANEL_EVERY_S * this.speed) {

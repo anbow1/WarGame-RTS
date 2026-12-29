@@ -3,13 +3,15 @@
 
 import type { ConvoyState } from '../campaign/convoy';
 import { buildMissionPanel, convoyStatus, getAirSupportPanelState, missionIncome } from '../campaign/missionUi';
-import { BASE, ECONOMY, FIELD, type Side } from '../config';
+import { BASE, ECONOMY, FIELD, type Side, WATER_LEVEL_M } from '../config';
 import { CELL, landCells, LAYOUT, partStates, progressOf } from '../map/baseLayout';
 import { mineSpots, nestSpots, seesWork, type Spot } from '../map/fieldSpots';
 import { type BuildKind, buildTime, isBaseKind } from '../sim/base';
 import { incomeOf } from '../sim/battle';
+import { reloadTime } from '../sim/combat';
 import { fieldCorners } from '../sim/engineers';
 import { buildingCapacity, canGarrison } from '../sim/garrison';
+import { canTake, HANDS, rounds, signalOf } from '../sim/hands';
 import { isJamming } from '../sim/jamming';
 import { attackerHolds, siegeTimeLeft } from '../sim/siege';
 import type { Sim } from '../sim/sim';
@@ -20,7 +22,7 @@ import { placeBuilding, placeWork, type PointMode } from '../ui/playerOrders';
 import { aimAngle, unitRanges } from '../ui/rangeDisplay';
 import { barEntries } from '../ui/unitBar';
 import { barMark, selectionDetail, signMark } from '../ui/unitDetail';
-import { type Aim, type Chosen, type MissionPanel, type OwnUnit, type Panel, PART_LETTER, type Works } from './protocol';
+import { type Aim, type Chosen, type Crew, type MissionPanel, type OwnUnit, type Panel, PART_LETTER, type TakeOrder, type Works } from './protocol';
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const sum = (units: readonly Unit[], f: (u: Unit) => number) => units.reduce((a, u) => a + f(u), 0);
@@ -139,7 +141,15 @@ function wayOf(sim: Sim, u: Unit): Chosen['paths'][number] | null {
 }
 
 /** `sel`: the player's own living units; `enemy`: one he looks at instead. */
-export function chosenOf(sim: Sim, side: Side, sel: readonly Unit[], enemy: Unit | undefined): Chosen {
+export function takeOrders(sim: Sim, here: readonly Unit[]): TakeOrder[] {
+  const out: TakeOrder[] = [];
+  if (here.some((u) => canTake(sim, u))) out.push('take');
+  if (here.some((u) => canTake(sim, u, 'recon'))) out.push('take-recon');
+  if (here.some((u) => canTake(sim, u, 'fpv'))) out.push('take-fpv');
+  return out;
+}
+
+export function chosenOf(sim: Sim, side: Side, sel: readonly Unit[], enemy: Unit | undefined, training = false): Chosen {
   const here = sel.filter((u) => u.onMap);
   const smokers = here.filter((u) => u.hasSmoke);
   const kinds = new Map(here.filter((u) => !u.isAir).map((u) => [u.key, u]));
@@ -147,7 +157,7 @@ export function chosenOf(sim: Sim, side: Side, sel: readonly Unit[], enemy: Unit
   return {
     ids: sel.map((u) => u.id),
     detail: selectionDetail(sim, side, sel, enemy),
-    orders: [...availableOrders(here, sim.wx.night)],
+    orders: [...availableOrders(here, sim.wx.night), ...(training ? [] : takeOrders(sim, here))],
     smoke: smokers.length > 0 ? Math.min(...smokers.map((u) => u.smokeLeft)) : 0,
     autoSmoke: smokers.some((u) => u.autoSmoke),
     jam: here.some((u) => u.spec.jammer && u.jamOn),
@@ -211,4 +221,29 @@ export function worksOf(sim: Sim, side: Side, known: Set<number>): Works {
 export function worksKey(sim: Sim, side: Side, known: Set<number>): string {
   const fields = sim.mineFields.filter((f) => f.mines > 0 && f.knownTo[side]).map((f) => `${f.id}:${f.mines}`);
   return `${fields.join()}|${sim.works.filter((w) => w.side === side || seesWork(sim, side, w, known)).map((w) => w.id).join()}`;
+}
+
+/** The machine in the player's hands, null when there is none. */
+export function crewOf(sim: Sim): Crew | null {
+  const h = sim.hands;
+  if (!h) return null;
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  const sight = { kind: h.kind, laid: h.laid, range: h.range < HANDS.sightM ? Math.round(h.range) : 0, under: h.under, lock: h.lock, note: h.note };
+  const u = sim.units.get(h.id);
+  if (u) {
+    const list = rounds(u);
+    const w = list[Math.min(h.weapon, list.length - 1)]?.w;
+    return {
+      ...sight, id: u.id, squad: -1, name: u.spec.name, weapons: list.map((r) => [r.name, r.w.ammo, r.round.guided]), weapon: h.weapon,
+      reload: w ? r2(Math.max(0, w.cooldown)) : 0, reloadOf: w ? r2(reloadTime(u, w)) : 1,
+      alt: r1(u.y - Math.max(sim.map.heightAt(u.x, u.z), WATER_LEVEL_M)), speed: r1(u.speed), battery: 1, signal: 1, jammed: false, fuel: r2(u.fuel), smoke: u.smokeLeft,
+    };
+  }
+  const d = sim.drones.find((k) => k.id === h.id);
+  if (!d) return null;
+  return {
+    ...sight, id: d.id, squad: d.ownerId, name: d.name, weapons: [], weapon: 0, reload: 0, reloadOf: 1,
+    alt: r1(d.y - Math.max(sim.map.heightAt(d.x, d.z), WATER_LEVEL_M)), speed: r1(Math.hypot(d.vx, d.vy, d.vz)),
+    battery: r2(Math.max(0, h.left / h.full)), signal: r2(signalOf(sim, d)), jammed: d.jammed === true, fuel: 1, smoke: 0,
+  };
 }

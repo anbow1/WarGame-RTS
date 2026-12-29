@@ -10,6 +10,7 @@ import { CLIP_SECONDS, type ClipName } from '../render/infantryAnim';
 import type { Weather } from '../render/weather';
 import type { BaseKind, BuildKind } from '../sim/base';
 import type { Formation } from '../sim/groups';
+import type { Controls, HandsKind } from '../sim/hands';
 import type { BattleKind } from '../sim/siege';
 import type { WeatherId } from '../sim/weatherRules';
 import type { BasePanel } from '../ui/basePanel';
@@ -17,7 +18,7 @@ import type { OrderId } from '../ui/orderAvailability';
 import type { PointMode } from '../ui/playerOrders';
 import type { Detail } from '../ui/unitDetail';
 
-export const PROTOCOL = 5;
+export const PROTOCOL = 6;
 
 export const MSG = {
   /** JSON Hello, once at the start */
@@ -50,6 +51,8 @@ export const MSG = {
   BEGIN: 14,
   /** JSON LessonCard or null: the lesson of the training mission, when it changes */
   LESSON: 15,
+  /** JSON Crew or null: the machine steered by hand, many times a second; null when it is given back or lost */
+  CREW: 16,
 } as const;
 
 /** Layout of a STATE message. After the head come the units, squads' men, shells, drones and jets. */
@@ -270,7 +273,7 @@ export interface Chosen {
   /** the living own ones among them */
   ids: number[];
   detail: Detail | null;
-  orders: OrderId[];
+  orders: (OrderId | TakeOrder)[];
   /** beside the names of the orders: salvos left, whether a switch is on */
   smoke: number;
   autoSmoke: boolean;
@@ -325,6 +328,40 @@ export interface StartCommand {
   weather?: WeatherId;
 }
 
+/** Orders of the PC version only: to sit at the controls of a tank or helicopter, or of a drone. */
+export type TakeOrder = 'take' | 'take-recon' | 'take-fpv';
+
+/** The machine in the player's hands, as its crew sees it. */
+export interface Crew {
+  /** a unit, or a drone of the squad `squad` */
+  id: number;
+  squad: number;
+  kind: HandsKind;
+  name: string;
+  /** what it can fire: name, rounds left and whether it is a guided missile; `weapon` is the place of the one chosen */
+  weapons: [string, number, boolean][];
+  weapon: number;
+  /** seconds until it can fire, and what a full reload takes */
+  reload: number;
+  reloadOf: number;
+  laid: boolean;
+  /** metres to what the cross lies on, 0 for the sky */
+  range: number;
+  /** the unit there and the one the rangefinder follows, -1 none */
+  under: number;
+  lock: number;
+  /** metres over the ground and metres a second */
+  alt: number;
+  speed: number;
+  /** drones: battery and radio link, 0..1 */
+  battery: number;
+  signal: number;
+  jammed: boolean;
+  fuel: number;
+  smoke: number;
+  note: string;
+}
+
 /** The answer to an order, sent with its mark on the map. */
 export interface Ack {
   speech: string;
@@ -363,10 +400,14 @@ export type Command = { n?: number } & (
   /** where the player listens: over the ground the camera looks at, `h` metres up */
   | { k: 'ear'; x: number; z: number; h: number }
   /**
-   * Steering one unit by hand (stage J8 of docs/PLAN-GODOT.md), sent as often as the player's hands
-   * move. The latest one counts. The rules keep it but do not act on it yet.
+   * Takes the controls of the first tank or helicopter among these units, or of a drone of the first
+   * squad that has one (sent up if none is in the air). The battle then goes at its usual speed. Answered with CREW.
    */
-  | { k: 'steer'; id: number; drive: number; turn: number; climb: number; aim: [number, number, number]; fire: boolean }
+  | { k: 'take'; ids: number[]; drone?: 'recon' | 'fpv' }
+  /** own artillery fires at what the player at the controls looks at */
+  | { k: 'callFire' }
+  /** steering it by hand (hands.ts), sent as often as the player's hands move; the latest one counts */
+  | ({ k: 'steer'; id: number } & Controls)
   | { k: 'release' }
   /** the first screen: both campaigns, the saved game, the training */
   | { k: 'home' }

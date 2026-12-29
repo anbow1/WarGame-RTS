@@ -175,6 +175,7 @@ func _units() -> void:
 	at.clear(); var view := Rect2(Vector2.ZERO, size).grow(30); var k := 0.8 if _cam.distance < 400 else 1.0; var font := ThemeDB.fallback_font
 	for id: int in _b.unit_ids():
 		if not _b.cards.has(id) or not _b.unit_flag(id, Battle.Flag.ALIVE) or _b.unit_flag(id, Battle.Flag.SURRENDERED): continue
+		if game.crew.on and id == game.crew.id: continue
 		var c: Dictionary = _b.cards[id]; var p := _b.unit_pos(id); var own := _b.is_mine(id, game.side); var sel := hand.selected.has(id) or hand.looked == id
 		if sel and _cam.distance < 900: _ring(p.x, p.z, maxf(3.5, float(c.size[0]) * 0.62) if c.cls != "infantry" else 7.0, Color(1, 1, 1, 0.75), 1.8)
 		var foot := _on(p + Vector3.UP); var q := _on(p + Vector3(0, float(c.size[2]) + 2.0, 0))
@@ -193,7 +194,7 @@ func _units() -> void:
 				if u.sign != "": Look.marks(self, x, u.sign, 11, Color("e8f4ff"))
 				if int(u.group) >= 0: draw_rect(Rect2(q + Vector2(-2, -14 * k), Vector2(4, 3)), Look.GOLD)
 				if int(u.rank) > 0: draw_texture_rect(Look.rank(int(u.rank)), Rect2(q + Vector2(-29, -7) * k, Vector2(14, 14) * k), false)
-	var under := hand.unit_at(hand.mouse) if not game.hud.over_panel() and _cam.distance < 4000 else -1
+	var under := hand.unit_at(hand.mouse) if not game.crew.on and not game.hud.over_panel() and _cam.distance < 4000 else -1
 	if under >= 0 and at.has(under): draw_string_outline(font, at[under].position + Vector2(0, -8), _b.cards[under].name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0, 0, 0, 0.8)); draw_string(font, at[under].position + Vector2(0, -8), _b.cards[under].name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
 
 func _drones() -> void:
@@ -201,7 +202,7 @@ func _drones() -> void:
 	for d: Dictionary in _b.panel.get("drones", []): known[int(d.id)] = d
 	for id: int in _b.drone_ids():
 		var i := _b.drone_info(id)
-		if i.z == 1: continue
+		if i.z == 1 or (game.crew.on and id == game.crew.id): continue
 		var p := _b.drone_pos(id); var own: bool = i.y == game.side; var q := _on(p); var d: Dictionary = known.get(id, {})
 		if own and d.get("sight", 0) > 0: _ring(p.x, p.z, d.sight, Color(0.43, 0.92, 1, 0.35), 1.2, 5)
 		if not q.is_finite(): continue

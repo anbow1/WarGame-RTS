@@ -73,9 +73,10 @@ jobs:
           t play.gd start=pl,ru,42
           t settings.gd haste=0.1 saves="$RUNNER_TEMP/s1"
           t campaign.gd part=single saves="$RUNNER_TEMP/s2"
+          t crew.gd start=pl,ru,42 nobases only=tank saves="$RUNNER_TEMP/s3"
 
       - name: Pack them
-        run: tools/godot/paczki.sh "0.7.${{ github.run_number }}" linux windows
+        run: tools/godot/paczki.sh "0.8.${{ github.run_number }}" linux windows
 
       - uses: actions/upload-artifact@v4
         with:

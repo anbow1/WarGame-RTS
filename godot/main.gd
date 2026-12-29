@@ -20,6 +20,8 @@ var start := {}
 ## the lesson of the training mission now, null outside it
 var lesson: Variant = null
 var hand: Commander
+## the player at the controls of one machine
+var crew: Crew
 var bases: Bases
 ## mines and positions the player knows of
 var works := {}
@@ -96,7 +98,7 @@ func _build(header: Dictionary, data: PackedByteArray) -> void:
 	add_child(camera); camera.current = true
 	bases = Bases.new(); bases.battle = battle; bases.land = land; bases.marks = traces; add_child(bases); bases.build(hello)
 	if not works.is_empty(): bases.show_works(works)
-	hud = Hud.new(); hud.game = self; hand = Commander.new(); hand.setup(self); hud.hand = hand; add_child(hand); add_child(hud); hud.setup(start.shop)
+	hud = Hud.new(); hud.game = self; hand = Commander.new(); hand.setup(self); hud.hand = hand; crew = Crew.new(); crew.setup(self); add_child(hand); add_child(crew); add_child(hud); hud.setup(start.shop); hud.seat(crew)
 	hud.to_menu.connect(go_on); hud.shop.bought.connect(func(id: String) -> void: rules.send({"k": "buy", "pkg": id}))
 	for line: String in start.news: hud.news(line)
 	weather.effects = effects; weather.camera = camera; weather.sounds = sounds; rules.send({"k": "pause", "on": false}); menu.queue_free(); menu = null; apply()
@@ -138,6 +140,7 @@ func _events(list: Array) -> void:
 			if e.text != "" and Settings.radio != "off": hud.news(e.text, at)
 			sounds.report(e.clips)
 		else: effects.event(e)
+		if e.t == "shot": crew.kicked(int(e.get("unitId", -1)), String(e.get("kind", "")))
 		sounds.event(e)
 
 ## Puts a picture of Settings.LEVELS to work.
@@ -152,7 +155,13 @@ func quality(p: Dictionary) -> void:
 	var s: int = p.shadows; weather.sun.shadow_enabled = s > 0
 	if s > 0: RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 8192, 8192][s - 1], s < 3); RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][s - 1]); weather.sun.directional_shadow_max_distance = [500, 800, 900, 1300][s - 1]
 	var far: float = p.far; v.mesh_lod_threshold = 1.0 if far < 0.6 else (0.5 if far < 0.9 else 0.1); v.texture_mipmap_bias = -0.25
-	RenderingServer.global_shader_parameter_set("lod_g", far); land.forest.detail(far); land.village.detail(far); land.grass.detail(p.grass); units.men.full = 120.0 if far < 0.6 else (200.0 if far < 0.9 else 320.0 * far); effects.amount = [0.5, 1.0, 1.7][p.fx - 1]
+	_reach = 1.0; reach(crew.reach() if crew.on else 1.0, true); land.grass.detail(p.grass); units.men.full = 120.0 if far < 0.6 else (200.0 if far < 0.9 else 320.0 * far); effects.amount = [0.5, 1.0, 1.7][p.fx - 1]
+
+var _reach := 1.0
+## Full trees and houses farther off than usual: a sight brings them near.
+func reach(k: float, again := false) -> void:
+	if k == _reach and not again: return
+	_reach = k; var far: float = Settings.picture.far * k; RenderingServer.global_shader_parameter_set("lod_g", far); land.forest.detail(far); land.village.detail(far)
 
 ## Where the camera looks, as the rules keep it.
 func view() -> Dictionary: return {"x": camera.target.x, "z": camera.target.z, "dist": camera.distance, "yaw": camera.yaw, "tilt": camera.tilt}
@@ -173,7 +182,9 @@ func _process(dt: float) -> void:
 		if _args.has("events"): _events(JSON.parse_string(FileAccess.get_file_as_string(_args.events)))
 		if _args.has("unload"): rules.send({"k": "unload", "ids": battle.unit_ids().filter(hand.mine)})
 		if _args.has("attack"): rules.send({"k": "point", "mode": "attackMove", "ids": battle.unit_ids().filter(hand.mine), "unit": -1, "o": [0, 900, 0], "d": [0, -1, 0], "fast": true})
-	camera.update(dt, not hud.asking()); effects.eye = camera.global_position; land.forest.follow(camera.global_position, camera.global_position.y - land.height(camera.global_position.x, camera.global_position.z), _args.has("shot"))
+	if crew.on: crew.update(dt)
+	else: camera.update(dt, not hud.asking())
+	effects.eye = camera.global_position; land.forest.follow(camera.global_position, camera.global_position.y - land.height(camera.global_position.x, camera.global_position.z), _args.has("shot"))
 	units.update(dt, camera); land.village.update(dt); land.grass.follow(camera.global_position); effects.update(dt * battle.speed); traces.update()
 	sounds.listen(camera, land, battle.speed == 0.0 or over, dt)
 	weather.update(dt, battle.speed); _teach(dt); hand.update(dt); bases.show_cursor(hand.build, hand.aim if hand.mode == "build" else null); bases.show_land(hand.land if hand.mode == "build" and hand.land.get("kind") == hand.build else {})

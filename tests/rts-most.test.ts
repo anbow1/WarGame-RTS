@@ -13,10 +13,11 @@ import { LAYOUT } from '../src/rts/map/baseLayout';
 import { allTreeSites } from '../src/rts/map/treePlacement';
 import { type Message, RemoteBattle } from '../src/rts/most/battle';
 import { HOUSE_CATALOG, type MapHeader, PROP, PROP_MODELS, roadLane, TREE, TREE_KINDS } from '../src/rts/most/map';
-import { type Aim, type Chosen, CLIPS, type HouseDown, MSG, type Panel, PROTOCOL, type StartCommand, STATE, UNIT_FLAG, type UnitCard, type Works } from '../src/rts/most/protocol';
+import { type Aim, type Chosen, CLIPS, type Command, type Crew, type HouseDown, MSG, type Panel, PROTOCOL, type StartCommand, STATE, UNIT_FLAG, type UnitCard, type Works } from '../src/rts/most/protocol';
 import { AiCommander } from '../src/rts/sim/ai';
 import { setupBases } from '../src/rts/sim/base';
 import { groundForWork } from '../src/rts/sim/engineers';
+import type { Controls } from '../src/rts/sim/hands';
 import { orderMove } from '../src/rts/sim/orders';
 import { Sim } from '../src/rts/sim/sim';
 import { availableOrders } from '../src/rts/ui/orderAvailability';
@@ -55,6 +56,9 @@ function read(b: Uint8Array): Seen {
 
 /** The cursor over a place, seen from straight above. */
 const above = (x: number, z: number) => ({ unit: -1, o: [x, 900, z] as [number, number, number], d: [0, -1, 0] as [number, number, number] });
+
+/** The player's hands on the controls of `id`. */
+const hand = (id: number, c: Partial<Controls>): Command => ({ k: 'steer', id, drive: 0, turn: 0, climb: 0, o: [0, 0, 0], d: [0, 0, 1], fire: false, lase: false, weapon: 0, ...c });
 
 const run = (b: RemoteBattle, seconds: number) => {
   for (let t = 0; t < seconds; t += SIM_DT * 4) b.advance(SIM_DT * 4);
@@ -250,9 +254,10 @@ describe('the battle behind the bridge', () => {
     const g: [number, number, number] = [mine.x + 200, 500, mine.z + 60];
     b.command({ k: 'click', ids: [foe.id], unit: -1, o: g, d: down });
     b.command({ k: 'stop', ids: [foe.id, 99999] });
-    b.command({ k: 'steer', id: foe.id, drive: 1, turn: 0, climb: 0, aim: [0, 0, 0], fire: true });
+    b.command({ k: 'take', ids: [foe.id] });
+    b.command(hand(foe.id, { fire: true }));
     expect(foe.orders).toEqual([]);
-    expect(b.steer).toBeNull();
+    expect(sim.hands).toBeNull();
     expect(only(b.take(), MSG.MARK)).toEqual([]);
 
     const group = sim.unitList.filter((u) => u.groupId === mine.groupId && u.side === 0).map((u) => u.id);
@@ -271,14 +276,37 @@ describe('the battle behind the bridge', () => {
     expect(squad.orders[0]).toMatchObject({ kind: 'garrison', targetId: house });
   });
 
-  it('keeps the hand on the controls of one unit until it is let go', () => {
+  it('gives the player the controls of one unit, tells its crew’s view, and takes them back', () => {
     const b = new RemoteBattle(START, map);
     const mine = b.sim.unitList.find((u) => u.side === 0 && u.key === 'k2')!;
-    b.command({ k: 'steer', id: mine.id, drive: 0.5, turn: -1, climb: 0, aim: [10, 2, 30], fire: false });
-    b.command({ k: 'steer', id: mine.id, drive: 1, turn: 0, climb: 0, aim: [11, 2, 30], fire: true });
-    expect(b.steer).toMatchObject({ id: mine.id, drive: 1, fire: true });
+    const foe = b.sim.unitList.find((u) => u.side === 1)!;
+    const crew = () => only(b.take(), MSG.CREW).map((m) => parse<Crew | null>(m));
+    b.command({ k: 'take', ids: [foe.id] });
+    b.command(hand(mine.id, { drive: 1 }));
+    b.advance(SIM_DT);
+    expect(crew()).toEqual([]);
+    expect(b.sim.hands).toBeNull();
+
+    b.command({ k: 'speed', v: 4 });
+    b.command({ k: 'take', ids: [mine.id] });
+    expect(crew()[0]).toMatchObject({ id: mine.id, kind: 'tank', weapons: [['K279', 24], ['K280', 16]].map(() => expect.any(Array)) });
+    b.command(hand(foe.id, { drive: 1 }));
+    expect(b.sim.hands!.drive).toBe(0);
+    const x0 = mine.x;
+    for (let i = 0; i < 30; i++) {
+      b.command(hand(mine.id, { drive: 1 }));
+      b.advance(1 / 30);
+    }
+    expect(b.sim.time).toBeLessThan(1.2);
+    expect(Math.hypot(mine.speed, mine.x - x0)).toBeGreaterThan(1);
+    const told = crew();
+    expect(told.length).toBeGreaterThan(20);
+    expect(told.at(-1)!.speed).toBeGreaterThan(1);
     b.command({ k: 'release' });
-    expect(b.steer).toBeNull();
+    expect(crew()).toEqual([null]);
+    b.advance(1 / 30);
+    expect(crew()).toEqual([]);
+    expect(b.sim.hands).toBeNull();
   });
 
   it('stops for a pause, still takes orders, and goes at the asked speed', () => {
@@ -318,7 +346,8 @@ describe('the panels behind the bridge', () => {
     const tanks = sim.unitList.filter((u) => u.side === 0 && u.key === 'k2').map((u) => u.id);
     b.command({ k: 'select', ids: tanks });
     const two = last<Chosen>(MSG.CHOSEN)!;
-    expect(new Set(two.orders)).toEqual(availableOrders(tanks.map((id) => sim.units.get(id)!)));
+    // the same, and one of them can be taken over
+    expect(new Set(two.orders)).toEqual(new Set([...availableOrders(tanks.map((id) => sim.units.get(id)!)), 'take']));
     expect(two.detail).toEqual(selectionDetail(sim, 0, tanks.map((id) => sim.units.get(id)!), undefined));
     expect(two.ranges.length).toBe(1);
     // the unit bar knows everyone in it by name, also those still inside a vehicle
