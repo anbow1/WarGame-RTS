@@ -660,6 +660,7 @@ function updateHeliSupply(sim: Sim, u: Unit, dt: number): void {
     u.rearmLeft -= dt;
     if (u.rearmLeft <= 0) {
       for (const w of u.weapons) w.ammo = w.spec.ammo;
+      if (u.pods) u.pods.ammo = u.pods.spec.ammo;
       u.hp = Math.min(u.spec.hp, u.hp + 0.5);
       u.gunDamaged = false;
       sim.message(u.side, `${u.spec.short}: uzbrojony, gotowy`);

@@ -350,6 +350,8 @@ export interface Crew {
   /** the unit there and the one the rangefinder follows, -1 none */
   under: number;
   lock: number;
+  /** where a guided missile would go now: a unit, the place under the cross (-1), nowhere (-2) */
+  aimed: number;
   /** metres over the ground and metres a second */
   alt: number;
   speed: number;

@@ -7,7 +7,7 @@ import { aimDirection, timeOfFlight } from '../../game/ballistics';
 import { DRONE, EDGE_MARGIN_M, isIndirectWeapon, MAP_HALF_M, type Round, type Side, WATER_LEVEL_M, type WeaponSpec } from '../config';
 import { COVER, coverSpeedFactor } from '../map/gameMap';
 import { besideBase } from './base';
-import { fire, launchRound, muzzleHeight, reloadTime, TURRET_RATE, validTarget } from './combat';
+import { fire, fireAtSpot, launchRound, muzzleHeight, reloadTime, TURRET_RATE } from './combat';
 import { segmentVsDepot } from './depots';
 import { detonateFpv, type Drone, launchFpvDrone, launchReconDrone } from './drones';
 import { asAttacker } from './experience';
@@ -18,7 +18,7 @@ import { houseRadius, hullRadius, passable, wrapPi } from './movement';
 import { orderFireMission } from './orders';
 import type { Sim } from './sim';
 import type { Unit, WeaponState } from './unit';
-import { mud } from './weatherRules';
+import { canAimInWeather, mud } from './weatherRules';
 
 export type HandsKind = 'tank' | 'heli' | 'recon' | 'fpv';
 type V3 = [number, number, number];
@@ -63,6 +63,8 @@ export interface Hands extends Controls {
   lock: number;
   /** gun elevation (rad), for drawing */
   elev: number;
+  /** where a guided missile would go now: an enemy (its number), the place under the cross (-1), nowhere (-2) */
+  aimed: number;
   /** the gun or the missiles point where the player looks */
   laid: boolean;
   /** why it does not fire or fly as asked */
@@ -80,6 +82,9 @@ export const HANDS = {
   heliHigh: 250,
   /** the chin gun turns this far from the nose (rad), its rounds are laid within this */
   chinRad: 1.5,
+  /** missiles leave when the nose is this near the target, rockets when it is laid on it (rad) */
+  noseRad: 0.35,
+  podRad: 0.05,
   droneAccel: 9,
   droneClimb: 7,
   droneLow: 2,
@@ -120,6 +125,7 @@ export function rounds(u: Unit): LoadedRound[] {
     out.push({ w, round: s.round, name: s.kind === 'gun' ? s.round.label : s.name });
     if (s.kind === 'gun' && s.roundSoft && s.roundSoft !== s.round) out.push({ w, round: s.roundSoft, name: s.roundSoft.label });
   }
+  if (u.pods?.spec.round) out.push({ w: u.pods, round: u.pods.spec.round, name: u.pods.spec.name });
   return out;
 }
 
@@ -129,7 +135,7 @@ function begin(sim: Sim, id: number, side: Side, kind: HandsKind, x: number, y: 
   const d: V3 = [Math.sin(heading), 0, Math.cos(heading)];
   return (sim.hands = {
     id, side, kind, drive: 0, turn: 0, climb: 0, o: [x, y, z], d, fire: false, lase: false, weapon: 0, fired: false, lased: false,
-    vx: 0, vy: 0, vz: 0, alt: 0, left: 0, full: 1, at: [x, y, z], range: 0, under: -1, lock: -1, elev: 0, laid: false, note: '',
+    vx: 0, vy: 0, vz: 0, alt: 0, left: 0, full: 1, at: [x, y, z], range: 0, under: -1, lock: -1, elev: 0, aimed: -2, laid: false, note: '',
   });
 }
 
@@ -600,6 +606,9 @@ export function handsCombat(sim: Sim, u: Unit, h: Hands, dt: number): void {
   const fired = h.fired || h.fire;
   h.fired = false;
   h.laid = false;
+  h.aimed = -2;
+  // the other weapons are timed by updateCombat
+  if (u.pods) u.pods.cooldown -= dt;
   if (list.length === 0) return;
   h.weapon = Math.min(h.weapon, list.length - 1);
   const { w, round } = list[h.weapon]!;
@@ -630,14 +639,15 @@ function gun(sim: Sim, u: Unit, h: Hands, w: WeaponState, round: Round, lock: Un
   const dir = lay(sim, u, h, round, lock);
   const want = wrapPi(Math.atan2(dir.x, dir.z) - u.heading);
   h.elev = Math.max(-0.17, Math.min(0.35, Math.asin(Math.max(-1, Math.min(1, dir.y)))));
-  if (u.isAir) h.laid = Math.abs(want) < HANDS.chinRad;
+  const pods = w === u.pods;
+  if (u.isAir) h.laid = Math.abs(want) < (pods ? HANDS.podRad : HANDS.chinRad);
   else {
     const step = TURRET_RATE * dt;
     u.turretYaw = wrapPi(u.turretYaw + Math.max(-step, Math.min(step, wrapPi(want - u.turretYaw))));
     h.laid = Math.abs(wrapPi(want - u.turretYaw)) < 0.02;
   }
-  if (w.ammo <= 0) h.note ||= 'BRAK AMUNICJI';
-  else if (!h.laid) h.note ||= u.isAir ? 'CEL POZA KĄTEM DZIAŁKA' : '';
+  if (w.ammo <= 0) h.note ||= pods ? 'BRAK RAKIET' : 'BRAK AMUNICJI';
+  else if (!h.laid) h.note ||= pods ? NOSE : u.isAir ? 'CEL POZA KĄTEM DZIAŁKA' : '';
   else if (h.range < HANDS.sightM && !reaches(w.spec, h)) h.note ||= 'ZA DALEKO';
   if (!fired || !h.laid || w.cooldown > 0 || w.ammo <= 0 || w.burstLeft > 0) return;
   w.cooldown = reloadTime(u, w);
@@ -670,20 +680,51 @@ function lay(sim: Sim, u: Unit, h: Hands, round: Round, lock: Unit | undefined):
 function shoot(sim: Sim, u: Unit, h: Hands, w: WeaponState, round: Round, lock: Unit | undefined): void {
   u.firedAt = sim.time;
   w.ammo--;
-  launchRound(sim, u, w, round, { x: u.x, y: u.y + muzzleHeight(u), z: u.z }, lay(sim, u, h, round, lock), lock?.id ?? h.under);
+  // rockets leave the pods under the left and the right wing in turn
+  const off = w === u.pods ? (w.ammo % 2 === 0 ? 2.2 : -2.2) : 0;
+  launchRound(sim, u, w, round, { x: u.x - Math.cos(u.heading) * off, y: u.y + muzzleHeight(u), z: u.z + Math.sin(u.heading) * off }, lay(sim, u, h, round, lock), lock?.id ?? h.under);
 }
 
-/** A guided missile wants a target of its own: the one followed, or the enemy nearest to the cross. */
+const NOSE = 'OBRÓĆ NOS W STRONĘ CELU';
+
+/** Why a guided missile cannot be sent at this enemy, or '' when it can. By hand any target on the ground will do, also a house or a lorry's crew. */
+function blocked(sim: Sim, u: Unit, w: WeaponState, t: Unit): string {
+  const d = Math.hypot(t.x - u.x, t.z - u.z, t.y - u.y);
+  if (d > w.spec.range) return 'ZA DALEKO';
+  if (!u.los.has(t.id)) return 'CEL ZASŁONIĘTY';
+  return canAimInWeather(sim, u, t, d) ? '' : 'POGODA ZASŁANIA CEL';
+}
+
+/**
+ * A guided missile goes for the enemy followed or the one nearest to the cross; with none there, for the
+ * place under the cross, which the laser lights: a house, a base, a wood where somebody hides. Flown by
+ * hand the helicopter need not stop for it.
+ */
 function missile(sim: Sim, u: Unit, h: Hands, w: WeaponState, fired: boolean): void {
-  const t = (h.lock >= 0 ? sim.units.get(h.lock) : undefined) ?? nearCross(sim, h, HANDS.takeRad);
+  // one that rides the beam goes where the cross goes
+  const flying = w.guiding >= 0 ? sim.projectiles.find((p) => p.id === w.guiding) : undefined;
+  if (flying?.spot && h.range < HANDS.sightM) flying.spot = [...h.at];
+  if (w.guiding >= 0 && !flying) w.guiding = -1;
   if (w.ammo <= 0) h.note ||= 'BRAK RAKIET';
-  else if (w.guiding >= 0) h.note ||= 'PROWADZĘ RAKIETĘ';
-  else if (!t) h.note ||= 'WSKAŻ CEL';
-  else if (!validTarget(sim, u, w, t)) h.note ||= 'BRAK CZYSTEJ LINII DO CELU';
-  else if (w.spec.movingFactor === 0 && (u.isAir ? u.speed > 4 : u.moving)) h.note ||= 'ZWOLNIJ, BY ODPALIĆ';
-  else h.laid = Math.abs(wrapPi(Math.atan2(t.x - u.x, t.z - u.z) - u.heading - u.turretYaw)) < 0.35;
-  if (!fired || !h.laid || !t || w.cooldown > 0) return;
+  if (w.guiding >= 0) h.note ||= 'PROWADZĘ RAKIETĘ';
+  if (w.ammo <= 0 || w.guiding >= 0) return;
+  const t = (h.lock >= 0 ? sim.units.get(h.lock) : undefined) ?? nearCross(sim, h, HANDS.takeRad);
+  const why = !t ? '' : t.isAir ? 'TA RAKIETA NIE RAZI ŚMIGŁOWCÓW' : blocked(sim, u, w, t);
+  const aim = t && !why ? middle(t) : h.at;
+  if (t && !why) h.aimed = t.id;
+  else if (h.range >= HANDS.sightM) h.note ||= why || 'WYCELUJ W CEL ALBO W ZIEMIĘ';
+  else if (h.range > w.spec.range) h.note ||= 'ZA DALEKO';
+  else if (h.under >= 0 && sim.units.get(h.under)?.side === h.side) h.note ||= 'TO SWOI';
+  else {
+    h.aimed = -1;
+    h.note ||= why;
+  }
+  if (h.aimed === -2) return;
+  h.laid = Math.abs(wrapPi(Math.atan2(aim[0] - u.x, aim[2] - u.z) - u.heading - u.turretYaw)) < HANDS.noseRad;
+  if (!h.laid) h.note ||= NOSE;
+  if (!fired || !h.laid || w.cooldown > 0) return;
   w.cooldown = reloadTime(u, w);
-  w.targetId = t.id;
-  fire(sim, u, w, t);
+  w.targetId = h.aimed;
+  if (t && h.aimed >= 0) fire(sim, u, w, t);
+  else fireAtSpot(sim, u, w, h.at);
 }

@@ -4,6 +4,7 @@ render_mode diffuse_burley, specular_schlick_ggx, depth_draw_always;
 // River and ponds: muddy and see-through at the edge, dark in the middle, ripples running downstream. With MIRROR
 // the bank, the bridge and the trees are seen in it: a ray goes back through the picture drawn so far.
 #include "res://cloud.gdshaderinc"
+#include "res://wash.gdshaderinc"
 global uniform float wet_g;
 uniform sampler2D waves : hint_normal, repeat_enable, filter_linear_mipmap_anisotropic;
 uniform sampler2D heights : filter_nearest, repeat_disable;
@@ -46,6 +47,7 @@ void fragment() {
 	vec2 tilt = a.xy * 0.10 * (1.0 - smoothstep(120.0, 700.0, d)) + b.xy * 0.07;
 	// drops
 	if (wet_g > 0.9) tilt += (texture(waves, wp.xz / 1.7 + TIME * 0.9).xy + texture(waves, wp.zx / 1.3 - TIME * 1.1).xy - 1.0) * 0.16 * (1.0 - smoothstep(20.0, 90.0, d));
+	vec2 blown = wash_at(wp.xz, 0.0); tilt += blown * (0.35 * sin(TIME * 11.0 - length(wp.xz - wash_g.xy) * 1.9) + 0.3 * (texture(waves, wp.xz / 2.1 - TIME * 0.7).xy - 0.5));
 	ALBEDO = mix(vec3(0.085, 0.075, 0.045), vec3(0.018, 0.030, 0.022), smoothstep(0.2, 2.2, deep)) * cloud_shade(wp.xz);
 	ALPHA = mix(0.25, 0.96, smoothstep(0.0, 1.5, deep));
 	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(vec3(tilt.x, 1.0, tilt.y)), 0.0)).xyz);

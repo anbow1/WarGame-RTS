@@ -354,6 +354,16 @@ Przy okazji balansu na trudnym poziomie:
 - Mokre: cały pojazd ma teraz `vehicle.gdshader` (oprócz szyb i świateł), film wody zależy od `wet_g`. Domy: `Village.soak`. Wraki i żołnierze też ciemnieją.
 - Zdjęcia do porównań: `tests/air_look.gd` (miejsca i pogoda w `shots=`), samo niebo `tests/sky_look.gd`.
 
+## Grafika w Godocie, pakiet 2: za sterami i podmuch śmigłowca (2026-12-29, etap L)
+
+- `feel.gd` (należy do `crew.gd`): drżenie silnika i terenu zależne od prędkości, wstrząs po bliskim wybuchu (`struck`, zdarzenia w `Crew.heard`), krople i ziemia na szybie, rozmycie przy szybkim obrocie i szybkim locie. Szyba to `lens.gdshader` na warstwie 0, pod panelami.
+- Wstrząsy nie zmieniają celowania: do programu zasad idzie `Crew._aim`, czyli kierunek bez drżenia (z odrzutem działa jak wcześniej). Przy celowniku kropli jest mniej.
+- Ustawienia: `lens` („Za sterami: szyba”, 0 do 3; niska 0, średnia 1, wysoka 2, ultra 3) i osobno `Settings.shake` („Za sterami: wstrząsy”: pełne, słabe, wyłączone), bo to sprawa wygody, a nie mocy karty.
+- Podmuch: śmigłowiec niżej niż 45 m (`Effects.blowing`) wzbija kurz i trawę, nad wodą i na mokrym bryzgi (`Effects.downwash`). Trawa, liście i woda wiedzą o dwóch najbliższych śmigłowcach z `wash_g` i `wash2_g` (`wash.gdshaderinc`). To sam obraz, zasady są bez zmian.
+- Śmigłowiec z ręki (prośba po próbie gracza): rakieta kierowana odpala także w locie i do każdego celu na ziemi, a gdy pod krzyżem nikogo nie ma, leci w to miejsce (`Projectile.spot`, `fireAtSpot`; Wichr idzie za krzyżem, JAGM w punkt z chwili strzału). Napis mówi zawsze, czemu nie strzela. Doszły zasobniki rakiet niekierowanych (`UnitSpec.pods`: Hydra 70 i S-8, broń nr 3): strzela z nich tylko gracz za sterami, śmigłowce dowodzone rozkazami ich nie używają, więc równowaga bitew i misji się nie zmienia.
+- Termowizja, klawisz T: w celowniku czołgu i śmigłowca oraz w kamerach dronów (ciepłe białe, ciepłe czarne, wyłączona). `Weather.heat()` podmienia otoczenie kamery (bez słońca, nieba, mgły, deszczu), shadery pojazdów, żołnierzy, wraków i ognia przy `heat_g` dają kolor, którego nic innego nie ma, a `lens.gdshader` robi z tego obraz. To sam obraz: wroga nadal widać tylko wtedy, gdy zasady go wykryły.
+- Zdjęcia: `tests/feel_look.gd` (`what=glass|wash|heat`), sama szyba na gotowym zdjęciu `tests/lens_look.gd`.
+
 ## Bazy w potyczce (2026-12-28, etap I)
 
 - Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.

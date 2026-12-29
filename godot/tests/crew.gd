@@ -55,6 +55,9 @@ func _tank(id: int) -> void:
 	check("a tank can be taken over, a drone of it not", g.hand.can("take") and not g.hand.can("take-recon")); g.hud.orders.update(); check("there is a button", g.hud.orders.buttons.take.visible)
 	check("Enter sits down in the tank", await take(id) and c.id == id and c.kind == "tank"); check("the sight is there, the shop is not", c.sight.visible and not g.hud.shop.visible and g.hand.selected.is_empty())
 	var from := b.unit_pos(id); press(KEY_W); await wait(4.0); press(KEY_W, false); check("W drives (%.0f m, %.0f km/h)" % [b.unit_pos(id).distance_to(from), c.data.speed * 3.6], b.unit_pos(id).distance_to(from) > 8 and c.data.speed > 2)
+	var near: Vector3 = g.camera.global_position + Vector3(4, 0, 4); g._events([{"t": "impact", "x": near.x, "y": near.y, "z": near.z, "size": 3.0, "water": false}]); await process_frame
+	check("a blast nearby shakes the view, not the aim, and throws earth on the glass", c.feel.turned.length() > 0.004 and c.feel.dirt > 0.1 and (c._aim[1] as Vector3).angle_to(c.ahead()) < 0.003)
+	Settings.shake = 0.0; await process_frame; await process_frame; check("shaking can be turned off", c.feel.turned == Vector3.ZERO); Settings.shake = 1.0
 	var h := b.unit_heading(id); press(KEY_D); await wait(1.5); press(KEY_D, false); check("D turns to the right", angle_difference(h, b.unit_heading(id)) < -0.2)
 	check("the camera stands behind it", g.camera.global_position.distance_to(b.unit_pos(id)) < 14); button(MOUSE_BUTTON_RIGHT, true); await wait(0.5)
 	check("the sight of the tank: close, and the tank not in the way", c.view == 1 and g.camera.fov < 26 and not g.units.vehicles.rides[id].craft.node.visible)
@@ -89,5 +92,15 @@ func _heli() -> void:
 		check("Enter sits down in the helicopter", await take(id) and c.kind == "heli"); from = b.unit_pos(id); press(KEY_W); press(KEY_SHIFT); await wait(6.0); press(KEY_W, false); press(KEY_SHIFT, false)
 		check("it flies (%.0f km/h)" % (c.data.speed * 3.6), b.unit_pos(id).distance_to(from) > 60 and c.data.speed > 20); await wait(7.0); check("let go, it hovers", c.data.speed < 3.0)
 		var alt: float = c.data.alt; press(KEY_SPACE); await wait(2.0); press(KEY_SPACE, false); check("Space climbs", c.data.alt > alt + 8)
+		g.rules.send({"k": "speed", "v": 4}); press(KEY_CTRL); await until(func() -> bool: return c.data.alt < 9.0, 40); press(KEY_CTRL, false); g.rules.send({"k": "speed", "v": 1}); await wait(1.0); var w: Array = g.units.vehicles.wash
+		check("low down it blows on the ground (%.0f m)" % c.data.alt, g.effects.seen.get("downwash", 0) > 0 and not w.is_empty() and w[0].w > 0.8 and Vector2(w[0].x, w[0].y).distance_to(Vector2(b.unit_pos(id).x, b.unit_pos(id).z)) < 5.0)
+		press(KEY_SPACE); await wait(7.0); press(KEY_SPACE, false); check("high up it does not", c.data.alt < 45 or g.units.vehicles.wash.all(func(q: Vector4) -> bool: return Vector2(q.x, q.y).distance_to(Vector2(b.unit_pos(id).x, b.unit_pos(id).z)) > 60.0))
+		check("three weapons: guided missiles, a cannon, rockets", c.data.weapons.size() == 3 and c.data.weapons[0][2] and not c.data.weapons[2][2])
+		var land_at := func(far: float) -> Vector3: var x := b.unit_pos(id).x + sin(c.yaw) * far; var z := b.unit_pos(id).z + cos(c.yaw) * far; return Vector3(x, g.land.height(x, z), z)
+		tap(KEY_1); look(land_at.call(400.0)); await wait(4.0); had = c.data.weapons[0][1]; press(KEY_W); await wait(1.5); button(MOUSE_BUTTON_LEFT, true); await wait(0.3); button(MOUSE_BUTTON_LEFT, false); press(KEY_W, false)
+		check("a guided missile leaves in flight, also with no enemy there", c.data.weapons[0][1] == had - 1)
+		tap(KEY_3); look(land_at.call(500.0)); await wait(2.0); had = c.data.weapons[2][1]; button(MOUSE_BUTTON_LEFT, true); await wait(1.5); button(MOUSE_BUTTON_LEFT, false); check("rockets leave in a salvo", c.data.weapons[2][1] <= had - 4)
+		tap(KEY_T); await process_frame; await process_frame; check("T: the sight, warm is white", c.view > 0 and c.warmth() == 1 and g.weather.thermal and g.camera.environment != null)
+		tap(KEY_T); check("again: warm is black", c.warmth() == 2); tap(KEY_T); await process_frame; await process_frame; check("and off", c.warmth() == 0 and not g.weather.thermal and g.camera.environment == null); tap(KEY_V)
 		tap(KEY_2); look(b.unit_pos(id) + Vector3(sin(c.yaw) * 500, -b.unit_pos(id).y + g.land.height(b.unit_pos(id).x, b.unit_pos(id).z), cos(c.yaw) * 500)); await wait(1.0); had = c.data.weapons[1][1]; button(MOUSE_BUTTON_LEFT, true); await wait(1.0); button(MOUSE_BUTTON_LEFT, false)
 		check("its cannon fires where one looks", c.data.weapons[1][1] < had); tap(KEY_ENTER); check("back to command again", await until(func() -> bool: return not c.on, 3))

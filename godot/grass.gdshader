@@ -11,6 +11,7 @@ uniform float reach = 80.0;
 uniform sampler2DArray trodden : filter_linear, repeat_disable; // 16 x 16 squares of 512 m: how far the ground is run over
 #include "res://field.gdshaderinc"
 #include "res://cloud.gdshaderinc"
+#include "res://wash.gdshaderinc"
 const float TILE = 24.0;
 varying vec3 tone;
 varying vec3 shade;
@@ -55,6 +56,7 @@ void vertex() {
 	vec3 v = VERTEX * s;
 	float t = INSTANCE_CUSTOM.w * 6.283; v.xz = mat2(vec2(cos(t), sin(t)), vec2(-sin(t), cos(t))) * v.xz;
 	v.x += high * high * s * 0.3 * (0.4 + sin(TIME * 1.8 + c.x * 0.15 + c.y * 0.11));
+	vec2 blown = wash_at(c, INSTANCE_CUSTOM.x); v.xz += blown * high * s * 1.25; v.y *= 1.0 - 0.55 * min(1.0, length(blown));
 	VERTEX = vec3(c.x - o.x, y - 0.03 - MODEL_MATRIX[3].y, c.y - o.y) + v;
 	tone = k * mix(vec3(0.82, 0.84, 0.74), vec3(0.74, 0.79, 0.62), smoothstep(-0.02, 0.05, k.g - k.r * 0.95));
 }

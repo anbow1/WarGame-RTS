@@ -133,6 +133,8 @@ export interface UnitSpec {
   /** how easy the unit is to see: 1 = a tank in the open */
   signature: number;
   weapons: WeaponSpec[];
+  /** pods of unguided rockets: only a player at the controls fires them (hands.ts), the commanded ones leave them alone */
+  pods?: WeaponSpec;
   /** infantry squads carried */
   capacity: number;
   /** flight height above terrain for helicopters (m) */
@@ -194,6 +196,8 @@ const PG7VR = round({ label: 'PG-7VR', v0: 300, k: 3.5e-4, pen0: 650, damage: 0.
 const METIS = round({ label: '9M131 Metis-M1', v0: 220, k: 0, pen0: 900, damage: 0.72, blastRadius: 2, lethalRadius: 5, effect: 'heat', guided: true, apsKillable: true });
 const JAGM = round({ label: 'AGM-179 JAGM', v0: 450, k: 0, pen0: 1100, damage: 0.85, blastRadius: 3, lethalRadius: 7, effect: 'heat', guided: true, fireAndForget: true, apsKillable: true });
 const VIKHR = round({ label: '9M127 Wichr-1', v0: 600, k: 0, pen0: 1000, damage: 0.82, blastRadius: 2.5, lethalRadius: 6, effect: 'heat', guided: true, apsKillable: true });
+const HYDRA = round({ label: 'Hydra 70 M151', v0: 640, k: 2.2e-4, pen0: 28, damage: 0.2, blastRadius: 4, lethalRadius: 17, effect: 'he' });
+const S8 = round({ label: 'S-8OFP', v0: 600, k: 2.2e-4, pen0: 32, damage: 0.22, blastRadius: 4.4, lethalRadius: 18, effect: 'he' });
 const M789 = round({ label: '30 mm M789 HEDP', v0: 805, k: 1.0e-3, pen0: 50, penLossPerKm: 10, damage: 0.12, blastRadius: 2.0, lethalRadius: 5, effect: 'heat', tracer: [1, 0.4, 0.2] });
 const STINGER = round({ label: 'FIM-92 Stinger', v0: 750, k: 0, pen0: 40, damage: 0.75, blastRadius: 2, lethalRadius: 4, effect: 'he', guided: true, fireAndForget: true, tracer: [1, 0.85, 0.4] });
 const PIORUN = round({ label: 'PPZR Piorun', v0: 780, k: 0, pen0: 45, damage: 0.8, blastRadius: 2.2, lethalRadius: 4.5, effect: 'he', guided: true, fireAndForget: true, tracer: [1, 0.85, 0.4] });
@@ -237,6 +241,8 @@ const W = {
   metis: { name: '9K115-2 Metis-M1', kind: 'atgm', range: 2000, airRange: 0, reload: 18, burst: 1, burstGap: 0, ammo: 2, round: METIS, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
   jagm: { name: 'AGM-179 JAGM (8)', kind: 'atgm', range: 8000, airRange: 0, reload: 6, burst: 1, burstGap: 0, ammo: 8, round: JAGM, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
   vikhr: { name: '9M127 Wichr-1 (12)', kind: 'atgm', range: 10000, airRange: 0, reload: 6, burst: 1, burstGap: 0, ammo: 12, round: VIKHR, dispersionMil: 0, movingFactor: 0, vsArmour: true, vsSoft: false },
+  hydra: { name: 'Hydra 70, niekierowane', kind: 'rocket', range: 3000, airRange: 0, reload: 1.3, burst: 4, burstGap: 0.14, ammo: 38, round: HYDRA, dispersionMil: 3.5, movingFactor: 1.2, vsArmour: true, vsSoft: true },
+  s8: { name: 'S-8, niekierowane', kind: 'rocket', range: 2800, airRange: 0, reload: 1.3, burst: 4, burstGap: 0.14, ammo: 40, round: S8, dispersionMil: 4, movingFactor: 1.2, vsArmour: true, vsSoft: true },
   m230: { name: '30 mm M230', kind: 'autocannon', range: 1800, airRange: 1000, reload: 1.8, burst: 6, burstGap: 0.1, ammo: 1200, round: M789, dispersionMil: 2.2, movingFactor: 1, vsArmour: true, vsSoft: true },
   xm914: { name: '30 mm XM914', kind: 'autocannon', range: 2000, airRange: 2500, reload: 1.5, burst: 4, burstGap: 0.25, ammo: 300, round: M789, dispersionMil: 1.2, movingFactor: 1.8, vsArmour: true, vsSoft: true },
   stinger: { name: 'FIM-92 Stinger', kind: 'sam', range: 0, airRange: 4800, reload: 6, burst: 1, burstGap: 0, ammo: 4, round: STINGER, dispersionMil: 0, movingFactor: 1, vsArmour: false, vsSoft: false },
@@ -330,7 +336,7 @@ export const UNITS = {
     key: 'ah64', name: 'Śmigłowiec AH-64E Apache', short: 'AH-64E', side: 0, cls: 'heli', mobility: 'air', hp: 1.15,
     roadSpeed: 76, offSpeed: 76, turnRate: 52 * DEG, accel: 8.5, amphibious: true,
     armour: LIGHT(16, 12), size: { l: 15.0, w: 3.3, hullH: 2.5, h: 4.1 }, optics: 5200, thermal: true, signature: 1.15,
-    weapons: [W.jagm, W.m230], capacity: 0, flightAlt: 35,
+    weapons: [W.jagm, W.m230], pods: W.hydra, capacity: 0, flightAlt: 35,
   },
   k2: {
     key: 'k2', name: 'Czołg K2GF', short: 'K2GF', side: 0, cls: 'tank', mobility: 'tracked', hp: 1,
@@ -538,7 +544,7 @@ export const UNITS = {
     key: 'mi28', name: 'Śmigłowiec Mi-28NM', short: 'Mi-28NM', side: 1, cls: 'heli', mobility: 'air', hp: 1.25,
     roadSpeed: 78, offSpeed: 78, turnRate: 50 * DEG, accel: 8.5, amphibious: true,
     armour: LIGHT(18, 14), size: { l: 16.0, w: 3.2, hullH: 2.8, h: 4.3 }, optics: 5000, thermal: true, signature: 1.2,
-    weapons: [W.vikhr, W.a42heli], capacity: 0, flightAlt: 38,
+    weapons: [W.vikhr, W.a42heli], pods: W.s8, capacity: 0, flightAlt: 38,
   },
 } satisfies Record<string, UnitSpec>;
 

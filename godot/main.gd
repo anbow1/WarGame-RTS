@@ -141,6 +141,7 @@ func _events(list: Array) -> void:
 			if e.text != "" and Settings.radio != "off": hud.news(e.text, at)
 			sounds.report(e.clips)
 		else: effects.event(e)
+		crew.heard(e)
 		if e.t == "shot": crew.kicked(int(e.get("unitId", -1)), String(e.get("kind", "")))
 		sounds.event(e)
 

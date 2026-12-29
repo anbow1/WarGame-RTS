@@ -43,6 +43,18 @@ cloud_g={
 "type": "sampler3D",
 "value": ""
 }
+wash_g={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+wash2_g={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+heat_g={
+"type": "float",
+"value": 0.0
+}
 shade_g={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)

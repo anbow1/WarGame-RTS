@@ -36,8 +36,11 @@ var land: Land
 var effects: Effects
 var rides := {}
 
+## the two helicopters nearest to the eye that blow on the ground: x, z, how high, how hard (0..1)
+var wash: Array[Vector4] = []
+
 func update(dt: float, eye: Camera3D) -> void:
-	var sides := eye.get_frustum(); var from := eye.global_position
+	wash.clear(); var sides := eye.get_frustum(); var from := eye.global_position
 	for id: int in battle.unit_ids():
 		if not battle.cards.has(id) or battle.cards[id].cls == "infantry": continue
 		var r: Ride = rides.get(id)
@@ -49,6 +52,8 @@ func update(dt: float, eye: Camera3D) -> void:
 		else: _drive(id, r, p, dt * battle.speed, near)
 	for id: int in rides.keys():
 		if not battle.has_unit(id): rides[id].craft.node.queue_free(); rides.erase(id)
+	wash.sort_custom(func(a: Vector4, b: Vector4) -> bool: return Vector2(a.x - from.x, a.y - from.z).length_squared() < Vector2(b.x - from.x, b.y - from.z).length_squared())
+	for i in 2: RenderingServer.global_shader_parameter_set(["wash_g", "wash2_g"][i], wash[i] if i < wash.size() else Vector4.ZERO)
 
 func _new(id: int) -> Ride:
 	var card: Dictionary = battle.cards[id]; var r := Ride.new(); r.craft = Models.make(card.key); add_child(r.craft.node)
@@ -130,6 +135,10 @@ func _fly(id: int, r: Ride, p: Vector3, dt: float, near: bool) -> void:
 	r.craft.node.transform = Transform3D(Basis.from_euler(Vector3(r.lean.x, yaw, r.lean.y)), p)
 	r.spin = move_toward(r.spin, 1.0 if battle.unit_flag(id, Battle.Flag.AIRBORNE) else IDLE, dt * 0.175)
 	if near: _rotors(r, dt)
+	var floor_ := maxf(land.height(p.x, p.z), land.water_level()); var high := p.y - floor_; var k := Effects.blowing(high) * clampf((r.spin - 0.4) * 1.7, 0.0, 1.0)
+	if k <= 0.0: return
+	wash.append(Vector4(p.x, p.z, high, k))
+	if near and dt > 0.0: r.dust += dt * k; effects.downwash(Vector3(p.x, floor_, p.z), k, r)
 
 func _rotors(r: Ride, dt: float) -> void:
 	for a: Array in r.craft.rotors: (a[0] as Node3D).rotate_object_local(a[1], a[2] * 28.0 * r.spin * dt)

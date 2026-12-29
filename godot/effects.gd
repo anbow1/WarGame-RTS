@@ -28,6 +28,8 @@ var eye := Vector3.ZERO
 var last_shot := Vector3.ZERO
 ## how many puffs, sparks and clods an effect gets
 var amount := 1.0
+## how wet the ground is (weather.gd)
+var wet := 0.0
 var smoke := Puffs.new()
 var fire := Puffs.new()
 var fires: Array[Fire] = []
@@ -97,6 +99,29 @@ func dust(x: Vector3, back: Vector3, speed: float, width: float, road: bool) -> 
 	c.a = (0.2 + 0.18 * k) * (1.0 if road else 0.7)
 	for s: float in [-1.0, 1.0]:
 		smoke.put(x + side * s * width * 0.42 + Vector3(rnd(0.8), 0.4, rnd(0.8)), back * 1.2 + side * s * (0.6 + 1.6 * k) + Vector3(rnd(1.2), (0.4 + 1.4 * k) * randf_range(0.6, 1.4), rnd(1.2)), (4.0 + 5.0 * k) * randf_range(0.8, 1.2), (2.2 + 2.3 * k) * randf_range(0.8, 1.2), 1.4 + 1.6 * k, c, 0.08, 0.7)
+
+## How hard a rotor blows on the ground from this high, 0..1.
+static func blowing(high: float) -> float: return 1.0 - smoothstep(6.0, 45.0, high)
+
+## Under a low helicopter a ring of dust, grass or spray runs outwards. `r.dust`: seconds of blowing not yet drawn.
+func downwash(x: Vector3, k: float, r: Vehicles.Ride) -> void:
+	seen["downwash"] = int(seen.get("downwash", 0)) + 1
+	var gap := 0.03 / amount; var n := mini(int(r.dust / gap), 10); r.dust -= n * gap
+	if n >= 10: r.dust = 0.0
+	if smoke.full() or eye.distance_to(x) > SMALL_SEEN: return
+	for i in n:
+		var a := randf() * TAU; var out := Vector3(cos(a), 0, sin(a)); var p := x + out * randf_range(5.0, 11.0 + 6.0 * k); p.y = land.height(p.x, p.z); var v := (7.0 + 13.0 * k) * randf_range(0.7, 1.2)
+		if p.y < land.water_level() + 0.2:
+			# rings of spray, white where it is torn off the water
+			p.y = land.water_level() + 0.3; smoke.put(p, out * v * 1.1 + Vector3(0, randf_range(0.5, 2.5) * k, 0), randf_range(1.0, 2.2), 1.6 + 1.4 * k, 3.4, Color(0.88, 0.92, 0.94, 0.42 * k), -2.0, 0.3)
+			if i % 2 == 0: smoke.put(p, out * v + Vector3(0, randf_range(1, 4), 0), 0.9, 0.09, 0, Color(0.9, 0.94, 0.96), -9.0, 0, 0, Puffs.CLOD)
+			continue
+		if land.forest.wood(p.x, p.z) > 0.5: continue
+		var road := land.road_kind(p.x, p.z); var damp := clampf(wet * 1.3, 0.0, 1.0); var bare := 0.0 if road == 2 else (1.0 if road == 1 else 0.75)
+		if bare * (1.0 - damp) > 0.05: smoke.put(p + Vector3(0, 1.0 + k, 0), out * v + Vector3(0, randf_range(0.8, 3.6) * k, 0), randf_range(2.5, 5.0), 2.2 + 2.0 * k, 3.2 + 2.6 * k, Color(0.74, 0.66, 0.52, 0.50 * k * bare * (1.0 - damp)), 0.35, 0.5)
+		elif damp > 0.05: smoke.put(p + Vector3(0, 0.7, 0), out * v + Vector3(0, randf_range(0.3, 2.0), 0), randf_range(0.8, 1.8), 1.4, 3.0, Color(0.80, 0.84, 0.87, 0.28 * k * damp), -1.0, 0.3)
+		# torn grass and bits of straw
+		if road == 0 and i % 3 == 0: var c := Color(0.42, 0.45, 0.18) if randf() < 0.5 else Color(0.62, 0.53, 0.28); smoke.put(p + Vector3(0, 0.3, 0), out * v * randf_range(0.5, 0.9) + Vector3(0, randf_range(1.5, 5.0) * k, 0), randf_range(1.0, 2.2), 0.05, 0, c, -4.0, 0.3, 0, Puffs.CLOD)
 
 # ---------------------------------------------------------------- events
 func event(e: Dictionary) -> void:

@@ -3,6 +3,7 @@ render_mode diffuse_burley;
 // Bark and other solid things of the forest: normal map, darkness from the crown, the same choice of detail level.
 global uniform vec3 oko_g;
 global uniform float lod_g;
+global uniform float heat_g;
 #include "res://cloud.gdshaderinc"
 uniform sampler2D tex_k : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D tex_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -25,6 +26,7 @@ void vertex() {
 }
 void fragment() {
 	ALBEDO = texture(tex_k, UV).rgb * jasno * mix(0.85, 1.1, ao) * shade;
+	if (heat_g > 0.0) ALBEDO = vec3(0.22 + 0.5 * dot(ALBEDO, vec3(0.33)));
 	NORMAL_MAP = texture(tex_n, UV).rgb;
 	AO = mix(0.75, 1.0, ao); AO_LIGHT_AFFECT = 0.0;
 	ROUGHNESS = 0.9; SPECULAR = 0.2;

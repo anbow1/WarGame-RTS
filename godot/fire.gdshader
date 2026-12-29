@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode skip_vertex_transform, unshaded, cull_disabled, depth_draw_never, depth_test_disabled, blend_add, shadows_disabled, fog_disabled;
 #include "res://puffs.gdshaderinc"
+global uniform float heat_g;
 void fragment() {
 	float t = own.y; vec3 c = pow(tone.rgb, vec3(2.2)); float a;
 	if (own.z >= 2.0) {
@@ -17,6 +18,6 @@ void fragment() {
 		float heat = a * (1.0 - t);
 		c = mix(c * vec3(1.0, 0.5, 0.35), c * 1.6 + vec3(0.25, 0.2, 0.1) * heat, smoothstep(0.1, 0.8, heat)) * 2.6;
 	}
-	ALBEDO = c * tone.a * a;
+	ALBEDO = (heat_g > 0.0 ? vec3(1.0, 0.0, 1.0) * min(1.0, max(c.r, c.g)) : c) * tone.a * a;
 	ALPHA = 1.0;
 }

@@ -55,19 +55,20 @@ let rounds: Map<string, Round> | null = null;
 function roundByLabel(label: string): Round {
   if (!rounds) {
     rounds = new Map();
-    for (const spec of Object.values(SPEC)) for (const w of spec.weapons) for (const r of [w.round, w.roundSoft]) if (r) rounds.set(r.label, r);
+    for (const spec of Object.values(SPEC)) for (const w of [...spec.weapons, ...(spec.pods ? [spec.pods] : [])]) for (const r of [w.round, w.roundSoft]) if (r) rounds.set(r.label, r);
   }
   const r = rounds.get(label);
   if (!r) throw new Error(`zapis: nieznany pocisk ${label}`);
   return r;
 }
 
-const UNIT_SKIP = new Set(['spec', 'key', 'id', 'side', 'weapons', 'los']);
+const UNIT_SKIP = new Set(['spec', 'key', 'id', 'side', 'weapons', 'pods', 'los']);
 
 function saveUnit(u: Unit): Plain {
   const out: Plain = { id: u.id, key: u.key, side: u.side };
   for (const [k, v] of Object.entries(u)) if (!UNIT_SKIP.has(k)) out[k] = v;
   out.weapons = u.weapons.map((w) => ({ ...w, spec: undefined }));
+  if (u.pods && u.pods.ammo < u.pods.spec.ammo) out.pods = u.pods.ammo;
   out.los = [...u.los];
   return out;
 }
@@ -81,6 +82,7 @@ function loadUnit(p: Plain): Unit {
   for (const [k, v] of Object.entries(p)) if (!UNIT_SKIP.has(k)) (u as unknown as Plain)[k] = v;
   const ws = p.weapons as Plain[];
   u.weapons = u.spec.weapons.map((spec, i) => ({ spec, targetDepotId: '', ...(ws[i] as object) }) as Unit["weapons"][number]);
+  if (u.pods && typeof p.pods === 'number') u.pods.ammo = Math.max(0, Math.min(u.pods.spec.ammo, p.pods));
   u.los = new Set(p.los as number[]);
   u.fuel = typeof p.fuel === 'number' && Number.isFinite(p.fuel) ? clampFuel(p.fuel) : 1;
   u.morale = typeof p.morale === 'number' && Number.isFinite(p.morale) ? Math.max(0, Math.min(1, p.morale)) : 1;
@@ -175,7 +177,7 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
     const pr = new Projectile(p.id as number, roundByLabel(p.round as string), p.shooterId as number, p.side as number,
       p.x as number, p.y as number, p.z as number, p.vx as number, p.vy as number, p.vz as number,
       p.targetId as number, p.guided as boolean, p.maxRange as number);
-    Object.assign(pr, { px: p.px, py: p.py, pz: p.pz, flown: p.flown, age: p.age, alive: true, targetDepotId: (p.targetDepotId as string | undefined) ?? '' });
+    Object.assign(pr, { px: p.px, py: p.py, pz: p.pz, flown: p.flown, age: p.age, alive: true, targetDepotId: (p.targetDepotId as string | undefined) ?? '', spot: p.spot ?? null });
     sim.projectiles.push(pr);
   }
   sim.airstrikes = s.airstrikes as Sim['airstrikes'];

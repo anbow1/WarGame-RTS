@@ -43,6 +43,9 @@ var _flares: Array[OmniLight3D] = []
 var _thunder := 0.0
 var _flash := 0.0
 var _sun_power := 1.0
+## a thermal sight sees neither sun nor sky nor mist, only how warm things are
+var thermal := false
+var _plain: Environment
 
 func setup(list: Array, which: String) -> void:
 	id = which if LOOK.has(which) else "fair"; look = LOOK[id]
@@ -61,6 +64,16 @@ func setup(list: Array, which: String) -> void:
 	_thunder = randf_range(12, 42)
 	if night():
 		for i in LAMPS + FLARES: var l := OmniLight3D.new(); l.visible = false; add_child(l); (_lamps if i < LAMPS else _flares).append(l); if i >= LAMPS: l.light_color = Color(1.0, 0.92, 0.76); l.omni_range = 520; l.omni_attenuation = 0.6
+
+## Turns the picture for a thermal sight on and off (crew.gd); what is warm the shaders of units and fire tell.
+func heat(on: bool) -> void:
+	if on == thermal: return
+	thermal = on; RenderingServer.global_shader_parameter_set("heat_g", 1.0 if on else 0.0); sun.visible = not on
+	if _rain: _rain.visible = not on
+	if not _plain:
+		_plain = Environment.new(); _plain.background_mode = Environment.BG_COLOR; _plain.background_color = Color(0.012, 0.012, 0.012); _plain.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; _plain.ambient_light_color = Color.WHITE; _plain.ambient_light_energy = 0.85; _plain.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	if camera: camera.environment = _plain if on else null
+	_breathe()
 
 func night() -> bool: return look.get("night", false)
 func _colour(name_: String, c: Color) -> void: _paint.set_shader_parameter(name_, Vector3(c.r, c.g, c.b))
@@ -94,7 +107,7 @@ func _set_air(air: int) -> void:
 # The clouds drift; the mist is drawn only where it can be seen.
 func _breathe() -> void:
 	var s: Vector3 = (look.sun[0] as Vector3).normalized(); _paint.set_shader_parameter("drift", _drift)
-	var way := Vector2(s.x, s.z) / s.y * 1900.0; RenderingServer.global_shader_parameter_set("shade_g", Vector4(_drift.x + way.x, _drift.y + way.y, look.cover, look.shade if _air > 0 else 0.0))
+	var way := Vector2(s.x, s.z) / s.y * 1900.0; RenderingServer.global_shader_parameter_set("shade_g", Vector4(_drift.x + way.x, _drift.y + way.y, look.cover, look.shade if _air > 0 and not thermal else 0.0))
 	var far := camera.distance if camera else 0.0; sky.volumetric_fog_enabled = _air >= 2 and _mist != null and far < 700.0; sky.volumetric_fog_length = clampf(far * 3.0, 320.0, 1100.0)
 	if _mist: _mist.set_shader_parameter("drift", _drift * 0.25)
 
@@ -128,7 +141,7 @@ func update(dt: float, speed: float) -> void:
 var _told := false
 # smoke and dust are not lit by the lights of the scene
 func _light_smoke() -> void:
-	_told = true
+	_told = true; effects.wet = look.get("wet", 0.0)
 	if id == "fair": return
 	var s: Color = look.sun[1] * (look.sun[2] / 2.4); var a: Color = (look.sky[0] as Color).lerp(look.sky[1], 0.4) * 0.8 * minf(1.5, look.get("ambient", 1.0))
 	if night(): s *= 0.9; a *= 0.7
