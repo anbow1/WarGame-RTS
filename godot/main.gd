@@ -1,7 +1,7 @@
 extends Node3D
 ## The battle on any map, with the rules in their own program (docs/PLAN-GODOT.md). Here everything is put
 ## together; choosing and ordering is in commander.gd, the panels in hud.gd.
-## For tests: -- start=pl,ru,42[,kind[,weather]] or mission=m1-lipnik[,pl] [nobases] [saves=folder] [speed=3] [after=20] [shot=file.png] [cam=x,z,distance,yaw | cam=fight,distance,yaw] [attack] [unload] [events=file.json] [quality=1] [log]
+## For tests: -- start=pl,ru,42[,kind[,weather]] or mission=m1-lipnik[,pl] or measure or check [nobases] [saves=folder] [speed=3] [after=20] [shot=file.png] [cam=x,z,distance,yaw | cam=fight,distance,yaw] [attack] [unload] [events=file.json] [quality=1] [log]
 
 var rules := Rules.new()
 var battle := Battle.new()
@@ -28,17 +28,22 @@ var hello := {}
 var over := false
 ## asked of the rules after going back to the first screen: the next mission, another try, the saved game
 static var next := {}
+## the next battle only measures how smooth the game is (measure.gd)
+var measure: Measure
 var _args := {}
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args(): var kv := a.split("=", true, 1); _args[kv[0]] = kv[1] if kv.size() > 1 else ""
 	get_tree().auto_accept_quit = false
-	Settings.testing = not _args.is_empty(); Settings.read(); Settings.show_full(); if _args.has("quality"): Settings.quality = int(_args.quality)
+	if _args.has("check") and not get_tree().root.has_node("Check"): var c := Check.new(); c.name = "Check"; c.args = _args; get_tree().root.add_child.call_deferred(c)
+	Settings.testing = not _args.is_empty(); Settings.read(); Settings.show_full(); Settings.pace(false)
+	if _args.has("quality"): Settings.level(int(_args.quality))
 	menu = Menu.new(); add_child(menu); menu.chosen.connect(_begin); menu.asks.connect(func(c: Dictionary) -> void: rules.send(c))
 	add_child(battle); add_child(rules)
 	rules.hello.connect(func(info: Dictionary) -> void:
 		hello = info; Look.symbols = info.symbols; battle.step = 1.0 / float(info.hz); menu.tell(info)
-		if _args.has("start"): _begin(_asked(_args.start.split(",")))
+		if _args.has("measure"): _begin({"k": "measure"})
+		elif _args.has("start"): _begin(_asked(_args.start.split(",")))
 		elif _args.has("mission"): var m: PackedStringArray = _args.mission.split(","); _begin({"k": "mission", "id": m[0], "faction": m[1] if m.size() > 1 else "pl", "difficulty": "normal"})
 		elif next.get("k") in ["mission", "load"]: _begin(next)
 		else: rules.send(next if not next.is_empty() else {"k": "home"})
@@ -61,6 +66,7 @@ func _asked(s: PackedStringArray) -> Dictionary:
 	return {"k": "start", "player": s[0], "enemy": s[1], "seed": int(s[2]), "difficulty": 1.0, "bases": not _args.has("nobases"), "kind": s[3] if s.size() > 3 else "meeting", "weather": s[4] if s.size() > 4 else "fair"}
 
 func _begin(command: Dictionary) -> void:
+	if command.k == "measure": measure = Measure.new(); command = _asked(["pl", "ru", "42", "meeting", "storm"])
 	# nothing moves until the map is drawn
 	menu.say("Przygotowuję pole walki…"); rules.send(command); rules.send({"k": "pause", "on": true})
 
@@ -74,6 +80,9 @@ func _quit() -> void: rules.stop(); get_tree().quit()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST: _quit()
+	# in the background the card may rest
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not Settings.testing: Engine.max_fps = 20
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN: Settings.pace(hud != null)
 
 func _build(header: Dictionary, data: PackedByteArray) -> void:
 	var t0 := Time.get_ticks_msec()
@@ -91,13 +100,27 @@ func _build(header: Dictionary, data: PackedByteArray) -> void:
 	hud.to_menu.connect(go_on); hud.shop.bought.connect(func(id: String) -> void: rules.send({"k": "buy", "pkg": id}))
 	for line: String in start.news: hud.news(line)
 	weather.effects = effects; weather.camera = camera; weather.sounds = sounds; rules.send({"k": "pause", "on": false}); menu.queue_free(); menu = null; apply()
+	if measure: _measure()
 	if _args.has("speed"): rules.send({"k": "speed", "v": float(_args.speed)})
 	print("map built in %d ms" % (Time.get_ticks_msec() - t0))
+
+func _measure() -> void:
+	measure.game = self; add_child(measure); hand.process_mode = Node.PROCESS_MODE_DISABLED; measure.haste = float(_args.get("haste", "1")); hud.measuring("Pomiar płynności")
+	measure.done.connect(_measured)
+	# until more troops have come
+	rules.send({"k": "speed", "v": 4.0})
+	while not _placed or battle.clock < 45.0 * measure.haste: await get_tree().process_frame
+	rules.send({"k": "speed", "v": 1.0})
+	measure.run()
+
+func _measured(rows: Array, best: int) -> void:
+	hud.measured(rows, best, measure.text)
+	if _args.has("measure"): print(measure.text); _quit()
 
 ## Leaves the battle; `what` is asked of the rules next: {} for the first screen.
 func go_on(what := {}) -> void: next = what; rules.stop(); get_tree().reload_current_scene()
 ## The settings have changed.
-func apply() -> void: quality(Settings.quality); sounds.loudness(Settings.volume); camera.edge_scroll = Settings.edge and not _args.has("shot")
+func apply() -> void: quality(Settings.picture); Settings.pace(true); hud.counter(Settings.counter); sounds.loudness(Settings.volume); camera.edge_scroll = Settings.edge and not _args.has("shot")
 
 func _panel(p: Dictionary) -> void:
 	battle.add_panel(p)
@@ -117,14 +140,19 @@ func _events(list: Array) -> void:
 		else: effects.event(e)
 		sounds.event(e)
 
-func quality(q: int) -> void:
-	var i := clampi(q, 1, 3) - 1; var v := get_viewport()
-	var sky := weather.sky; weather.quality(q)
-	sky.ssao_enabled = i >= 1; sky.ssao_radius = 2.2; sky.ssao_intensity = 2.0; sky.ssil_enabled = i >= 2
-	sky.sdfgi_enabled = i >= 2; sky.sdfgi_use_occlusion = true; sky.sdfgi_min_cell_size = 0.8; sky.sdfgi_energy = 1.1
-	sky.glow_enabled = i >= 1; sky.glow_intensity = 0.55; sky.glow_bloom = 0.03; sky.glow_hdr_threshold = 1.3
-	v.scaling_3d_scale = [0.67, 1.0, 1.0][i]; v.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][i]; v.mesh_lod_threshold = [1.0, 0.5, 0.1][i]; v.texture_mipmap_bias = -0.25
-	var far: float = [0.5, 0.8, 1.0][i]; RenderingServer.global_shader_parameter_set("lod_g", far); land.forest.detail(far); land.village.detail(far); land.grass.detail(q); units.men.full = [120.0, 200.0, 320.0][i]; effects.amount = [0.5, 1.0, 1.7][i]
+## Puts a picture of Settings.LEVELS to work.
+func quality(p: Dictionary) -> void:
+	var v := get_viewport(); var sky := weather.sky; var light: int = p.light; weather.quality(light, p.fx)
+	sky.ssao_enabled = light >= 1; sky.ssao_radius = 2.2; sky.ssao_intensity = 2.0; sky.ssil_enabled = light >= 2
+	sky.sdfgi_enabled = light >= 3; sky.sdfgi_use_occlusion = true; sky.sdfgi_min_cell_size = 0.8 if light < 4 else 0.5; sky.sdfgi_energy = 1.1
+	RenderingServer.gi_set_use_half_resolution(light < 4)
+	sky.glow_enabled = light >= 1; sky.glow_intensity = 0.55; sky.glow_bloom = 0.03; sky.glow_hdr_threshold = 1.3
+	v.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if p.scale < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR; v.scaling_3d_scale = p.scale; v.fsr_sharpness = 0.4
+	v.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if p.smooth >= 1 else Viewport.SCREEN_SPACE_AA_DISABLED; v.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][p.smooth]
+	var s: int = p.shadows; weather.sun.shadow_enabled = s > 0
+	if s > 0: RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 8192, 8192][s - 1], s < 3); RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][s - 1]); weather.sun.directional_shadow_max_distance = [500, 800, 900, 1300][s - 1]
+	var far: float = p.far; v.mesh_lod_threshold = 1.0 if far < 0.6 else (0.5 if far < 0.9 else 0.1); v.texture_mipmap_bias = -0.25
+	RenderingServer.global_shader_parameter_set("lod_g", far); land.forest.detail(far); land.village.detail(far); land.grass.detail(p.grass); units.men.full = 120.0 if far < 0.6 else (200.0 if far < 0.9 else 320.0 * far); effects.amount = [0.5, 1.0, 1.7][p.fx - 1]
 
 ## Where the camera looks, as the rules keep it.
 func view() -> Dictionary: return {"x": camera.target.x, "z": camera.target.z, "dist": camera.distance, "yaw": camera.yaw, "tilt": camera.tilt}
@@ -169,12 +197,15 @@ func _first_look() -> void:
 	if _args.has("cam"): _test_look(_args.cam.split(",")); return
 	var v: Dictionary = start.view
 	if start.mission != null or start.loaded: camera.look_at_place(Vector3(v.x, 0, v.z), v.dist); camera.yaw = v.yaw; camera.tilt = v.tilt; return
-	# the thickest group of them
+	camera.look_at_place(first_place(), 260.0); camera.yaw = atan2(camera.target.x, camera.target.z)
+
+## The middle of the thickest group of own units.
+func first_place() -> Vector3:
 	var mine := battle.unit_ids().filter(func(id: int) -> bool: return battle.is_mine(id, side)); var best := Vector3.ZERO; var most := 0
 	for a: int in mine:
 		var p := battle.unit_pos(a); var near := mine.filter(func(b: int) -> bool: return battle.unit_pos(b).distance_to(p) < 250.0).size()
 		if near > most: most = near; best = p
-	camera.look_at_place(best, 260.0); camera.yaw = atan2(best.x, best.z)
+	return best
 
 # cam=x,z,distance,yaw or cam=place,distance,yaw, a place being a town, "wood", "wreck" or the class of an own unit
 func _test_look(c: PackedStringArray) -> void:

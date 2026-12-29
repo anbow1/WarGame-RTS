@@ -4,8 +4,8 @@ class_name Grass extends Node3D
 
 const TILE := 24.0
 ## how far the grass reaches (m) and tufts in a square, by picture quality
-const REACH := [45.0, 80.0, 120.0]
-const TUFTS := [3000, 6900, 9200]
+const REACH := [45.0, 80.0, 120.0, 170.0]
+const TUFTS := [3000, 6900, 9200, 10500]
 
 var land: Land
 var _tiles: Array = []
@@ -24,16 +24,18 @@ func build(land_: Land, terrain: ShaderMaterial) -> void:
 		idx.append_array([n, n + 1, n + 2, n, n + 2, n + 3])
 	var arrays := []; arrays.resize(Mesh.ARRAY_MAX); arrays[Mesh.ARRAY_VERTEX] = v; arrays[Mesh.ARRAY_NORMAL] = up; arrays[Mesh.ARRAY_TEX_UV] = u; arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new(); mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays); mesh.surface_set_material(0, _look)
-	_multi = MultiMesh.new(); _multi.transform_format = MultiMesh.TRANSFORM_3D; _multi.use_custom_data = true; _multi.mesh = mesh; _multi.instance_count = TUFTS[2]
+	_multi = MultiMesh.new(); _multi.transform_format = MultiMesh.TRANSFORM_3D; _multi.use_custom_data = true; _multi.mesh = mesh; _multi.instance_count = TUFTS[3]
 	var r := RandomNumberGenerator.new(); r.seed = 5
 	for i in _multi.instance_count: _multi.set_instance_transform(i, Transform3D.IDENTITY); _multi.set_instance_custom_data(i, Color(r.randf(), r.randf(), r.randf(), r.randf()))
 
 func show_trodden(picture: Texture2DArray) -> void: _look.set_shader_parameter("trodden", picture)
 
+## 0 for none, else 1 to 4
 func detail(q: int) -> void:
-	_reach = REACH[q - 1]; _multi.visible_instance_count = TUFTS[q - 1]; _look.set_shader_parameter("reach", _reach)
 	for t: Node in _tiles: t.queue_free()
-	_tiles.clear(); var n := ceili(_reach / TILE) * 2 + 1
+	_tiles.clear()
+	if q <= 0: return
+	_reach = REACH[q - 1]; _multi.visible_instance_count = TUFTS[q - 1]; _look.set_shader_parameter("reach", _reach); var n := ceili(_reach / TILE) * 2 + 1
 	for i in n * n:
 		var t := MultiMeshInstance3D.new(); t.multimesh = _multi; t.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; t.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 		t.custom_aabb = AABB(Vector3(0, -12, 0), Vector3(TILE, 26, TILE)); add_child(t); _tiles.append(t)

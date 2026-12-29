@@ -1,0 +1,188 @@
+# Builds the Godot version (godot/) for Windows and Linux, packs it (installer, .deb, archives), installs it on both
+# systems and lets the installed program try itself: a mission begun, a tank ordered, saved, loaded (godot/check.gd).
+# From main it also puts the files on the "pc" release:
+#   https://github.com/anbow1/WarGame-RTS/releases/tag/pc
+# On other branches the files stay with the run for a week, as artifacts.
+
+name: Żelazna Kurtyna for PC (Godot)
+
+on:
+  push:
+    branches: [main, 'claude/**']
+    paths: ['godot/**', 'tools/godot/**', 'src/rts/**', 'public/models/**', 'public/sounds/**', 'public/textures/**', 'proba-silnikow/dane/las/**', 'package-lock.json', '.github/workflows/godot.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: godot-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: 4.8-stable
+  GODOT_FOLDER: 4.8.stable
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Tools
+        run: |
+          npm ci
+          sudo apt-get update -q
+          sudo apt-get install -y -q nsis zip
+
+      - uses: actions/cache@v4
+        id: godot
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}
+
+      - name: Godot and its export templates
+        if: steps.godot.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot "$HOME/.local/share/godot/export_templates/$GODOT_FOLDER"; cd "$RUNNER_TEMP"
+          from="https://github.com/godotengine/godot/releases/download/$GODOT_VERSION"
+          curl -fsSL -o godot.zip "$from/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fsSL -o templates.zip "$from/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          unzip -q godot.zip; mv "Godot_v${GODOT_VERSION}_linux.x86_64" ~/godot/godot; chmod +x ~/godot/godot
+          unzip -q -j templates.zip templates/linux_release.x86_64 templates/windows_release_x86_64.exe templates/version.txt -d "$HOME/.local/share/godot/export_templates/$GODOT_FOLDER"
+          rm godot.zip templates.zip
+
+      - name: Build both programs
+        run: GODOT=~/godot/godot tools/godot/zbuduj.sh linux windows
+
+      - name: Play it with the mouse and keys (no window)
+        run: |
+          t() { timeout 400 ~/godot/godot --headless --path godot --script "res://tests/$1" -- "${@:2}" 2>&1 | tee "$RUNNER_TEMP/$1.txt" | grep -E '^(ok|FAIL|ALL|SCRIPT)' || true; grep -q '^ALL GOOD' "$RUNNER_TEMP/$1.txt"; }
+          t play.gd start=pl,ru,42
+          t settings.gd haste=0.1 saves="$RUNNER_TEMP/s1"
+          t campaign.gd part=single saves="$RUNNER_TEMP/s2"
+
+      - name: Pack them
+        run: tools/godot/paczki.sh "0.7.${{ github.run_number }}" linux windows
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            godot/build/paczki/ZelaznaKurtyna-instalator.exe
+            godot/build/paczki/ZelaznaKurtyna-Windows.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            godot/build/paczki/ZelaznaKurtyna-Linux.deb
+            godot/build/paczki/ZelaznaKurtyna-Linux.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+
+      - name: Install the package and let the program try itself, with a picture
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q ./ZelaznaKurtyna-Linux.deb xvfb mesa-vulkan-drivers
+          mkdir -p wynik
+          # the runner has no graphics card: the picture is drawn by the processor, slowly
+          timeout 900 xvfb-run -a -s "-screen 0 1280x720x24" /usr/games/zelazna-kurtyna --resolution 1280x720 --windowed --audio-driver Dummy -- check saves="$PWD/wynik/zapisy" out="$PWD/wynik/wynik.txt" picture="$PWD/wynik/obraz.png" quality=1 > wynik/gra.log 2>&1 && code=0 || code=$?
+          cat wynik/wynik.txt; echo "exit code $code"; grep -q '^ALL GOOD' wynik/wynik.txt
+          # it must also close without a crash
+          test "$code" = 0
+          sudo apt-get remove -y -q zelazna-kurtyna; test ! -e /opt/zelazna-kurtyna
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proba-linux
+          path: wynik
+          if-no-files-found: ignore
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+
+      - name: Install it and let the program try itself
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath ./ZelaznaKurtyna-instalator.exe -ArgumentList '/S'
+          $dir = "$env:LOCALAPPDATA/Programs/ZelaznaKurtynaPC"
+          if (-not (Test-Path "$dir/ZelaznaKurtyna.exe")) { throw 'the installer left no program' }
+          New-Item -ItemType Directory -Force wynik | Out-Null; $w = (Resolve-Path wynik).Path
+          function Try-It($name, $before, $after, $minutes) {
+            $p = Start-Process -PassThru -FilePath "$dir/ZelaznaKurtyna.exe" -ArgumentList ($before + @('--audio-driver', 'Dummy', '--log-file', "$w/$name.log", '--', 'check', "saves=$w/$name", "out=$w/$name.txt") + $after)
+            $null = $p.Handle  # keeps the exit code readable
+            if (-not $p.WaitForExit($minutes * 60000)) { $p.Kill(); Write-Host "$name stopped after $minutes minutes" }
+            if (Test-Path "$w/$name.txt") { Get-Content "$w/$name.txt" | Out-Host } else { Get-Content "$w/$name.log" -Tail 40 | Out-Host }
+            $p.WaitForExit(); Write-Host "$name exit code $($p.ExitCode)"; return $p.ExitCode
+          }
+          # the rules program must not stay behind
+          $code = Try-It 'bez-okna' @('--headless') @() 8
+          Start-Sleep 3; if (Get-Process zasady -ErrorAction SilentlyContinue) { throw 'the rules program is still running' }
+          # the picture is drawn by the processor (there is no graphics card), so it may fail for that reason alone
+          $null = Try-It 'obraz' @('--rendering-driver', 'd3d12', '--resolution', '1280x720', '--windowed') @("picture=$w/obraz.png", 'quality=1') 20
+          Start-Process -Wait -FilePath "$dir/odinstaluj.exe" -ArgumentList '/S'
+          $good = ($code -eq 0) -and (Test-Path "$w/bez-okna.txt") -and (Select-String -Quiet -Path "$w/bez-okna.txt" -Pattern '^ALL GOOD')
+          if (-not (Test-Path "$w/obraz.png")) { Write-Host '::warning::Na Windowsie bez karty graficznej nie powstał obraz.' }
+          if (-not $good) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proba-windows
+          path: wynik
+          if-no-files-found: ignore
+
+  release:
+    needs: [linux, windows]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{windows,linux}'
+          merge-multiple: true
+
+      - name: Put the files on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view pc >/dev/null 2>&1 || gh release create pc --target main \
+            --title "Żelazna Kurtyna na PC (Godot)" \
+            --notes "Windows: ZelaznaKurtyna-instalator.exe albo zip bez instalacji. Linux: plik .deb (Ubuntu, Debian) albo tar.gz. Windows może pokazać ostrzeżenie o nieznanym wydawcy: wybierz „Więcej informacji” i „Uruchom mimo to”."
+          gh release upload pc --clobber ZelaznaKurtyna-instalator.exe ZelaznaKurtyna-Windows.zip ZelaznaKurtyna-Linux.deb ZelaznaKurtyna-Linux.tar.gz

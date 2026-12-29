@@ -3,6 +3,7 @@ models/
 forest/
 ground/
 sounds/
+icon.png
 # built by tools/godot/zasady.sh
 rules/
 .godot/

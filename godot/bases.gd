@@ -27,7 +27,7 @@ var _cursor_kind := ""
 func build(hello: Dictionary) -> void:
 	info = hello; _ghost = _glass(Color(0.5, 0.56, 0.54, 0.75)); _bad = _glass(Color(0.75, 0.2, 0.14, 0.7))
 	for k: String in info.parts: _parts[k] = _pieces(k, String(info.parts[k]))
-	var mine := Village.parts(_scene("field/mine.glb")); _mines = _many(mine[0][0], mine[0][1]); _posts = _many(_parts.bags[0][0], Transform3D.IDENTITY)
+	var field := _scene("field/mine.glb"); var mine := Village.parts(field); field.free(); _mines = _many(mine[0][0], mine[0][1]); _posts = _many(_parts.bags[0][0], Transform3D.IDENTITY)
 	_land = MeshInstance3D.new(); _land.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(_land)
 
 func _scene(path: String) -> Node3D: return (load("res://models/" + path) as PackedScene).instantiate()

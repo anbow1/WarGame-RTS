@@ -86,7 +86,7 @@ func show_page(name_: String) -> void:
 	match page:
 		"west", "east": _campaign_page(home[page])
 		"skirmish": _skirmish_page()
-		"settings": Screens.head(_place, "Ustawienia"); _place.add_child(Settings.rows(func() -> void: pass))
+		"settings": Screens.head(_place, "Ustawienia"); _place.add_child(Settings.rows(func() -> void: Settings.pace(false))); var b := _big(_place, "Zmierz płynność i dobierz jakość (ok. 45 s)", func() -> void: chosen.emit({"k": "measure"})); b.tooltip_text = "Krótka bitwa z komputerem i cztery widoki na każdej jakości. Wynik zostaje w pliku pomiar.txt"
 
 func _campaign_page(m: Dictionary) -> void:
 	_place.add_child(Look.label("Kampania rosyjska" if page == "east" else "Kampania zachodnia", 24)); _place.add_child(Screens.text(m.progress, 15, Look.SOFT))

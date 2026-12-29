@@ -19,6 +19,7 @@ cp proba-silnikow/dane/las/* $G/forest/
 for t in grass dry forest mud meadow track; do cp public/textures/ground/${t}_col.jpg public/textures/ground/${t}_nrm.jpg $G/ground/; done
 cp public/textures/decals/*.webp $G/ground/
 cp public/sounds/*.mp3 $G/sounds/
+cp public/icons/icon-512.png $G/icon.png
 # two models are packed in a way Godot cannot read
 for m in ew_mtlb ew_hmmwv; do python3 tools/godot/rozpakuj.py public/models/rts/$m.glb $G/models/$m.glb; done
 # and three have packed pictures that it reads too dark

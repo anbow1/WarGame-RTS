@@ -80,6 +80,8 @@ func _engineers() -> void:
 	for b in g.hud.shop._army.get_children(): if b is Button and b.text.contains("Saperzy"): press(b)
 	check("bought (%s)" % pkg, await until(func() -> bool: return not panel().queue.is_empty(), 3))
 	check("they arrive", await until(func() -> bool: return panel().own.any(_sappers), 45))
+	# the list may know of the truck a moment before the field shows it; until then it cannot be selected
+	await until(func() -> bool: return panel().own.all(func(u: Dictionary) -> bool: return not u.on or g.battle.has_unit(int(u.id))), 5)
 	for u: Dictionary in panel().own: if g.battle.cards[int(u.id)].cls == "truck": h.selected[int(u.id)] = true
 	await until(func() -> bool: return h.can("unload"), 3); key(KEY_U); check("they get out", await until(func() -> bool: return panel().own.any(func(u: Dictionary) -> bool: return _sappers(u) and u.on), 15))
 	for u: Dictionary in panel().own: if _sappers(u) and u.on: id = int(u.id)
@@ -108,5 +110,5 @@ func _map() -> void:
 
 func _menu() -> void:
 	key(KEY_ESCAPE); check("the menu opens and the battle waits", g.hud.asking() and await until(func() -> bool: return g.battle.speed == 0.0, 3)); g.hud.ask_keys(); await frames(2); key(KEY_ESCAPE); check("the battle goes on", not g.hud.asking() and await until(func() -> bool: return g.battle.speed > 0.0, 3))
-	Settings.quality = 1; g.apply(); check("settings take hold", g.get_viewport().scaling_3d_scale < 0.9)
+	Settings.level(1); g.apply(); check("settings take hold", g.get_viewport().scaling_3d_scale < 0.9)
 	g.hud.show_screen({"s": "end", "campaign": null, "mission": null, "end": {"title": "Zwycięstwo", "won": true, "text": "Tekst", "objectives": [], "stats": [["Czas", "1:00"]], "more": "", "points": [], "carry": null, "done": "", "next": "none"}}); check("the end is told", await until(func() -> bool: return g.over and g.hud.asking(), 3))

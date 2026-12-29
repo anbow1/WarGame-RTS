@@ -58,9 +58,10 @@ func setup(list: Array, which: String) -> void:
 func night() -> bool: return look.get("night", false)
 func _colour(name_: String, c: Color) -> void: _paint.set_shader_parameter(name_, Vector3(c.r, c.g, c.b))
 
-func quality(q: int) -> void:
-	var i := clampi(q, 1, 3) - 1; sky.tonemap_exposure = [0.72, 0.75, 0.62][i] * {"night": 1.7, "rain": 1.1}.get(id, 1.0); sky.ambient_light_energy = [1.2, 1.2, 1.15][i] * look.get("ambient", 1.0)
-	if _rain: _rain.multimesh.visible_instance_count = [2500, 5000, 9000][i]
+## `light` and `fx` as in Settings.OPTIONS; with the full reflected light the picture is brighter by itself.
+func quality(light: int, fx: int) -> void:
+	var i := mini(light, 2) if light < 2 else (1 if light == 2 else 2); sky.tonemap_exposure = [0.72, 0.75, 0.62][i] * {"night": 1.7, "rain": 1.1}.get(id, 1.0); sky.ambient_light_energy = [1.2, 1.2, 1.15][i] * look.get("ambient", 1.0)
+	if _rain: _rain.multimesh.visible_instance_count = [2500, 5000, 9000][fx - 1]
 
 ## Drops are thin quads; none of them is moved by the processor.
 func _make_rain() -> void:

@@ -16,6 +16,9 @@ func _run() -> void:
 			"brief": g.rules.send({"k": "campaign", "id": "west", "act": "brief"})
 			"refit": g.rules.send({"k": "campaign", "id": "west", "act": "refit"})
 			"home": g.rules.send({"k": "home"})
+			"measure": # the account of the measurement, with numbers made up
+				var rows := []; for q in 4: rows.append({"level": q + 1, "fps": [240.0, 165.0, 92.0, 48.0][q], "worst": [180.0, 121.0, 61.0, 30.0][q], "low": [120.0, 80.0, 45.0, 22.0][q]})
+				var top := Hud.new(); g.hud = top; top._root = Control.new(); top._root.set_anchors_preset(Control.PRESET_FULL_RECT); top._root.theme = Look.theme(); top.game = g; top.add_child(top._root); g.add_child(top); top.set_process(false); top.measured(rows, 3, ""); n = -1
 			"end": # the account of a battle saved by the test of the rules
 				var hud := Hud.new(); g.hud = hud; hud._root = Control.new(); hud._root.set_anchors_preset(Control.PRESET_FULL_RECT); hud._root.theme = Look.theme(); hud.game = g; hud.add_child(hud._root); g.add_child(hud); hud.set_process(false); hud._ending(JSON.parse_string(FileAccess.get_file_as_string(g._args.saves + "/end.txt"))); n = -1
 		while n >= 0 and last[0] == n: await process_frame

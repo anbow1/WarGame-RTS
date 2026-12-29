@@ -294,7 +294,7 @@ Przy okazji balansu na trudnym poziomie:
 - Uwagi po drugim teście (Godot): las na lewo od wsi znikał po zbliżeniu, bo dalej niż 1024 m od wsi był tylko poziom „z daleka”. Teraz `las.gd` dokłada bliskie drzewa wokół kamery na całej mapie (`doczytaj`: kwadraty 32 m dla drzew do 260 m, 64 m dla drzew do 620 m). Pierwsza wersja miała kwadraty 128 m i dalej od wsi rysowała 83 mln trójkątów; użytkownik zgłosił 1-4 kl/s. Teraz jest tam 15 mln, w lesie przy wsi 26 zamiast 43 mln (jakość 3). Miejsce do sprawdzania dalekiego lasu: -2700,3900 (strefa wsi sięga 1024 m od -3150,1900). W rogu ekranu jest nazwa karty i liczba trójkątów. Spadek do 2-3 kl/s miał drugą przyczynę: po ponownym uruchomieniu komputera użytkownika wróciło 130-180 kl/s. Ziemia poza wsią ma 1 m na piksel zamiast 4 (`dane/dal_0..3.jpg`, `eksport.cjs dal`). Spłowiałe kolory brały się z prześwietlenia przy jakości 3: jest ACES i niższa ekspozycja. Mgła słabnie, gdy kamera się oddala. Do poprawy: pnie w cieniu przy jakości 3 są prawie czarne. W Unity las poza 1024 m nadal znika z bliska i ziemia tam jest rozmazana.
 - Potem: te same ujęcia obok siebie i zalecenie.
 
-## Wersja w Godocie (od 2026-12-28, etapy J1 do J6)
+## Wersja w Godocie (od 2026-12-28, etapy J1 do J7)
 
 - `godot/` to właściwy projekt (próba zostaje w `proba-silnikow/`). Potyczka (bój spotkaniowy z bazami, obrona, natarcie), obie kampanie i szkolenie dają się rozegrać bez przeglądarki.
 - Zasady działają w osobnym programie bez okna: `src/rts/most/` (`server.ts`, `battle.ts`, `map.ts`, `protocol.ts`). Godot uruchamia go i rozmawia przez wejście i wyjście: `godot/rules.gd` (wątek czyta, potok oddaje dane w kawałkach), `godot/battle.gd` (ostatnie stany i wygładzanie ruchu). Zmiana `protocol.ts` wymaga zmiany obu plików `.gd`.
@@ -331,6 +331,13 @@ Przy okazji balansu na trudnym poziomie:
 - Lekcja szkolenia może mieć osobny tekst dla Godota: pole `desk` w `training.ts`.
 - Testy J6 bez okna: zasady `tests/rts-office*.test.ts` (każda misja obu kampanii); Godot `tests/missions.gd` (każda misja: start, zapis, wczytanie, porażka, powtórka, wygrana; `part=west|east`), `tests/campaign.gd` (menu, zapis i szkolenie myszą i klawiszami; `part=west|east|single|training`). Każdemu testowi daj własny pusty folder `saves=...`. Grzmoty, flary i pożary w nocy: `tests/storm.gd`. Zdjęcia: `tests/campaign_look.gd`, `tests/weather_look.gd`.
 - Zakończenie misji w `missions.gd` jest wpisane do pliku zapisu, żeby test trwał minuty. Prawdziwe przejście misji sprawdzają testy zasad i balansu.
+- Etap J7: ustawienia grafiki. `settings.gd`: cztery poziomy w `LEVELS` (niska, średnia, wysoka, ultra) i pojedyncze opcje; zmiana jednej opcji daje jakość „własną”. Obraz ustawia `main.gd quality()`, płynność i limit klatek `Settings.pace()`. F1 do F4 to poziomy.
+- Pomiar płynności: przycisk w ustawieniach albo argument `measure`. `measure.gd` mierzy 4 widoki na 4 poziomach, zapisuje `user://pomiar.txt` i poleca najwyższy poziom ze średnią co najmniej 60 kl/s i najgorszym widokiem co najmniej 40.
+- Gotowy program sam się sprawdza: `ZelaznaKurtyna -- check saves=folder out=wynik.txt picture=obraz.png` (`check.gd`: misja, rozkaz, zapis, wczytanie; kod wyjścia 0, gdy wszystko działa).
+- Paczki: `tools/godot/paczki.sh 0.7.0 linux windows` po `zbuduj.sh` (`.deb`, `tar.gz`, instalator NSIS, `zip`; wynik w `godot/build/paczki/`). Instalator działa bez uprawnień administratora, a odinstalowanie zostawia zapisy.
+- GitHub: `.github/workflows/godot.yml` buduje, testuje, instaluje i sprawdza program na Linuxie i Windowsie. Z `main` pliki trafiają do wydania `pc`, z innych gałęzi zostają przy przebiegu na 7 dni.
+- Modele wczytane tylko po siatkę trzeba zwolnić (`free()`), inaczej gra zgłasza wycieki przy zamykaniu.
+- Testy J7: `tests/settings.gd` (`haste=0.1` skraca pomiar).
 
 ## Bazy w potyczce (2026-12-28, etap I)
 

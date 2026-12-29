@@ -11,7 +11,7 @@ const KEYS := [
 	["Środkowy, przeciągnięcie", "przesuń mapę"], ["Kółko, + i -", "przybliż, oddal"], ["WSAD, strzałki, Q i E", "ruch i obrót kamery"], ["Tab", "duża mapa: wybór i rozkazy też na niej"], ["Spacja, [ i ]", "pauza, wolniej i szybciej"],
 	["1-9, Ctrl + 1-9", "wybierz oddział, zapisz oddział; dwa razy: pokaż go"], ["F5-F8, Ctrl + F5-F8", "zapamiętane widoki"], ["Home, Backspace", "pokaż wybrane, pokaż ostatni meldunek"], ["Ctrl + A", "wszystkie jednostki"],
 	["H, F, B, O", "stój, atak w ruchu, marsz albo bieg, ogień"], ["U, Shift + U", "wysadź, wysadź tam"], ["G, Shift + G; Z, C, V", "połącz, rozwiąż; kolumna, linia, klin"], ["J, Shift + J, Shift + L", "ostrzał, zasłona dymna, oświetlenie"], ["M, Shift + M", "dym, dym automatyczny"],
-	["Y, Shift + Y", "miny, stanowisko z worków"], ["I, L", "dron rozpoznawczy, dron FPV"], ["N, P, K", "lotnictwo, drugi samolot, lot rozpoznawczy"], ["R, Shift + O, T", "uzbrój śmigłowce, zakłócanie, punkt zbiórki"], ["F1-F3", "jakość obrazu"],
+	["Y, Shift + Y", "miny, stanowisko z worków"], ["I, L", "dron rozpoznawczy, dron FPV"], ["N, P, K", "lotnictwo, drugi samolot, lot rozpoznawczy"], ["R, Shift + O, T", "uzbrój śmigłowce, zakłócanie, punkt zbiórki"], ["F1-F4", "jakość obrazu"],
 ]
 
 var game: Node3D
@@ -169,7 +169,7 @@ func update_panel(p: Dictionary) -> void:
 	Look.say(_sub, "   ".join(parts)); shop.update(p)
 
 func update(dt: float) -> void:
-	Look.say(_rate, "%d kl/s, %s, jakość %d (F1-F3)" % [Engine.get_frames_per_second(), RenderingServer.get_video_adapter_name(), Settings.quality]); var b: Battle = game.battle; Look.say(_clock, clock(b.clock)); _pause.icon = Look.icon("play" if b.speed == 0.0 else "pause")
+	Look.say(_rate, "%d kl/s, obraz: %s" % [Engine.get_frames_per_second(), Settings.LEVEL_NAMES[Settings.quality]]); var b: Battle = game.battle; Look.say(_clock, clock(b.clock)); _pause.icon = Look.icon("play" if b.speed == 0.0 else "pause")
 	for v: float in _speeds: _speeds[v].set_pressed_no_signal(is_equal_approx(b.speed, v))
 	signs.queue_redraw()
 	if game.lesson != null: _glow.queue_redraw()
@@ -210,10 +210,9 @@ func close() -> void:
 func ask_menu() -> void:
 	if game.over: return
 	if not asking(): _was_still = game.battle.speed == 0.0; game.rules.send({"k": "pause", "on": true})
-	var v := _ask("Pauza"); v.add_child(Look.button("Wróć do gry", close, "play")); v.add_child(HSeparator.new()); v.add_child(Settings.rows(game.apply)); v.add_child(HSeparator.new())
-	_saved = Screens.text("", 12, Look.SOFT); _load = Look.button("Wczytaj grę", func() -> void: to_menu.emit({"k": "load"}), "", "Wraca do zapisanej bitwy"); _load.disabled = true
+	var v := _ask("Pauza"); v.add_child(Look.button("Wróć do gry", close, "play")); v.add_child(HSeparator.new()); 	_saved = Screens.text("", 12, Look.SOFT); _load = Look.button("Wczytaj grę", func() -> void: to_menu.emit({"k": "load"}), "", "Wraca do zapisanej bitwy"); _load.disabled = true
 	v.add_child(Look.button("Zapisz grę", game.save, "save")); v.add_child(_load); v.add_child(_saved); v.add_child(HSeparator.new())
-	v.add_child(Look.button("Mysz i klawisze", ask_keys))
+	v.add_child(Look.button("Ustawienia", ask_settings)); v.add_child(Look.button("Mysz i klawisze", ask_keys))
 	if game.start.mission != null: v.add_child(Look.button("Zacznij misję od nowa", _again))
 	v.add_child(Look.button("Menu główne", func() -> void: to_menu.emit({}))); v.add_child(Look.button("Zapisz i wyjdź z gry", func() -> void: _leaving = true; game.save())); v.add_child(Look.button("Wyjdź z gry bez zapisu", game._quit)); game.rules.send({"k": "home"})
 
@@ -236,6 +235,21 @@ func _ending(s: Dictionary) -> void:
 	if e.next == "refit": list.append(["Uzupełnienia", func() -> void: to_menu.emit({"k": "campaign", "id": s.campaign, "act": "go"})])
 	var v := _ask(""); v.get_child(0).queue_free(); var wide := s.mission != null; v.custom_minimum_size = Vector2(1040, 620) if wide else Vector2(520, 330); Screens.ending(v, e, list)
 
+## While the smoothness is measured only this line is in the way.
+func measuring(text: String) -> void:
+	if not _measuring: _cover = Control.new(); _cover.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT); add_child(_cover); _measuring = Look.label("", 22, Look.GOLD); _measuring.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP); _measuring.position.y = 90; _measuring.grow_horizontal = Control.GROW_DIRECTION_BOTH; _cover.add_child(_measuring)
+	_measuring.text = text
+var _measuring: Label
+
+func measured(rows: Array, best: int, text: String) -> void:
+	var v := _ask("Pomiar płynności"); v.custom_minimum_size.x = 620; v.add_child(Screens.text(RenderingServer.get_video_adapter_name(), 14, Look.SOFT))
+	for r: Dictionary in rows: v.add_child(Screens.text(Measure.line(r), 16, Look.GOOD if r.level == best else Look.TEXT))
+	v.add_child(Screens.text("Polecana jakość: " + Settings.LEVEL_NAMES[best], 18, Look.GOLD)); v.add_child(HSeparator.new())
+	v.add_child(Look.button("Ustaw: " + Settings.LEVEL_NAMES[best], func() -> void: Settings.level(best); Settings.write(); to_menu.emit({})))
+	v.add_child(Look.button("Skopiuj wynik", func() -> void: DisplayServer.clipboard_set(text))); v.add_child(Look.button("Zostaw, jak jest", func() -> void: to_menu.emit({})))
+
+func counter(on: bool) -> void: _rate.visible = on
+func ask_settings() -> void: var v := _ask("Ustawienia"); v.add_child(Settings.rows(game.apply)); v.add_child(HSeparator.new()); v.add_child(Look.button("Wróć", ask_menu))
 func ask_keys() -> void:
 	var v := _ask("Mysz i klawisze"); var g := GridContainer.new(); g.columns = 4; g.add_theme_constant_override("h_separation", 16); g.add_theme_constant_override("v_separation", 7); v.add_child(g); var half := ceili(KEYS.size() / 2.0)
 	for i in half: for j: int in [i, i + half]: if j < KEYS.size(): for k in 2: var l := Look.label(KEYS[j][k], 13, Look.GOLD if k == 0 else Look.TEXT); l.custom_minimum_size.x = 170 if k == 0 else 330; l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; g.add_child(l)

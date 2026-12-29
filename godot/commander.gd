@@ -360,7 +360,7 @@ func _key(e: InputEventKey) -> void:
 		KEY_MINUS, KEY_KP_SUBTRACT: camera.zoom(1.0 / 0.84, get_viewport().get_visible_rect().size / 2)
 		KEY_BRACKETLEFT, KEY_COMMA: speed_step(-1)
 		KEY_BRACKETRIGHT, KEY_PERIOD: speed_step(1)
-		KEY_F1, KEY_F2, KEY_F3: Settings.quality = k - KEY_F1 + 1; Settings.write(); game.quality(Settings.quality)
+		KEY_F1, KEY_F2, KEY_F3, KEY_F4: Settings.level(k - KEY_F1 + 1); Settings.write(); game.apply(); game.hud.news("Jakość obrazu: " + Settings.LEVEL_NAMES[Settings.quality])
 		KEY_ESCAPE:
 			if mode != "": leave()
 			elif game.hud.map_open(): game.hud.show_map(false)
