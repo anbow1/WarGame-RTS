@@ -666,6 +666,8 @@ function updateHeliSupply(sim: Sim, u: Unit, dt: number): void {
     }
     return;
   }
+  // flown by hand it goes back when the player says so
+  if (sim.hands?.id === u.id) return;
   const o = u.orders[0];
   if (o?.kind === 'rearm') {
     if (!u.path && Math.hypot(pad.x - u.x, pad.z - u.z) < 40) {

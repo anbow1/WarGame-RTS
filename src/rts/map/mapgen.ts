@@ -228,10 +228,12 @@ function chaikin(line: Polyline): Polyline {
   return out;
 }
 
-/** A bridge spans every stretch of road that crosses the river channel. */
 /** Straight road run (m) in line with a merged deck at each end. */
 const BRIDGE_APPROACH_M = 25;
+/** Length (m) of the street a bridge gets on a bank no road leads to. */
+const FAR_BANK_STREET_M = 90;
 
+/** A bridge spans every stretch of road that crosses the river channel. */
 export function findBridges(roads: Polyline[], river: River): Bridge[] {
   const bridges: Bridge[] = [];
   // every road crossing and the bridge it uses: [road, entry vertex, exit vertex, bridge]
@@ -309,7 +311,46 @@ export function findBridges(roads: Polyline[], river: River): Bridge[] {
     const run: [number, number][] = [...(lo > 0 ? [before] : []), n0, n1, ...(hi < road.length ? [after] : [])];
     road.splice(lo, hi - lo, ...run);
   }
-  return straightenHalves(bridges);
+  return finishHalves(straightenHalves(bridges), roads, wetAt);
+}
+
+/**
+ * A town whose centre sits on the river, with every road leaving it to the same bank, has only half a
+ * bridge: a pier that ends mid-river. The deck is carried straight on to the other bank, where it gets
+ * a short street so that houses stand there too.
+ */
+function finishHalves(bridges: Bridge[], roads: Polyline[], wetAt: (x: number, z: number) => boolean): Bridge[] {
+  return bridges.flatMap((b, i) => {
+    for (const [ix, iz, ox, oz, first] of [[b.ax, b.az, b.bx, b.bz, true], [b.bx, b.bz, b.ax, b.az, false]] as const) {
+      if (!wetAt(ix, iz) || wetAt(ox, oz)) continue;
+      const met = bridges.filter((o, j) => j !== i && distToSpan(o, ix, iz) < 14);
+      // a whole bridge right beside it, from the same landing: the pier is one deck too many
+      if (met.some((o) => !wetAt(o.ax, o.az) && !wetAt(o.bx, o.bz) && Math.min(Math.hypot(o.ax - ox, o.az - oz), Math.hypot(o.bx - ox, o.bz - oz)) < 20)) return [];
+      if (met.length > 0) continue;
+      const len = Math.hypot(ix - ox, iz - oz);
+      const ux = (ix - ox) / len;
+      const uz = (iz - oz) / len;
+      let t = 0;
+      while (t < 200 && wetAt(ix + ux * t, iz + uz * t)) t += 3;
+      if (t >= 200) continue;
+      const end: [number, number] = [ix + ux * (t + 6), iz + uz * (t + 6)];
+      const street: Polyline = [];
+      for (let d = 0; d <= FAR_BANK_STREET_M; d += 15) {
+        const x = end[0] + ux * d;
+        const z = end[1] + uz * d;
+        if (wetAt(x, z) || Math.max(Math.abs(x), Math.abs(z)) > MAP_HALF_M - 60) break;
+        street.push([x, z]);
+      }
+      if (street.length > 1) roads.push([[ix, iz], ...street]);
+      return first ? { ...b, ax: end[0], az: end[1] } : { ...b, bx: end[0], bz: end[1] };
+    }
+    return b;
+  });
+}
+
+/** Distance (m) from a point to a bridge's centre line. */
+function distToSpan(b: Bridge, x: number, z: number): number {
+  return segDist(x, z, b.ax, b.az, b.bx, b.bz);
 }
 
 /**

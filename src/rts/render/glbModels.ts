@@ -80,7 +80,7 @@ export interface GlbInstance {
   elevPivot: THREE.Object3D | null;
   gunRestZ: number;
   /** wheels, ramp and belts driven by the `_anim` vertex attribute: the unit's uniforms and the kinds present (bit mask) */
-  anim: { uni: AnimUniforms; kinds: number } | null;
+  anim: { uni: AnimUniforms; kinds: number; unit: number } | null;
 }
 
 interface Template {
@@ -140,7 +140,7 @@ interface Sidecar {
   /** jet control surfaces: each sits at its hinge point `a` */
   hinges?: { name: string; a: Vec3 }[];
   /** parts driven by the `_ANIM` vertex attribute; `axis` "z" when the lateral axis is local Z */
-  anim?: { wheels?: unknown; ramp?: unknown; tracks?: unknown; axis?: 'x'; groups?: number[][] };
+  anim?: { wheels?: unknown; ramp?: unknown; tracks?: unknown; axis?: 'x'; groups?: number[][]; /** metres in one unit of the hull mesh, 1 if left out */ unit?: number };
 }
 
 const has = (side: Sidecar) => Object.keys(side).length > 0;
@@ -714,7 +714,7 @@ export function glbInstance(key: string): GlbInstance | null {
     trackScroll: t.entry.trackScroll ?? 0.25,
     elevPivot: gun && gun.parent?.name === 'elev_pivot' ? gun.parent : null,
     gunRestZ: gun?.position.z ?? 0,
-    anim: kinds !== 0 ? { uni, kinds } : null,
+    anim: kinds !== 0 ? { uni, kinds, unit: t.side.anim?.unit ?? 1 } : null,
   };
 }
 

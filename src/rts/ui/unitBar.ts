@@ -9,6 +9,7 @@ import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import type { RtsCamera } from './camera';
 import type { Controls } from './controls';
+import { barMark } from './unitDetail';
 
 export const CLASS_ORDER: readonly UnitClass[] = ['tank', 'ifv', 'infantry', 'truck', 'supply', 'ew', 'aa', 'mortar', 'artillery', 'heli'];
 
@@ -57,7 +58,7 @@ export function resolveBarTap(
 }
 
 // APP-6-like symbols, drawn in a 26x18 box (same shapes as the map markers)
-const SYMBOL: Record<UnitClass, string> = {
+export const SYMBOL: Record<UnitClass, string> = {
   tank: '<ellipse cx="13" cy="9" rx="5.2" ry="3.2"/>',
   ifv: '<ellipse cx="13" cy="9" rx="5.2" ry="3.2"/><path d="M8 5L18 13M18 5L8 13"/>',
   infantry: '<path d="M8 5L18 13M18 5L8 13"/>',
@@ -161,25 +162,13 @@ export class UnitBar {
         it.fill.style.width = `${s * 100}%`;
         it.fill.style.background = s > 0.6 ? '#7ee07e' : s > 0.3 ? '#e8c84a' : '#e85a4a';
       }
-      const text = this.stateMark(u, t);
+      const text = barMark(u, t);
       if (text !== it.stateText) {
         it.stateText = text;
         it.state.textContent = text;
         it.el.title = u.garrison >= 0 ? `${u.spec.name} — W budynku` : u.spec.name;
       }
     }
-  }
-
-  /** A small mark: out of ammo, firing, moving, passengers, garrisoned. */
-  private stateMark(u: Unit, t: number): string {
-    let m = '';
-    if (u.garrison >= 0) m += '⌂';
-    if (u.passengers.length > 0) m += `+${u.passengers.length}`;
-    const armed = u.weapons.filter((w) => w.spec.ammo < 9999);
-    if (armed.length > 0 && armed.every((w) => w.ammo <= 0)) m += ' ∅';
-    else if (t - u.firedAt < 2) m += ' ✸';
-    else if (u.moving) m += ' ▶';
-    return m.trim();
   }
 
   private makeItem(u: Unit): Item {

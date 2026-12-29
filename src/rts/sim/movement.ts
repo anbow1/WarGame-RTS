@@ -7,6 +7,7 @@ import { isOnDestroyedBridgeSpan } from './bridges';
 import { isEngaging } from './combat';
 import { PINNED } from './cover';
 import { clampFuel, FUEL_PER_M, isOutOfFuel, usesFuel } from './fuel';
+import { driveTank, flyHeli, handsOn } from './hands';
 import type { Sim } from './sim';
 import type { Unit } from './unit';
 import { mud } from './weatherRules';
@@ -41,7 +42,9 @@ export function updateMovement(sim: Sim, u: Unit, dt: number): void {
     u.speed = 0;
     return;
   }
-  if (u.isAir) updateHeli(sim, u, dt);
+  const h = handsOn(sim, u.id);
+  if (h) (u.isAir ? flyHeli : driveTank)(sim, u, h, dt);
+  else if (u.isAir) updateHeli(sim, u, dt);
   else updateGround(sim, u, dt);
   if (u.moving) u.movedAt = sim.time;
 }
@@ -81,7 +84,7 @@ function steerGoal(sim: Sim, u: Unit): { x: number; z: number; final: boolean; c
 }
 
 /** Whether the unit can stand and drive on the ground at (x, z). */
-function passable(sim: Sim, u: Unit, x: number, z: number): boolean {
+export function passable(sim: Sim, u: Unit, x: number, z: number): boolean {
   const c = sim.effectiveCoverAt(x, z);
   const { mobility, amphibious } = u.spec;
   if (c === COVER.WATER && sim.map.onDeck(x, z) && !isOnDestroyedBridgeSpan(sim, x, z)) return true;
@@ -427,12 +430,12 @@ function wayAhead(sim: Sim, u: Unit, x: number, z: number, gx: number, gz: numbe
 }
 
 /** Room a hull needs beside a house, m. */
-function houseRadius(sim: Sim, u: Unit): number {
+export function houseRadius(sim: Sim, u: Unit): number {
   return hullRadius(u) * 0.8 * (sim.time < u.squeezeUntil ? u.squeeze : 1);
 }
 
 /** Radius of the circle a hull takes up on the ground, m. */
-function hullRadius(u: Unit): number {
+export function hullRadius(u: Unit): number {
   return Math.max(u.spec.size.l, u.spec.size.w) * 0.45;
 }
 

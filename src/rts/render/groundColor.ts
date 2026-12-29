@@ -16,18 +16,13 @@ const GARDEN: [number, number, number] = [96, 108, 70];
 const MUD: [number, number, number] = [92, 84, 64];
 
 /**
- * `fieldOut` (GROUND_TEX * GROUND_TEX bytes), when given, receives the cultivated field mask:
+ * RGBA bytes (GROUND_TEX * GROUND_TEX * 4) into `px`; no picture functions, so it also runs without a
+ * browser. `fieldOut` (GROUND_TEX * GROUND_TEX bytes), when given, receives the cultivated field mask:
  * 255 on open land that is not river valley, not steeper than 0.3, and not town, forest, water or
  * road; softly blurred so the shader can cut a clean edge at 0.5.
  */
-export function makeGroundCanvas(map: GameMap, fieldOut?: Uint8Array): HTMLCanvasElement {
+export function paintGround(map: GameMap, px: Uint8Array | Uint8ClampedArray, fieldOut?: Uint8Array): void {
   const n = GROUND_TEX;
-  const canvas = document.createElement('canvas');
-  canvas.width = n;
-  canvas.height = n;
-  const ctx = canvas.getContext('2d')!;
-  const img = ctx.createImageData(n, n);
-  const px = img.data;
   const texel = MAP_SIZE_M / n;
   const seed = map.seed;
   for (let j = 0; j < n; j++) {
@@ -63,9 +58,20 @@ export function makeGroundCanvas(map: GameMap, fieldOut?: Uint8Array): HTMLCanva
       px[k + 3] = 255;
     }
   }
-  ctx.putImageData(img, 0, 0);
-
   if (fieldOut) blurMask(fieldOut, n);
+}
+
+/** The same as a picture, with the bridges on it. */
+export function makeGroundCanvas(map: GameMap, fieldOut?: Uint8Array): HTMLCanvasElement {
+  const n = GROUND_TEX;
+  const texel = MAP_SIZE_M / n;
+  const canvas = document.createElement('canvas');
+  canvas.width = n;
+  canvas.height = n;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(n, n);
+  paintGround(map, img.data, fieldOut);
+  ctx.putImageData(img, 0, 0);
 
   // bridges as smooth strokes (roads are drawn by the terrain shader)
   const toPx = (v: number) => ((v + MAP_HALF_M) / MAP_SIZE_M) * n;

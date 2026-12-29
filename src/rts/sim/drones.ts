@@ -9,6 +9,7 @@ import { tryApsInterceptDrone } from './aps';
 import { PINNED } from './cover';
 import { applyBlast, applyPenetration } from './damage';
 import { garrisonWindow } from './garrison';
+import { flyDrone, handsOn } from './hands';
 import { wrapPi } from './movement';
 import { asAttacker, DRONE_XP } from './experience';
 import type { Sim } from './sim';
@@ -57,6 +58,8 @@ export interface Drone {
   shotDown: boolean;
   done: boolean;
   visibleTo: [boolean, boolean];
+  /** seconds of flight left in one flown by hand (hands.ts) */
+  battery?: number;
   /** inside an enemy jammer's reach this tick: no picture comes back */
   jammed?: boolean;
   /** flown over a fibre-optic cable (decided at the first jammer it meets) */
@@ -410,6 +413,12 @@ function updateDrone(sim: Sim, d: Drone, dt: number): void {
     return;
   }
 
+  const h = handsOn(sim, d.id);
+  if (h) {
+    flyDrone(sim, d, h, dt);
+    return;
+  }
+
   if (d.kind === 'fpv' || d.kind === 'lancet') {
     updateFpv(sim, d, dt);
     return;
@@ -593,7 +602,7 @@ function loseSight(sim: Sim, d: Drone): void {
   d.tz += Math.cos(a) * r;
 }
 
-function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number, dirX: number, dirY: number, dirZ: number): void {
+export function detonateFpv(sim: Sim, d: Drone, x: number, y: number, z: number, dirX: number, dirY: number, dirZ: number): void {
   // find struck vehicle directly under the dive
   let victim: Unit | null = null;
   let bestD = 6;

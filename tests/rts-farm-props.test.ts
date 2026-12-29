@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { COVER, GameMap } from '../src/rts/map/gameMap';
-import { FARM, FENCE_ROAD_M, placeFarmProps } from '../src/rts/render/farmProps';
+import { FARM, FENCE_ROAD_M, placeFarmProps } from '../src/rts/map/farmPlacement';
 
 describe('farm props', () => {
   const map = new GameMap(2025);

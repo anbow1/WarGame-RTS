@@ -1,0 +1,11 @@
+# copied by tools/godot/przygotuj.sh
+models/
+forest/
+ground/
+sounds/
+icon.png
+# built by tools/godot/zasady.sh
+rules/
+.godot/
+build/
+*.import

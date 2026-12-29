@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Żelazna Kurtyna
+Comment=Współczesna strategia czasu rzeczywistego
+Exec=/opt/zelazna-kurtyna/ZelaznaKurtyna.x86_64
+Icon=zelazna-kurtyna
+Categories=Game;StrategyGame;
+Terminal=false

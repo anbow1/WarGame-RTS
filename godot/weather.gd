@@ -1,0 +1,116 @@
+class_name Weather extends Node3D
+## The light and the sky of a battle: sun or moon, clouds, haze, rain with thunder, and at night the light
+## that fires and flares throw. What the weather does to the fighting is decided by the rules
+## (src/rts/sim/weatherRules.ts); names and hints come from there too.
+
+## sun: direction, colour, energy; sky: horizon, zenith; clouds: lit, dark, where they begin (less is more), size;
+## fog: colour, density, height over which it thins (0 everywhere the same)
+const LOOK := {
+	"fair": {"sun": [Vector3(-0.52, 0.62, 0.38), Color(1.0, 0.93, 0.82), 2.4], "sky": [Color(0.60, 0.70, 0.80), Color(0.13, 0.27, 0.56)], "clouds": [Color(1.0, 0.97, 0.92), Color(0.50, 0.55, 0.63), 0.5, 1.4], "fog": [Color(0.62, 0.7, 0.8), 0.00005, 0.0]},
+	"storm": {"sun": [Vector3(-0.52, 0.56, 0.38), Color(1.0, 0.94, 0.86), 1.9], "sky": [Color(0.44, 0.50, 0.55), Color(0.13, 0.18, 0.24)], "clouds": [Color(0.55, 0.57, 0.58), Color(0.16, 0.19, 0.22), 0.33, 1.0], "fog": [Color(0.45, 0.51, 0.56), 0.00009, 0.0], "wet": 0.6, "ambient": 1.25, "thunder": true},
+	"dusk": {"sun": [Vector3(-0.72, 0.25, 0.62), Color(1.0, 0.77, 0.56), 2.2], "sky": [Color(0.72, 0.47, 0.32), Color(0.12, 0.17, 0.32)], "clouds": [Color(0.95, 0.62, 0.42), Color(0.30, 0.27, 0.36), 0.44, 1.2], "fog": [Color(0.62, 0.47, 0.40), 0.00008, 0.0], "ambient": 1.35},
+	"rain": {"sun": [Vector3(-0.45, 0.72, 0.38), Color(0.82, 0.87, 0.92), 0.5], "sky": [Color(0.42, 0.47, 0.51), Color(0.26, 0.30, 0.33)], "clouds": [Color(0.44, 0.48, 0.51), Color(0.27, 0.31, 0.34), 0.05, 1.1], "fog": [Color(0.40, 0.45, 0.49), 0.0004, 0.0], "wet": 1.0, "ambient": 1.6, "rain": true, "thunder": true},
+	"fog": {"sun": [Vector3(-0.52, 0.62, 0.38), Color(1.0, 0.95, 0.88), 0.9], "sky": [Color(0.62, 0.66, 0.68), Color(0.46, 0.52, 0.56)], "clouds": [Color(0.68, 0.71, 0.72), Color(0.52, 0.56, 0.58), 0.25, 1.4], "fog": [Color(0.60, 0.64, 0.66), 0.0030, 160.0], "wet": 0.4, "ambient": 1.3},
+	"night": {"sun": [Vector3(-0.52, 0.62, 0.38), Color(0.62, 0.74, 1.0), 0.9], "sky": [Color(0.030, 0.046, 0.078), Color(0.010, 0.017, 0.038)], "clouds": [Color(0.07, 0.095, 0.145), Color(0.02, 0.03, 0.05), 0.5, 1.3], "fog": [Color(0.04, 0.06, 0.10), 0.00007, 0.0], "ambient": 3.6, "night": true},
+}
+## fires that throw light at one time, and flares
+const LAMPS := 14
+const FLARES := 4
+const FOG_NEAR := 450.0
+
+var id := "fair"
+var look := {}
+var sun := DirectionalLight3D.new()
+var sky := Environment.new()
+var effects: Effects
+var camera: RtsCamera
+var sounds: Sounds
+## what the rules call it
+var name_now := ""
+var _paint := ShaderMaterial.new()
+var _rain: MultiMeshInstance3D
+var _wet_look: ShaderMaterial
+var _clock := 0.0
+var _lamps: Array[OmniLight3D] = []
+var _flares: Array[OmniLight3D] = []
+var _thunder := 0.0
+var _flash := 0.0
+var _sun_power := 1.0
+
+func setup(list: Array, which: String) -> void:
+	id = which if LOOK.has(which) else "fair"; look = LOOK[id]
+	for w: Dictionary in list: if w.id == id: name_now = w.name
+	var s: Array = look.sun; add_child(sun); sun.look_at_from_position(s[0], Vector3.ZERO); sun.light_color = s[1]; sun.light_energy = s[2]; _sun_power = s[2]
+	sun.shadow_enabled = true; sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS; sun.directional_shadow_max_distance = 900; sun.light_angular_distance = 0.5 if id not in ["rain", "fog"] else 6.0; sun.shadow_normal_bias = 1.4
+	sun.directional_shadow_split_1 = 0.06; sun.directional_shadow_split_2 = 0.18; sun.directional_shadow_split_3 = 0.45; sun.directional_shadow_blend_splits = true; sun.shadow_opacity = {"rain": 0.5, "fog": 0.6}.get(id, 1.0)
+	var we := WorldEnvironment.new(); we.environment = sky; add_child(we); _paint.shader = load("res://sky.gdshader"); var k := Sky.new(); k.sky_material = _paint; k.radiance_size = Sky.RADIANCE_SIZE_256
+	var c: Array = look.clouds; _colour("horizon", look.sky[0]); _colour("zenith", look.sky[1]); _colour("cloud_lit", c[0]); _colour("cloud_dark", c[1]); _paint.set_shader_parameter("clear", c[2]); _paint.set_shader_parameter("scale", c[3])
+	var dim := {"storm": 0.4, "rain": 0.0, "fog": 0.25, "night": 0.05}.get(id, 1.0) as float; _colour("glow", Color(s[1].r, s[1].g * 0.85, s[1].b * 0.6) * dim); _colour("disc", (s[1] as Color) * (20.0 if id != "night" else 1.6) * (dim if id != "night" else 1.0)); _paint.set_shader_parameter("stars", 0.5 if night() else 0.0)
+	sky.background_mode = Environment.BG_SKY; sky.sky = k; sky.ambient_light_source = Environment.AMBIENT_SOURCE_SKY; sky.tonemap_mode = Environment.TONE_MAPPER_ACES
+	var f: Array = look.fog; sky.fog_enabled = true; sky.fog_density = f[1]; sky.fog_light_color = f[0]; sky.fog_aerial_perspective = 0.3; sky.fog_sun_scatter = 0.15 if id != "night" else 0.0; sky.fog_sky_affect = 0.0
+	sky.adjustment_enabled = true; sky.adjustment_contrast = 1.05; sky.adjustment_saturation = {"storm": 0.95, "dusk": 0.92, "rain": 0.92, "fog": 0.95, "night": 0.85}.get(id, 1.08)
+	RenderingServer.global_shader_parameter_set("wet_g", look.get("wet", 0.0))
+	if look.get("rain", false): _make_rain()
+	_thunder = randf_range(12, 42)
+	if night():
+		for i in LAMPS + FLARES: var l := OmniLight3D.new(); l.visible = false; add_child(l); (_lamps if i < LAMPS else _flares).append(l); if i >= LAMPS: l.light_color = Color(1.0, 0.92, 0.76); l.omni_range = 520; l.omni_attenuation = 0.6
+
+func night() -> bool: return look.get("night", false)
+func _colour(name_: String, c: Color) -> void: _paint.set_shader_parameter(name_, Vector3(c.r, c.g, c.b))
+
+## `light` and `fx` as in Settings.OPTIONS; with the full reflected light the picture is brighter by itself.
+func quality(light: int, fx: int) -> void:
+	var i := mini(light, 2) if light < 2 else (1 if light == 2 else 2); sky.tonemap_exposure = [0.72, 0.75, 0.62][i] * {"night": 1.7, "rain": 1.1}.get(id, 1.0); sky.ambient_light_energy = [1.2, 1.2, 1.15][i] * look.get("ambient", 1.0)
+	if _rain: _rain.multimesh.visible_instance_count = [2500, 5000, 9000][fx - 1]
+
+## Drops are thin quads; none of them is moved by the processor.
+func _make_rain() -> void:
+	const MOST := 9000
+	_wet_look = ShaderMaterial.new(); _wet_look.shader = load("res://rain.gdshader"); var q := QuadMesh.new(); q.material = _wet_look
+	_rain = MultiMeshInstance3D.new(); var m := MultiMesh.new(); m.transform_format = MultiMesh.TRANSFORM_3D; m.use_custom_data = true; m.mesh = q; m.instance_count = MOST; var r := RandomNumberGenerator.new(); r.seed = 5
+	for i in MOST: m.set_instance_transform(i, Transform3D.IDENTITY); m.set_instance_custom_data(i, Color(r.randf(), r.randf(), r.randf()))
+	_rain.multimesh = m; _rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; _rain.custom_aabb = AABB(Vector3.ONE * -9000, Vector3.ONE * 18000); _rain.sorting_offset = 100; add_child(_rain)
+
+## `speed` is how fast the battle goes, 0 while it stands.
+func update(dt: float, speed: float) -> void:
+	if effects and not _told: _light_smoke()
+	if speed > 0.0: _clock = fmod(_clock + dt, 600.0)
+	if _wet_look: _wet_look.set_shader_parameter("clock", _clock)
+	# from high above the haze thins, or the map could not be read
+	var far := camera.distance if camera else 0.0
+	sky.fog_density = look.fog[1] * (minf(1.0, FOG_NEAR / maxf(far, 1.0)) if look.fog[1] > 0.0002 else 1.0)
+	if look.fog[2] > 0.0 and camera: sky.fog_height = maxf(0.0, camera.target.y) + look.fog[2]; sky.fog_height_density = 0.0
+	if look.get("thunder", false) and speed > 0.0: _storm(dt)
+	if night() and effects: _shine()
+
+var _told := false
+# smoke and dust are not lit by the lights of the scene
+func _light_smoke() -> void:
+	_told = true
+	if id == "fair": return
+	var s: Color = look.sun[1] * (look.sun[2] / 2.4); var a: Color = (look.sky[0] as Color).lerp(look.sky[1], 0.4) * 0.8 * minf(1.5, look.get("ambient", 1.0))
+	if night(): s *= 0.9; a *= 0.7
+	effects.smoke.light(look.sun[0].normalized(), s, a)
+
+func _storm(dt: float) -> void:
+	_thunder -= dt; _flash = maxf(0.0, _flash - dt * 3.5)
+	if _thunder <= 0.0:
+		_thunder = randf_range(35, 105); _flash = 1.0; var wait := randf_range(1.5, 7.0)
+		get_tree().create_timer(wait).timeout.connect(func() -> void: if is_instance_valid(sounds) and sounds: sounds.thunder(1.2 - wait * 0.1))
+	# it flickers twice
+	var k := _flash * (0.55 + 0.45 * sin(_flash * 21.0)); _paint.set_shader_parameter("flash", k * 0.5); sun.light_energy = _sun_power * (1.0 + k * 0.5)
+
+# The nearest fires and the flares light what is round them.
+func _shine() -> void:
+	var here := camera.target if camera else Vector3.ZERO; var list := []
+	for f: Effects.Fire in effects.fires: if not f.smoulder: list.append([f.at + Vector3(0, 3.0 * f.scale, 0), minf(2.0, f.scale) * (1.0 if f.big else 0.6) * minf(1.0, (f.until - effects.smoke.clock) / 25.0)])
+	for u: int in effects.battle.unit_ids(): if effects.battle.unit_flag(u, Battle.Flag.BURNING) and effects.battle.unit_flag(u, Battle.Flag.ALIVE): list.append([effects.battle.unit_pos(u) + Vector3(0, 3, 0), 0.7])
+	for s: int in effects.battle.shell_ids(): if effects.battle.shell_is_rocket(s): list.append([effects.battle.shell_pos(s), 0.5])
+	if list.size() > LAMPS: list.sort_custom(func(a: Array, b: Array) -> bool: return here.distance_squared_to(a[0]) < here.distance_squared_to(b[0]))
+	var t := Time.get_ticks_msec() * 0.001
+	for i in LAMPS:
+		var l := _lamps[i]; l.visible = i < list.size()
+		if l.visible: var k: float = list[i][1]; l.position = list[i][0]; l.light_color = Color(1.0, 0.55, 0.22); l.omni_range = 26.0 + 30.0 * k; l.light_energy = 9.0 * k * (0.8 + 0.2 * sin(t * 11.0 + i * 2.1) * sin(t * 7.3 + i))
+	for i in FLARES:
+		var l := _flares[i]; l.visible = i < effects.flares.size()
+		if l.visible: var f: Dictionary = effects.flares[i]; l.position = f.at; l.light_energy = 1.5 * minf(1.0, (f.until - effects.smoke.clock) / 4.0) * (0.93 + 0.07 * sin(t * 17.0 + i))

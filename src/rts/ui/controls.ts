@@ -5,19 +5,15 @@
 // control groups, saved camera views. The HUD's buttons call the same command methods.
 
 import * as THREE from 'three';
-import { callMissionAirSupport, callMissionJet } from '../campaign/mission';
 import { getAirSupportPanelState, type JetSupportButtonState, supportName } from '../campaign/missionUi';
-import { DRONE, isIndirectWeapon, MISSION_JETS, type Side } from '../config';
-import { callAirstrike } from '../sim/air';
-import { type BuildKind, buildLabel, canPlace, startBuilding, whyNot } from '../sim/base';
+import { isIndirectWeapon, MISSION_JETS, type Side } from '../config';
+import { type BuildKind, buildLabel, whyNot } from '../sim/base';
+import { contextOrder } from '../sim/contextOrder';
 import { type DepotState, segmentVsDepot } from '../sim/depots';
-import { callReconMission, launchFpvDrone, launchReconDrone } from '../sim/drones';
-import { type FieldOrder, groundForWork, orderFieldWork } from '../sim/engineers';
+import type { FieldOrder } from '../sim/engineers';
 import { buildingCapacity, canGarrison, raycastBuildings } from '../sim/garrison';
 import { type Formation } from '../sim/groups';
-import { disbandSelection, formGroup, orderAttack, orderAttackDepot, orderEmbark, orderExitBuilding, orderFireMission, orderFront, orderGarrison, orderMove, orderRearm, orderStop, orderUnload } from '../sim/orders';
-import { toggleJamming } from '../sim/jamming';
-import { popSmoke } from '../sim/support';
+import { disbandSelection, formGroup, orderExitBuilding, orderFront, orderRearm, orderStop, orderUnload } from '../sim/orders';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import { readViewportSize } from '../render/scene';
@@ -25,6 +21,7 @@ import type { RtsCamera } from './camera';
 import { type PickCandidate, pickNearest } from './pick';
 import type { ScreenCache } from './overlay';
 import { availableOrders, type OrderId } from './orderAvailability';
+import { frontHeading, placeBuilding, placeWork, type PointMode, pointOrder, setPace, smokeGrenades, switchAutoSmoke, switchJamming } from './playerOrders';
 
 export const DESELECT_AFTER_ORDER_TOUCH = true;
 
@@ -120,7 +117,7 @@ export function listCommandGroups(
     .map(([n, ids]) => ({ n, ids, count: ids.length }));
 }
 
-export type Mode = 'none' | 'attackMove' | 'unloadAt' | 'airstrike' | 'airstrike2' | 'reconMission' | 'droneRecon' | 'droneFpv' | 'rally' | 'fireMission' | 'fireSmoke' | 'fireLight' | 'layMines' | 'digIn' | 'build';
+export type Mode = 'none' | PointMode;
 
 export interface Marker {
   x: number;
@@ -128,15 +125,6 @@ export interface Marker {
   time: number;
   kind: 'move' | 'run' | 'attack' | 'strike' | 'rally' | 'smoke' | 'drone';
 }
-
-/** One gun is enough for one flare: the first of the selection that has a shell and the range. */
-function lightGun(sel: Unit[], x: number, z: number): Unit[] {
-  return sel.filter((u) =>
-    u.weapons.some((w) => (w.spec.kind === 'mortar' || w.spec.kind === 'howitzer') && w.ammo > 0 && inReach(w.spec, Math.hypot(u.x - x, u.z - z))),
-  ).slice(0, 1);
-}
-
-const inReach = (w: { range: number; minRange?: number }, d: number) => d <= w.range && d >= (w.minRange ?? 0);
 
 export class Controls {
   selected = new Set<number>();
@@ -284,18 +272,12 @@ export class Controls {
 
   /** Automatic smoke on/off for the selected vehicles with grenades: any on -> all off, else all on. */
   toggleAutoSmoke(): void {
-    const sel = this.selection().filter((u) => u.hasSmoke);
-    if (sel.length === 0) return;
-    const on = !sel.some((u) => u.autoSmoke);
-    for (const u of sel) u.autoSmoke = on;
-    this.sim.message(this.side, on ? 'Dym automatyczny: włączony' : 'Dym automatyczny: wyłączony');
+    switchAutoSmoke(this.sim, this.side, this.selection());
   }
 
   /** Smoke grenades: every selected vehicle that has a salvo left. */
   smoke(): void {
-    let n = 0;
-    for (const u of this.selection()) if (popSmoke(this.sim, u)) n++;
-    if (n === 0) this.sim.message(this.side, 'Brak granatów dymnych');
+    smokeGrenades(this.sim, this.side, this.selection());
   }
 
   /** Indirect fire mission mode, if any mortar or artillery unit is selected. */
@@ -323,9 +305,7 @@ export class Controls {
   }
 
   toggleJam(): void {
-    const sel = this.selection().filter((u) => u.spec.jammer);
-    if (sel.length === 0) return;
-    this.sim.message(this.side, toggleJamming(sel) ? 'Zakłócanie: włączone (działa na postoju)' : 'Zakłócanie: wyłączone');
+    switchJamming(this.sim, this.side, this.selection());
   }
 
   /** Where the mines or the position would go with the cursor at (x, y), facing away from the squad. */
@@ -334,12 +314,8 @@ export class Controls {
     const g = this.groundAt(x, y);
     if (!g) return null;
     const kind: FieldOrder = this.mode === 'layMines' ? 'mine' : 'dig';
-    const squads = this.selection().filter((u) => (kind === 'mine' ? u.minesLeft : u.worksLeft) > 0);
-    if (squads.length === 0) return null;
-    const near = squads.reduce((a, b) => (Math.hypot(b.x - g[0], b.z - g[1]) < Math.hypot(a.x - g[0], a.z - g[1]) ? b : a));
-    // close to the squad its direction says little: then face away from home
-    const from = Math.hypot(g[0] - near.x, g[1] - near.z) > 40 ? near : this.sim.pads[this.side];
-    return { kind, x: g[0], z: g[1], heading: Math.atan2(g[0] - from.x, g[1] - from.z), ok: groundForWork(this.sim, kind, g[0], g[1]) };
+    const p = placeWork(this.sim, this.side, this.selection(), kind, g[0], g[1]);
+    return p && { kind, ...p };
   }
 
   /** What a base's panel is about to place. */
@@ -363,8 +339,7 @@ export class Controls {
     if (this.mode !== 'build') return null;
     const g = this.groundAt(x, y);
     if (!g) return null;
-    const heading = this.side === 0 ? Math.PI / 2 : -Math.PI / 2;
-    return { kind: this.buildKind, x: g[0], z: g[1], heading, ok: canPlace(this.sim, this.side, this.buildKind, g[0], g[1]) };
+    return { kind: this.buildKind, ...placeBuilding(this.sim, this.side, this.buildKind, g[0], g[1]) };
   }
 
   /** A building dragged from the panel and let go over the ground. */
@@ -419,13 +394,6 @@ export class Controls {
 
   private jetUnavailable(jet: JetSupportButtonState): void {
     this.sim.message(this.side, jet.usesLeft <= 0 ? `${MISSION_JETS[jet.id].label}: brak` : `Lotnictwo gotowe za ${Math.ceil(jet.cooldownLeft)} s`);
-  }
-
-  /** Sends the first or second type of jet of the mission onto (x, z). */
-  private callJet(slot: 0 | 1, x: number, z: number): void {
-    const jet = this.sim.mission?.airSupport?.aircraft?.[slot];
-    if (jet && callMissionJet(this.sim, this.side, jet.id, x, z)) this.marker(x, z, 'strike');
-    else this.sim.message(this.side, 'Lotnictwo niedostępne');
   }
 
   reconMissionMode(): void {
@@ -516,10 +484,8 @@ export class Controls {
   /** Front from the drag's ground points: the units face to the left of the drag direction. */
   private frontFrom(a: [number, number], b: [number, number] | null): Controls['front'] {
     if (!b) return this.front;
-    const dx = b[0] - a[0];
-    const dz = b[1] - a[1];
-    if (Math.hypot(dx, dz) < 5) return null;
-    return { ax: a[0], az: a[1], bx: b[0], bz: b[1], heading: Math.atan2(dz, -dx) };
+    const heading = frontHeading(a[0], a[1], b[0], b[1]);
+    return heading === null ? null : { ax: a[0], az: a[1], bx: b[0], bz: b[1], heading };
   }
 
   private rightUp(e: MouseEvent): void {
@@ -784,158 +750,21 @@ export class Controls {
   }
 
   private commandUnits(sel: Unit[], x: number, y: number, queue: boolean, fast: boolean): boolean {
-    const target = this.pick(x, y);
-    if (target && target.side !== this.side) {
-      orderAttack(this.sim, sel, target);
-      this.marker(target.x, target.z, 'attack');
-      return true;
-    }
-    if (target && target.spec.capacity > 0 && sel.some((u) => u.isInfantry)) {
-      const squads = sel.filter((u) => u.isInfantry);
-      orderEmbark(this.sim, squads, target);
-      const rest = sel.filter((u) => !u.isInfantry && u !== target);
-      if (rest.length > 0) orderMove(this.sim, rest, target.x, target.z, { queue, fast });
-      return true;
-    }
-    const depot = this.pickDepot(x, y);
-    if (depot) {
-      orderAttackDepot(this.sim, sel, depot);
-      this.marker(depot.x, depot.z, 'attack');
-      return true;
-    }
-    const bi = this.pickBuilding(x, y);
-    if (bi >= 0 && sel.some(canGarrison)) {
-      const squads = sel.filter(canGarrison);
-      orderGarrison(this.sim, squads, bi, queue, fast);
-      const rest = sel.filter((u) => !canGarrison(u));
-      const b = this.sim.map.buildings[bi]!;
-      if (rest.length > 0) orderMove(this.sim, rest, b.x, b.z, { queue, fast });
-      this.marker(b.x, b.z, fast ? 'run' : 'move');
-      return true;
-    }
-    const g = this.groundAt(x, y);
-    if (!g) return false;
-    if (sel.every((u) => u.spec.cls === 'artillery')) {
-      const gy = this.sim.map.heightAt(g[0], g[1]) + 1.5;
-      const indirectShot = sel.some((u) => {
-        const w = u.weapons.find((ws) => isIndirectWeapon(ws.spec.kind));
-        if (!w || w.ammo < (w.spec.kind === 'mlrs' ? w.spec.burst : 1)) return false;
-        const d = Math.hypot(g[0] - u.x, g[1] - u.z);
-        if (d < (w.spec.minRange ?? 0) || d > w.spec.range) return false;
-        return d > u.spec.optics || !this.sim.clearLine(u.x, u.y + u.eyeHeight, u.z, g[0], gy, g[1]);
-      });
-      if (indirectShot && orderFireMission(this.sim, sel, g[0], g[1], false, undefined, { scoot: true }) > 0) {
-        this.marker(g[0], g[1], 'attack');
-        return true;
-      }
-    }
-    orderMove(this.sim, sel, g[0], g[1], { queue, fast });
-    this.marker(g[0], g[1], fast ? 'run' : 'move');
-    return true;
+    const mark = contextOrder(this.sim, this.side, sel, {
+      unit: this.pick(x, y), depot: () => this.pickDepot(x, y), building: () => this.pickBuilding(x, y), ground: () => this.groundAt(x, y),
+    }, queue, fast);
+    if (mark) this.marker(mark.x, mark.z, mark.kind);
+    return mark !== false;
   }
 
   private applyMode(x: number, y: number, keep: boolean): boolean {
     const g = this.groundAt(x, y);
-    if (!g) return false;
-    const sel = this.selection();
-    switch (this.mode) {
-      case 'attackMove':
-        orderMove(this.sim, sel, g[0], g[1], { aggressive: true, fast: this.run });
-        this.marker(g[0], g[1], 'attack');
-        break;
-      case 'unloadAt':
-        orderUnload(this.sim, sel.filter((u) => u.passengers.length > 0), { x: g[0], z: g[1] });
-        this.marker(g[0], g[1], 'move');
-        break;
-      case 'airstrike':
-        if (this.sim.mission) {
-          if (this.sim.mission.airSupport?.kind === 'jets') {
-            this.callJet(0, g[0], g[1]);
-          } else {
-            if (callMissionAirSupport(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
-            else this.sim.message(this.side, 'Wsparcie niedostępne');
-          }
-        } else {
-          if (callAirstrike(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'strike');
-          else this.sim.message(this.side, 'Lotnictwo niedostępne');
-        }
-        break;
-      case 'airstrike2':
-        this.callJet(1, g[0], g[1]);
-        break;
-      case 'reconMission':
-        if (callReconMission(this.sim, this.side, g[0], g[1])) this.marker(g[0], g[1], 'drone');
-        else this.sim.message(this.side, 'Brak misji rozpoznania dronem');
-        break;
-      case 'droneRecon': {
-        const squads = sel.filter((u) => u.isInfantry && u.onMap && u.reconDrones > 0);
-        const inRange = squads
-          .filter((u) => Math.hypot(g[0] - u.x, g[1] - u.z) <= DRONE.reconRange)
-          .sort((a, b) => Math.hypot(g[0] - a.x, g[1] - a.z) - Math.hypot(g[0] - b.x, g[1] - b.z));
-        if (inRange[0] && launchReconDrone(this.sim, inRange[0], g[0], g[1])) {
-          this.marker(g[0], g[1], 'drone');
-        } else {
-          this.sim.message(this.side, squads.length > 0 ? 'Poza zasięgiem drona rozpoznawczego (3 km)' : 'Brak drona rozpoznawczego');
-        }
-        break;
-      }
-      case 'droneFpv': {
-        const target = this.pick(x, y);
-        const lock = target && target.side !== this.side && target.visibleTo[this.side] ? target : null;
-        const depot = !lock ? this.pickDepot(x, y) : null;
-        const tx = lock ? lock.x : depot ? depot.x : g[0];
-        const tz = lock ? lock.z : depot ? depot.z : g[1];
-        const squads = sel.filter((u) => u.isInfantry && u.onMap && u.fpvDrones > 0);
-        const inRange = squads
-          .filter((u) => Math.hypot(tx - u.x, tz - u.z) <= DRONE.fpvRange)
-          .sort((a, b) => Math.hypot(tx - a.x, tz - a.z) - Math.hypot(tx - b.x, tz - b.z));
-        if (inRange[0] && launchFpvDrone(this.sim, inRange[0], tx, tz, lock?.id ?? -1)) {
-          this.marker(tx, tz, 'attack');
-        } else {
-          this.sim.message(this.side, squads.length > 0 ? 'Poza zasięgiem drona FPV (5 km)' : 'Brak drona FPV');
-        }
-        break;
-      }
-      case 'fireMission':
-      case 'fireSmoke': {
-        const smoke = this.mode === 'fireSmoke';
-        if (orderFireMission(this.sim, sel, g[0], g[1], smoke, undefined, { scoot: true }) > 0) this.marker(g[0], g[1], smoke ? 'smoke' : 'attack');
-        break;
-      }
-      case 'fireLight':
-        if (orderFireMission(this.sim, lightGun(sel, g[0], g[1]), g[0], g[1], false, 1, { light: true }) > 0) this.marker(g[0], g[1], 'smoke');
-        else this.sim.message(this.side, 'Cel poza zasięgiem pocisków oświetlających');
-        break;
-      case 'layMines':
-      case 'digIn': {
-        const p = this.workPreview(x, y);
-        if (p && !p.ok) {
-          this.sim.message(this.side, 'Tu nie da się pracować: woda, stromizna, dom albo inne pole');
-          return false;
-        }
-        if (p && orderFieldWork(this.sim, sel, p.kind, p.x, p.z, p.heading, keep)) this.marker(p.x, p.z, 'move');
-        break;
-      }
-      case 'build': {
-        const p = this.buildPreview(x, y);
-        if (!p?.ok) {
-          this.sim.message(this.side, 'Tu nie można budować: wybierz podświetlony teren');
-          return false;
-        }
-        if (!startBuilding(this.sim, this.side, p.kind, p.x, p.z, p.heading)) return false;
-        this.marker(p.x, p.z, 'move');
-        if (whyNot(this.sim, this.side, p.kind) !== '') keep = false;
-        break;
-      }
-      case 'rally':
-        this.sim.sides[this.side].rally = { x: g[0], z: g[1] };
-        this.marker(g[0], g[1], 'rally');
-        this.sim.message(this.side, 'Ustalono punkt zbiórki posiłków');
-        break;
-      default:
-        break;
-    }
-    if (!keep) this.mode = 'none';
+    if (!g || this.mode === 'none') return false;
+    const { mode, buildKind } = this;
+    const mark = pointOrder(this.sim, this.side, this.selection(), mode, { x: g[0], z: g[1], unit: () => this.pick(x, y), depot: () => this.pickDepot(x, y) }, { fast: this.run, queue: keep, build: buildKind });
+    if (mark === false) return false;
+    if (mark) this.marker(mark.x, mark.z, mark.kind);
+    if (!keep || (mode === 'build' && whyNot(this.sim, this.side, buildKind) !== '')) this.mode = 'none';
     return true;
   }
 
@@ -1023,12 +852,7 @@ export class Controls {
   /** B: march or full speed for new orders, and for the selection's moves under way. */
   togglePace(): void {
     this.run = !this.run;
-    for (const u of this.selection()) {
-      for (const o of u.orders) if (o.kind === 'move' || o.kind === 'garrison') o.fast = this.run;
-      const g = this.sim.groups.get(u.groupId);
-      if (g) g.fast = this.run;
-    }
-    this.sim.message(this.side, this.run ? 'Tempo: bieg (pełna prędkość)' : 'Tempo: marsz');
+    setPace(this.sim, this.side, this.selection(), this.run);
   }
 
   /** F5–F8 return to a saved camera view; with Ctrl they save it. */

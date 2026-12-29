@@ -2,6 +2,7 @@
 // credits in public/sounds/CREDITS.md), how loud they are and how far they carry, and the mix of
 // the steady sounds around the camera (engines, rotors, fire, rain, wind, birds). No WebAudio here.
 
+import { AIRSTRIKE, MISSION_JETS } from '../config';
 import type { Sim, SimEvent } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import type { WeatherId } from '../sim/weatherRules';
@@ -108,6 +109,22 @@ export function cuesFor(e: SimEvent, shooter: Unit | undefined): Cue[] {
     case 'smoke': return [cue('mortar', 0.3, 1.5)];
     default: return [];
   }
+}
+
+/** the loudest part of a jet's fly-by recording comes this long after its start (s) */
+const JET_PEAK_S = 2.4;
+export const SPEED_OF_SOUND = 343;
+
+/**
+ * The roar of a strike jet, timed so that it is loudest as the jet passes the listener: null while it is
+ * still too early, `cue` null when it is too late. The cue plays without the delay of distance.
+ */
+export function jetCue(sim: Sim, s: Sim['airstrikes'][number], me: Listener): { cue: Cue | null } | null {
+  const spec = s.aircraft ? MISSION_JETS[s.aircraft] : AIRSTRIKE[sim.factions[s.side]];
+  const { t, d } = passesIn(s.x, s.z, s.dx, s.dz, spec.speed, me);
+  if (t + d / SPEED_OF_SOUND > JET_PEAK_S) return null;
+  if (t <= -2) return { cue: null };
+  return { cue: { group: 'jet', x: me.x + (s.x - me.x) * 0.2 + s.dx * d * 0.5, z: me.z + (s.z - me.z) * 0.2 + s.dz * d * 0.5, gain: gainAt(d, 3000) / Math.max(0.05, gainAt(d * 0.5, 6000)), rate: 1 } };
 }
 
 export type LoopMix = Record<LoopName, { gain: number; rate: number }>;

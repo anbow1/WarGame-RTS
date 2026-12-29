@@ -286,3 +286,26 @@ describe('crossing the Mostki bridge', () => {
     expect(crossedAt).toBeGreaterThan(0);
   }, 60000);
 });
+
+describe('bridges of random maps', () => {
+  it('no bridge ends in the middle of the river, and a tank gets across where only one bank has roads', () => {
+    for (const seed of [2, 33, 40, 42]) {
+      const map = new GameMap(seed);
+      map.bridges.forEach((b, i) => {
+        for (const [x, z] of [[b.ax, b.az], [b.bx, b.bz]] as const) {
+          const joined = map.bridges.some((o, j) => j !== i && distToSegment(x, z, o.ax, o.az, o.bx, o.bz) < 16);
+          expect(joined || map.river.distance(x, z) > map.river.halfWidth(z), `map ${seed}, bridge ${i}`).toBe(true);
+        }
+      });
+      if (seed !== 42) continue;
+      const b = map.bridges[0]!;
+      const sim = new Sim(map, 1, ['pl', 'ru']);
+      const tank = sim.spawn('k2', 0, b.ax + (b.ax > b.bx ? 40 : -40), b.az, 0);
+      const goal = b.bx + (b.bx > b.ax ? 40 : -40);
+      orderMove(sim, [tank], goal, b.bz, { fast: true });
+      for (let i = 0; i < 30 * 120 && Math.abs(tank.x - goal) > 12; i++) sim.step();
+      expect(tank.alive).toBe(true);
+      expect(Math.abs(tank.x - goal)).toBeLessThan(15);
+    }
+  }, 60000);
+});

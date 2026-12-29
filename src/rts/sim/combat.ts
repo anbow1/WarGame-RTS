@@ -10,6 +10,7 @@ import { isBaseKind } from './base';
 import type { DepotState } from './depots';
 import { asAttacker, SKILL } from './experience';
 import { GARRISON_SMALLARMS_PROT, garrisonWindow } from './garrison';
+import { handsCombat, handsOn, velocityOf } from './hands';
 import { wrapPi } from './movement';
 import { Projectile } from './projectiles';
 import type { Sim } from './sim';
@@ -17,7 +18,12 @@ import { isCounterBatteryReady, isRevealedArtillery } from './spotting';
 import { canAimInWeather } from './weatherRules';
 import { type Unit, weaponCanEngage, weaponCanEngageDepot, type WeaponState } from './unit';
 
-const TURRET_RATE = 0.75;
+export const TURRET_RATE = 0.75;
+
+/** Seconds between shots: a trained crew is faster, a damaged gun and enemy fire slow it down. */
+export function reloadTime(u: Unit, w: WeaponState): number {
+  return w.spec.reload * SKILL[u.rank].reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
+}
 
 function findDepot(sim: Sim, id: string): DepotState | undefined {
   return id ? sim.depots.find((d) => d.id === id) : undefined;
@@ -35,10 +41,12 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
   const pinnedGarrison = u.garrison >= 0 && u.suppression >= PINNED;
   const forced = u.currentOrder?.kind === 'attack' ? u.currentOrder.targetId ?? -1 : -1;
   const forcedDepot = u.currentOrder?.kind === 'attack' ? u.currentOrder.targetDepotId ?? '' : '';
+  const hands = handsOn(sim, u.id);
   let aimTarget: Unit | null = null;
   let aimDepot: DepotState | null = null;
   for (const w of u.weapons) {
     w.cooldown -= dt;
+    if (hands && w.spec.kind !== 'smallarms') continue;
     if (pinnedGarrison) {
       w.burstLeft = 0;
       continue;
@@ -92,7 +100,7 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
       if (w.cooldown > 0 || w.ammo <= 0) continue;
       if (w.spec.movingFactor === 0 && (u.isAir ? u.speed > 4 : u.moving)) continue;
       if (!aligned(u, w, target)) continue;
-      w.cooldown = w.spec.reload * skill.reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
+      w.cooldown = reloadTime(u, w);
       w.burstLeft = w.spec.burst - 1;
       w.burstTimer = w.spec.burstGap;
       fire(sim, u, w, target);
@@ -104,12 +112,13 @@ export function updateCombat(sim: Sim, u: Unit, dt: number): void {
     if (w.cooldown > 0 || w.ammo <= 0) continue;
     if (w.spec.movingFactor === 0 && (u.isAir ? u.speed > 4 : u.moving)) continue;
     if (!alignedPoint(u, w, depot.x, depot.z)) continue;
-    w.cooldown = w.spec.reload * skill.reload * (u.gunDamaged && w.spec.kind === 'gun' ? 2.5 : 1) * (1 + u.suppression);
+    w.cooldown = reloadTime(u, w);
     w.burstLeft = w.spec.burst - 1;
     w.burstTimer = w.spec.burstGap;
     fireAtDepot(sim, u, w, depot);
   }
-  turnTurret(u, aimTarget, dt, aimDepot);
+  if (hands) handsCombat(sim, u, hands, dt);
+  else turnTurret(u, aimTarget, dt, aimDepot);
 }
 
 /** True while a heavy weapon (not small arms) has a live target: attack-moves halt for this. */
@@ -276,7 +285,7 @@ const BASE_AIM_M = 1.5;
 const DEPOT_AIM_M = 1.1;
 /** For Sim.clearLine: standing in no house, yet one right in front counts (as a rule those within 30 m do not). */
 const NO_HOUSE = 1e9;
-function muzzleHeight(u: Unit): number {
+export function muzzleHeight(u: Unit): number {
   return u.isInfantry ? 1.4 : u.isAir ? -0.5 : u.spec.size.h * 0.8;
 }
 
@@ -308,7 +317,7 @@ function pickDepotTarget(sim: Sim, u: Unit, w: WeaponState, forcedDepotId: strin
   return bestId;
 }
 
-function validTarget(sim: Sim, u: Unit, w: WeaponState, t: Unit | undefined): t is Unit {
+export function validTarget(sim: Sim, u: Unit, w: WeaponState, t: Unit | undefined): t is Unit {
   if (!t || !t.onMap || t.side === u.side) return false;
   if (!t.visibleTo[u.side] || !u.los.has(t.id)) return false;
   if (!weaponCanEngage(w.spec, t)) return false;
@@ -419,49 +428,10 @@ function fireAtDepot(sim: Sim, u: Unit, w: WeaponState, d: DepotState): void {
   }
   const dir = { x: 0, y: 0, z: 1 };
   aimDirection(round, from, { x: d.x, y: aimY, z: d.z }, dir);
-  const sdRad = (w.spec.dispersionMil / 1000) * SKILL[u.rank].scatter * (u.moving ? w.spec.movingFactor : 1) * (1 + u.suppression) * (u.gunDamaged ? 2 : 1);
-  const yawErr = sim.rng.gauss() * sdRad;
-  const pitchErr = sim.rng.gauss() * sdRad;
-  const cy = Math.cos(yawErr);
-  const sy = Math.sin(yawErr);
-  let dx = dir.x * cy - dir.z * sy;
-  let dz = dir.x * sy + dir.z * cy;
-  let dy = dir.y + pitchErr;
-  const n = Math.hypot(dx, dy, dz);
-  dx /= n;
-  dy /= n;
-  dz /= n;
-  const muzzle = u.garrison >= 0 ? 0 : u.isAir ? 2 : u.spec.size.l * 0.5;
-  const v = round.v0;
-  sim.projectiles.push(
-    new Projectile(
-      sim.nextId++,
-      round,
-      u.id,
-      u.side,
-      from.x + dx * muzzle,
-      from.y + dy * muzzle,
-      from.z + dz * muzzle,
-      dx * v,
-      dy * v,
-      dz * v,
-      -1,
-      false,
-      1e9,
-    ),
-  );
-  sim.emit({
-    t: 'shot',
-    x: from.x + dx * muzzle,
-    y: from.y + dy * muzzle,
-    z: from.z + dz * muzzle,
-    kind: w.spec.kind,
-    side: u.side,
-    unitId: u.id,
-  });
+  launchRound(sim, u, w, round, from, dir, -1);
 }
 
-function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
+export function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   u.firedAt = sim.time;
   if (w.spec.kind === 'smallarms') {
     fireSmallArms(sim, u, w, t);
@@ -520,9 +490,23 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
     y: aimY,
     z: tz + Math.cos(t.heading) * judged * tof,
   };
+  const slide = handsOn(sim, t.id)?.kind === 'heli' ? velocityOf(sim, t) : null;
+  if (slide && t.speed > 0) {
+    // a helicopter flown by hand also goes sideways, which its heading does not tell
+    to.x = tx + slide.x * (judged / t.speed) * tof;
+    to.z = tz + slide.z * (judged / t.speed) * tof;
+  }
   if (t.isAir) to.y = t.y;
   const dir = { x: 0, y: 0, z: 1 };
   aimDirection(round, from, to, dir);
+  launchRound(sim, u, w, round, from, dir, t.id);
+}
+
+/** A shell leaves the barrel laid along `dir`, with the scatter of the gun, the crew and the drive. */
+export function launchRound(
+  sim: Sim, u: Unit, w: WeaponState, round: Round,
+  from: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, targetId: number,
+): void {
   const sdRad = (w.spec.dispersionMil / 1000) * SKILL[u.rank].scatter * (u.moving ? w.spec.movingFactor : 1) * (1 + u.suppression) * (u.gunDamaged ? 2 : 1);
   const yawErr = sim.rng.gauss() * sdRad;
   const pitchErr = sim.rng.gauss() * sdRad;
@@ -537,7 +521,7 @@ function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   dz /= n;
   const muzzle = u.garrison >= 0 ? 0 : u.isAir ? 2 : u.spec.size.l * 0.5;
   const v = round.v0;
-  sim.projectiles.push(new Projectile(sim.nextId++, round, u.id, u.side, from.x + dx * muzzle, from.y + dy * muzzle, from.z + dz * muzzle, dx * v, dy * v, dz * v, t.id, false, 1e9));
+  sim.projectiles.push(new Projectile(sim.nextId++, round, u.id, u.side, from.x + dx * muzzle, from.y + dy * muzzle, from.z + dz * muzzle, dx * v, dy * v, dz * v, targetId, false, 1e9));
   sim.emit({ t: 'shot', x: from.x + dx * muzzle, y: from.y + dy * muzzle, z: from.z + dz * muzzle, kind: w.spec.kind, side: u.side, unitId: u.id });
 }
 

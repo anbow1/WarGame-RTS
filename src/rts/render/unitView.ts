@@ -16,8 +16,8 @@ import { TRACK_MARK_STEP_M } from './decals';
 import { createWreckMaterial } from './wreckMaterial';
 import { burnGlb, type GlbInstance, glbDrone, glbInstance, glbJet, hasGlbF35, poseTurret, turnNode } from './glbModels';
 import {
-  ANIM_RANGE_M, bankTarget, directElevation, ELEV_RATE, heliPitchTarget, indirectElevation, KIND_RAMP, MISSION_HOLD_S,
-  recoilFor, recoilOffset, type RampState, rotorSpunUp, stepRamp, stepRotor, stepToward, trackShiftUv, wheelUniformTravel,
+  ANIM_RANGE_M, bankTarget, heliPitchTarget, KIND_RAMP, recoilFor, recoilOffset, rotorSpunUp, stepRotor, trackShiftUv, VehiclePose,
+  wheelUniformTravel,
 } from './vehicleAnim';
 import type { SimEvent } from '../sim/sim';
 import {
@@ -31,8 +31,7 @@ import type { Drone } from '../sim/drones';
 /** Seconds between two dust bursts behind a moving ground vehicle. */
 const DUST_INTERVAL_S = 0.2;
 
-/** Seconds a jammer's telescopic mast takes to rise, and the share of its height it loses when down. */
-const MAST_S = 6;
+/** The share of its height a jammer's telescopic mast loses when down. */
 const MAST_DOWN = 0.74;
 
 interface View {
@@ -65,18 +64,11 @@ interface View {
   trackAcc: number;
   wasHidden: boolean;
   blown: boolean;
-  /** gun or launcher elevation now (rad) */
-  elev: number;
-  /** render time of the latest fire mission activity, and its range */
-  missionAt: number;
-  missionRange: number;
+  /** gun elevation, ramp and antenna */
+  pose: VehiclePose;
   /** seconds since the last shot that recoils, and the slide it makes (m) */
   recoilT: number;
   recoilPeak: number;
-  ramp: RampState;
-  lastPassengers: number;
-  /** jammer antenna: 0 up, 1 down */
-  mast: number;
   /** rotor speed as a fraction of full, and its angle */
   rotorRate: number;
   rotorAngle: number;
@@ -233,8 +225,7 @@ export class UnitView {
       stanceInit: false, pitch: 0, roll: 0,
       suspPitch: { pos: 0, vel: 0 }, suspRoll: { pos: 0, vel: 0 },
       dustTimer: (u.id % 5) * 0.05, trackAcc: 0, wasHidden: false, blown: false,
-      elev: 0, missionAt: -100, missionRange: 3000, recoilT: 1, recoilPeak: 0, mast: 1,
-      ramp: { t: 0, hold: 0 }, lastPassengers: u.passengers.length,
+      pose: new VehiclePose(u), recoilT: 1, recoilPeak: 0,
       rotorRate: u.altitude > 0.5 || u.speed > 0.5 ? 1 : 0.3, rotorAngle: (u.id * 1.7) % 6.28,
     };
   }
@@ -418,36 +409,31 @@ export class UnitView {
       view.recoilT = 1;
       return;
     }
-    // what is the barrel laid on?
-    const target = this.elevationTarget(sim, u, view, time);
-    view.elev = stepToward(view.elev, target, ELEV_RATE * dt);
+    const pose = view.pose;
+    pose.lay(sim, u, dt, time, !!glb.elevPivot || (!!glb.turret && this.launcherRaises(u, glb)));
     if (glb.elevPivot) {
-      glb.elevPivot.rotation.x = view.elev;
+      glb.elevPivot.rotation.x = pose.elev;
       if (glb.gun) {
         view.recoilT += dt;
         glb.gun.position.z = glb.gunRestZ + recoilOffset(view.recoilT, view.recoilPeak);
       }
       if (glb.turret) turnNode(glb.turret, 'y', turretYaw);
     } else if (glb.turret) {
-      if (this.launcherRaises(u, glb) && view.elev !== 0) poseTurret(glb.turret, turretYaw, view.elev);
+      if (this.launcherRaises(u, glb) && pose.elev !== 0) poseTurret(glb.turret, turretYaw, pose.elev);
       else turnNode(glb.turret, 'y', turretYaw);
     }
     if (glb.mast) {
-      // the telescopic antenna goes up while the vehicle sets up and is down on the move
-      view.mast = stepToward(view.mast, u.spec.jammer && u.jamOn && !u.moving ? 0 : 1, dt / MAST_S);
-      glb.mast.scale.y = 1 - view.mast * MAST_DOWN;
+      pose.raiseMast(u, dt);
+      glb.mast.scale.y = 1 - pose.mast * MAST_DOWN;
     }
     const a = glb.anim;
     if (!a) return;
-    a.uni.uWheelAngle.value = wheelUniformTravel(view.dist);
+    a.uni.uWheelAngle.value = wheelUniformTravel(view.dist) / a.unit;
     const sc = glb.trackScroll;
     a.uni.uTrackShift.value.set(trackShiftUv(view.distL, sc), trackShiftUv(view.distR, sc));
     if (u.spec.capacity > 0 && a.kinds & (1 << KIND_RAMP)) {
-      const n = u.passengers.length;
-      const trigger = n !== view.lastPassengers || this.boardingPrev.has(u.id) || this.boarding.has(u.id)
-        || u.orders.some((o) => o.kind === 'unload' || o.kind === 'embark');
-      view.lastPassengers = n;
-      a.uni.uRampOpen.value = stepRamp(view.ramp, dt, trigger);
+      pose.moveRamp(u, dt, this.boardingPrev.has(u.id) || this.boarding.has(u.id));
+      a.uni.uRampOpen.value = pose.ramp;
     }
   }
 
@@ -456,42 +442,13 @@ export class UnitView {
     return !glb.elevPivot && u.weapons.some((w) => isIndirectWeapon(w.spec.kind));
   }
 
-  /** Target elevation of the gun (or launcher box) in radians. */
-  private elevationTarget(sim: Sim, u: Unit, view: View, time: number): number {
-    const glb = view.glb!;
-    if (!glb.elevPivot && !(glb.turret && this.launcherRaises(u, glb))) return 0;
-    let indirect = false;
-    for (const w of u.weapons) {
-      if (!isIndirectWeapon(w.spec.kind)) continue;
-      indirect = true;
-      const fire = u.orders.length > 0 && u.orders[0]!.kind === 'fire' ? u.orders[0]! : null;
-      if (u.speed < 1 && (fire || w.burstLeft > 0)) {
-        view.missionAt = time;
-        const ax = fire ? fire.x : w.aimX;
-        const az = fire ? fire.z : w.aimZ;
-        if (ax !== 0 || az !== 0) view.missionRange = Math.hypot(ax - u.x, az - u.z);
-      }
-    }
-    if (indirect) return time - view.missionAt < MISSION_HOLD_S ? indirectElevation(view.missionRange) : 0;
-    for (const w of u.weapons) {
-      const k = w.spec.kind;
-      if ((k !== 'gun' && k !== 'autocannon' && k !== 'aagun') || w.targetId < 0) continue;
-      const t = sim.units.get(w.targetId);
-      if (!t || !t.alive) continue;
-      const dist = Math.hypot(t.x - u.x, t.z - u.z);
-      const tgtY = t.isAir ? t.y : t.y + t.spec.size.hullH * 0.6;
-      return directElevation(tgtY - (u.y + u.spec.size.hullH), dist, k === 'aagun' ? 60 : 20);
-    }
-    return 0;
-  }
-
   /** Called with the tick's events before they are cleared: shots recoil the shooter's gun and hull. */
   handleEvents(events: readonly SimEvent[]): void {
     for (const e of events) {
       if (e.t !== 'shot') continue;
       const v = this.views.get(e.unitId);
       if (!v || v.isAir || v.wreck) continue;
-      if (e.kind === 'mortar' || e.kind === 'howitzer' || e.kind === 'mlrs') v.missionAt = Math.max(this.lastTime, 0);
+      if (e.kind === 'mortar' || e.kind === 'howitzer' || e.kind === 'mlrs') v.pose.missionAt = Math.max(this.lastTime, 0);
       const r = recoilFor(e.kind);
       if (!r) continue;
       v.recoilT = 0;

@@ -8,6 +8,15 @@ export type ClipName =
   | 'stand_to_crouch' | 'stand_to_kneel' | 'kneel_to_stand' | 'kneel_to_prone' | 'prone_to_kneel' | 'prone_to_crouch'
   | 'crouch_idle' | 'prone_idle' | 'crawl' | 'turn' | 'die';
 
+/** Seconds each clip of the soldier models lasts (the same in all three files; a test compares them). */
+export const CLIP_SECONDS: Record<ClipName, number> = {
+  idle: 8.6, aim: 3.1333, walk: 1.3333, run: 0.7667, sprint: 0.5333, crouch_run: 0.8,
+  fire: 1.2, fire_move: 1.0333, run_fire: 0.9667, fire_kneel: 0.8, fire_prone: 0.4667, fire_launcher: 2.6,
+  reload: 3.7, throw: 3.5333,
+  stand_to_crouch: 1.5333, stand_to_kneel: 0.9667, kneel_to_stand: 1.2667, kneel_to_prone: 2, prone_to_kneel: 2, prone_to_crouch: 1.8333,
+  crouch_idle: 6.7333, prone_idle: 4.9667, crawl: 2.6333, turn: 1.3333, die: 4.4333,
+};
+
 /** Clips that hold their last frame instead of repeating. */
 export const ONE_SHOT: ReadonlySet<ClipName> = new Set<ClipName>([
   'reload', 'throw', 'stand_to_crouch', 'stand_to_kneel', 'kneel_to_stand', 'kneel_to_prone',
