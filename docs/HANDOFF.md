@@ -194,7 +194,7 @@ Wszystko działa tylko w potyczce. Misje mają zawsze zasady czystego dnia (`sim
   - `preload.cjs` daje grze tylko dwie rzeczy: wyjście i pełny ekran. Używa ich `src/rts/ui/desktop.ts`, przyciski mają klasę `.desktop-only`.
   - `smoke.cjs`: próba (`--smoke=katalog`), uruchamia bitwę, robi zdjęcia i zapisuje `wynik.json`.
   - Próba przyjmuje też `--smoke-quality=ultra` i `--smoke-angle=d3d11-warp` (rysowanie przez Direct3D, jak u gracza).
-  - `.github/workflows/windows.yml` buduje i sprawdza program na prawdziwym Windowsie. Robi dwie próby: „minimalna” i „ultra” przez Direct3D. Z `main` wkłada go do wydania `windows`.
+  - `.github/workflows/windows.yml` buduje i sprawdza program na prawdziwym Windowsie. Robi dwie próby: „minimalna” i „ultra” przez Direct3D. Od 29 grudnia 2026 program jest wycofany (zastąpił go Godot, wydanie `pc`): przebieg uruchamia się tylko ręcznie i nie wkłada plików do żadnego wydania.
   - Program nie ma podpisu, więc Windows ostrzega o nieznanym wydawcy.
 - Ultra (`RTS_QUALITY.ultra` w `scene.ts`), tylko do wyboru i tylko na komputerze (`ultraAllowed`):
   - dwie mapy cieni: ostra przy celu kamery i szeroka przed nią (`shadowBoxes`, `twoShadowMaps` w `atmosphere.ts`). Szeroką niesie drugie, czarne światło,
