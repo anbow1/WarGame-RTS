@@ -12,6 +12,7 @@ import { G } from '../../render/shaderPatch';
 import { CELL_M, GRID_N, MAP_HALF_M, MAP_SIZE_M } from '../config';
 import { COVER, type GameMap } from '../map/gameMap';
 import { poolGlsl, atmosphereUniforms, cloudGlsl } from './atmosphere';
+import { WASH, WASH_GLSL } from './downwash';
 import { ROAD_MAX_D } from './groundRoads';
 import { SUN_DIR } from './scene';
 import { weather } from './weather';
@@ -77,6 +78,7 @@ varying float vT;
 varying vec3 vWorld;
 varying float vCloud;
 ${cloudGlsl(2)}
+${WASH_GLSL}
 const float HALF = ${MAP_HALF_M.toFixed(1)};
 const float SIZE = ${MAP_SIZE_M.toFixed(1)};
 const float CELL = ${CELL_M.toFixed(1)};
@@ -112,21 +114,27 @@ void main() {
 
   vec2 uv = (xz + HALF) / SIZE;
   vec4 sp = textureLod(uSplat, uv, 0.0);
-  float mask = textureLod(uMask, uv, 0.0).r;
+  vec2 masks = textureLod(uMask, uv, 0.0).rg;
+  float mask = masks.r;
   vec4 rd = textureLod(uRoads, uv, 0.0);
   // the drawn edge of the road: half the carriageway, plus the pavement along a street
   float edge = mix(2.6, 5.2, rd.g);
-  mask *= smoothstep(edge - 0.1, edge + 0.7, rd.r * ROAD_MAX);
-  mask *= 1.0 - textureLod(uBare, (xz - uBareO.xy) * uBareO.z, 0.0).r;
+  float offRoad = smoothstep(edge - 0.1, edge + 0.7, rd.r * ROAD_MAX) * (1.0 - textureLod(uBare, (xz - uBareO.xy) * uBareO.z, 0.0).r);
+  mask *= offRoad;
   float tot = sp.r + sp.g + sp.b;
   float dens = min(1.0, sp.r + 0.6 * sp.g + 0.22 * sp.b) * mask;
   float dry = sp.g / max(tot, 1e-4);
+  // a strip nobody mows along the country roads: tall, thick, half of it dry
+  float road = rd.r * ROAD_MAX;
+  float verge = smoothstep(3.6, 5.2, road) * (1.0 - smoothstep(7.6, 10.0, road)) * (1.0 - smoothstep(0.3, 0.7, sp.b / max(tot, 1e-4))) * step(rd.g, 0.5);
+  dens = max(dens, 0.9 * verge * masks.g * offRoad);
+  float weed = verge * smoothstep(0.25, 0.6, hash11(dot(floor(xz / 2.3), vec2(1.7, 9.1))) * 0.5 + hash11(dot(floor(xz / 0.9), vec2(3.1, 5.3))) * 0.5);
 
   float d = distance(xz, uFocus);
   float scale = smoothstep(uWin.x, uWin.y, d) * (1.0 - smoothstep(uWin.z, uWin.w, d)) * uFade;
   scale *= smoothstep(r0, r0 + 0.12, dens);
 
-  float H = mix(0.35, 0.8, r1) * (1.0 + 0.45 * dry) * mix(0.7, 1.0, smoothstep(0.0, 0.5, dens));
+  float H = mix(0.35, 0.8, r1) * (1.0 + 0.45 * dry) * mix(0.7, 1.0, smoothstep(0.0, 0.5, dens)) * (1.0 + 0.95 * weed);
   float W = mix(0.028, 0.055, r2) * uWidth;
   float lean = 0.12 + 0.5 * r3;
   float yaw = r4 * 6.2831853;
@@ -138,6 +146,10 @@ void main() {
   float gust = sin(uTime * 1.6 + xz.x * 0.11 + xz.y * 0.07) * 0.6 + sin(uTime * 3.1 + xz.x * 0.31 - xz.y * 0.23) * 0.25;
   vec2 disp = bendDir * (lean * H * t * t) + uWind * (0.55 + gust) * 0.16 * H * t * t;
   float y = H * t * (1.0 - 0.3 * lean * t);
+  // laid flat and shaking under a helicopter
+  vec2 blown = wash_at(xz, r0);
+  disp += blown * H * t * 1.25;
+  y *= 1.0 - 0.55 * min(1.0, length(blown));
   float gy = groundY(xz) - 0.06;
   vec3 world = vec3(xz.x, gy, xz.y) + scale * vec3(side.x * position.x * W + disp.x, y, side.y * position.x * W + disp.y);
 
@@ -150,7 +162,7 @@ void main() {
   vec3 ground = textureLod(uColour, uv, 1.0).rgb;
   vec3 tint = mix(vec3(0.95, 1.08, 0.82), vec3(1.12, 1.0, 0.76), dry);
   float shade = mix(0.42, 1.2, t) * (0.82 + 0.36 * r1);
-  vCol = ground * tint * shade;
+  vCol = mix(ground * tint, mix(vec3(0.085, 0.115, 0.03), vec3(0.27, 0.225, 0.10), step(0.62, hash11(dot(floor(xz / 1.3), vec2(7.7, 2.9))))), 0.62 * verge) * shade;
   vCloud = tk_cloudShadow(vec3(xz.x, gy, xz.y));
 
   gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
@@ -204,7 +216,7 @@ export class GrassField {
     height.minFilter = height.magFilter = THREE.NearestFilter;
     height.generateMipmaps = false;
     height.needsUpdate = true;
-    const mask = new THREE.DataTexture(makeMaskData(map), GRID_N - 1, GRID_N - 1, THREE.RedFormat, THREE.UnsignedByteType);
+    const mask = new THREE.DataTexture(twoMasks(map), GRID_N - 1, GRID_N - 1, THREE.RGFormat, THREE.UnsignedByteType);
     mask.minFilter = mask.magFilter = THREE.LinearFilter;
     mask.generateMipmaps = false;
     mask.needsUpdate = true;
@@ -244,6 +256,7 @@ export class GrassField {
           uFocus: focus,
           uTime: G.uTime,
           uWind: G.uWind,
+          uWash: WASH,
           uTile: { value: GRASS_TILE_M },
           uBpt: { value: bpt },
           uWidth: { value: ring.width },
@@ -387,13 +400,25 @@ export function bladeGeometry(): THREE.BufferGeometry {
   return g;
 }
 
-/** 255 where grass may grow, 0 on roads, bridges, water and under buildings (one texel per 8 m cover cell). */
-export function makeMaskData(map: GameMap): Uint8Array {
+/** The two masks of the shader: R for the fields, G for the verge, which begins at the very edge of the road. */
+function twoMasks(map: GameMap): Uint8Array {
+  const field = makeMaskData(map);
+  const verge = makeMaskData(map, true);
+  const out = new Uint8Array(field.length * 2);
+  for (let k = 0; k < field.length; k++) {
+    out[k * 2] = field[k]!;
+    out[k * 2 + 1] = verge[k]!;
+  }
+  return out;
+}
+
+/** 255 where grass may grow, 0 on roads (unless `roads`), bridges, water and under buildings (one texel per 8 m cover cell). */
+export function makeMaskData(map: GameMap, roads = false): Uint8Array {
   const n = GRID_N - 1;
   const out = new Uint8Array(n * n);
   for (let k = 0; k < n * n; k++) {
     const c = map.cover[k]!;
-    const blocked = c === COVER.ROAD || c === COVER.BRIDGE || c === COVER.WATER || c === COVER.SHALLOW || map.buildingH[k]! > 0;
+    const blocked = (c === COVER.ROAD && !roads) || c === COVER.BRIDGE || c === COVER.WATER || c === COVER.SHALLOW || map.buildingH[k]! > 0;
     out[k] = blocked ? 0 : 255;
   }
   return out;

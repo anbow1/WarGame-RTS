@@ -228,7 +228,7 @@ export function crewOf(sim: Sim): Crew | null {
   const h = sim.hands;
   if (!h) return null;
   const r2 = (v: number) => Math.round(v * 100) / 100;
-  const sight = { kind: h.kind, laid: h.laid, range: h.range < HANDS.sightM ? Math.round(h.range) : 0, under: h.under, lock: h.lock, note: h.note };
+  const sight = { kind: h.kind, laid: h.laid, range: h.range < HANDS.sightM ? Math.round(h.range) : 0, under: h.under, lock: h.lock, aimed: h.aimed, note: h.note };
   const u = sim.units.get(h.id);
   if (u) {
     const list = rounds(u);

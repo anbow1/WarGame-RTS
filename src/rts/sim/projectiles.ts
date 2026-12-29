@@ -23,6 +23,8 @@ export class Projectile {
   flown = 0;
   age = 0;
   targetDepotId = '';
+  /** guided missiles sent at a place and not at a target: the spot the laser lies on */
+  spot: [number, number, number] | null = null;
 
   constructor(
     readonly id: number,
@@ -89,6 +91,27 @@ export function updateProjectiles(sim: Sim, dt: number): void {
 /** SACLOS / fire-and-forget: missile steers towards its target. */
 function guide(sim: Sim, p: Projectile, dt: number): void {
   const shooter = sim.units.get(p.shooterId);
+  if (p.spot) {
+    if (!p.round.fireAndForget && !shooter?.onMap) {
+      p.guided = false;
+      return;
+    }
+    const v = p.round.v0;
+    const dx = p.spot[0] - p.x;
+    const dy = p.spot[1] - p.y;
+    const dz = p.spot[2] - p.z;
+    const d = Math.max(1e-3, Math.hypot(dx, dy, dz));
+    // the last step takes it into the spot, not round it
+    const k = d < v * dt * 2 ? 1 : Math.min(1, 12 * dt);
+    p.vx += ((dx / d) * v - p.vx) * k;
+    p.vy += ((dy / d) * v - p.vy) * k;
+    p.vz += ((dz / d) * v - p.vz) * k;
+    const s = Math.hypot(p.vx, p.vy, p.vz) || 1;
+    p.vx *= v / s;
+    p.vy *= v / s;
+    p.vz *= v / s;
+    return;
+  }
   if (p.targetDepotId !== '') {
     const depot = sim.depots.find((d) => d.id === p.targetDepotId);
     const trackerOk =

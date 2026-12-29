@@ -50,6 +50,7 @@ export function unitDetail(sim: Sim, u: Unit, own: boolean): Detail {
   const lines: string[] = [];
   if (own) {
     for (const w of u.weapons) lines.push(`${w.spec.name}: ${w.spec.ammo >= 9999 ? '—' : w.ammo}`);
+    if (u.pods) lines.push(`${u.pods.spec.name}: ${u.pods.ammo}`);
     if (usesFuel(u)) lines.push(`Paliwo: ${Math.round(u.fuel * 100)}%`);
     lines.push(unitOpticsLabel(u.spec, sim.wx));
     if (u.spec.aps) lines.push(`ASOP: ${u.apsLeft}`);

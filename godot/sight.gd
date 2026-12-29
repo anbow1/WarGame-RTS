@@ -7,10 +7,10 @@ const WARN := Color("ffb45a")
 const RED := Color("ff6a5a")
 const NAMES := {"tank": "czołg", "heli": "śmigłowiec", "recon": "dron rozpoznawczy", "fpv": "dron uderzeniowy"}
 const HELP := {
-	"tank": "W S  jazda     A D  skręt     mysz  wieża     lewy przycisk  ogień     prawy, V  celownik     kółko  powiększenie     R  dalmierz: śledź cel     1 2  pocisk     M  dym",
-	"heli": "W S  naprzód, w tył (Shift: szybko)     A D  w bok     Spacja, Ctrl  wyżej, niżej     mysz  kierunek     lewy przycisk  ogień     prawy, V  celownik     R  śledź cel     1 2  broń",
-	"recon": "W S A D  lot (Shift: szybko)     Spacja, Ctrl  wyżej, niżej     mysz  kamera     kółko  powiększenie     lewy przycisk  oznacz cel",
-	"fpv": "W  naprzód (Shift: pełna prędkość)     S  wolno     A D  w bok     Spacja, Ctrl  wyżej, niżej     mysz  kierunek     uderz w cel, by wybuchł",
+	"tank": "W S  jazda     A D  skręt     mysz  wieża     lewy przycisk  ogień     prawy, V  celownik     kółko  powiększenie     T  termowizja     R  dalmierz: śledź cel     1 2  pocisk     M  dym",
+	"heli": "W S  naprzód, w tył (Shift: szybko)     A D  w bok     Spacja, Ctrl  wyżej, niżej     mysz  kierunek     lewy przycisk  ogień     prawy, V  celownik     T  termowizja     R  śledź cel     1 2 3  broń",
+	"recon": "W S A D  lot (Shift: szybko)     Spacja, Ctrl  wyżej, niżej     mysz  kamera     kółko  powiększenie     T  termowizja     lewy przycisk  oznacz cel",
+	"fpv": "W  naprzód (Shift: pełna prędkość)     S  wolno     A D  w bok     Spacja, Ctrl  wyżej, niżej     mysz  kierunek     T  termowizja     uderz w cel, by wybuchł",
 }
 const HELP_ALL := "J  ogień artylerii w to miejsce     N  samolot     P  pauza     H  ukryj klawisze     Enter, Esc  wróć do dowodzenia"
 
@@ -36,6 +36,7 @@ func _draw() -> void:
 	if d.is_empty(): return
 	_targets(d); _cross(d, c); _heading(c)
 	if d.note != "": Look.centred(self, c + Vector2(0, 118), d.note, 20, WARN if d.note not in ["GĄSIENICA ZERWANA", "BRAK PALIWA", "BRAK AMUNICJI", "BRAK RAKIET", "ZAKŁÓCANIE"] else RED)
+	if crew.warmth() > 0: Look.centred(self, Vector2(c.x, 134), "TERMOWIZJA: ciepłe %s" % ("białe" if crew.warmth() == 1 else "czarne"), 13, GREEN)
 	_machine(d)
 	if crew.game.battle.speed == 0.0: Look.centred(self, c - Vector2(0, 90), "PAUZA", 26, Look.GOLD)
 	if help: Look.centred(self, Vector2(c.x, size.y - 34), HELP[crew.kind], 13, Look.TEXT); Look.centred(self, Vector2(c.x, size.y - 14), HELP_ALL, 13, Look.SOFT)
@@ -71,11 +72,18 @@ func _loading(d: Dictionary, c: Vector2) -> void:
 func _targets(d: Dictionary) -> void:
 	var b: Battle = crew.game.battle; var cam: Camera3D = crew.game.camera; var lock := int(d.lock); var under := int(d.under)
 	if under >= 0 and b.cards.has(under): var own := b.is_mine(under, crew.game.side); Look.centred(self, size / 2 + Vector2(0, 78), b.cards[under].name, 14, Look.OWN if own else Look.FOE)
+	# where a guided missile would go now
+	if _guided(d) and int(d.aimed) > -2 and d.reload <= 0.05:
+		Look.centred(self, size / 2 + Vector2(0, 98), "RAKIETA: %s" % ("w to miejsce" if int(d.aimed) < 0 or not b.cards.has(int(d.aimed)) else String(b.cards[int(d.aimed)].name)), 14, GREEN)
+		if lock < 0: _frame(b, cam, int(d.aimed), GREEN)
+	_frame(b, cam, lock, RED)
+
+func _frame(b: Battle, cam: Camera3D, lock: int, col: Color) -> void:
 	if lock < 0 or not b.has_unit(lock) or not b.cards.has(lock): return
 	var p := b.unit_pos(lock) + Vector3(0, 1.2, 0)
 	if cam.is_position_behind(p): return
 	var q := cam.unproject_position(p); var r := clampf(cam.unproject_position(p + cam.global_basis.x * float(b.cards[lock].size[0]) * 0.6).distance_to(q), 16, 220)
-	for s: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]: var k := q + s * r; _line(k, k - Vector2(s.x * r * 0.4, 0), RED); _line(k, k - Vector2(0, s.y * r * 0.4), RED)
+	for s: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]: var k := q + s * r; _line(k, k - Vector2(s.x * r * 0.4, 0), col); _line(k, k - Vector2(0, s.y * r * 0.4), col)
 
 # Which way one looks, as a strip of degrees, and which way the hull points.
 func _heading(c: Vector2) -> void:

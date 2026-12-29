@@ -3,6 +3,8 @@ render_mode cull_disabled, diffuse_burley, alpha_to_coverage;
 // Distant trees: one picture turned to the camera, chosen from 8 sides and 2 heights.
 global uniform vec3 oko_g;
 global uniform float lod_g;
+global uniform float heat_g;
+#include "res://cloud.gdshaderinc"
 uniform sampler2D tex_k : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D tex_n : filter_linear_mipmap, repeat_disable;
 uniform float od = 0.0;
@@ -24,7 +26,7 @@ void vertex() {
 	vec3 p = s + ex * VERTEX.x * r * sk.x + ey * VERTEX.y * mix(h.x, h.y, e) * mix(sk.y, sk.x, e * 0.5);
 	UV = (vec2(a, e) + clamp(vec2(VERTEX.x, -VERTEX.y) * 0.5 + 0.5, 0.004, 0.996)) / vec2(8.0, 2.0);
 	VERTEX = d < od ? vec3(0.0) : (inverse(MODEL_MATRIX) * vec4(p, 1.0)).xyz;
-	kol = COLOR.rgb;
+	kol = COLOR.rgb * cloud_shade(o.xz);
 }
 void fragment() {
 	vec4 t = texture(tex_k, UV);
@@ -33,6 +35,8 @@ void fragment() {
 	vec4 q = texture(tex_n, UV);
 	NORMAL = normalize((VIEW_MATRIX * vec4(obr * (q.rgb * 2.0 - 1.0), 0.0)).xyz);
 	vec3 c = t.rgb * kol * mix(0.65, 1.12, q.a);
+	// at night the crowns keep the warmth of the day longer than the ground
+	if (heat_g > 0.0) c = vec3(0.13 + 0.9 * dot(c, vec3(0.33)));
 	ALBEDO = c; AO = mix(0.5, 1.0, q.a); AO_LIGHT_AFFECT = 0.2;
 	ROUGHNESS = 0.8; SPECULAR = 0.2; BACKLIGHT = c * 0.35;
 }

@@ -16,6 +16,7 @@ uniform sampler2D track_c : source_color, filter_linear_mipmap_anisotropic, repe
 uniform sampler2D moss_c : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D needles_c : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 #include "res://field.gdshaderinc"
+#include "res://cloud.gdshaderinc"
 // rain on the ground, 0..1
 global uniform float wet_g;
 // the ground of a mission (west, north, east, south): it is darker outside
@@ -104,14 +105,15 @@ void fragment() {
 	c = mix(c, vec3(0.13, 0.105, 0.07) * (0.6 + l * 3.0), (1.0 - smoothstep(0.7, 1.7, bank)) * 0.85);
 	float wet = 1.0 - smoothstep(0.1, 0.7, bank);
 	c *= mix(1.0, 0.5, wet); rough = mix(rough, 0.4, wet);
+	float shine = 0.25;
 	if (wet_g > 0.0) {
 		// soaked ground, streets that shine, puddles in the hollows of dirt roads
 		float pool = street_wet * smoothstep(0.50, 0.62, texture(moss_c, wp.xz / 23.0).g * 2.2 + texture(moss_c, wp.zx / 9.0).r * 1.6) * smoothstep(0.3, 0.9, wet_g);
-		c *= mix(1.0, 0.68, wet_g); c *= mix(1.0, 0.6, pool); rough = mix(rough, 0.72, wet_g * 0.6); rough = mix(rough, 0.34, street_wet * wet_g); rough = mix(rough, 0.08, pool); dn *= 1.0 - 0.8 * pool;
+		c *= mix(1.0, 0.68, wet_g); c *= mix(1.0, 0.6, pool); rough = mix(rough, 0.72, wet_g * 0.6); rough = mix(rough, 0.34, street_wet * wet_g); rough = mix(rough, 0.08, pool); dn *= 1.0 - 0.95 * pool; shine = mix(shine, 0.5, max(pool, street_wet * wet_g * 0.6));
 	}
 	vec2 beyond = max(area.xy - wp.xz, wp.xz - area.zw); c *= mix(1.0, 0.45, smoothstep(0.0, 60.0, max(beyond.x, beyond.y)));
 	NORMAL = normalize((VIEW_MATRIX * vec4(normalize(n + vec3(dn.x, 0.0, -dn.y) * 0.8 * (1.0 - smoothstep(20.0, 170.0, d))), 0.0)).xyz);
-	ALBEDO = c;
+	ALBEDO = c * cloud_shade(wp.xz);
 	ROUGHNESS = rough;
-	SPECULAR = 0.25;
+	SPECULAR = shine;
 }

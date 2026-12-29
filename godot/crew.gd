@@ -16,6 +16,7 @@ const SEND_S := 1.0 / 40.0
 
 var game: Node3D
 var sight := Sight.new()
+var feel := Feel.new()
 var on := false
 ## the unit or drone, and what its crew sees (Crew in protocol.ts)
 var id := -1
@@ -25,6 +26,8 @@ var yaw := 0.0
 var pitch := 0.0
 var view := 0
 var weapon := 0
+## thermal sight: 0 off, 1 warm is white, 2 warm is black; only through the sight or a drone's camera
+var heat := 0
 ## how it ended, while the last picture still stands
 var last_words := ""
 var _firing := false
@@ -39,9 +42,11 @@ var _shake := 0.0
 var _roll := 0.0
 var _hidden: Node3D
 var _still := 0.0
+# where the gun looks: from, and which way, without the shaking
+var _aim := [Vector3.ZERO, Vector3.FORWARD]
 
 func setup(g: Node3D) -> void:
-	game = g; sight.crew = self; sight.visible = false; process_mode = Node.PROCESS_MODE_ALWAYS
+	game = g; sight.crew = self; sight.visible = false; add_child(feel); process_mode = Node.PROCESS_MODE_ALWAYS
 	g.rules.crew_came.connect(_told_of)
 
 ## Asks for the controls of the first of the chosen units that has them.
@@ -67,22 +72,23 @@ func _told_of(c: Variant) -> void:
 			last_words = {"fpv": "KONIEC OBRAZU", "recon": "DRON WRACA SAM"}.get(kind, "MASZYNA STRACONA")
 
 func _sit(c: Dictionary) -> void:
-	on = true; id = int(c.id); kind = c.kind; view = 0; weapon = 0; last_words = ""; _leaving = false; _firing = false; _lasing = false; _told = []; _climb = [false, false]; _still = 0.0; _shake = 0.0; _roll = 0.0
+	on = true; id = int(c.id); kind = c.kind; view = 0; weapon = 0; heat = 0; last_words = ""; _leaving = false; _firing = false; _lasing = false; _told = []; _climb = [false, false]; _still = 0.0; _shake = 0.0; _roll = 0.0
 	var b: Battle = game.battle; var cam: RtsCamera = game.camera; var from := id if flying() == false else int(c.squad)
 	yaw = b.unit_heading(from) + (b.unit_turret(from) if kind == "tank" else 0.0) if b.has_unit(from) else cam.yaw + PI
 	_place = b.unit_pos(from) if b.has_unit(from) else cam.target
 	if b.drone_ids().has(id): yaw = b.drone_heading(id)
 	pitch = {"tank": 0.0, "heli": -0.08, "recon": -0.35, "fpv": 0.0}[kind]
 	_back = {"distance": clampf(cam.distance, 90.0, 700.0), "yaw": cam.yaw, "tilt": cam.tilt, "fov": cam.fov}
-	game.hand.leave(); game.hand.clear(); sight.visible = true; sight.seated(); _mouse(true); changed.emit(true)
+	game.hand.leave(); game.hand.clear(); sight.visible = true; sight.seated(); feel.seated(); _mouse(true); changed.emit(true)
 
 func _get_up() -> void:
-	on = false; id = -1; data = {}; _still = 0.0; sight.visible = false; _show_all(); _mouse(false); game.reach(1.0)
+	on = false; id = -1; data = {}; _still = 0.0; sight.visible = false; feel.off(); game.weather.heat(false); _show_all(); _mouse(false); game.reach(1.0)
 	var cam: RtsCamera = game.camera; cam.fov = _back.fov; cam.look_at_place(_place, _back.distance); cam.yaw = _back.yaw; cam.tilt = _back.tilt; changed.emit(false)
 
 func flying() -> bool: return kind in ["recon", "fpv"]
 ## Looking through the sight or the camera of the machine itself.
 func inside() -> bool: return view > 0 or flying()
+func warmth() -> int: return heat if on and inside() else 0
 func ahead() -> Vector3: return Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch))
 
 func _mouse(caught: bool) -> void:
@@ -103,7 +109,7 @@ func update(dt: float) -> void:
 	var ahead_ := float(_held(KEY_W, KEY_UP)) - float(_held(KEY_S, KEY_DOWN)); var side := float(_held(KEY_D, KEY_RIGHT)) - float(_held(KEY_A, KEY_LEFT)); var up := float(_held(KEY_SPACE)) - float(_held(KEY_CTRL) or _held(KEY_C))
 	# flying machines go at an easy pace, with Shift as fast as they can
 	if kind != "tank" and ahead_ > 0.0 and not _held(KEY_SHIFT): ahead_ = 0.5
-	var c: RtsCamera = game.camera; var o := c.global_position; var d := -c.global_basis.z
+	var o: Vector3 = _aim[0]; var d: Vector3 = _aim[1]
 	_sent += dt; var now := [ahead_, side, up, _firing, _lasing, weapon]
 	if _sent < SEND_S and now == _told: return
 	_sent = 0.0; _told = now
@@ -127,7 +133,9 @@ func _stand(dt: float) -> void:
 	cam.near = 0.12 if inside() else 0.3
 	cam.fov = lerpf(cam.fov, VIEWS[kind][view], 1.0 - exp(-dt * 14.0))
 	_roll = lerpf(_roll, (float(_held(KEY_D, KEY_RIGHT)) - float(_held(KEY_A, KEY_LEFT))) * -0.16 if kind == "fpv" and _still <= 0.0 else 0.0, 1.0 - exp(-dt * 5.0))
-	cam.global_transform = Transform3D(Basis.looking_at(look.rotated(Vector3.UP.cross(look).normalized(), -_shake), Vector3.UP) * Basis(Vector3.BACK, _roll), eye)
+	var basis := Basis.looking_at(look.rotated(Vector3.UP.cross(look).normalized(), -_shake), Vector3.UP); _aim = [eye, -basis.z]
+	var runs: float = game.battle.speed; feel.shake(kind, _place, cam.fov, there and runs > 0.0, dt * minf(runs, 1.0))
+	cam.global_transform = Transform3D(basis * Basis.from_euler(Vector3(feel.turned.x, feel.turned.y, feel.turned.z + _roll)), eye); game.weather.heat(warmth() > 0); feel.show_on(cam, kind, inside(), game.weather, dt, warmth())
 	# the small map, the sounds and the detail of the land follow the machine
 	cam.target = Vector3(_place.x, land.height(_place.x, _place.z), _place.z); cam.distance = 30.0
 	RenderingServer.global_shader_parameter_set("oko_g", eye); sight.queue_redraw()
@@ -143,6 +151,19 @@ func _hide(b: Battle, there: bool) -> void:
 func _show_all() -> void:
 	if is_instance_valid(_hidden): _hidden.visible = true
 	_hidden = null
+
+## A blast somewhere: near enough, it shakes the machine and throws earth on the glass.
+func heard(e: Dictionary) -> void:
+	if not on or e.get("old", false): return
+	var size := 0.0
+	match e.t:
+		"impact": size = float(e.size)
+		"bomb": size = 7.0
+		"death": size = 3.0 if e.catastrophic else 1.6
+		"depotDestroyed": size = 5.0
+		"hit": size = 0.9
+		"aps": size = 0.7
+	if size > 0.3 and int(e.get("unitId", -1)) != id: feel.struck(size, game.camera.global_position.distance_to(Vector3(e.get("x", 0), e.get("y", 0), e.get("z", 0))), e.t in ["impact", "bomb"] and not e.get("water", false))
 
 ## The gun has fired: the sight jumps.
 func kicked(who: int, what: String) -> void: if on and who == id: _shake = {"gun": 0.02, "autocannon": 0.003, "atgm": 0.004}.get(what, 0.0)
@@ -178,6 +199,10 @@ func _key(e: InputEventKey) -> bool:
 	if k >= KEY_1 and k <= KEY_9: weapon = mini(k - KEY_1, maxi(0, data.get("weapons", []).size() - 1)); return true
 	match k:
 		KEY_ENTER, KEY_KP_ENTER, KEY_ESCAPE: leave()
+		# from behind it first goes to the sight, there is no such camera outside
+		KEY_T:
+			if inside(): heat = (heat + 1) % 3
+			else: zoom(1); heat = maxi(heat, 1)
 		KEY_V, KEY_F: zoom(0 if view > 0 else 1)
 		KEY_Q: weapon = (weapon + 1) % maxi(1, data.get("weapons", []).size())
 		KEY_M: game.rules.send({"k": "smoke", "ids": [id]})
@@ -193,7 +218,7 @@ func _air() -> void:
 	var air: Array = game.battle.panel.get("air", [])
 	if air.is_empty(): return
 	if air[0].off: game.hud.news(air[0].text); return
-	var c: RtsCamera = game.camera; var o := c.global_position; var d := -c.global_basis.z
+	var o: Vector3 = _aim[0]; var d: Vector3 = _aim[1]
 	game.rules.send({"k": "point", "mode": "airstrike", "build": "", "ids": [], "unit": int(data.get("under", -1)), "o": [o.x, o.y, o.z], "d": [d.x, d.y, d.z]})
 
 func _notification(what: int) -> void: if what == NOTIFICATION_EXIT_TREE: _mouse(false)

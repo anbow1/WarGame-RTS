@@ -6,7 +6,8 @@
 import * as THREE from 'three';
 import type { DepotKind } from '../campaign/types';
 import { type BaseKind, isBaseKind } from '../sim/base';
-import type { Side } from '../config';
+import { type Side, WATER_LEVEL_M } from '../config';
+import { COVER, type GameMap } from '../map/gameMap';
 import type { Sim, SimEvent } from '../sim/sim';
 import { smokeRadius } from '../sim/support';
 import { craterWidth, type Decals } from './decals';
@@ -412,6 +413,37 @@ export class Effects {
           d.life * (0.8 + Math.random() * 0.4), d.size * (0.8 + Math.random() * 0.4), d.grow,
           r, g, b, d.alpha * (this.ultra ? 0.66 : 1), 0.08, y, 0.7,
         );
+      }
+    }
+  }
+
+  /**
+   * Under a low helicopter a ring of dust, or of spray over water and wet ground, runs outwards.
+   * `k`: how hard it blows 0..1 (downwash.ts).
+   */
+  downwash(map: GameMap, x: number, z: number, k: number, dt: number): void {
+    if (this.smoke.fill > SOFT_LIMIT) return;
+    const many = dt * k * 34 * Math.max(0.8, this.amount);
+    const damp = Math.min(1, weather().wet * 1.3);
+    for (let n = Math.floor(many + Math.random()); n > 0; n--) {
+      const a = Math.random() * Math.PI * 2;
+      const ox = Math.cos(a);
+      const oz = Math.sin(a);
+      const r = 5 + Math.random() * (6 + 6 * k);
+      const px = x + ox * r;
+      const pz = z + oz * r;
+      const v = (12 + 18 * k) * (0.7 + 0.5 * Math.random());
+      const y = map.heightAt(px, pz);
+      if (y < WATER_LEVEL_M + 0.2) {
+        this.smoke.spawn(px, WATER_LEVEL_M + 0.3, pz, ox * v, 0.5 + 2 * Math.random() * k, oz * v, 1.4 + Math.random() * 1.4, 2.4 + 2 * k, 4, 0.88, 0.92, 0.94, 0.75 * k, -1, WATER_LEVEL_M);
+        continue;
+      }
+      const cover = map.coverAt(px, pz);
+      if (cover === COVER.FOREST) continue;
+      if (damp > 0.5) this.smoke.spawn(px, y + 0.7, pz, ox * v, 0.3 + 1.7 * Math.random(), oz * v, 1 + Math.random(), 2, 3.4, 0.8, 0.84, 0.87, 0.45 * k * damp, -0.6, y);
+      else {
+        this.smoke.spawn(px, y + 1 + k, pz, ox * v, (0.8 + 2.8 * Math.random()) * k, oz * v, 2.5 + 2.5 * Math.random(), 3 + 2.6 * k, 3.4 + 2.8 * k,
+          0.74, 0.66, 0.52, 0.7 * k * (cover === COVER.ROAD ? 1 : 0.75) * (1 - damp), 0.2, y, 0.5);
       }
     }
   }

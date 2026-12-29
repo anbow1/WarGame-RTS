@@ -208,6 +208,7 @@ export function giveSupplies(sim: Sim, s: { supplyLeft: number }, skill: number,
         if (w.spec.ammo >= 9999) continue;
         w.ammo = Math.min(w.spec.ammo, w.ammo + Math.max(1, Math.round((w.spec.ammo * pts) / 100)));
       }
+      if (u.pods) u.pods.ammo = Math.min(u.pods.spec.ammo, u.pods.ammo + Math.max(1, Math.round((u.pods.spec.ammo * pts) / 100)));
       if (smokeMissing > 0 && sim.rng.next() < 0.3) u.smokeLeft++;
       if (apsMissing > 0 && sim.rng.next() < 0.3) u.apsLeft++;
       if (reconMissing > 0 && sim.rng.next() < 0.3) u.reconDrones++;

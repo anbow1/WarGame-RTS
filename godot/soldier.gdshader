@@ -5,6 +5,8 @@ render_mode diffuse_burley;
 // row being faded out and how much of it is left.
 uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D poses : filter_nearest, repeat_disable;
+global uniform float wet_g;
+global uniform float heat_g;
 uniform vec4 tint : source_color = vec4(1.0);
 
 mat4 bone(float row, float b) {
@@ -24,5 +26,6 @@ void vertex() {
 }
 void fragment() {
 	ALBEDO = texture(picture, UV).rgb * tint.rgb * COLOR.rgb;
-	ROUGHNESS = 0.9; SPECULAR = 0.3;
+	ALBEDO *= 1.0 - 0.28 * wet_g; ROUGHNESS = mix(0.9, 0.55, wet_g); SPECULAR = 0.3;
+	if (heat_g > 0.0) { EMISSION = vec3(1.0, 0.0, 1.0) * (0.45 + 0.45 * max(NORMAL.z, 0.0)); ALBEDO = vec3(0.0); SPECULAR = 0.0; ROUGHNESS = 1.0; }
 }

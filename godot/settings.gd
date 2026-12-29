@@ -5,10 +5,10 @@ const FILE := "user://ustawienia.cfg"
 ## the ready levels of the picture: low, medium, high, ultra. What each number means is said in OPTIONS;
 ## main.gd quality() puts it to work.
 const LEVELS := [
-	{"scale": 0.67, "smooth": 1, "shadows": 1, "light": 0, "far": 0.5, "grass": 1, "fx": 1},
-	{"scale": 1.0, "smooth": 2, "shadows": 2, "light": 1, "far": 0.8, "grass": 2, "fx": 2},
-	{"scale": 1.0, "smooth": 3, "shadows": 3, "light": 3, "far": 1.0, "grass": 3, "fx": 3},
-	{"scale": 1.0, "smooth": 3, "shadows": 4, "light": 4, "far": 1.5, "grass": 4, "fx": 3},
+	{"scale": 0.67, "smooth": 1, "shadows": 1, "light": 0, "air": 0, "mirror": 0, "far": 0.5, "grass": 1, "fx": 1, "lens": 0},
+	{"scale": 1.0, "smooth": 2, "shadows": 2, "light": 1, "air": 1, "mirror": 1, "far": 0.8, "grass": 2, "fx": 2, "lens": 1},
+	{"scale": 1.0, "smooth": 3, "shadows": 3, "light": 3, "air": 2, "mirror": 2, "far": 1.0, "grass": 3, "fx": 3, "lens": 2},
+	{"scale": 1.0, "smooth": 3, "shadows": 4, "light": 4, "air": 3, "mirror": 3, "far": 1.5, "grass": 4, "fx": 3, "lens": 3},
 ]
 const LEVEL_NAMES := ["własna", "niska", "średnia", "wysoka", "ultra"]
 const OPTIONS := [
@@ -16,9 +16,12 @@ const OPTIONS := [
 	["smooth", "Wygładzanie krawędzi", [["wyłączone", 0], ["szybkie", 1], ["dobre", 2], ["najlepsze", 3]]],
 	["shadows", "Cienie", [["wyłączone", 0], ["niskie", 1], ["średnie", 2], ["wysokie", 3], ["ultra", 4]]],
 	["light", "Światło odbite", [["wyłączone", 0], ["zacienienia", 1], ["zacienienia i odblask", 2], ["pełne", 3], ["pełne, dokładne", 4]]],
+	["air", "Chmury i mgła", [["proste", 0], ["chmury z głębią", 1], ["chmury i mgła z głębią", 2], ["najlepsze", 3]]],
+	["mirror", "Odbicia w wodzie i kałużach", [["wyłączone", 0], ["szybkie", 1], ["dobre", 2], ["najlepsze", 3]]],
 	["far", "Zasięg szczegółów", [["bliski", 0.5], ["średni", 0.8], ["daleki", 1.0], ["bardzo daleki", 1.5]]],
 	["grass", "Trawa", [["wyłączona", 0], ["rzadka", 1], ["średnia", 2], ["gęsta", 3], ["bardzo gęsta", 4]]],
 	["fx", "Dym i wybuchy", [["mniej", 1], ["średnio", 2], ["pełne", 3]]],
+	["lens", "Za sterami: szyba", [["czysta", 0], ["krople i ziemia", 1], ["krople, ziemia i rozmycie", 2], ["najlepsze", 3]]],
 ]
 ## 1..4 a ready level, 0 the player's own mixture
 static var quality := 2
@@ -37,6 +40,8 @@ static var full := false
 ## how fast the mouse turns the view at the controls of a machine, and whether up is down there
 static var mouse := 1.0
 static var flip := false
+## how much the view shakes there, 0 to 1
+static var shake := 1.0
 ## the last choices in the menu
 static var menu := {}
 ## nothing is written down while testing
@@ -58,13 +63,13 @@ static func read() -> void:
 	if own is Dictionary and not own.is_empty(): for o: Array in OPTIONS: if o[2].any(func(q: Array) -> bool: return typeof(q[1]) == typeof(own.get(o[0])) and q[1] == own[o[0]]): change(o[0], own[o[0]])
 	sync = bool(c.get_value("obraz", "synchronizacja", sync)); limit = maxi(0, int(c.get_value("obraz", "limit", limit))); counter = bool(c.get_value("obraz", "licznik", counter))
 	full = bool(c.get_value("obraz", "pelny", full)); volume = clampf(float(c.get_value("dzwiek", "glosnosc", volume)), 0, 1)
-	radio = String(c.get_value("dzwiek", "radio", radio)); edge = bool(c.get_value("kamera", "krawedz", edge)); mouse = clampf(float(c.get_value("stery", "mysz", mouse)), 0.2, 3.0); flip = bool(c.get_value("stery", "odwrotnie", flip)); var m: Variant = c.get_value("menu", "wybor", {}); menu = m if m is Dictionary else {}
+	radio = String(c.get_value("dzwiek", "radio", radio)); edge = bool(c.get_value("kamera", "krawedz", edge)); mouse = clampf(float(c.get_value("stery", "mysz", mouse)), 0.2, 3.0); flip = bool(c.get_value("stery", "odwrotnie", flip)); shake = clampf(float(c.get_value("stery", "wstrzasy", shake)), 0.0, 1.0); var m: Variant = c.get_value("menu", "wybor", {}); menu = m if m is Dictionary else {}
 
 static func write() -> void:
 	if testing: return
 	var c := ConfigFile.new(); c.set_value("obraz", "jakosc", maxi(1, quality)); c.set_value("obraz", "synchronizacja", sync); c.set_value("obraz", "limit", limit); c.set_value("obraz", "licznik", counter); c.set_value("obraz", "pelny", full)
 	if quality == 0: c.set_value("obraz", "wlasna", picture)
-	c.set_value("dzwiek", "glosnosc", volume); c.set_value("dzwiek", "radio", radio); c.set_value("kamera", "krawedz", edge); c.set_value("stery", "mysz", mouse); c.set_value("stery", "odwrotnie", flip); c.set_value("menu", "wybor", menu); c.save(FILE)
+	c.set_value("dzwiek", "glosnosc", volume); c.set_value("dzwiek", "radio", radio); c.set_value("kamera", "krawedz", edge); c.set_value("stery", "mysz", mouse); c.set_value("stery", "odwrotnie", flip); c.set_value("stery", "wstrzasy", shake); c.set_value("menu", "wybor", menu); c.save(FILE)
 
 ## How often the picture is drawn; on the first screens 60 a second is plenty.
 static func pace(fighting: bool) -> void:
@@ -98,6 +103,7 @@ static func rows(changed: Callable) -> Control:
 	pick.call("Meldunki przez radio", [["głos", "voice"], ["szum i tekst", "noise"], ["sam tekst", "text"], ["wyłączone", "off"]], radio, func(x: String) -> void: radio = x)
 	pick.call("Przesuwanie mapy krawędzią", [["włączone", true], ["wyłączone", false]], edge, func(x: bool) -> void: edge = x)
 	pick.call("Za sterami: góra i dół myszy", [["zwykłe", false], ["odwrócone", true]], flip, func(x: bool) -> void: flip = x)
+	pick.call("Za sterami: wstrząsy", [["pełne", 1.0], ["słabe", 0.4], ["wyłączone", 0.0]], shake, func(x: float) -> void: shake = x)
 	var m := HSlider.new(); m.min_value = 0.2; m.max_value = 3.0; m.step = 0.1; m.value = mouse; m.focus_mode = Control.FOCUS_NONE; m.value_changed.connect(func(x: float) -> void: mouse = x; done.call()); _row(v, "Za sterami: czułość myszy", m)
 	var s := HSlider.new(); s.max_value = 1; s.step = 0.05; s.value = volume; s.focus_mode = Control.FOCUS_NONE; s.value_changed.connect(func(x: float) -> void: volume = x; done.call()); _row(v, "Głośność", s); return v
 

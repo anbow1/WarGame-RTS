@@ -126,6 +126,8 @@ export class Unit {
   blockedT = 0;
 
   weapons: WeaponState[];
+  /** rocket pods, fired only by a player at the controls (hands.ts) */
+  pods: WeaponState | null;
   holdFire = false;
   /** last time this unit fired (raises its signature) */
   firedAt = -100;
@@ -230,9 +232,11 @@ export class Unit {
     this.worksLeft = this.spec.engineer?.works ?? 0;
     // per-unit scatter from the id, so a battle replays the same from the same start
     const rnd = (k: number) => hash2(id, k, 9173);
-    this.weapons = this.spec.weapons.map((w, i) => ({
+    const ready = (w: WeaponSpec, i: number): WeaponState => ({
       spec: w, ammo: w.ammo, cooldown: rnd(i) * 2, burstLeft: 0, burstTimer: 0, targetId: -1, targetDepotId: '', guiding: -1, retargetIn: rnd(i + 10), aimX: 0, aimZ: 0, aimSmoke: false,
-    }));
+    });
+    this.weapons = this.spec.weapons.map(ready);
+    this.pods = this.spec.pods ? ready(this.spec.pods, 9) : null;
     if (this.spec.cls === 'infantry') {
       // a loose wedge 5 m between men
       for (let i = 0; i < this.spec.hp; i++) {

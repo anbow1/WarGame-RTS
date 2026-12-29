@@ -18,7 +18,7 @@ import type { OrderId } from '../ui/orderAvailability';
 import type { PointMode } from '../ui/playerOrders';
 import type { Detail } from '../ui/unitDetail';
 
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 
 export const MSG = {
   /** JSON Hello, once at the start */
@@ -350,6 +350,8 @@ export interface Crew {
   /** the unit there and the one the rangefinder follows, -1 none */
   under: number;
   lock: number;
+  /** where a guided missile would go now: a unit, the place under the cross (-1), nowhere (-2) */
+  aimed: number;
   /** metres over the ground and metres a second */
   alt: number;
   speed: number;

@@ -431,6 +431,23 @@ function fireAtDepot(sim: Sim, u: Unit, w: WeaponState, d: DepotState): void {
   launchRound(sim, u, w, round, from, dir, -1);
 }
 
+/** A guided missile sent at a place the shooter's laser lies on. */
+export function fireAtSpot(sim: Sim, u: Unit, w: WeaponState, spot: [number, number, number]): void {
+  const round = w.spec.round;
+  if (!round?.guided) return;
+  u.firedAt = sim.time;
+  w.ammo--;
+  const y = u.y + muzzleHeight(u);
+  const d = Math.max(1, Math.hypot(spot[0] - u.x, spot[1] - y, spot[2] - u.z));
+  const v = round.v0;
+  const p = new Projectile(sim.nextId++, round, u.id, u.side, u.x, y, u.z,
+    ((spot[0] - u.x) / d) * v, ((spot[1] - y) / d) * v + 8, ((spot[2] - u.z) / d) * v, -1, true, w.spec.range * 1.05);
+  p.spot = [...spot];
+  if (!round.fireAndForget) w.guiding = p.id;
+  sim.projectiles.push(p);
+  sim.emit({ t: 'shot', x: u.x, y, z: u.z, kind: w.spec.kind, side: u.side, unitId: u.id });
+}
+
 export function fire(sim: Sim, u: Unit, w: WeaponState, t: Unit): void {
   u.firedAt = sim.time;
   if (w.spec.kind === 'smallarms') {

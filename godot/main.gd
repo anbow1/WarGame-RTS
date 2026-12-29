@@ -40,6 +40,7 @@ func _ready() -> void:
 	if _args.has("check") and not get_tree().root.has_node("Check"): var c := Check.new(); c.name = "Check"; c.args = _args; get_tree().root.add_child.call_deferred(c)
 	Settings.testing = not _args.is_empty(); Settings.read(); Settings.show_full(); Settings.pace(false)
 	if _args.has("quality"): Settings.level(int(_args.quality))
+	for o: Array in Settings.OPTIONS: if _args.has(o[0]): Settings.change(o[0], str_to_var(_args[o[0]]))
 	menu = Menu.new(); add_child(menu); menu.chosen.connect(_begin); menu.asks.connect(func(c: Dictionary) -> void: rules.send(c))
 	add_child(battle); add_child(rules)
 	rules.hello.connect(func(info: Dictionary) -> void:
@@ -101,7 +102,7 @@ func _build(header: Dictionary, data: PackedByteArray) -> void:
 	hud = Hud.new(); hud.game = self; hand = Commander.new(); hand.setup(self); hud.hand = hand; crew = Crew.new(); crew.setup(self); add_child(hand); add_child(crew); add_child(hud); hud.setup(start.shop); hud.seat(crew)
 	hud.to_menu.connect(go_on); hud.shop.bought.connect(func(id: String) -> void: rules.send({"k": "buy", "pkg": id}))
 	for line: String in start.news: hud.news(line)
-	weather.effects = effects; weather.camera = camera; weather.sounds = sounds; rules.send({"k": "pause", "on": false}); menu.queue_free(); menu = null; apply()
+	weather.land = land; weather.effects = effects; weather.camera = camera; weather.sounds = sounds; rules.send({"k": "pause", "on": false}); menu.queue_free(); menu = null; apply()
 	if measure: _measure()
 	if _args.has("speed"): rules.send({"k": "speed", "v": float(_args.speed)})
 	print("map built in %d ms" % (Time.get_ticks_msec() - t0))
@@ -140,12 +141,15 @@ func _events(list: Array) -> void:
 			if e.text != "" and Settings.radio != "off": hud.news(e.text, at)
 			sounds.report(e.clips)
 		else: effects.event(e)
+		crew.heard(e)
 		if e.t == "shot": crew.kicked(int(e.get("unitId", -1)), String(e.get("kind", "")))
 		sounds.event(e)
 
 ## Puts a picture of Settings.LEVELS to work.
 func quality(p: Dictionary) -> void:
-	var v := get_viewport(); var sky := weather.sky; var light: int = p.light; weather.quality(light, p.fx)
+	var v := get_viewport(); var sky := weather.sky; var light: int = p.light; weather.quality(light, p.fx, p.air); land.mirror(p.mirror)
+	# only wet ground and wet paint mirror anything; water has its own way (water.gdshader)
+	var m: int = p.mirror; sky.ssr_enabled = m > 0 and float(weather.look.get("wet", 0.0)) > 0.0; sky.ssr_max_steps = [0, 32, 56, 96][m]; sky.ssr_fade_in = 0.12; sky.ssr_fade_out = 1.6; sky.ssr_depth_tolerance = 0.6; RenderingServer.environment_set_ssr_half_size(m < 3)
 	sky.ssao_enabled = light >= 1; sky.ssao_radius = 2.2; sky.ssao_intensity = 2.0; sky.ssil_enabled = light >= 2
 	sky.sdfgi_enabled = light >= 3; sky.sdfgi_use_occlusion = true; sky.sdfgi_min_cell_size = 0.8 if light < 4 else 0.5; sky.sdfgi_energy = 1.1
 	RenderingServer.gi_set_use_half_resolution(light < 4)

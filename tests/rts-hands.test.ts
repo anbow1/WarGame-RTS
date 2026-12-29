@@ -1,7 +1,7 @@
 // One machine in the player's own hands (sim/hands.ts): it obeys the rules of every other unit.
 
 import { describe, expect, it } from 'vitest';
-import { DRONE, SIM_DT } from '../src/rts/config';
+import { DRONE, SIM_DT, type UnitKey } from '../src/rts/config';
 import { COVER, GameMap } from '../src/rts/map/gameMap';
 import { muzzleHeight } from '../src/rts/sim/combat';
 import { callFire, canTake, type Controls, HANDS, type Hands, releaseControls, rounds, setControls, takeControls } from '../src/rts/sim/hands';
@@ -240,44 +240,127 @@ describe('a helicopter in the player’s hands', () => {
     expect(u.x).toBe(X + 200);
   });
 
-  it('sends a missile only at a target in sight and slow enough, and the cannon goes with the look', () => {
-    const sim = new Sim(map, 2);
-    const u = sim.spawn('ah64', 0, X, Z, EAST);
+  const hover = (seed: number, foes: [UnitKey, number, number][] = [], key: UnitKey = 'ah64') => {
+    const sim = new Sim(map, seed);
+    const u = sim.spawn(key, key === 'ah64' ? 0 : 1, X, Z, EAST);
     u.y = map.heightAt(X, Z) + 40;
-    const foe = sim.spawn('t72b3m', 1, X + 800, Z, 0);
-    foe.holdFire = true;
-    takeControls(sim, 0, u);
+    const them = foes.map(([k, x, z]) => sim.spawn(k, key === 'ah64' ? 1 : 0, X + x, Z + z, 0));
+    for (const f of them) f.holdFire = true;
+    takeControls(sim, u.side, u);
     const list = rounds(u);
-    const atgm = list.findIndex((r) => r.round.guided);
-    const gun = list.findIndex((r) => !r.round.guided);
-    const look = () => at(u, foe.x, foe.y + 1, foe.z);
+    return { sim, u, them, list, missile: 0, gun: 1, pods: 2 };
+  };
+
+  it('has guided missiles, a cannon and unguided rockets', () => {
+    for (const key of ['ah64', 'mi28'] as const) {
+      const { list, u } = hover(1, [], key);
+      expect(list.map((r) => r.round.guided)).toEqual([true, false, false]);
+      expect(list[2]!.w).toBe(u.pods);
+      expect(list[2]!.w.ammo).toBeGreaterThan(30);
+    }
+  });
+
+  it('sends a missile at the enemy under the cross, also in flight, and the cannon goes with the look', () => {
+    const { sim, u, them: [foe], list, missile, gun } = hover(2, [['t72b3m', 800, 0]]);
+    const look = () => at(u, foe!.x, foe!.y + 1, foe!.z);
     steps(sim, 2, look);
-    expect(foe.visibleTo[0]).toBe(true);
+    expect(foe!.visibleTo[0]).toBe(true);
     steps(sim, 1, () => ({ ...look(), drive: 0.5 }));
-    const left = list[atgm]!.w.ammo;
-    steps(sim, 3, () => ({ ...look(), drive: 0.5, weapon: atgm, fire: true }));
-    expect(list[atgm]!.w.ammo).toBe(left);
-    expect(crewOf(sim)!.note).toBe('ZWOLNIJ, BY ODPALIĆ');
-    steps(sim, 20, () => (foe.alive ? { ...look(), weapon: atgm, fire: true } : {}));
-    expect(list[atgm]!.w.ammo).toBeLessThan(left);
-    expect(foe.alive).toBe(false);
+    expect(u.speed).toBeGreaterThan(5);
+    expect(sim.hands!.aimed).toBe(foe!.id);
+    expect(crewOf(sim)!.note).toBe('');
+    const left = list[missile]!.w.ammo;
+    steps(sim, 1, () => ({ ...look(), drive: 0.5, weapon: missile, fire: true }));
+    expect(list[missile]!.w.ammo).toBe(left - 1);
+    steps(sim, 20, () => (foe!.alive ? { ...look(), weapon: missile, fire: true } : {}));
+    expect(foe!.alive).toBe(false);
     // with all its missiles gone it still belongs to the player
     sim.events.length = 0;
-    const kept = list[atgm]!.w.ammo;
-    list[atgm]!.w.ammo = 0;
+    list[missile]!.w.ammo = 0;
     steps(sim, 1);
     expect(said(sim)).toEqual([]);
     expect(crewOf(sim)!.note).toBe('BRAK RAKIET');
-    list[atgm]!.w.ammo = kept;
-    // nobody there: no missile leaves, the cannon does
-    const now = list[atgm]!.w.ammo;
     const shells = list[gun]!.w.ammo;
-    const empty = () => at(u, X + 300, map.heightAt(X + 300, Z + 60), Z + 60);
-    steps(sim, 2, () => ({ ...empty(), weapon: atgm, fire: true }));
-    expect(list[atgm]!.w.ammo).toBe(now);
-    expect(crewOf(sim)!.note).toBe('WSKAŻ CEL');
-    steps(sim, 2, () => ({ ...empty(), weapon: gun, fire: true }));
+    steps(sim, 2, () => ({ ...at(u, X + 300, map.heightAt(X + 300, Z + 60), Z + 60), weapon: gun, fire: true }));
     expect(list[gun]!.w.ammo).toBeLessThan(shells);
+  });
+
+  it('sends a missile at lorries and at squads too, and with no enemy there at the place under the cross', () => {
+    for (const key of ['kamaz', 'ruInf'] as UnitKey[]) {
+      const { sim, u, them: [foe], list, missile } = hover(3, [[key, 600, 0]]);
+      const before = foe!.strength();
+      steps(sim, 2, () => at(u, foe!.x, foe!.y + 1, foe!.z));
+      expect(sim.hands!.aimed).toBe(foe!.id);
+      steps(sim, 14, () => (foe!.alive ? { ...at(u, foe!.x, foe!.y + 1, foe!.z), weapon: missile, fire: true } : {}));
+      expect(list[missile]!.w.ammo).toBeLessThan(list[missile]!.w.spec.ammo);
+      expect(foe!.strength()).toBeLessThan(before);
+    }
+    for (const key of ['ah64', 'mi28'] as const) {
+      const { sim, u, list, missile } = hover(4, [], key);
+      const spot: [number, number, number] = [X + 500, map.heightAt(X + 500, Z + 40), Z + 40];
+      steps(sim, 2.5, () => at(u, ...spot));
+      expect(crewOf(sim)!.aimed).toBe(-1);
+      const booms: { x: number; z: number }[] = [];
+      let first = true;
+      steps(sim, 5, () => {
+        for (const e of sim.events) if (e.t === 'impact') booms.push(e);
+        sim.events.length = 0;
+        const fire = first;
+        first = false;
+        return { ...at(u, ...spot), weapon: missile, fire };
+      });
+      expect(list[missile]!.w.ammo).toBe(list[missile]!.w.spec.ammo - 1);
+      expect(list[missile]!.w.guiding).toBe(-1);
+      expect(booms.length).toBe(1);
+      expect(Math.hypot(booms[0]!.x - spot[0], booms[0]!.z - spot[2])).toBeLessThan(8);
+      // the sky and its own side are no targets
+      const kept = list[missile]!.w.ammo;
+      steps(sim, 4, () => ({ o: [u.x, u.y, u.z], d: [1, 1, 0], weapon: missile, fire: true }));
+      expect(list[missile]!.w.ammo).toBe(kept);
+      expect(crewOf(sim)!.note).toBe('WYCELUJ W CEL ALBO W ZIEMIĘ');
+    }
+  });
+
+  it('a missile sent at a place is kept in a save', () => {
+    const { sim, u, missile, pods, list } = hover(4);
+    const spot: [number, number, number] = [X + 700, map.heightAt(X + 700, Z), Z];
+    list[pods]!.w.ammo = 7;
+    steps(sim, 2.5, () => at(u, ...spot));
+    steps(sim, 0.5, () => ({ ...at(u, ...spot), weapon: missile, fire: true }));
+    expect(sim.projectiles.length).toBe(1);
+    const data = saveGame(sim, new AiCommander(1, 1), { seed: 2025, side: 0, factions: ['pl', 'ru'], difficulty: 1, savedAt: 0, camera: { tx: 0, tz: 0, dist: 1, yaw: 0, tilt: 1 } });
+    const back = loadGame(JSON.parse(JSON.stringify(data)), map).sim;
+    expect(back.projectiles[0]!.spot).toEqual(sim.projectiles[0]!.spot);
+    expect(back.units.get(u.id)!.pods!.ammo).toBe(7);
+    expect(back.units.get(u.id)!.weapons.length).toBe(2);
+  });
+
+  it('fires its rockets in salvos where the nose points, scattered, and leaves them alone when commanded', () => {
+    const { sim, u, them: [foe], list, pods } = hover(5, [['ruInf', 700, 0]]);
+    const before = foe!.men;
+    const falls: number[] = [];
+    steps(sim, 2.5, () => at(u, foe!.x, foe!.y, foe!.z));
+    steps(sim, 9, () => {
+      for (const e of sim.events) if (e.t === 'impact') falls.push(Math.hypot(e.x - foe!.x, e.z - foe!.z));
+      sim.events.length = 0;
+      return { ...at(u, foe!.x, foe!.y, foe!.z), weapon: pods, fire: true };
+    });
+    const shot = list[pods]!.w.spec.ammo - list[pods]!.w.ammo;
+    expect(shot).toBeGreaterThanOrEqual(12);
+    expect(shot).toBeLessThanOrEqual(32);
+    falls.sort((a, b) => a - b);
+    expect(falls[Math.floor(falls.length / 2)]).toBeLessThan(60);
+    expect(falls[falls.length - 1]).toBeGreaterThan(3);
+    expect(foe!.men).toBeLessThan(before);
+    // looking aside it does not fire before the nose is there
+    const kept = list[pods]!.w.ammo;
+    steps(sim, 0.4, () => ({ o: [u.x, u.y, u.z], d: [-1, -0.1, 0.3], weapon: pods, fire: true }));
+    expect(list[pods]!.w.ammo).toBe(kept);
+    expect(crewOf(sim)!.note).toBe('OBRÓĆ NOS W STRONĘ CELU');
+    releaseControls(sim);
+    u.weapons.forEach((w) => { w.ammo = 0; });
+    steps(sim, 3);
+    expect(u.pods!.ammo).toBe(kept);
   });
 });
 

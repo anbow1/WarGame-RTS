@@ -23,6 +23,7 @@ import type { SimEvent } from '../sim/sim';
 import {
   expSmooth, type SpringState, stanceFromHeights, stanceSamplePoints, stepSpring, suspensionBob, suspensionTargets,
 } from './stance';
+import { addWash, beginWash, blowing, endWash } from './downwash';
 import { ContactShadows } from './contactShadow';
 import { InfantryView } from './infantryView';
 import { jetGeometry, missionDroneModel, quadDroneModel, unitModel } from './unitModels';
@@ -152,6 +153,7 @@ export class UnitView {
     }
     const simStalled = time - this.lastSimTickWall > 0.12;
     this.infantry.begin(camera, shadows);
+    beginWash();
     this.blobs.begin();
     for (const u of sim.unitList) {
       const seen = u.side === this.playerSide || u.visibleTo[this.playerSide] || !u.alive;
@@ -187,6 +189,7 @@ export class UnitView {
       if (!shadows && !u.isAir && view.root.position.distanceToSquared(this.camPos) < 1.44e6) this.blobs.add(view.root, u.spec.size.w, u.spec.size.l);
     }
     this.infantry.end(sim);
+    endWash();
     this.blobs.end();
     this.updateJets(sim);
     this.updateDrones(sim, alpha, time);
@@ -253,7 +256,7 @@ export class UnitView {
     const heading = lerpAngle(u.prevHeading, u.heading, alpha);
     view.root.position.set(x, y, z);
     if (u.isAir && u.alive) {
-      this.placeHeli(u, view, heading, dt, simDt, simStalled);
+      this.placeHeli(sim, u, view, heading, dt, simDt, simStalled);
       return;
     }
     if (u.isAir && !u.alive) {
@@ -458,7 +461,7 @@ export class UnitView {
   }
 
   /** Helicopter: rotor spin-up and spin-down, bank into turns, pitch from speed and acceleration. */
-  private placeHeli(u: Unit, view: View, heading: number, dt: number, simDt: number, simStalled: boolean): void {
+  private placeHeli(sim: Sim, u: Unit, view: View, heading: number, dt: number, simDt: number, simStalled: boolean): void {
     if (view.wasHidden) {
       view.wasHidden = false;
       view.lastSpeed = u.speed;
@@ -494,7 +497,15 @@ export class UnitView {
     view.root.quaternion.setFromEuler(this.euler);
     view.rotorRate = stepRotor(view.rotorRate, rotorSpunUp(u.altitude, u.speed, u.rearmLeft), dt);
     view.rotorAngle = (view.rotorAngle + view.rotorRate * 28 * dt) % (Math.PI * 2000);
-    if (!this.animVisible(view.root.position.x, view.root.position.y, view.root.position.z, u.spec.size.l)) return;
+    const at = view.root.position;
+    const floor = Math.max(sim.map.heightAt(at.x, at.z), WATER_LEVEL_M);
+    const blow = blowing(at.y - floor) * Math.min(1, Math.max(0, (view.rotorRate - 0.4) * 1.7));
+    if (blow > 0) {
+      const far = at.distanceTo(this.camPos);
+      addWash(at.x, at.z, at.y - floor, blow, far);
+      if (simDt > 0 && far < 900) this.effects?.downwash(sim.map, at.x, at.z, blow, simDt);
+    }
+    if (!this.animVisible(at.x, at.y, at.z, u.spec.size.l)) return;
     if (view.rotor) view.rotor.rotation.y = view.rotorAngle;
     if (view.glb?.rotor) turnNode(view.glb.rotor, 'y', view.rotorAngle);
     if (view.glb?.tailRotor) turnNode(view.glb.tailRotor, view.glb.tailAxis, view.rotorAngle * (40 / 28));

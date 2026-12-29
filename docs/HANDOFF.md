@@ -52,7 +52,7 @@ Stan testów po etapie 6: 285 na 285.
 - Skrypt: `blender -b --python tools/blender/prep_bridge.py -- --preview-dir tools/blender/out`. Blender 5.3 z snap (`/snap/bin/blender`).
 - W grze: `render/bridgeView.ts`, a `WorldView.setBridgeState(index, stan)` przełącza wersję. Szare klocki zostają tylko do czasu wczytania modelu.
 - `findBridges` pomija drugi most w tym samym miejscu (wcześniej mapy miały podwójne mosty).
-- Następny krok: misja 6 albo mechanika zniszczalnego mostu do misji 7.
+- Misja 6 i zniszczalny most w misji 7 są gotowe (niżej).
 
 ## Misja 6 (stan)
 
@@ -342,6 +342,45 @@ Przy okazji balansu na trudnym poziomie:
 - Czołg: wieża idzie za wzrokiem ze zwykłą prędkością, komputer dodaje poprawkę na odległość, dalmierz (R) śledzi cel i dodaje wyprzedzenie. Śmigłowiec: nos za wzrokiem, puszczony zawisa, sam trzyma wysokość; rakieta wymaga widocznego celu i prawie zawisu. Dron rozpoznawczy: bateria 240 s (zapamiętana po oddaniu), zasięg 3 km, oznaczony cel jest znany 30 s. FPV: leci tam, gdzie się patrzy, i wybucha na tym, czego dotknie.
 - Godot: `crew.gd` (kamera, klawisze, przejęcie i powrót), `sight.gd` (celownik i stan maszyny). Enter przejmuje i oddaje, Shift + Enter bierze drona FPV. Mocne przybliżenie włącza dalsze szczegóły lasu (`main.gd reach()`). Wnętrz pojazdów nie ma, bo nie ma do nich pobranych modeli.
 - Równowaga: `tests/rts-hands-balance.test.ts` porównuje maszynę na rozkazach z idealnie celującą ręką: wyniki prawie równe. Testy: `tests/rts-hands.test.ts`, Godot `tests/crew.gd` (`only=tank|drone|heli`), zdjęcia `tests/crew_look.gd`.
+
+## Grafika w Godocie, pakiet 1: odbicia, mgła, chmury, mokre pojazdy (2026-12-29, etap K)
+
+- Zamówienie użytkownika po dwóch filmach. Kolejność: pakiet 1 (ten), potem pakiet 2 (krople na obiektywie, wstrząsy i lekkie rozmycie za sterami, podmuch śmigłowca), potem pakiet 3 (słupy z drutami i bogatsze pobocza, tylko pobrane modele). Wersji w przeglądarce to nie dotyczy.
+- Dwie nowe opcje w `settings.gd`: `air` („Chmury i mgła”) i `mirror` („Odbicia w wodzie i kałużach”), 0 do 3. Niska 0, średnia 1, wysoka 2, ultra 3.
+- Chmury: `sky.gdshader` z `#define DEEP` (promień przez chmury, w połowie rozdzielczości). Kształt bierze z `godot/clouds.bin` (robi go `tools/godot/chmury.py`, plik jest w repo; eksport ma `*.bin` w `include_filter`). Niska i odbicia w przedmiotach mają stare płaskie chmury. Ile nieba zajmują: `cover` w `weather.gd`.
+- Cienie chmur na ziemi, trawie i lesie: `cloud.gdshaderinc` (`cloud_shade`), te same chmury co na niebie, siła w `shade`. Domy i pojazdy ich nie mają.
+- Mgła z głębią (`air` od 2): `mist.gdshader`, leży na ziemi, gęstsza w dolinach i lesie, słońce rysuje w niej smugi. Liczby w `mist` w `weather.gd`. Tylko gdy kamera jest niżej niż 700 m. To sam obraz, zasady widzenia są bez zmian.
+- Rzeka: `water.gdshader` z `#define MIRROR` szuka odbicia w narysowanym już obrazie. Mokra ziemia, kałuże i pancerz korzystają z odbić silnika (SSR), włączanych tylko przy mokrej pogodzie.
+- Mokre: cały pojazd ma teraz `vehicle.gdshader` (oprócz szyb i świateł), film wody zależy od `wet_g`. Domy: `Village.soak`. Wraki i żołnierze też ciemnieją.
+- Zdjęcia do porównań: `tests/air_look.gd` (miejsca i pogoda w `shots=`), samo niebo `tests/sky_look.gd`.
+
+## Grafika w Godocie, pakiet 2: za sterami i podmuch śmigłowca (2026-12-29, etap L)
+
+- `feel.gd` (należy do `crew.gd`): drżenie silnika i terenu zależne od prędkości, wstrząs po bliskim wybuchu (`struck`, zdarzenia w `Crew.heard`), krople i ziemia na szybie, rozmycie przy szybkim obrocie i szybkim locie. Szyba to `lens.gdshader` na warstwie 0, pod panelami.
+- Wstrząsy nie zmieniają celowania: do programu zasad idzie `Crew._aim`, czyli kierunek bez drżenia (z odrzutem działa jak wcześniej). Przy celowniku kropli jest mniej.
+- Ustawienia: `lens` („Za sterami: szyba”, 0 do 3; niska 0, średnia 1, wysoka 2, ultra 3) i osobno `Settings.shake` („Za sterami: wstrząsy”: pełne, słabe, wyłączone), bo to sprawa wygody, a nie mocy karty.
+- Podmuch: śmigłowiec niżej niż 45 m (`Effects.blowing`) wzbija kurz i trawę, nad wodą i na mokrym bryzgi (`Effects.downwash`). Trawa, liście i woda wiedzą o dwóch najbliższych śmigłowcach z `wash_g` i `wash2_g` (`wash.gdshaderinc`). To sam obraz, zasady są bez zmian.
+- Śmigłowiec z ręki (prośba po próbie gracza): rakieta kierowana odpala także w locie i do każdego celu na ziemi, a gdy pod krzyżem nikogo nie ma, leci w to miejsce (`Projectile.spot`, `fireAtSpot`; Wichr idzie za krzyżem, JAGM w punkt z chwili strzału). Napis mówi zawsze, czemu nie strzela. Doszły zasobniki rakiet niekierowanych (`UnitSpec.pods`: Hydra 70 i S-8, broń nr 3): strzela z nich tylko gracz za sterami, śmigłowce dowodzone rozkazami ich nie używają, więc równowaga bitew i misji się nie zmienia.
+- Termowizja, klawisz T: w celowniku czołgu i śmigłowca oraz w kamerach dronów (ciepłe białe, ciepłe czarne, wyłączona). `Weather.heat()` podmienia otoczenie kamery (bez słońca, nieba, mgły, deszczu), shadery pojazdów, żołnierzy, wraków i ognia przy `heat_g` dają kolor, którego nic innego nie ma, a `lens.gdshader` robi z tego obraz. To sam obraz: wroga nadal widać tylko wtedy, gdy zasady go wykryły.
+- Zdjęcia: `tests/feel_look.gd` (`what=glass|wash|heat`), sama szyba na gotowym zdjęciu `tests/lens_look.gd`.
+
+## Grafika w Godocie, pakiet 3: słupy z drutami i pobocza (2026-12-29, etap M)
+
+- `src/rts/map/roadsidePlacement.ts` (wspólne dla Godota i przeglądarki, test `tests/rts-roadside.test.ts`) ustawia rzeczy przy drogach z ziarna mapy, a do Godota idą one w wiadomości z mapą (`roadside`, `wires`; protokół 7). Są to: słupy (co 46 m, po jednej stronie drogi wiejskiej), jedna linia wysokiego napięcia przez pola, latarnie na ulicach, znaki (miejscowość, pierwszeństwo, ustąp, stop, ostry zakręt, tonaż przed mostem), przystanki, barierki przy mostach, krzyże, studnie, sągi drewna przy lesie, szafy elektryczne. To sam obraz: zasady o tym nie wiedzą, więc nic nie zasłania strzałów i nie przeszkadza śmigłowcom.
+- W Godocie rysuje je `village.gd` razem z płotami i autami (`road/...` na liście modeli), więc pojazdy i wybuchy je przewracają (`Roadside.CRUSH`). Słupy linii wysokiego napięcia stoją zawsze.
+- Druty wiesza `roadside.gd`: wstęgi z `_strand` i `wire.gdshader`, obrócone do oka, z daleka nigdy cieńsze niż punkt obrazu, tylko bledsze. Słup przewrócony zrywa swoje druty: zwisają z sąsiada (`fell`, `_draw_cell`). Miejsca zaczepienia w `HOOKS`.
+- Modele: `public/models/rts/road/` (Objaverse, CC BY, autorzy w `public/models/rts/CREDITS.md`), kopiuje je `przygotuj.sh` do `godot/models/road/`.
+- Trawa: przy drogach wiejskich pas wysokiej, w połowie suchej trawy (`verge` w `grass.gdshader`).
+- Test: `tests/roadside.gd`. Zdjęcia: `tests/air_look.gd` z miejscami `road_pole.40`, `road_stop.3` i tak dalej (nazwa modelu i który z kolei).
+
+## Przeglądarka: pobocza, podmuch śmigłowca, mokre rzeczy (2026-12-29, etap N)
+
+- `render/roadsideView.ts` (`RoadsideProps`, dziedziczy po `PropField`): te same słupy i rzeczy w tych samych miejscach co w Godocie. Zasięg zależy od poziomu (`roadsideReach`), „minimalna” zostawia tylko słupy, linię wysokiego napięcia, latarnie i przystanki. Druty to jeden kawałek siatki na pole 700 m, a po przewróceniu słupa rysuje się od nowa tylko jego pole.
+- `PropModel` ma nowe pola: `distance`, `own` (model stoi na swoim środku), `shift`, `upright`; `crushRadius: 0` znaczy, że rzecz się nie przewraca.
+- `render/downwash.ts`: siła podmuchu od wysokości i dwa najbliższe śmigłowce dla trawy (`uWash`). Cząstki robi `Effects.downwash`: kurz, a nad wodą i mokrą ziemią pył wodny.
+- `render/wetLook.ts` (`soak`): gdy pogoda jest mokra, każdy pobrany model dostaje ciemniejszy kolor i warstwę wody. Wywołuje go `cloneMaterials` w `glbModels.ts`. Żołnierze tylko ciemnieją. W suchą pogodę materiały są bez zmian.
+- Trawa: wysoki pas przy drogach wiejskich (`verge` w `grassView.ts`), na poziomach, które mają trawę.
+- Testy: `rts-roadside.test.ts`, `rts-roadside-view.test.ts`.
 
 ## Bazy w potyczce (2026-12-28, etap I)
 

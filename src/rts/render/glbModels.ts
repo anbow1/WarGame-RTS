@@ -26,6 +26,7 @@
 // Textures may be KTX2 (KHR_texture_basisu) and meshes meshopt-compressed.
 
 import * as THREE from 'three';
+import { soak } from './wetLook';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -328,6 +329,7 @@ function cloneMaterials(root: THREE.Object3D): THREE.Material[] {
     let c = cloned.get(m);
     if (!c) {
       c = m.clone();
+      soak(c);
       cloned.set(m, c);
     }
     return c;
@@ -661,6 +663,7 @@ export function cloneTrackMaterials(root: THREE.Object3D): THREE.Texture[] {
     const hit = clonedMats.get(m);
     if (hit) return hit;
     const c = m.clone();
+    soak(c);
     const std = c as THREE.MeshStandardMaterial;
     if (std.map) {
       let tex = clonedTexs.get(std.map);
