@@ -10,6 +10,7 @@ import { type HouseHit, HouseHits } from '../map/houseHits';
 import { WRECKED_HEIGHT_SCALE } from '../sim/garrison';
 import type { Sim } from '../sim/sim';
 import { type BridgeState, BridgeView, loadBridgeTemplate } from './bridgeView';
+import type { HouseStuff } from '../map/housePlacement';
 import { buildGlbBuildings, buildingCell, type BuildingInstanceRef, type BuildingLook, gableRoof, paintGeometry } from './buildingModels';
 import { BushView } from './bushView';
 import { FOLIAGE } from './foliageShader';
@@ -45,9 +46,9 @@ export class WorldView {
   private readonly lastBlow = new Map<number, HouseHit>();
   private readonly sites = new Map<number, RuinSite>();
   /** called when a building gives way during play (not for ruins of a loaded save) */
-  onCollapse: ((x: number, z: number) => void) | null = null;
+  onCollapse: ((x: number, z: number, stuff: HouseStuff) => void) | null = null;
   /** called when its mass comes down: at once for a house that is not seen falling */
-  onRubble: ((x: number, y: number, z: number, w: number, d: number, h: number) => void) | null = null;
+  onRubble: ((x: number, y: number, z: number, w: number, d: number, h: number, stuff: HouseStuff) => void) | null = null;
   private ruinsSynced = false;
   private readonly depotViews = new Map<string, { root: THREE.Group; intact: THREE.Object3D | null; destroyed: THREE.Object3D | null }>();
 
@@ -122,8 +123,9 @@ export class WorldView {
       const b = this.map.buildings[bi]!;
       const cell = this.houseCells.get(buildingCell(b.x, b.z));
       if (cell) wreckHouse(cell, bi);
-      const rubble = () => this.onRubble?.(b.x, this.map.heightAt(b.x, b.z), b.z, b.w, b.d, b.h);
       const site = this.ruins.ready ? this.lift(bi) : null;
+      const stuff = site?.stuff ?? 'brick';
+      const rubble = () => this.onRubble?.(b.x, this.map.heightAt(b.x, b.z), b.z, b.w, b.d, b.h, stuff);
       let falls = false;
       if (site) {
         const key = this.ruinKey(bi);
@@ -136,7 +138,7 @@ export class WorldView {
         if (!falls) this.ruins.addRubble(key, site);
       } else for (const ref of this.glbRefs[bi] ?? []) flatten(ref, WRECKED_HEIGHT_SCALE);
       if (!this.ruinsSynced) continue;
-      this.onCollapse?.(b.x, b.z);
+      this.onCollapse?.(b.x, b.z, stuff);
       if (!falls) rubble();
     }
     this.ruinsSynced = true;
@@ -182,7 +184,7 @@ export class WorldView {
     box.min.multiply(scale);
     box.max.multiply(scale);
     const site: RuinSite = {
-      index: bi, building: this.map.buildings[bi]!, x: first.x, y: first.y, z: first.z, yaw: first.yaw, scale, parts, height: box.max.y,
+      index: bi, building: this.map.buildings[bi]!, x: first.x, y: first.y, z: first.z, yaw: first.yaw, scale, parts, height: box.max.y, stuff: parts[0]!.material.userData.stuff ?? 'brick',
       box: { minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z, tall: Math.max(2.5, box.max.y) },
     };
     this.sites.set(bi, site);

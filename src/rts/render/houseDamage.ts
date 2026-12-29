@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { breakUp, type Hole, holeRadius, type HouseFall, pierce, stepFall } from '../map/houseFall';
 import type { HouseHit, HouseHurt } from '../map/houseHits';
+import type { HouseStuff } from '../map/housePlacement';
 import { BREAK_GLSL, ruinHeight, type RuinSite, type RuinView } from './ruinView';
 import type { QualityPreset } from './textureBudget';
 import { soak } from './wetLook';
@@ -18,32 +19,40 @@ export interface HouseDetail {
   wounded: number;
   /** houses falling at the same time; more than that turn into ruins at once */
   falls: number;
+  /** flames in one wooden house */
+  fires: number;
   /** bricks and laths in the air and on the ground */
   bits: number;
 }
 
 export function houseDetail(preset: QualityPreset): HouseDetail {
   return {
-    ultra: { pieces: 4, holes: 10, wounded: 70, falls: 8, bits: 260 },
-    high: { pieces: 3, holes: 8, wounded: 40, falls: 5, bits: 130 },
-    low: { pieces: 3, holes: 5, wounded: 18, falls: 3, bits: 60 },
-    minimal: { pieces: 2, holes: 3, wounded: 8, falls: 2, bits: 0 },
+    ultra: { pieces: 4, holes: 10, wounded: 70, falls: 8, fires: 3, bits: 260 },
+    high: { pieces: 3, holes: 8, wounded: 40, falls: 5, fires: 2, bits: 130 },
+    low: { pieces: 3, holes: 5, wounded: 18, falls: 3, fires: 1, bits: 60 },
+    minimal: { pieces: 2, holes: 3, wounded: 8, falls: 2, fires: 1, bits: 0 },
   }[preset];
 }
 
 /** Smoke, dust and flashes that go with it (effects.ts). */
 export interface HouseFx {
+  /** the clock that `until` is reckoned by */
+  readonly clock: number;
   /** plaster and dust out of a wall that was struck, away along (ox, oz) */
   houseStruck(x: number, y: number, z: number, ox: number, oz: number, size: number): void;
   /** a struck house that smokes, or burns; put out by setting `until` to 0 */
   houseSmoke(x: number, y: number, z: number, flames: boolean): { until: number };
+  /** flames in a hole of a wooden house, or in what is left of it */
+  houseFire(x: number, y: number, z: number, scale: number, seconds: number): { until: number };
+  /** a flame that comes through its roof */
+  roofFlame(x: number, y: number, z: number): void;
   /** the last blow: flash and dust out of the windows, mostly along (ox, oz) */
-  houseBlown(x: number, y: number, z: number, w: number, d: number, h: number, ox: number, oz: number): void;
+  houseBlown(x: number, y: number, z: number, w: number, d: number, h: number, ox: number, oz: number, stuff: HouseStuff): void;
   /** dust from a piece on its way down */
-  houseTrail(x: number, y: number, z: number, size: number): void;
+  houseTrail(x: number, y: number, z: number, size: number, stuff: HouseStuff): void;
 }
 
-const HURT_HEAD = (holes: number) => /* glsl */ `
+const HURT_HEAD = (holes: number, wood: boolean) => /* glsl */ `${wood ? '\n  uniform float uBurnt;\n  uniform float uEmber;' : ''}
   uniform vec4 uHoles[${holes}];
   uniform float uWorn;
   varying vec3 vRuin;
@@ -54,14 +63,23 @@ const HURT_HEAD = (holes: number) => /* glsl */ `
     return mix(mix(hurtHash(i), hurtHash(i + vec2(1.0, 0.0)), f.x), mix(hurtHash(i + vec2(0.0, 1.0)), hurtHash(i + vec2(1.0, 1.0)), f.x), f.y);
   }`;
 
-const HURT_HOLES = (holes: number) => /* glsl */ `#include <clipping_planes_fragment>
-  float hurtBare = 0.0, hurtSoot = 0.0;
+/** The fire of a wooden house eats its way along the boards from every hole, faster up than down. */
+const WOOD_FRONT = /* glsl */ `
+      if (h.w > 0.0) {
+        float far = length(vec3(d.x, max(d.y, 0.0) * 0.5 - min(d.y, 0.0) * 1.5, d.z)) + (hurtNoise(face * vec2(1.7, 0.6) + h.xy) - 0.5) * 2.2 + (hurtNoise(face * vec2(6.0, 11.0)) - 0.5) * 0.7;
+        hurtChar = max(hurtChar, 1.0 - smoothstep(front - 1.3, front, far));
+        hurtHot = max(hurtHot, smoothstep(front - 0.5, front - 0.12, far) * (1.0 - smoothstep(front - 0.12, front + 0.04, far)));
+        if (far < front - 3.2 && board > 0.66 && vRuin.y > 0.7) discard;
+      }`;
+
+const HURT_HOLES = (holes: number, wood: boolean) => /* glsl */ `#include <clipping_planes_fragment>
+  float hurtBare = 0.0, hurtSoot = 0.0, hurtChar = 0.0, hurtHot = 0.0;
   {
     vec2 face = vec2(vRuin.x + vRuin.z, vRuin.y);
-    float rag = hurtNoise(face * 2.3) * 0.6 + hurtNoise(face * 6.1) * 0.4 - 0.5;
+    float rag = hurtNoise(face * 2.3) * 0.6 + hurtNoise(face * 6.1) * 0.4 - 0.5;${wood ? '\n    float front = uBurnt * 9.0;\n    float board = hurtNoise(vec2(face.x * 0.45, floor(vRuin.y / 0.24) * 3.7));' : ''}
     for (int i = 0; i < ${holes}; i++) {
       vec4 h = uHoles[i];
-      vec3 d = vRuin - h.xyz;
+      vec3 d = vRuin - h.xyz;${wood ? WOOD_FRONT : ''}
       float l = length(d) / max(h.w, 0.01);
       if (h.w <= 0.0 || l > 7.0) continue;
       float edge = l + rag * 0.75;
@@ -73,17 +91,28 @@ const HURT_HOLES = (holes: number) => /* glsl */ `#include <clipping_planes_frag
       float side = length(d.xz) / (h.w * (1.8 + 0.16 * max(d.y, 0.0)));
       hurtSoot = max(hurtSoot, exp(-side * side - up * up * 1.4 - under * under) * (0.85 + 0.5 * hurtNoise(face * vec2(1.6, 0.4) + 31.0)));
     }
-    hurtSoot = clamp(max(hurtSoot, uWorn * 0.36 * smoothstep(0.45, 0.95, hurtNoise(face * vec2(1.3, 0.13) + 17.0))), 0.0, 1.0);
+    hurtSoot = clamp(max(max(hurtSoot, hurtChar), uWorn * 0.36 * smoothstep(0.45, 0.95, hurtNoise(face * vec2(1.3, 0.13) + 17.0))), 0.0, 1.0);
   }`;
 
-const HURT_COLOUR = /* glsl */ `#include <map_fragment>
+const HURT_COLOUR = (wood: boolean) => /* glsl */ `#include <map_fragment>
   {
     vec2 face = vec2(vRuin.x + vRuin.z, vRuin.y);
-    vec3 brick = mix(vec3(0.17, 0.07, 0.045), vec3(0.24, 0.2, 0.165), hurtNoise(face * 1.7 + 5.0)) * (0.6 + 0.6 * hurtNoise(face * 9.0));
+    vec3 brick = ${wood ? 'mix(vec3(0.34, 0.23, 0.13), vec3(0.13, 0.085, 0.05), hurtNoise(face * vec2(1.0, 11.0)))' : 'mix(vec3(0.17, 0.07, 0.045), vec3(0.24, 0.2, 0.165), hurtNoise(face * 1.7 + 5.0))'} * (0.6 + 0.6 * hurtNoise(face * 9.0));
     diffuseColor.rgb = mix(diffuseColor.rgb * (1.0 - 0.22 * uWorn), brick, hurtBare * 0.85);
     // under its roof the inside is dark
     if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.035, 0.03, 0.026);
-    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.026, 0.023), hurtSoot * 0.92);
+    vec3 coal = vec3(0.03, 0.026, 0.023);${wood ? `
+    // charred boards keep their grain, with grey ash on them here and there
+    coal = mix(coal, vec3(0.012, 0.01, 0.009) + vec3(0.3, 0.27, 0.25) * dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2)) * (0.25 + 0.75 * hurtNoise(face * vec2(1.4, 9.0) + 23.0)) + vec3(0.1, 0.095, 0.09) * smoothstep(0.6, 0.85, hurtNoise(face * 0.9 + 41.0)) * hurtNoise(face * vec2(7.0, 3.0)), hurtChar);` : ''}
+    diffuseColor.rgb = mix(diffuseColor.rgb, coal, hurtSoot * 0.92);
+  }`;
+
+/** The rim of the fire glows, and cracks in the charred wood behind it. */
+const HURT_EMBERS = /* glsl */ `#include <emissivemap_fragment>
+  {
+    vec2 face = vec2(vRuin.x + vRuin.z, vRuin.y);
+    float crack = (1.0 - smoothstep(0.0, 0.07, abs(hurtNoise(face * vec2(2.2, 7.0) + 7.0) - 0.5))) * smoothstep(0.5, 0.75, hurtNoise(face * 0.55 + 2.0)) * hurtChar;
+    totalEmissiveRadiance += vec3(1.0, 0.17, 0.02) * uEmber * (hurtHot * 1.3 * smoothstep(0.25, 0.7, hurtNoise(face * 1.3 + 11.0)) * smoothstep(0.2, 0.75, hurtNoise(face * vec2(5.0, 13.0) + 5.0)) + crack * 0.4) * (0.3 + 0.9 * hurtNoise(face * 2.2));
   }`;
 
 const OWN_METRES = /* glsl */ `#include <begin_vertex>
@@ -102,9 +131,9 @@ const PIECE_CUT = /* glsl */ `#include <clipping_planes_fragment>
     if (any(greaterThan(abs(cell - vPiece), vec3(0.5))) || vRuin.y < ruinCut()) discard;
   }`;
 
-const PIECE_COLOUR = /* glsl */ `#include <map_fragment>
+const PIECE_COLOUR = (wood: boolean) => /* glsl */ `#include <map_fragment>
   if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.20, 0.17, 0.14) * (0.65 + 0.6 * ruinNoise(vRuin.xz * 0.7 + vRuin.y * 0.9));
-  else diffuseColor.rgb *= 0.85;`;
+  else diffuseColor.rgb *= ${wood ? '0.12 + 0.5 * smoothstep(0.35, 0.8, ruinNoise(vRuin.xz * 0.6 + vRuin.y * 0.7))' : '0.85'};`;
 
 const PIECE_GLOW = /* glsl */ `#include <emissivemap_fragment>
   if (!gl_FrontFacing) totalEmissiveRadiance += vec3(1.0, 0.36, 0.09) * uGlow * 0.7;`;
@@ -113,8 +142,13 @@ interface Wound {
   site: RuinSite;
   holes: Hole[];
   meshes: THREE.Mesh[];
-  uniforms: { uHoles: { value: THREE.Vector4[] }; uWorn: { value: number } };
+  uniforms: { uHoles: { value: THREE.Vector4[] }; uWorn: { value: number }; uBurnt: { value: number }; uEmber: { value: number } };
   smoke: { until: number } | null;
+  /** of a wooden house: how far the fire has come and how far it will, how hot it is, its flames */
+  burnt: number;
+  aim: number;
+  ember: number;
+  fires: { until: number }[];
 }
 
 interface Falling {
@@ -199,7 +233,7 @@ export class HouseDamage {
       const ox = (at.x - site.x) / far;
       const oz = (at.z - site.z) / far;
       this.fx?.houseStruck(at.x, at.y, at.z, ox, oz, size);
-      this.throwBits(at.x + ox * 0.3, at.y, at.z + oz * 0.3, ox, oz, 1 + size * 3, 3 + 3 * Math.min(3, size), 0.8);
+      this.throwBits(at.x + ox * 0.3, at.y, at.z + oz * 0.3, ox, oz, 1 + size * 3, 3 + 3 * Math.min(3, size), 0.8, site.stuff);
     }
     w.uniforms.uWorn.value = 1 - hurt.hp;
     w.uniforms.uHoles.value.forEach((v, i) => {
@@ -207,6 +241,10 @@ export class HouseDamage {
       if (h) v.set(h.x, h.y, h.z, h.r);
       else v.set(0, 0, 0, 0);
     });
+    if (site.stuff === 'wood') {
+      this.catchFire(w, hurt.hp, old);
+      return;
+    }
     // a badly hit house smokes from its largest hole, and burns when it is nearly gone
     if (hurt.hp >= 0.62 || w.holes.length === 0 || !this.fx) return;
     const most = w.holes.reduce((a, b) => (b.r > a.r ? b : a));
@@ -218,6 +256,39 @@ export class HouseDamage {
     w.smoke = this.fx.houseSmoke(at.x - ((at.x - site.x) / off) * deep, at.y - 1.6, at.z - ((at.z - site.z) / off) * deep, hurt.hp < 0.3);
   }
 
+  /** Wood burns after the first good hit. It costs the house nothing: how long it stands is for the rules to say. */
+  private catchFire(w: Wound, hp: number, old: boolean): void {
+    if (hp >= 0.85 || w.holes.length === 0 || !this.fx) return;
+    w.aim = Math.max(w.aim, Math.min(0.8, Math.max(0.15, (1 - hp) * 0.95)));
+    if (old) [w.burnt, w.ember] = [w.aim, 0.5];
+    w.fires = w.fires.filter((f) => f.until > this.burnClock);
+    for (const f of w.fires) f.until = Math.max(f.until, this.burnClock + 60);
+    const most = [...w.holes].sort((a, b) => b.r - a.r).slice(0, Math.min(this.detail.fires, Math.ceil((1 - hp) * 3.5)));
+    for (const h of most.slice(w.fires.length)) {
+      const at = toWorld(w.site, h.x, h.y - 1, h.z);
+      w.fires.push(this.fx.houseFire(at.x, at.y, at.z, hp < 0.5 ? 0.75 : 0.55, 110 + Math.random() * 70));
+    }
+  }
+
+  private burnOn(dt: number): void {
+    for (const w of this.wounds.values()) {
+      if (w.aim === 0) continue;
+      const hot = w.fires.some((f) => f.until > this.burnClock);
+      w.burnt = Math.min(w.aim, w.burnt + dt * 0.014);
+      w.ember = hot ? Math.min(1, w.ember + dt * 0.5) : Math.max(0, w.ember - dt * 0.012);
+      w.uniforms.uBurnt.value = w.burnt;
+      w.uniforms.uEmber.value = w.ember * (0.95 + 0.2 * Math.sin(this.time * 2.3 + w.site.index) + 0.3 * Math.sin(this.time * 5.1));
+      if (!hot || w.burnt < 0.2 || Math.random() > dt * 9 * w.burnt) continue;
+      const { box } = w.site;
+      const at = toWorld(w.site, (box.minX + box.maxX) / 2 + (Math.random() - 0.5) * 0.64 * (box.maxX - box.minX), box.tall * (0.55 + Math.random() * 0.3), (box.minZ + box.maxZ) / 2 + (Math.random() - 0.5) * 0.64 * (box.maxZ - box.minZ));
+      this.fx?.roofFlame(at.x, at.y, at.z);
+    }
+  }
+
+  private get burnClock(): number {
+    return this.fx?.clock ?? 0;
+  }
+
   /** The house gives way: false when too many fall already and it should turn into a ruin at once. */
   fall(site: RuinSite, group: THREE.Object3D, hit: HouseHit | undefined, land: () => void): boolean {
     const w = this.wounds.get(site.index);
@@ -227,13 +298,14 @@ export class HouseDamage {
         (m.material as THREE.Material).dispose();
       }
       if (w.smoke) w.smoke.until = 0;
+      for (const f of w.fires) f.until = 0;
       this.wounds.delete(site.index);
     }
     if (this.falling.length >= this.detail.falls) return false;
     const { box, building: b } = site;
     const from = hit ? toOwn(site, hit[0], hit[1], hit[2]) : null;
     const side = from ? { x: from.x - (box.minX + box.maxX) / 2, z: from.z - (box.minZ + box.maxZ) / 2 } : { x: 0, z: 0 };
-    const fall = breakUp(box, side, this.detail.pieces, Math.random);
+    const fall = breakUp(box, side, this.detail.pieces, Math.random, site.stuff === 'fuel');
     const glow = { value: 0 };
     const cells = new THREE.InstancedBufferAttribute(new Float32Array(fall.pieces.flatMap((p) => [p.i, p.j, p.k])), 3);
     const reach = Math.hypot(box.maxX - box.minX, box.maxZ - box.minZ) + box.tall;
@@ -261,8 +333,8 @@ export class HouseDamage {
     this.place(f);
     const far = Math.hypot(side.x, side.z);
     const out = far > 0.5 ? toWorld(site, side.x / far, 0, side.z / far).sub(_v.set(site.x, site.y, site.z)) : new THREE.Vector3();
-    this.fx?.houseBlown(b.x, site.y, b.z, b.w, b.d, box.tall, out.x, out.z);
-    this.throwBits(b.x + out.x * b.w * 0.3, site.y + box.tall * 0.4, b.z + out.z * b.d * 0.3, out.x, out.z, 14 + box.tall, 10, Math.min(b.w, b.d) * 0.4);
+    this.fx?.houseBlown(b.x, site.y, b.z, b.w, b.d, box.tall, out.x, out.z, site.stuff);
+    this.throwBits(b.x + out.x * b.w * 0.3, site.y + box.tall * 0.4, b.z + out.z * b.d * 0.3, out.x, out.z, 14 + box.tall, 10, Math.min(b.w, b.d) * 0.4, site.stuff);
     return true;
   }
 
@@ -271,6 +343,7 @@ export class HouseDamage {
     if (dt <= 0) return;
     this.time += dt;
     this.moveBits(dt);
+    this.burnOn(dt);
     for (let i = this.falling.length - 1; i >= 0; i--) {
       const f = this.falling[i]!;
       const more = stepFall(f.fall, Math.min(dt, 0.25));
@@ -280,7 +353,7 @@ export class HouseDamage {
         // the rubble lies there when the dust that hides it goes up
         f.land();
         f.land = null;
-        this.throwBits(f.site.x, f.site.y + 1, f.site.z, 0, 0, 8 + f.site.box.tall * 0.5, 6, f.site.building.w * 0.4);
+        this.throwBits(f.site.x, f.site.y + 1, f.site.z, 0, 0, 8 + f.site.box.tall * 0.5, 6, f.site.building.w * 0.4, f.site.stuff);
       }
       if (more) {
         this.place(f);
@@ -288,7 +361,7 @@ export class HouseDamage {
           const p = f.fall.pieces[Math.floor(Math.random() * f.fall.pieces.length)]!;
           if (p.down < 0 && f.fall.age > p.wait) {
             const at = toWorld(f.site, p.px, p.py, p.pz);
-            this.fx.houseTrail(at.x, at.y, at.z, p.reach);
+            this.fx.houseTrail(at.x, at.y, at.z, p.reach, f.site.stuff);
           }
         }
         continue;
@@ -313,7 +386,7 @@ export class HouseDamage {
     const seen = new Set<string>();
     for (const p of parts) {
       const m = p.material as THREE.MeshStandardMaterial;
-      const kind = [m.type, m.map && 1, m.normalMap && 1, m.roughnessMap && 1, m.metalnessMap && 1, m.aoMap && 1, m.emissiveMap && 1, m.alphaTest > 0, m.transparent, m.vertexColors, ...Object.keys(p.geometry.attributes).sort()].join();
+      const kind = [m.userData.stuff === 'wood', m.userData.stuff === 'fuel', m.type, m.map && 1, m.normalMap && 1, m.roughnessMap && 1, m.metalnessMap && 1, m.aoMap && 1, m.emissiveMap && 1, m.alphaTest > 0, m.transparent, m.vertexColors, ...Object.keys(p.geometry.attributes).sort()].join();
       if (seen.has(kind)) continue;
       seen.add(kind);
       const one = new THREE.Vector3(1, 1, 1);
@@ -324,7 +397,7 @@ export class HouseDamage {
       g.setAttribute('aPiece', new THREE.InstancedBufferAttribute(new Float32Array(3), 3));
       this.samples.add(
         new THREE.Mesh(p.geometry, this.ruins.brokenMaterial(p.material, 8).colour),
-        new THREE.Mesh(p.geometry, this.hurtMaterial(p.material, { uHoles: { value: this.noHoles() }, uWorn: { value: 0 } })),
+        new THREE.Mesh(p.geometry, this.hurtMaterial(p.material, { uHoles: { value: this.noHoles() }, uWorn: { value: 0 }, uBurnt: { value: 0 }, uEmber: { value: 0 } })),
         new THREE.InstancedMesh(g, pieceMaterial(p.material.clone(), flat, true), 1),
       );
     }
@@ -336,7 +409,7 @@ export class HouseDamage {
   }
 
   private lift(site: RuinSite, group: THREE.Object3D): Wound {
-    const uniforms: Wound['uniforms'] = { uHoles: { value: this.noHoles() }, uWorn: { value: 0 } };
+    const uniforms: Wound['uniforms'] = { uHoles: { value: this.noHoles() }, uWorn: { value: 0 }, uBurnt: { value: 0 }, uEmber: { value: 0 } };
     const meshes = site.parts.map((p) => {
       const mesh = new THREE.Mesh(p.geometry, this.hurtMaterial(p.material, uniforms));
       mesh.matrixAutoUpdate = false;
@@ -346,21 +419,23 @@ export class HouseDamage {
       group.add(mesh);
       return mesh;
     });
-    return { site, holes: [], meshes, uniforms, smoke: null };
+    return { site, holes: [], meshes, uniforms, smoke: null, burnt: 0, aim: 0, ember: 0, fires: [] };
   }
 
   private hurtMaterial(src: THREE.Material, uniforms: Wound['uniforms']): THREE.Material {
     const n = this.detail.holes;
+    const wood = src.userData.stuff === 'wood';
     const m = src.clone();
     m.side = THREE.DoubleSide;
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = `varying vec3 vRuin;\n${shader.vertexShader.replace('#include <begin_vertex>', OWN_METRES)}`;
-      shader.fragmentShader = `${HURT_HEAD(n)}\n${shader.fragmentShader}`
-        .replace('#include <clipping_planes_fragment>', HURT_HOLES(n))
-        .replace('#include <map_fragment>', HURT_COLOUR);
+      shader.fragmentShader = `${HURT_HEAD(n, wood)}\n${shader.fragmentShader}`
+        .replace('#include <clipping_planes_fragment>', HURT_HOLES(n, wood))
+        .replace('#include <map_fragment>', HURT_COLOUR(wood));
+      if (wood) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', HURT_EMBERS);
     };
-    m.customProgramCacheKey = () => `house-hurt${n}`;
+    m.customProgramCacheKey = () => `house-hurt${n}${wood ? '-wood' : ''}`;
     soak(m);
     return m;
   }
@@ -404,7 +479,7 @@ export class HouseDamage {
   }
 
   // ------------------------------------------------------------- bricks and laths
-  private throwBits(x: number, y: number, z: number, ox: number, oz: number, n: number, fast: number, wide: number): void {
+  private throwBits(x: number, y: number, z: number, ox: number, oz: number, n: number, fast: number, wide: number, stuff: HouseStuff): void {
     const most = this.detail.bits;
     const src = this.ruins.piece('slab');
     if (most === 0 || !src) return;
@@ -426,7 +501,7 @@ export class HouseDamage {
       const speed = fast * (0.35 + Math.random() * 0.75);
       const kind = Math.random();
       const g = 0.8 + Math.random() * 1.1;
-      const size: Bit['size'] = kind < 0.3 ? [0.1, 0.13, 0.7 + Math.random() * 1.5] : kind < 0.75 ? [0.24 * g, 0.2 * g, 0.32 * g] : [0.12 * g, 0.4 * g, 0.5 * g];
+      const size: Bit['size'] = stuff === 'wood' ? [0.05, 0.1 + Math.random() * 0.14, 0.6 + Math.random() * 2.2] : stuff === 'fuel' ? [0.05, 0.6 * g * Math.random() + 0.2, 0.7 * g] : kind < 0.3 ? [0.1, 0.13, 0.7 + Math.random() * 1.5] : kind < 0.75 ? [0.24 * g, 0.2 * g, 0.32 * g] : [0.12 * g, 0.4 * g, 0.5 * g];
       const i = this.nextBit;
       this.nextBit = (i + 1) % most;
       if (!this.flying[i]) this.alive++;
@@ -435,7 +510,7 @@ export class HouseDamage {
         vx: (ox * 1.3 + Math.cos(a) * own) * speed, vy: (0.1 + Math.random() * 0.8) * fast, vz: (oz * 1.3 + Math.sin(a) * own) * speed,
         rx: Math.random() * 6, ry: Math.random() * 6, rz: 0, spin: 3 + Math.random() * 7, size, until: this.time + 12 + Math.random() * 10, rest: false,
       };
-      this.bits.setColorAt(i, _c.set(kind < 0.3 ? 0x77604a : kind < 0.75 ? 0xa06a52 : 0xb9b3a8).multiplyScalar(0.7 + Math.random() * 0.5));
+      this.bits.setColorAt(i, _c.set(stuff === 'wood' ? (kind < 0.6 ? 0x9a8064 : 0x3a3632) : stuff === 'fuel' ? (kind < 0.7 ? 0x8a8480 : 0x3a3633) : kind < 0.3 ? 0x77604a : kind < 0.75 ? 0xa06a52 : 0xb9b3a8).multiplyScalar(0.7 + Math.random() * 0.5));
     }
     this.bits.instanceColor!.needsUpdate = true;
   }
@@ -484,14 +559,15 @@ export class HouseDamage {
 }
 
 function pieceMaterial(m: THREE.Material, uniforms: Record<string, THREE.IUniform>, colour: boolean): THREE.Material {
+  const wood = m.userData.stuff === 'wood' || m.userData.stuff === 'fuel';
   m.side = THREE.DoubleSide;
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = `attribute vec3 aPiece;\nuniform vec3 uScale;\nuniform vec2 uSeed;\nvarying vec3 vRuin;\nvarying vec2 vRuinSeed;\nvarying vec3 vPiece;\n${shader.vertexShader.replace('#include <begin_vertex>', PIECE_VERTEX)}`;
     shader.fragmentShader = `${BREAK_GLSL}\nuniform vec3 uLow;\nuniform vec3 uCell;\nuniform vec3 uGrid;\nuniform float uGlow;\nvarying vec3 vPiece;\n${shader.fragmentShader}`.replace('#include <clipping_planes_fragment>', PIECE_CUT);
-    if (colour) shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', PIECE_COLOUR).replace('#include <emissivemap_fragment>', PIECE_GLOW);
+    if (colour) shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', PIECE_COLOUR(wood)).replace('#include <emissivemap_fragment>', PIECE_GLOW);
   };
-  m.customProgramCacheKey = () => (colour ? 'house-piece' : 'house-piece-depth');
+  m.customProgramCacheKey = () => (colour ? `house-piece${wood ? '-wood' : ''}` : 'house-piece-depth');
   if (colour) soak(m);
   return m;
 }

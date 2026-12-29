@@ -10,7 +10,7 @@ mkdir -p $G/models/buildings $G/models/farm $G/models/cars $G/models/ruins
 cp public/models/rts/farm/*.glb $G/models/farm/
 cp public/models/rts/cars/*.glb $G/models/cars/
 cp public/models/rts/ruins/*.glb $G/models/ruins/
-B=public/models/rts/buildings; cp $B/pl_set.glb $B/church_pl.glb $G/models/buildings/
+B=public/models/rts/buildings; cp $B/pl_set.glb $B/church_pl.glb $B/wood.glb $G/models/buildings/
 # of these sets the maps use only a few houses (HOUSE_CATALOG in src/rts/most/map.ts)
 python3 tools/godot/domy.py $B/rural.glb $G/models/buildings/rural.glb rural_04
 python3 tools/godot/domy.py $B/brown.glb $G/models/buildings/brown.glb brown_09 brown_17 brown_24 brown_25 brown_26 brown_27 brown_28

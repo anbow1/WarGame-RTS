@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { isAllowedBuilding } from '../src/rts/map/housePlacement';
+import { houseStuff, isAllowedBuilding } from '../src/rts/map/housePlacement';
 import { CRATER_BOWL, craterGeometry, craterWidth } from '../src/rts/render/decals';
 import { windShare } from '../src/rts/render/effects';
 import { stampBare } from '../src/rts/render/grassView';
@@ -24,10 +24,25 @@ describe('ruins', () => {
     expect(ruinHeaps('low')).toBeGreaterThan(ruinHeaps('minimal'));
   });
 
+  it('are made of what the house was: charred beams of a wooden one, the fallen roof of a filling station', () => {
+    const b = { w: 9, d: 14 };
+    const brick = ruinLayout(b, 6, 7, 3);
+    expect(ruinLayout(b, 6, 7, 3, 'brick')).toEqual(brick);
+    const wood = ruinLayout(b, 6, 7, 3, 'wood');
+    const heap = (list: typeof brick) => list.find((p) => p.kind === 'heap')!;
+    expect(heap(wood).shade).toBeLessThan(heap(brick).shade * 0.6);
+    expect(heap(wood).sy).toBeLessThan(heap(brick).sy);
+    expect(wood.some((p) => p.kind === 'frame' || p.kind === 'posts')).toBe(true);
+    const fuel = ruinLayout(b, 6, 7, 3, 'fuel');
+    expect(fuel.filter((p) => p.kind === 'slab').length).toBeGreaterThanOrEqual(2);
+    expect(fuel.some((p) => p.kind === 'frame' || p.kind === 'posts')).toBe(false);
+    expect(['wood_barn_01', 'fuel_station_01', 'church_pl', undefined].map(houseStuff)).toEqual(['wood', 'fuel', 'brick', 'brick']);
+  });
+
   it('every building model the game places has its colours listed for the distant houses', () => {
     const dir = 'public/models/rts/buildings';
     const looks = JSON.parse(readFileSync(`${dir}/looks.json`, 'utf8')) as Record<string, { wall: string; roof: string }>;
-    for (const set of ['rural', 'brown', 'down', 'pl_set']) {
+    for (const set of ['rural', 'brown', 'down', 'pl_set', 'wood']) {
       const catalog = JSON.parse(readFileSync(`${dir}/${set}.json`, 'utf8')) as { buildings?: { name: string }[] } | { name: string }[];
       const list = Array.isArray(catalog) ? catalog : catalog.buildings!;
       for (const e of list) {

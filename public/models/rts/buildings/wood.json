@@ -1,0 +1,82 @@
+[
+  {
+    "name": "wood_house_01",
+    "w": 8.49,
+    "d": 10.5,
+    "h": 6.9,
+    "tris": 1829,
+    "guess": 0,
+    "sides": {
+      "px": 0.95,
+      "nx": 0.95,
+      "pz": 1,
+      "nz": 0.9
+    },
+    "front": "pz",
+    "blank": []
+  },
+  {
+    "name": "wood_house_02",
+    "w": 10.69,
+    "d": 7.4,
+    "h": 5.4,
+    "tris": 1974,
+    "guess": 0,
+    "sides": {
+      "px": 0.85,
+      "nx": 0.8,
+      "pz": 1,
+      "nz": 0.95
+    },
+    "front": "pz",
+    "blank": []
+  },
+  {
+    "name": "wood_house_03",
+    "w": 8,
+    "d": 7.56,
+    "h": 4.9,
+    "tris": 1800,
+    "guess": 0,
+    "sides": {
+      "px": 0.85,
+      "nx": 1,
+      "pz": 0.95,
+      "nz": 0.8
+    },
+    "front": "nx",
+    "blank": []
+  },
+  {
+    "name": "wood_barn_01",
+    "w": 15.15,
+    "d": 13.16,
+    "h": 7.6,
+    "tris": 2093,
+    "guess": 1,
+    "sides": {
+      "px": 0.75,
+      "nx": 0.6,
+      "pz": 1,
+      "nz": 0.9
+    },
+    "front": "pz",
+    "blank": []
+  },
+  {
+    "name": "fuel_station_01",
+    "w": 8.65,
+    "d": 22.09,
+    "h": 5.6,
+    "tris": 1418,
+    "guess": 8,
+    "sides": {
+      "px": 1,
+      "nx": 1,
+      "pz": 0.6,
+      "nz": 0.5
+    },
+    "front": "px",
+    "blank": []
+  }
+]
