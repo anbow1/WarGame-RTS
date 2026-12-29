@@ -22,7 +22,7 @@ signal crew_came(crew: Variant)
 ## The program is gone or stopped on an error; the battle cannot go on.
 signal failed(text: String)
 
-const PROTOCOL := 6
+const PROTOCOL := 7
 enum Msg { HELLO = 1, MAP, STATE, EVENTS, CARDS, PANEL, MARK, ERROR, MIX, CHOSEN, AIM, WORKS, SCREEN, BEGIN, LESSON, CREW }
 
 var _pipe: Dictionary = {}

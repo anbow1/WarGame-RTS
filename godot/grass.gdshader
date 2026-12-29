@@ -48,7 +48,11 @@ void vertex() {
 	vec2 q16 = u * 16.0; float bare = textureLod(trodden, vec3(fract(q16), floor(q16.y) * 16.0 + floor(q16.x)), 0.0).r;
 	z *= 1.0 - smoothstep(0.15 + 0.35 * INSTANCE_CUSTOM.z, 0.5 + 0.5 * INSTANCE_CUSTOM.z, bare) * (0.72 + 0.28 * step(0.9, bare));
 	// off the roads and out of the water, lower on the verge
-	z *= smoothstep(3.7, 6.5, a.r * 16.0) * smoothstep(0.7, 1.5, y);
+	// a strip nobody mows along the country roads: tall, thick, half of it dry
+	float road = a.r * 16.0; float verge = smoothstep(4.3, 6.0, road) * (1.0 - smoothstep(8.0, 10.5, road)) * (1.0 - smoothstep(0.3, 0.7, w)) * step(a.g, 0.5) * step(bare, 0.5);
+	float weed = verge * smoothstep(0.25, 0.6, rnd(floor(c / 2.3)) * 0.5 + rnd(floor(c / 0.9 + 3.0)) * 0.5);
+	z = max(z, verge * 0.85); k = mix(k, mix(vec3(0.085, 0.115, 0.03), vec3(0.27, 0.225, 0.10), step(0.62, rnd(floor(c / 1.3 + 11.0)))), verge * 0.62);
+	z *= smoothstep(3.7, 6.5, road) * smoothstep(0.7, 1.5, y); z *= 1.0 + weed * 0.95;
 	float s = z * (1.0 - smoothstep(reach * 0.6, reach, d)) * (0.42 + INSTANCE_CUSTOM.z * 0.42);
 	high = VERTEX.y; away = d; shade = cloud_shade(c);
 	float nr = floor(fract(INSTANCE_CUSTOM.z * 7.31 + INSTANCE_CUSTOM.x * 3.7) * 10.0); nr = nr > 7.0 ? nr - 8.0 : nr; // the thick tufts are used more often

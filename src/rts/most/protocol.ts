@@ -18,7 +18,7 @@ import type { OrderId } from '../ui/orderAvailability';
 import type { PointMode } from '../ui/playerOrders';
 import type { Detail } from '../ui/unitDetail';
 
-export const PROTOCOL = 6;
+export const PROTOCOL = 7;
 
 export const MSG = {
   /** JSON Hello, once at the start */

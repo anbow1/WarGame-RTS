@@ -7,6 +7,7 @@ var info := {}
 var ground_picture: ImageTexture
 var forest: Forest
 var village: Village
+var roadside: Roadside
 var grass: Grass
 var _material: ShaderMaterial
 var _heights: PackedFloat32Array
@@ -26,7 +27,11 @@ func build(header: Dictionary, data: PackedByteArray) -> void:
 	_aux = part(data, "aux"); _lane = part(data, "lane"); forest.free = off_road; forest.ground = height; forest.build(kinds, part(data, "bushes").to_float32_array())
 	_ground(data)
 	grass = Grass.new(); add_child(grass); grass.build(self, _material)
-	village = Village.new(); add_child(village); village.build(self, part(data, "props").to_float32_array())
+	village = Village.new(); add_child(village); var props := part(data, "props").to_float32_array(); var names: Array = info.propModels.duplicate(); var first := names.size()
+	roadside = Roadside.new(); add_child(roadside); var more := part(data, "roadside").to_float32_array()
+	roadside.take(self, more.duplicate(), part(data, "wires").to_float32_array(), props.size() / 5)
+	for i in range(0, more.size(), 5): more[i] += first
+	props.append_array(more); names.append_array(roadside.models.map(func(n: String) -> String: return "road/" + n)); village.roadside = roadside; village.build(self, props, names); roadside.hang()
 
 func part(data: PackedByteArray, name_: String) -> PackedByteArray:
 	var p: Dictionary = info.parts[name_]

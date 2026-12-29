@@ -16,6 +16,7 @@ python3 tools/godot/domy.py $B/rural.glb $G/models/buildings/rural.glb rural_04
 python3 tools/godot/domy.py $B/brown.glb $G/models/buildings/brown.glb brown_09 brown_17 brown_24 brown_25 brown_26 brown_27 brown_28
 python3 tools/godot/domy.py $B/down.glb $G/models/buildings/down.glb down_07
 cp proba-silnikow/dane/las/* $G/forest/
+mkdir -p $G/models/road; cp public/models/rts/road/*.glb $G/models/road/
 for t in grass dry forest mud meadow track; do cp public/textures/ground/${t}_col.jpg public/textures/ground/${t}_nrm.jpg $G/ground/; done
 cp public/textures/decals/*.webp $G/ground/
 cp public/sounds/*.mp3 $G/sounds/

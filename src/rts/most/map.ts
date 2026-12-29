@@ -9,6 +9,7 @@ import { CAR_MODELS, placeParkedCars } from '../map/carPlacement';
 import { placeFarmProps } from '../map/farmPlacement';
 import type { GameMap } from '../map/gameMap';
 import { type BuildingCatalogEntry, type HousePlacement, isAllowedBuilding, placeHouses, SETS } from '../map/housePlacement';
+import { placeRoadside, ROADSIDE_MODELS } from '../map/roadsidePlacement';
 import { TreeBlocker, treeSitesInCell } from '../map/treePlacement';
 import { GROUND_TEX, paintGround } from '../render/groundColor';
 import { makeAuxData } from '../render/groundRoads';
@@ -65,6 +66,8 @@ export interface MapHeader {
   /** building, x, y, z, turn, stretch (3) and the name of its model */
   houses: [number, number, number, number, number, number, number, number, string][];
   propModels: string[];
+  /** models of the `roadside` list; `wires` holds two places in that list and 1 for high voltage */
+  roadsideModels: string[];
   settlements: { name: string; x: number; z: number; r: number; objective: boolean }[];
 }
 
@@ -147,6 +150,7 @@ export function encodeMap(map: GameMap, houses: HousePlacement[] = placeHouses(m
   const ground = new Uint8Array(GROUND_TEX * GROUND_TEX * 4);
   const field = new Uint8Array(GROUND_TEX * GROUND_TEX);
   paintGround(map, ground, field);
+  const roadside = placeRoadside(map);
   const data: [string, MapPart['type'], Float32Array | Uint8Array][] = [
     ['heights', 'f32', map.heights],
     ['cover', 'u8', map.cover],
@@ -154,6 +158,8 @@ export function encodeMap(map: GameMap, houses: HousePlacement[] = placeHouses(m
     ['aux', 'u8', makeAuxData(map, field, GROUND_TEX)],
     ['lane', 'u8', roadLane(map, GROUND_TEX)],
     ['props', 'f32', props(map)],
+    ['roadside', 'f32', Float32Array.from(roadside.things.flatMap((p) => [p.model, p.x, map.heightAt(p.x, p.z), p.z, p.yaw]))],
+    ['wires', 'f32', Float32Array.from(roadside.spans.flatMap((s) => [s.a, s.b, s.high ? 1 : 0]))],
     ['bushes', 'f32', Float32Array.from(bushSites(map).flatMap((b) => [b.x, b.y, b.z, b.rot, b.size, b.tint]))],
     ...treeLists(map).map((l, i): [string, 'f32', Float32Array] => [`trees_${TREE_KINDS[i]}`, 'f32', l]),
   ];
@@ -173,6 +179,7 @@ export function encodeMap(map: GameMap, houses: HousePlacement[] = placeHouses(m
     buildings: map.buildings.map((b) => [r(b.x), r(map.heightAt(b.x, b.z)), r(b.z), r(b.w), r(b.d), r(b.h), Math.round(b.rot * 1e4) / 1e4, b.kind, b.tower ?? 0]),
     houses: houses.map((h) => [h.bi, r(h.x), r(h.y), r(h.z), Math.round(h.yaw * 1e4) / 1e4, k(h.sx), k(h.sy), k(h.sz), h.variant?.name ?? 'church_pl']),
     propModels: PROP_MODELS,
+    roadsideModels: [...ROADSIDE_MODELS],
     settlements: map.settlements.map((s) => ({ name: s.name, x: s.x, z: s.z, r: s.r, objective: s.objective })),
   };
   const head = new TextEncoder().encode(JSON.stringify(header));

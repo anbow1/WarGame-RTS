@@ -30,6 +30,15 @@ func view(place: String, sun: Vector3) -> Array:
 	var stand := func(p: Vector3, h: float) -> Vector3: return Vector3(p.x, maxf(land.height(p.x, p.z), land.water_level()) + h, p.z)
 	var tank := Vector3.ZERO; var id := -1
 	for u: int in g.battle.unit_ids(): if g.battle.is_mine(u, g.side) and g.battle.cards[u].cls == "tank": tank = g.battle.unit_pos(u); id = u; break
+	if place.begins_with("road_"):
+		# a thing by the road: road_pole, road_lamp, road_sign_yield...; road_pole.7 is the seventh of them
+		var rs: Roadside = land.roadside; var n := int(place.get_slice(".", 1)) if "." in place else 1
+		for i in rs.things.size() / 5:
+			if rs.name_of(i) != place.get_slice(".", 0).trim_prefix("road_"): continue
+			n -= 1
+			if n > 0: continue
+			var p := rs.at(i); var a: float = rs.things[i * 5 + 4]; var big := {"pole": 24.0, "pole_end": 20.0, "pylon": 120.0, "lamp": 22.0}; var far: float = big.get(rs.name_of(i), 8.0)
+			var eye := p + Basis(up, a) * Vector3(0.45, 0, -1.0) * far; return [stand.call(eye, 1.9 if far < 100.0 else 14.0), p + up * far * 0.17]
 	match place:
 		"river": return [stand.call(mid + across * 90 + along * 8, 5.0), mid + Vector3(0, 1, 0)]
 		"bridge": return [mid + across * 260 + Vector3(0, 90, 0), mid]
