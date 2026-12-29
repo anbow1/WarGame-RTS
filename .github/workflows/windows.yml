@@ -1,18 +1,14 @@
-# Builds Żelazna Kurtyna as a Windows program (desktop/) and checks it on a real Windows: installs it,
-# starts a battle and takes a picture. From main it also puts the files on the "windows" release:
-#   https://github.com/anbow1/WarGame-RTS/releases/tag/windows
-# On other branches (only when the program itself changes) the files stay with the run, as artifacts.
+# The old Windows program: the browser game in a window (desktop/, Electron). Players get the Godot version
+# instead (godot.yml, release "pc"), so this one is built only by hand and is put on no release: it is built,
+# installed on a real Windows, starts a battle and takes a picture. The installer stays with the run for a week.
 
 name: Żelazna Kurtyna for Windows
 
 on:
-  push:
-    branches: [main, 'claude/**']
-    paths: ['desktop/**', 'src/**', 'public/**', 'index.html', 'package-lock.json', 'vite.config.ts', '.github/workflows/windows.yml']
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -75,7 +71,6 @@ jobs:
           if-no-files-found: ignore
 
       - name: Keep the program with the run
-        if: github.ref != 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
           name: program
@@ -83,16 +78,3 @@ jobs:
             desktop/out/ZelaznaKurtyna-instalator.exe
           compression-level: 0
           retention-days: 7
-
-      - name: Put it on the release
-        if: github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view windows >/dev/null 2>&1 || gh release create windows --target main \
-            --title "Żelazna Kurtyna na Windows" \
-            --notes "Instalator: ZelaznaKurtyna-instalator.exe. Wersja bez instalacji: rozpakuj zip i uruchom ZelaznaKurtyna.exe. Windows może pokazać ostrzeżenie o nieznanym wydawcy: wybierz „Więcej informacji” i „Uruchom mimo to”."
-          gh release upload windows --clobber \
-            desktop/out/ZelaznaKurtyna-instalator.exe \
-            desktop/out/ZelaznaKurtyna-bez-instalacji.zip

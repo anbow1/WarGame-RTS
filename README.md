@@ -24,19 +24,15 @@ aktualizacje.
 - **iPad / iPhone:** otwórz adres w Safari z internetem → **Udostępnij** → **Do ekranu początkowego**.
   Uruchamiana z ikony działa na pełnym ekranie i offline.
 
-## Program na Windows
+## Program na Windows i Linuxa
 
-Katalog `desktop/` pakuje tę samą grę jako program na Windows (Electron): własne okno, pełny ekran
-(F11 albo Alt+Enter), działa bez internetu. `.github/workflows/windows.yml` buduje go na GitHubie,
-instaluje na próbę, uruchamia bitwę i robi zdjęcie, a po pushu na `main` wkłada pliki do wydania
-**https://github.com/anbow1/WarGame-RTS/releases/tag/windows**.
+Katalog `godot/` to pełna gra w silniku Godot: lepsza grafika, obie kampanie, szkolenie i tryb „Za sterami”
+(czołg, śmigłowiec, dron). Zasady są te same co w przeglądarce. `.github/workflows/godot.yml` buduje ją na
+GitHubie, instaluje na próbę na obu systemach, a po pushu na `main` wkłada pliki do wydania
+**https://github.com/anbow1/WarGame-RTS/releases/tag/pc** (instalator i zip na Windows, `.deb` i `tar.gz` na Linuxa).
 
-```bash
-npm run build                      # najpierw sama gra
-cd desktop && npm install
-npm start                          # uruchomienie na tym komputerze
-npm run win                        # instalator i zip w desktop/out/ (na Linuksie wymaga Wine)
-```
+Starszy program na Windows (`desktop/`, gra z przeglądarki we własnym oknie, Electron) jest wycofany i nie trafia
+do wydań. `.github/workflows/windows.yml` buduje go tylko ręcznie.
 
 ## Gra
 
