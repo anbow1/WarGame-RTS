@@ -29,17 +29,27 @@ func _run() -> void:
 			if hit.is_empty(): hit = shape.intersect_ray((p + Vector3(0, 0.5, 0)) / k, Vector3.DOWN)
 			worst = maxf(worst, INF if hit.is_empty() else (hit.position * k).distance_to(p))
 	ok("every kind of house can be struck", kinds.size() >= 12 and d.hurt.size() == kinds.size(), "%d" % kinds.size()); ok("the holes are on the walls and roofs", worst < 1.2, "%.2f m" % worst)
-	var first: Array = kinds.values()[0]; var h0: HouseDamage.House = d.hurt[int(first[0])]
+	var brick: Array = kinds.keys().filter(func(k: String) -> bool: return Village.stuff(k) == "brick"); var wooden: Array = kinds.keys().filter(func(k: String) -> bool: return Village.stuff(k) == "wood"); var first: Array = kinds[brick[0]]; var h0: HouseDamage.House = d.hurt[int(first[0])]
 	for i in 60: fx.event(_hurt(first, 0.3, [[first[1] + randf_range(-9, 9), first[2] + randf_range(1, 9), first[3] + randf_range(-9, 9), randf_range(0.4, 2.0)]]))
 	ok("holes do not pile up", h0.holes.size() <= HouseDamage.HOLES); ok("a badly hit house smokes", h0.smoke != null and h0.smoke in fx.fires)
 	ok("it is drawn once", h0.node != null and (v._house_at.get(int(first[0]), []) as Array).is_empty())
+	var logs: Array = wooden.map(func(k: String) -> HouseDamage.House: return d.hurt[int(kinds[k][0])])
+	ok("wooden houses burn, others do not", wooden.size() >= 4 and d.burning.size() == wooden.size() and logs.all(func(h: HouseDamage.House) -> bool: return h.lit.size() > 0 and h.lit.size() <= 3))
+	for i in 1800: d.update(0.04)
+	ok("the fire eats its way along the boards", logs.all(func(h: HouseDamage.House) -> bool: return h.burnt > 0.3 and h.burnt == h.aim))
+	ok("there is a filling station", kinds.has("fuel_station_01"))
 	var many := d.get_child_count()
 	for name_: String in kinds: var h: Array = kinds[name_]; fx.event(_down(h, d.hurt[int(h[0])].tall, [h[1] + 3, h[2] + 3, h[3], 1.5]))
 	ok("all of them fall", d.falls.size() == kinds.size() and d.hurt.is_empty()); var most := 0; for f in d.falls: most = maxi(most, f.chunks.size())
+	ok("the station blows up, its tanks one after the other", d.pools.size() == 1 and d._soon.size() == 3)
 	ok("in a few dozen pieces", most > 8 and most < 130, "%d at the most" % most)
 	var t0 := Time.get_ticks_usec(); var n := 0; var peak := 0
 	while not d.falls.is_empty() and n < 400: var s := Time.get_ticks_usec(); d.update(0.033); n += 1; peak = maxi(peak, Time.get_ticks_usec() - s)
 	ok("the fall ends", d.falls.is_empty(), "after %.1f s, %d falls at once cost %.1f ms a frame, the longest %.1f ms" % [n * 0.033, kinds.size(), (Time.get_ticks_usec() - t0) / 1000.0 / n, peak / 1000.0])
+	ok("the tanks are gone", d._soon.is_empty()); ok("the timber burns on where it fell", logs.all(func(h: HouseDamage.House) -> bool: return h.burnt > 1.0 and h.lit.size() == 4))
+	for h: HouseDamage.House in logs: for f in h.lit: f.until = 0.0
+	for i in 3000: d.update(0.04)
+	ok("fires and embers go out", d.pools.is_empty() and d.burning.is_empty() and logs.all(func(h: HouseDamage.House) -> bool: return h.ember == 0.0))
 	await process_frame; await process_frame
 	ok("only the walls are left", d.get_child_count() <= many + 1, "%d, before %d" % [d.get_child_count(), many])
 	fx.event(_down(first, 8.0, [])); ok("a ruin does not fall again", d.falls.is_empty())

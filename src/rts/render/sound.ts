@@ -2,6 +2,7 @@
 // placed left or right of the view, muffled and late with distance. Until the recordings are loaded,
 // or where one is missing, the same sounds are synthesised from noise.
 
+import type { HouseStuff } from '../map/housePlacement';
 import type { Sim, SimEvent } from '../sim/sim';
 import type { WeatherId } from '../sim/weatherRules';
 import { airCutoff, type Cue, cuesFor, gainAt, GROUPS, jetCue, type Listener, LOOP_PAD_S, LOOPS, type LoopName, loopMix, SHOTS, SPEED_OF_SOUND } from './soundBank';
@@ -112,9 +113,10 @@ export class BattleSound {
   }
 
   /** A building coming down (seen by the drawing code, not a battle event). */
-  collapse(x: number, z: number, me: Listener, rightX: number, rightZ: number): void {
+  collapse(x: number, z: number, stuff: HouseStuff, me: Listener, rightX: number, rightZ: number): void {
     this.budget = Math.max(this.budget, 1);
-    this.play({ group: 'collapse', x, z, gain: 1, rate: 1 }, me, rightX, rightZ, null);
+    const c = stuff === 'fuel' ? { group: 'wreck' as const, gain: 1.2, rate: 0.85 } : { group: 'collapse' as const, gain: 1, rate: 1 };
+    this.play({ ...c, x, z }, me, rightX, rightZ, null);
   }
 
   /** Engines, rotors, fires and weather around the listener; `quiet` while the game stands still. */

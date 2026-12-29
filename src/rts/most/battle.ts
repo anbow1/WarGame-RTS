@@ -9,7 +9,7 @@ import type { CampaignDifficulty, MissionDef } from '../campaign/types';
 import { FACTION_NAME, factionSide, FLARE, type Side, SIM_DT, SMOKE } from '../config';
 import { GameMap } from '../map/gameMap';
 import { type HouseHit, HouseHits } from '../map/houseHits';
-import { CHURCH_H, type HousePlacement, placeHouses } from '../map/housePlacement';
+import { CHURCH_H, type HousePlacement, houseStuff, placeHouses } from '../map/housePlacement';
 import { ruinLayout } from '../map/ruinLayout';
 import { CLIP_SECONDS, type ClipName, DEFAULT_CLIP_SPEED, hasLauncherWeapon } from '../render/infantryAnim';
 import { RADIO_CLIPS } from '../render/radioSound';
@@ -591,15 +591,16 @@ export class RemoteBattle {
       const b = sim.map.buildings[index]!;
       const r = (v: number) => Math.round(v * 1000) / 1000;
       const height = (h.variant?.h ?? CHURCH_H) * h.sy;
+      const stuff = houseStuff(h.variant?.name);
       const cos = Math.cos(b.rot);
       const sin = Math.sin(b.rot);
-      const pieces = ruinLayout(b, height, index, RUIN_HEAPS).map((p): HouseDown['pieces'][number] => {
+      const pieces = ruinLayout(b, height, index, RUIN_HEAPS, stuff).map((p): HouseDown['pieces'][number] => {
         const x = b.x + cos * p.x + sin * p.z;
         const z = b.z - sin * p.x + cos * p.z;
         const y = p.outside ? sim.map.heightAt(x, z) - 0.12 : h.y + 0.2;
         return [p.kind, r(x), r(y), r(z), r(b.rot + p.yaw), r(p.tilt), r(p.sx), r(p.sy), r(p.sz), r(p.shade)];
       });
-      out.push({ t: 'houseDown', index, height: r(height), x: r(b.x), y: r(h.y), z: r(b.z), pieces, cues: [['collapse', 1, 1]] });
+      out.push({ t: 'houseDown', index, height: r(height), x: r(b.x), y: r(h.y), z: r(b.z), pieces, cues: stuff === 'fuel' ? [['wreck', 1.2, 0.85], ['bomb', 0.9, 1.1]] : [['collapse', 1, 1]] });
     });
     return out;
   }

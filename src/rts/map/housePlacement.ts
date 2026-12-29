@@ -5,7 +5,7 @@ import { hash2 } from '../../core/rng';
 import type { GameMap } from './gameMap';
 import type { Building, Polyline } from './mapgen';
 
-export type BuildingSetName = 'rural' | 'brown' | 'down' | 'pl_set';
+export type BuildingSetName = 'rural' | 'brown' | 'down' | 'pl_set' | 'wood';
 export type FacadeSide = 'px' | 'nx' | 'pz' | 'nz';
 
 export interface BuildingCatalogEntry {
@@ -35,7 +35,46 @@ export interface BuildingChoice {
   score: number;
 }
 
-export const SETS: readonly BuildingSetName[] = ['pl_set', 'rural', 'brown', 'down'];
+export const SETS: readonly BuildingSetName[] = ['pl_set', 'rural', 'brown', 'down', 'wood'];
+
+/** What a building is made of: says how it burns and what is left of it. */
+export type HouseStuff = 'brick' | 'wood' | 'fuel';
+
+export function houseStuff(model: string | undefined): HouseStuff {
+  if (model?.startsWith('wood_')) return 'wood';
+  return model?.startsWith('fuel_') ? 'fuel' : 'brick';
+}
+
+/** Share of the village houses, and of the farm buildings, that are built of wood. */
+const WOODEN_HOUSES = 0.4;
+const WOODEN_BARNS = 0.5;
+
+/** The wooden models for this building, or none when it is a brick one. */
+function woodenVariants(b: Pick<Building, 'x' | 'z' | 'kind'>, variants: readonly BuildingCatalogEntry[]): BuildingCatalogEntry[] {
+  if (b.kind !== 0 && b.kind !== 1) return [];
+  if (hash2(Math.round(b.x * 100), Math.round(b.z * 100), 29) >= (b.kind === 0 ? WOODEN_HOUSES : WOODEN_BARNS)) return [];
+  return variants.filter((v) => houseStuff(v.name) === 'wood' && v.guess === b.kind);
+}
+
+/** One shop of every town stands for its fuel station: out of the centre, long enough, not wedged between houses. */
+export function fuelStations(map: Pick<GameMap, 'settlements' | 'buildings'>): Set<number> {
+  const out = new Set<number>();
+  for (const s of map.settlements) {
+    if (s.kind === 'village') continue;
+    let best = -1;
+    let most = -Infinity;
+    map.buildings.forEach((b, bi) => {
+      if (b.kind !== 3) return;
+      const far = Math.hypot(b.x - s.x, b.z - s.z) / s.r;
+      if (far > 1.05) return;
+      const crowd = map.buildings.reduce((n, o, oi) => (oi !== bi && Math.hypot(o.x - b.x, o.z - b.z) < 24 ? n + 1 : n), 0);
+      const mark = far - crowd * 0.15 - Math.abs(Math.max(b.w, b.d) / Math.min(b.w, b.d) - 2) * 0.4;
+      if (mark > most) [most, best] = [mark, bi];
+    });
+    if (best >= 0) out.add(best);
+  }
+  return out;
+}
 
 /**
  * American-looking buildings removed from placement (diners, US storefronts/signage, US trailers,
@@ -62,6 +101,7 @@ export function setOf(v: BuildingCatalogEntry): BuildingSetName | undefined {
   if (v.name.startsWith('rural_')) return 'rural';
   if (v.name.startsWith('brown_')) return 'brown';
   if (v.name.startsWith('down_')) return 'down';
+  if (houseStuff(v.name) !== 'brick') return 'wood';
   return undefined;
 }
 
@@ -71,7 +111,7 @@ function isSmallBrown(v: BuildingCatalogEntry): boolean {
 
 function candidateVariants(kind: number, variants: readonly BuildingCatalogEntry[]): BuildingCatalogEntry[] {
   if (kind === 5) return [];
-  const active = variants.filter(isAllowedBuilding);
+  const active = variants.filter((v) => isAllowedBuilding(v) && houseStuff(v.name) === 'brick');
   const plOnly = active.filter((v) => setOf(v) === 'pl_set');
 
   switch (kind) {
@@ -336,7 +376,8 @@ export function chooseBuildingVariant(
 ): BuildingChoice | null {
   if (building.kind === 5 || variants.length === 0) return null;
 
-  const candidates = candidateVariants(building.kind, variants);
+  const wooden = woodenVariants(building, variants);
+  const candidates = wooden.length > 0 ? wooden : candidateVariants(building.kind, variants);
   const pool = candidates.length > 0 ? candidates : variants;
   const topCount = candidates.length > 0 ? Math.min(3, pool.length) : 1;
   const streetDir = normaliseDir(context?.streetDir);
@@ -426,6 +467,8 @@ export interface HousePlacement {
 /** The model of every building of the map; buildings nothing in the catalogue fits are left out. */
 export function placeHouses(map: GameMap, catalog: readonly BuildingCatalogEntry[]): HousePlacement[] {
   const out: HousePlacement[] = [];
+  const station = catalog.filter((v) => houseStuff(v.name) === 'fuel');
+  const stations = station.length > 0 ? fuelStations(map) : new Set<number>();
   map.buildings.forEach((b, bi) => {
     const y = minCornerTerrainY(map, b) - SUNK_M;
     if (b.kind === 5) {
@@ -433,7 +476,7 @@ export function placeHouses(map: GameMap, catalog: readonly BuildingCatalogEntry
       out.push({ bi, variant: null, x: b.x, y, z: b.z, yaw: b.rot, sx: s, sy: s, sz: s });
       return;
     }
-    const choice = chooseBuildingVariant(b, catalog, { streetDir: nearestStreetDir(b, map.roads), neighbours: findBuildingNeighbours(b, map.buildings, 3) });
+    const choice = chooseBuildingVariant(b, stations.has(bi) ? station : catalog, { streetDir: nearestStreetDir(b, map.roads), neighbours: findBuildingNeighbours(b, map.buildings, 3) });
     if (!choice) return;
     const [sx, sy, sz] = fitBuildingScale(b, choice.variant, choice.rotated90);
     out.push({ bi, variant: choice.variant, x: b.x, y, z: b.z, yaw: choice.yaw, sx, sy, sz });

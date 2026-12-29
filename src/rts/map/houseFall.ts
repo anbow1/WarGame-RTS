@@ -85,9 +85,10 @@ const SETTLE_S = 1.3;
 
 /**
  * Cuts the house up. `side` points from its middle to where the last blow came from (0, 0 when not
- * known); `most` is the largest number of pieces along any side.
+ * known); `most` is the largest number of pieces along any side. `thrown`: a filling station, whose roof is
+ * thrown up whole and comes down in sheets.
  */
-export function breakUp(box: HouseBox, side: { x: number; z: number }, most: number, rnd: () => number): HouseFall {
+export function breakUp(box: HouseBox, side: { x: number; z: number }, most: number, rnd: () => number, thrown = false): HouseFall {
   const w = box.maxX - box.minX;
   const d = box.maxZ - box.minZ;
   const size = Math.max(2.4, Math.min(4.6, box.tall * 0.3));
@@ -117,7 +118,13 @@ export function breakUp(box: HouseBox, side: { x: number; z: number }, most: num
       i, j, k, x, y, z, reach: Math.hypot(...cell) / 2, wait: 0, vx: 0, vy: 0, vz: 0, sx: 0, sy: 0, sz: 0,
       px: x, py: y, pz: z, ax: 0, ay: 0, az: 0, down: -1, gone: false,
     };
-    if (block) {
+    if (thrown) {
+      const push = rim * (2 + rnd() * 4);
+      p.wait = rnd() * 0.15;
+      p.vx = ox * push + spread(1.5);
+      p.vz = oz * push + spread(1.5);
+      p.vy = (4 + rnd() * 7) * (0.25 + 0.75 * high);
+    } else if (block) {
       // a block sinks as a whole, storey after storey, leaning to the side that was struck
       p.wait = 0.1 * (1 - near) + 0.16 * j + rnd() * 0.08;
       p.vx = (hit?.x ?? 0) * high * 1.3 + ox * rim * 0.5 + spread(0.3);

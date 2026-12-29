@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { Building } from '../map/mapgen';
+import type { HouseStuff } from '../map/housePlacement';
 import { type RuinPieceKind, ruinLayout } from '../map/ruinLayout';
 import type { HouseBox } from '../map/houseFall';
 import { applyTextureBudget, type QualityPreset, type TextureBudget } from './textureBudget';
@@ -52,6 +53,7 @@ const VERTEX_BODY = /* glsl */ `#include <begin_vertex>
   vRuinSeed = modelMatrix[3].xz;`;
 
 function breakWalls(m: THREE.Material, height: number, colour: boolean): void {
+  const charred = colour && m.userData.stuff !== undefined && m.userData.stuff !== 'brick';
   m.onBeforeCompile = (shader) => {
     shader.uniforms.uRuinH = { value: height };
     shader.vertexShader = VERTEX_HEAD + shader.vertexShader.replace('#include <begin_vertex>', VERTEX_BODY);
@@ -68,11 +70,11 @@ function breakWalls(m: THREE.Material, height: number, colour: boolean): void {
         // bare, dusty masonry on the inside of the walls
         if (!gl_FrontFacing) diffuseColor.rgb = vec3(0.20, 0.17, 0.14) * (0.65 + 0.6 * blot);
         float soot = smoothstep(ruinTop - 0.22 * uRuinH, ruinTop, vRuin.y) * (0.45 + 0.55 * blot);
-        diffuseColor.rgb = mix(diffuseColor.rgb * 0.78, vec3(0.035, 0.03, 0.027), soot * 0.8);
+        diffuseColor.rgb = mix(diffuseColor.rgb * 0.78, vec3(0.035, 0.03, 0.027), ${charred ? 'max(soot * 0.8, 0.74 + 0.22 * blot)' : 'soot * 0.8'});
       }`,
     );
   };
-  m.customProgramCacheKey = () => (colour ? 'ruin' : 'ruin-depth');
+  m.customProgramCacheKey = () => (charred ? 'ruin-charred' : colour ? 'ruin' : 'ruin-depth');
 }
 
 /** One wrecked building as the view needs it. */
@@ -88,6 +90,7 @@ export interface RuinSite {
   yaw: number;
   scale: THREE.Vector3;
   box: HouseBox;
+  stuff: HouseStuff;
   /** parts of the building's model with their placement */
   parts: { geometry: THREE.BufferGeometry; material: THREE.Material; matrix: THREE.Matrix4 }[];
 }
@@ -165,7 +168,7 @@ export class RuinView {
     const b = site.building;
     const cos = Math.cos(b.rot);
     const sin = Math.sin(b.rot);
-    for (const p of ruinLayout(b, site.height, site.index, this.heaps)) {
+    for (const p of ruinLayout(b, site.height, site.index, this.heaps, site.stuff)) {
       const x = b.x + cos * p.x + sin * p.z;
       const z = b.z - sin * p.x + cos * p.z;
       _e.set(0, b.rot + p.yaw, p.tilt, 'YXZ');

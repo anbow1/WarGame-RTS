@@ -2,7 +2,7 @@ class_name Village extends Node3D
 ## Houses, bridges, fences, tractors, bales and parked cars from downloaded models, where the rules put
 ## them (src/rts/most/map.ts). Everything alike in one square of the map is drawn in one go.
 
-const SETS := ["pl_set", "church_pl", "rural", "brown", "down"]
+const SETS := ["pl_set", "church_pl", "rural", "brown", "down", "wood"]
 const HOUSE_CELL := 256.0
 const PROP_CELL := 128.0
 const HASH := 16.0
@@ -54,6 +54,9 @@ static func _dull(mesh: Mesh, bright := 1.0) -> void:
 		var m := mesh.surface_get_material(i) as StandardMaterial3D
 		if m and not _dry.has(m): _dry[m] = 0.0
 		if m: m.metallic = minf(m.metallic, 0.1); m.roughness = maxf(m.roughness, 0.8); m.metallic_specular = 0.3; m.albedo_color = Color(m.albedo_color.r * bright, m.albedo_color.g * bright, m.albedo_color.b * bright, m.albedo_color.a)
+
+## What a house is made of, by its model (houseStuff in src/rts/map/housePlacement.ts).
+static func stuff(model: String) -> String: return "wood" if model.begins_with("wood_") else ("fuel" if model.begins_with("fuel_") else "brick")
 
 func _scene(path: String) -> Node3D: return (load("res://models/%s.glb" % path) as PackedScene).instantiate()
 

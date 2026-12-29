@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { GameMap } from '../map/gameMap';
 import {
-  type BuildingCatalogEntry, type BuildingSetName, type HousePlacement, isAllowedBuilding, placeHouses, SETS, setOf,
+  type BuildingCatalogEntry, type BuildingSetName, type HousePlacement, houseStuff, isAllowedBuilding, placeHouses, SETS, setOf,
 } from '../map/housePlacement';
 import { normaliseMaterials } from './glbModels';
 import {
@@ -110,6 +110,8 @@ async function loadBuildingSet(
         geo = geo.clone();
         geo.applyMatrix4(child.matrixWorld);
       }
+      // wood burns, a filling station blows up: houseDamage.ts and ruinView.ts ask the material
+      mat.userData.stuff = houseStuff(entry.name);
       prims.push({ geometry: geo, material: mat });
     });
     if (prims.length > 0) primitives.set(entry.name, prims);

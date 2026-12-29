@@ -81,5 +81,10 @@
   "down_15": {"wall":"#78726d","roof":"#44474c","flat":true,"eave":1},
   "down_16": {"wall":"#656157","roof":"#7c776c","flat":true,"eave":1},
   "down_17": {"wall":"#554b45","roof":"#76736f","flat":true,"eave":1},
-  "down_18": {"wall":"#4b4741","roof":"#7d786d","flat":true,"eave":1}
+  "down_18": {"wall":"#4b4741","roof":"#7d786d","flat":true,"eave":1},
+  "wood_house_01": {"wall":"#867b6d","roof":"#78726b","flat":false,"eave":0.46},
+  "wood_house_02": {"wall":"#6e5843","roof":"#604635","flat":false,"eave":0.55},
+  "wood_house_03": {"wall":"#775f4d","roof":"#69635e","flat":false,"eave":0.6},
+  "wood_barn_01": {"wall":"#61564c","roof":"#6a5241","flat":false,"eave":0.55},
+  "fuel_station_01": {"wall":"#817d7c","roof":"#88898c","flat":true,"eave":1}
 }

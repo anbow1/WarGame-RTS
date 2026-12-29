@@ -14,6 +14,12 @@ uniform float worn = 0.0;
 uniform vec3 low = vec3(0.0);
 uniform vec3 chunk = vec3(3.0);
 uniform vec3 chunks = vec3(1.0);
+/** 1 for a house of wood: it catches fire at the holes and the fire eats its way along the boards */
+uniform float wood = 0.0;
+/** how far the fire has come, 0..1; above that all of it is charred */
+uniform float burnt = 0.0;
+/** how hot it still is, 0..1 */
+uniform float ember = 0.0;
 global uniform float wet_g;
 /** which piece; w: 0 the whole house, 1 the walls that stay, 2 a falling piece */
 instance uniform vec4 piece_i = vec4(0.0, 0.0, 0.0, 1.0);
@@ -66,9 +72,19 @@ void fragment() {
 	float bare = edge * 0.7;
 	// holes: the wall is gone within the radius, broken brick round it, soot licking up from it
 	vec2 face = vec2(at.x + at.z, at.y);
+	float front = burnt * 9.0, hot = 0.0, thin = 0.0;
+	float chars = wood * smoothstep(0.85, 1.3, burnt) * (0.75 + 0.25 * noise(face * 0.8 + 3.0));
+	// boards lie one above the other and burn through one by one
+	float board = noise(vec2(face.x * 0.45, floor(at.y / 0.24) * 3.7) + seed);
 	float rag = noise(face * 2.3) * 0.6 + noise(face * 6.1) * 0.4 - 0.5;
 	for (int i = 0; i < hole_count; i++) {
 		vec4 h = holes[i]; vec3 d = at - h.xyz; float l = length(d) / h.w;
+		// up a wall it spreads faster than down
+		float far = length(vec3(d.x, max(d.y, 0.0) * 0.5 - min(d.y, 0.0) * 1.5, d.z)) + (noise(face * vec2(1.7, 0.6) + h.xy) - 0.5) * 2.2 + (noise(face * vec2(6.0, 11.0)) - 0.5) * 0.7;
+		float lit = wood * step(0.01, burnt);
+		chars = max(chars, lit * (1.0 - smoothstep(front - 1.3, front, far)));
+		hot = max(hot, lit * smoothstep(front - 0.5, front - 0.12, far) * (1.0 - smoothstep(front - 0.12, front + 0.04, far)));
+		thin = max(thin, lit * step(far, front - 3.2));
 		if (l > 7.0) continue;
 		float near = l + rag * 0.75;
 		if (h.w >= 0.38 && near < 1.0) discard;
@@ -78,12 +94,19 @@ void fragment() {
 		float up = max(d.y, 0.0) / (h.w * 3.4), side = length(d.xz) / (h.w * (1.8 + 0.16 * max(d.y, 0.0))), under = min(d.y, 0.0) / (h.w * 1.3);
 		soot = max(soot, exp(-side * side - up * up * 1.4 - under * under) * (0.85 + 0.5 * noise(face * vec2(1.6, 0.4) + 31.0)));
 	}
-	soot = clamp(max(soot, worn * 0.36 * smoothstep(0.45, 0.95, noise(face * vec2(1.3, 0.13) + 17.0) * 0.75 + noise(face * 0.6) * 0.4)), 0.0, 1.0);
+	if (thin * step(0.66, board) * step(0.7, at.y) * (1.0 - broken) > 0.5) discard;
+	soot = clamp(max(max(soot, chars), worn * 0.36 * smoothstep(0.45, 0.95, noise(face * vec2(1.3, 0.13) + 17.0) * 0.75 + noise(face * 0.6) * 0.4)), 0.0, 1.0);
 	vec3 brick = mix(vec3(0.17, 0.07, 0.045), vec3(0.24, 0.2, 0.165), noise(face * 1.7 + 5.0)) * (0.6 + 0.6 * noise(face * 9.0));
+	brick = mix(brick, mix(vec3(0.34, 0.23, 0.13), vec3(0.13, 0.085, 0.05), noise(face * vec2(1.0, 11.0))), wood);
 	c = mix(c * (piece.w > 0.5 ? 0.78 : 1.0 - 0.22 * worn), brick, bare * 0.85);
 	// under its roof the inside is dark
 	if (!FRONT_FACING) c = vec3(0.20, 0.17, 0.14) * (0.65 + 0.6 * blot) * (piece.w > 0.5 ? 1.0 : 0.22);
-	ALBEDO = mix(c, vec3(0.035, 0.03, 0.027), (1.0 - pow(1.0 - soot * 0.97, 2.6)) * 0.97) * (1.0 - 0.26 * wet_g);
+	// charred boards keep their grain, with grey ash on them here and there
+	vec3 coal = vec3(0.012, 0.01, 0.009) + vec3(0.3, 0.27, 0.25) * dot(c, vec3(0.3, 0.5, 0.2)) * (0.25 + 0.75 * noise(face * vec2(1.4, 9.0) + 23.0)) + vec3(0.1, 0.095, 0.09) * smoothstep(0.6, 0.85, noise(face * 0.9 + 41.0)) * noise(face * vec2(7.0, 3.0));
+	ALBEDO = mix(c, mix(vec3(0.035, 0.03, 0.027), coal, chars), (1.0 - pow(1.0 - soot * 0.97, 2.6)) * 0.97) * (1.0 - 0.26 * wet_g);
 	ROUGHNESS = mix(0.88, 0.58, wet_g); SPECULAR = 0.25;
-	if (glow > 0.0) EMISSION = vec3(1.0, 0.36, 0.09) * glow * (FRONT_FACING ? 0.0 : 1.2 + 2.0 * blot);
+	// the rim of the fire glows, and cracks in the charred wood behind it
+	float crack = (1.0 - smoothstep(0.0, 0.07, abs(noise(face * vec2(2.2, 7.0) + 7.0) - 0.5))) * smoothstep(0.5, 0.75, noise(face * 0.55 + 2.0)) * chars;
+	float heat = ember * (hot * 1.3 * smoothstep(0.25, 0.7, noise(face * 1.3 + 11.0)) * smoothstep(0.2, 0.75, noise(face * vec2(5.0, 13.0) + 5.0)) + crack * 0.4) * (0.3 + 0.9 * noise(face * 2.2 + vec2(TIME * 0.35, TIME * -0.6)));
+	EMISSION = vec3(1.0, 0.36, 0.09) * glow * (FRONT_FACING ? 0.0 : 1.2 + 2.0 * blot) + vec3(1.0, 0.17, 0.02) * heat * 0.95;
 }

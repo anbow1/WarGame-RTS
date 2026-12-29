@@ -4,6 +4,7 @@
 // and one line buffer carry all of it in three draw calls.
 
 import * as THREE from 'three';
+import type { HouseStuff } from '../map/housePlacement';
 import type { DepotKind } from '../campaign/types';
 import { type BaseKind, isBaseKind } from '../sim/base';
 import { type Side, WATER_LEVEL_M } from '../config';
@@ -358,6 +359,9 @@ export class Effects {
   private readonly lineCol = new Float32Array(MAX_LINES * 6);
   private tracers: TracerAnim[] = [];
   private fires: Fire[] = [];
+  /** spilt fuel on fire, and tanks that go up one after the other */
+  private spills: { x: number; y: number; z: number; r: number; born: number; until: number }[] = [];
+  private later: { at: number; run: () => void }[] = [];
   private time = 0;
   /** ground scorch marks and track imprints, when the preset has them */
   decals: Decals | null = null;
@@ -480,8 +484,16 @@ export class Effects {
     }
   }
 
+  /** Seconds of battle; what `until` of a fire is reckoned by. */
+  get clock(): number {
+    return this.time;
+  }
+
   update(sim: Sim, dt: number, alpha: number): void {
     this.time += dt;
+    for (const l of this.later) if (l.at <= this.time) l.run();
+    this.later = this.later.filter((l) => l.at > this.time);
+    this.burnSpills(dt);
     // burning wrecks and damaged vehicles
     this.fires = this.fires.filter((f) => f.until > this.time);
     this.lights(sim, dt, alpha);
@@ -772,8 +784,75 @@ export class Effects {
     return f;
   }
 
+  /** Flames in a hole of a wooden house, or in what is left of it. */
+  houseFire(x: number, y: number, z: number, scale: number, seconds: number): { until: number } {
+    const f: Fire = { x, y, z, until: this.time + seconds, big: scale > 0.7, unitId: -1, scale };
+    this.fires.push(f);
+    return f;
+  }
+
+  /** A flame that comes through its roof. */
+  roofFlame(x: number, y: number, z: number): void {
+    this.fire.spawn(x, y, z, rnd(0.4), 1.8 + Math.random() * 1.6, rnd(0.4), 0.5 + Math.random() * 0.4, 1 + Math.random() * 0.9, 0.8, 1, 0.46, 0.12, 0.85);
+  }
+
+  /** The tank of a filling station: a ball of fire that rolls up into black smoke. */
+  private tank(x: number, y: number, z: number, k: number): void {
+    this.pools?.flash(x, y + 6, z, 170 * k, 14 * k, 1.3);
+    this.fire.spawn(x, y + 3, z, 0, 0, 0, 0.4, 16 * k, 26, 1, 0.6, 0.25, 1);
+    this.explosionCore(x, y + 1.5, z, 2.4 * k);
+    for (let i = 0; i < Math.round(24 * k * this.amount); i++) {
+      this.fire.spawn(x + rnd(4 * k), y + (1 + Math.random() * 3) * k, z + rnd(4 * k), rnd(8 * k), 5 + Math.random() * 13 * k, rnd(8 * k), 0.7 + Math.random(), (4 + Math.random() * 3) * k, 5, 1, 0.4 + Math.random() * 0.15, 0.12, 0.9);
+    }
+    // the smoke comes out of the fire as it goes dark
+    this.later.push({ at: this.time + 0.45, run: () => {
+      for (let i = 0; i < Math.round(18 * k * this.amount); i++) {
+        const c = 0.04 + Math.random() * 0.04;
+        this.smoke.spawn(x + rnd(4 * k), y + (6 + Math.random() * 6) * k, z + rnd(4 * k), rnd(5 * k), 6 + Math.random() * 10 * k, rnd(5 * k), 8 + Math.random() * 7, 6 * k, 4.5, c, c * 0.95, c * 0.9, 0.7, 2.5, -1e5, 0.8, 0.35);
+      }
+    } });
+  }
+
+  /** A filling station blows up: the pumps, the tanks one after the other, and burning fuel all over the yard. */
+  private stationBlown(x: number, y: number, z: number, r: number): void {
+    const a = Math.random() * Math.PI * 2;
+    const [ox, oz] = [Math.cos(a) * r * 0.55, Math.sin(a) * r * 0.55];
+    this.tank(x, y, z, 1);
+    this.debris(x, y + 1, z, 40, 24, 15, true);
+    this.decals?.addScorch(x, z, 24);
+    this.later.push(
+      { at: this.time + 0.45, run: () => this.tank(x + ox, y, z + oz, 0.7) },
+      { at: this.time + 1, run: () => this.tank(x - ox, y, z - oz, 0.85) },
+      { at: this.time + 2.1, run: () => this.tank(x + ox * 0.4, y, z + oz * 0.4, 0.6) },
+    );
+    this.spills.push({ x, y, z, r: Math.max(8, Math.min(13, r * 0.95)), born: this.time, until: this.time + 70 + Math.random() * 25 });
+    for (const [k, s, scale] of [[0, 280, 2.2], [1, 200, 1.7], [-1, 150, 1.3]] as const) this.fires.push({ x: x + ox * k, y, z: z + oz * k, until: this.time + s, big: true, unitId: -1, scale });
+  }
+
+  private burnSpills(dt: number): void {
+    if (this.spills.length === 0 || dt <= 0) return;
+    this.spills = this.spills.filter((s) => s.until > this.time);
+    for (const s of this.spills) {
+      // it spreads fast and burns out from the rim
+      const r = s.r * Math.min(1, 0.35 + (this.time - s.born) / 3) * Math.max(0.25, Math.min(1, (s.until - this.time) / 40));
+      if (Math.random() < dt * 1.4) this.pools?.flash(s.x + rnd(3), s.y + 4, s.z + rnd(3), 42, 2.6, 0.9);
+      let n = dt * 45 * (r / 10) * this.amount;
+      for (n += Math.random(); n >= 1; n--) {
+        const a = Math.random() * Math.PI * 2;
+        const o = Math.sqrt(Math.random()) * r;
+        const [x, z] = [s.x + Math.cos(a) * o, s.z + Math.sin(a) * o];
+        this.fire.spawn(x, s.y + 0.5, z, rnd(0.4), 1.6 + Math.random() * 2, rnd(0.4), 0.5 + Math.random() * 0.45, 1.5 + Math.random() * 1.3, 0.7, 1, 0.42 + Math.random() * 0.14, 0.13, 0.85, 1.6);
+        if (Math.random() < 0.08) this.smoke.spawn(x, s.y + 3, z, rnd(0.8), 3 + Math.random() * 3, rnd(0.8), 7 + Math.random() * 5, 2.6, 1.8, 0.07, 0.07, 0.066, 0.5, 3, -1e5, 1, 0.4);
+      }
+    }
+  }
+
   /** The last blow: a flash inside, fire and dust out of the windows, most of it on the side that was struck. */
-  houseBlown(x: number, y: number, z: number, w: number, d: number, h: number, ox: number, oz: number): void {
+  houseBlown(x: number, y: number, z: number, w: number, d: number, h: number, ox: number, oz: number, stuff: HouseStuff = 'brick'): void {
+    if (stuff === 'fuel') {
+      this.stationBlown(x, y, z, Math.max(w, d) / 2);
+      return;
+    }
     this.pools?.flash(x + ox * w * 0.4, y + h * 0.5, z + oz * d * 0.4, 30 + h * 2, 8, 0.5);
     this.explosionCore(x + ox * w * 0.35, y + h * 0.4, z + oz * d * 0.35, Math.min(2, 0.6 + h * 0.06));
     for (let i = 0; i < Math.round((10 + h) * this.amount); i++) {
@@ -789,15 +868,22 @@ export class Effects {
   }
 
   /** Dust from a piece of a house on its way down. */
-  houseTrail(x: number, y: number, z: number, size: number): void {
+  houseTrail(x: number, y: number, z: number, size: number, stuff: HouseStuff = 'brick'): void {
     if (this.smoke.fill > SOFT_LIMIT) return;
+    if (stuff !== 'brick') {
+      // burning on the way down
+      this.fire.spawn(x, y, z, rnd(1), 1.5, rnd(1), 0.4 + Math.random() * 0.4, 0.8 + size * 0.5, 0.8, 1, 0.46, 0.13, 0.85, 1);
+      this.smoke.spawn(x, y, z, rnd(1), 0.5, rnd(1), 2.5 + Math.random() * 2, 0.6 + size * 0.6, 2, 0.13, 0.12, 0.11, 0.5, 0.6, -1e5, 0.6, 0.3);
+      return;
+    }
     const c = 0.46 + Math.random() * 0.14;
     this.smoke.spawn(x, y, z, rnd(1), 0, rnd(1), 2.5 + Math.random() * 2, 0.8 + size * 0.8, 2.4, c, c * 0.94, c * 0.86, 0.5, -0.1, -1e5, 0.5, 0.3);
   }
 
   /** Its mass comes down: dust billows up and rolls out over the ground, then the ruin smoulders for a while. */
-  collapse(x: number, y: number, z: number, w: number, d: number, h: number): void {
-    const q = this.amount;
+  collapse(x: number, y: number, z: number, w: number, d: number, h: number, stuff: HouseStuff = 'brick'): void {
+    if (stuff === 'fuel') return; // all fire, see stationBlown
+    const q = this.amount * (stuff === 'wood' ? 0.6 : 1);
     const r = Math.max(w, d) / 2;
     const n = Math.round(Math.min(34, 12 + r * 1.4) * q);
     for (let i = 0; i < n; i++) {
@@ -816,6 +902,11 @@ export class Effects {
       );
     }
     this.debris(x, y + h * 0.4, z, 26, 9, 10, false);
+    if (stuff === 'wood') {
+      // the timber goes on burning where it fell
+      for (let i = 0; i < (this.highQuality ? 4 : 2); i++) this.houseFire(x + rnd(Math.min(w, d) * 0.32), y + 0.4, z + rnd(Math.min(w, d) * 0.32), i < 2 ? 1.2 : 0.8, 120 + Math.random() * 110);
+      return;
+    }
     this.fires.push({ x: x + rnd(w * 0.25), y, z: z + rnd(d * 0.25), until: this.time + 90 + Math.random() * 60, big: true, unitId: -1, smoulder: true });
     if (Math.random() < 0.5) this.fires.push({ x: x + rnd(w * 0.3), y, z: z + rnd(d * 0.3), until: this.time + 40 + Math.random() * 30, big: false, unitId: -1 });
   }

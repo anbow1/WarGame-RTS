@@ -16,6 +16,7 @@ import { makeAuxData } from '../render/groundRoads';
 import brown from '../../../public/models/rts/buildings/brown.json';
 import down from '../../../public/models/rts/buildings/down.json';
 import plSet from '../../../public/models/rts/buildings/pl_set.json';
+import wood from '../../../public/models/rts/buildings/wood.json';
 import rural from '../../../public/models/rts/buildings/rural.json';
 
 /** Numbers per tree: x, y, z, turn, width, height, colour (3). */
@@ -25,7 +26,7 @@ export const TREE_KINDS = ['spruce1', 'spruce2', 'broadleaf'] as const;
 
 /** The downloaded house models that may stand on a map, as the browser version loads them. */
 export const HOUSE_CATALOG: BuildingCatalogEntry[] = SETS.flatMap((set) =>
-  (({ pl_set: plSet, rural, brown, down })[set] as BuildingCatalogEntry[]).map((v) => ({ ...v, set })),
+  (({ pl_set: plSet, rural, brown, down, wood })[set] as BuildingCatalogEntry[]).map((v) => ({ ...v, set })),
 ).filter(isAllowedBuilding);
 
 /** Small things standing about, as files under public/models/rts; numbers per thing: model, x, y, z, turn. */

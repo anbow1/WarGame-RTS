@@ -395,7 +395,16 @@ Przy okazji balansu na trudnym poziomie:
 - Przeglądarka ma to samo w lżejszej wersji: `render/houseDamage.ts` (dziury, sadza, spadanie, cegły) i `map/houseFall.ts` (podział na kawałki i ich ruch, same obliczenia, test `tests/rts-house-fall.test.ts`). Najwyżej 2 do 4 kawałki na bok domu, każda część modelu to jedno rysowanie z kilkunastoma kopiami. Ile dziur, domów i cegieł, mówi `houseDetail` (poziom grafiki). Ponad limit dom od razu staje się ruiną, jak dawniej.
 - `WorldView.syncBuildings` musi iść przed wyczyszczeniem `sim.events`, bo z nich wie, skąd przyszedł cios. Ruina (`ruinView.ts`) powstaje w dwóch krokach: ściany od razu, gruz dopiero pod kurzem (`onRubble`).
 - `HouseDamage.prepare` robi po jednym niewidocznym modelu z każdego rodzaju materiału, a `view.compile(world.damage.samples)` buduje z nich shadery przy wczytaniu. Geometria kawałków dzieli bufory z domem: przed `dispose` trzeba odpiąć wszystko poza `aPiece`.
-- Nie zrobione: osobny wygląd pożaru drewnianych domów, stacja paliw.
+
+## Grafika: drewniane domy i stacja paliw (2026-12-29, etap P)
+
+- Zmienia się tylko obraz. Wytrzymałość domów, osłona i obrażenia są takie same dla każdego materiału. Wybuch stacji nie rani jednostek.
+- Nowe modele: `public/models/rts/buildings/wood.glb` i `wood.json` (3 chaty, stodoła, stacja z ZSRR, autorzy w `CREDITS.md`). Po zmianie: `tools/godot/przygotuj.sh` i kolory dalekich domów w `looks.json`.
+- `map/housePlacement.ts`: około 40% domów wiejskich i połowa stodół jest z drewna, każde miasto i miasteczko ma jedną stację (`fuelStations`). Materiał daje nazwa modelu: `houseStuff` to `brick`, `wood` albo `fuel`. To samo w Godocie: `Village.stuff`.
+- Drewniany dom zapala się przy pierwszym dobrym trafieniu (poniżej 85% wytrzymałości). Ogień idzie po deskach od dziur, szybciej w górę (`burnt`), brzeg się żarzy (`ember`), za nim są zwęglone deski i przepalone szpary. Po zawaleniu pali się jeszcze do 4 minut.
+- Stacja: kula ognia, trzy kolejne wybuchy zbiorników, dach leci w kawałkach, rozlane paliwo pali się około 80 s, czarny słup dymu. PC: `_blow_up`, `_tank`, `_pool` w `house_damage.gd`. Przeglądarka: `stationBlown`, `tank`, `burnSpills` w `render/effects.ts`.
+- `ruinLayout` układa inne gruzy: po drewnie zwęglone belki i niska ciemna hałda, po stacji dwie płyty dachu.
+- Test: `tests/rts-wooden-houses.test.ts`, `tests/rts-ruins.test.ts`.
 
 ## Bazy w potyczce (2026-12-28, etap I)
 
