@@ -16,12 +16,19 @@ import { normaliseMaterials } from './glbModels';
 export interface PropModel {
   /** file under public/models/rts */
   url: string;
-  /** military vehicles within this distance (m) of the centre flatten it */
+  /** military vehicles within this distance (m) of the centre flatten it; 0: nothing does */
   crushRadius: number;
   /** width and length (m) of the dark patch under it where shadow maps are off */
   blob?: [number, number];
   /** what is left of it: a burnt wreck, or the thing itself lying flat */
   wreck: 'burnt' | 'flat';
+  /** draw distance (m) where it differs from the rest */
+  distance?: number;
+  /** the model stands on its own origin as it is, moved by `shift` m along its x; else it is centred on its footprint */
+  own?: boolean;
+  shift?: number;
+  /** stands straight up on a slope */
+  upright?: boolean;
 }
 
 const CELL_M = 700;
@@ -46,7 +53,7 @@ export class PropField {
   /** largest crush radius of any model */
   private readonly reach: number;
 
-  private readonly cells: { x: number; z: number; r: number; meshes: THREE.InstancedMesh[] }[] = [];
+  private readonly cells: { x: number; z: number; r: number; far: number; meshes: THREE.InstancedMesh[] }[] = [];
 
   constructor(
     protected readonly map: GameMap,
@@ -86,7 +93,8 @@ export class PropField {
           if (!mesh.isMesh) return;
           const g = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
           // centre on the footprint, standing on the ground
-          g.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+          if (this.models[m]!.own) g.translate(this.models[m]!.shift ?? 0, 0, 0);
+          else g.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
           const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
           if (mats.length === 1) list.push({ geometry: g, material: mats[0]! });
           else {
@@ -147,14 +155,14 @@ export class PropField {
         inst.computeBoundingSphere();
       }
       const b = meshes[0]?.boundingSphere;
-      if (b) this.cells.push({ x: b.center.x, z: b.center.z, r: b.radius, meshes });
+      if (b) this.cells.push({ x: b.center.x, z: b.center.z, r: b.radius, far: this.models[model]!.distance ?? this.distance, meshes });
     }
   }
 
   private matrixFor(i: number, wreck: boolean, out: THREE.Matrix4): void {
     const c = this.items[i]!;
     const n = { x: 0, y: 1, z: 0 };
-    this.map.normalAt(c.x, c.z, n);
+    if (wreck || !this.models[c.model]!.upright) this.map.normalAt(c.x, c.z, n);
     const q = new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(n.x, n.y, n.z));
     q.multiply(new THREE.Quaternion().setFromAxisAngle(UP, c.yaw + (wreck ? 0.15 : 0)));
     if (wreck && this.models[c.model]!.wreck === 'flat') {
@@ -172,19 +180,19 @@ export class PropField {
 
   /** Hides the cells beyond the draw distance. */
   cull(cam: THREE.Vector3): void {
-    if (this.distance === Infinity) return;
     for (const c of this.cells) {
-      const on = Math.hypot(cam.x - c.x, cam.y, cam.z - c.z) - c.r < this.distance;
+      if (c.far === Infinity) continue;
+      const on = Math.hypot(cam.x - c.x, cam.y, cam.z - c.z) - c.r < c.far;
       for (const m of c.meshes) m.visible = on;
     }
   }
 
-  /** Turns item `i` into its wreck. */
-  wreck(i: number): void {
-    if (this.wrecked[i]) return;
+  /** Turns item `i` into its wreck; false if it was one already or cannot fall. */
+  wreck(i: number): boolean {
+    if (this.wrecked[i] || this.models[this.items[i]!.model]!.crushRadius <= 0) return false;
     this.wrecked[i] = true;
     const s = this.slots[i];
-    if (!s) return;
+    if (!s) return true;
     const m = new THREE.Matrix4();
     this.matrixFor(i, true, m);
     for (const inst of s.meshes) {
@@ -193,6 +201,7 @@ export class PropField {
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     }
+    return true;
   }
 
   isWrecked(i: number): boolean {

@@ -364,6 +364,24 @@ Przy okazji balansu na trudnym poziomie:
 - Termowizja, klawisz T: w celowniku czołgu i śmigłowca oraz w kamerach dronów (ciepłe białe, ciepłe czarne, wyłączona). `Weather.heat()` podmienia otoczenie kamery (bez słońca, nieba, mgły, deszczu), shadery pojazdów, żołnierzy, wraków i ognia przy `heat_g` dają kolor, którego nic innego nie ma, a `lens.gdshader` robi z tego obraz. To sam obraz: wroga nadal widać tylko wtedy, gdy zasady go wykryły.
 - Zdjęcia: `tests/feel_look.gd` (`what=glass|wash|heat`), sama szyba na gotowym zdjęciu `tests/lens_look.gd`.
 
+## Grafika w Godocie, pakiet 3: słupy z drutami i pobocza (2026-12-29, etap M)
+
+- `src/rts/map/roadsidePlacement.ts` (wspólne dla Godota i przeglądarki, test `tests/rts-roadside.test.ts`) ustawia rzeczy przy drogach z ziarna mapy, a do Godota idą one w wiadomości z mapą (`roadside`, `wires`; protokół 7). Są to: słupy (co 46 m, po jednej stronie drogi wiejskiej), jedna linia wysokiego napięcia przez pola, latarnie na ulicach, znaki (miejscowość, pierwszeństwo, ustąp, stop, ostry zakręt, tonaż przed mostem), przystanki, barierki przy mostach, krzyże, studnie, sągi drewna przy lesie, szafy elektryczne. To sam obraz: zasady o tym nie wiedzą, więc nic nie zasłania strzałów i nie przeszkadza śmigłowcom.
+- W Godocie rysuje je `village.gd` razem z płotami i autami (`road/...` na liście modeli), więc pojazdy i wybuchy je przewracają (`Roadside.CRUSH`). Słupy linii wysokiego napięcia stoją zawsze.
+- Druty wiesza `roadside.gd`: wstęgi z `_strand` i `wire.gdshader`, obrócone do oka, z daleka nigdy cieńsze niż punkt obrazu, tylko bledsze. Słup przewrócony zrywa swoje druty: zwisają z sąsiada (`fell`, `_draw_cell`). Miejsca zaczepienia w `HOOKS`.
+- Modele: `public/models/rts/road/` (Objaverse, CC BY, autorzy w `public/models/rts/CREDITS.md`), kopiuje je `przygotuj.sh` do `godot/models/road/`.
+- Trawa: przy drogach wiejskich pas wysokiej, w połowie suchej trawy (`verge` w `grass.gdshader`).
+- Test: `tests/roadside.gd`. Zdjęcia: `tests/air_look.gd` z miejscami `road_pole.40`, `road_stop.3` i tak dalej (nazwa modelu i który z kolei).
+
+## Przeglądarka: pobocza, podmuch śmigłowca, mokre rzeczy (2026-12-29, etap N)
+
+- `render/roadsideView.ts` (`RoadsideProps`, dziedziczy po `PropField`): te same słupy i rzeczy w tych samych miejscach co w Godocie. Zasięg zależy od poziomu (`roadsideReach`), „minimalna” zostawia tylko słupy, linię wysokiego napięcia, latarnie i przystanki. Druty to jeden kawałek siatki na pole 700 m, a po przewróceniu słupa rysuje się od nowa tylko jego pole.
+- `PropModel` ma nowe pola: `distance`, `own` (model stoi na swoim środku), `shift`, `upright`; `crushRadius: 0` znaczy, że rzecz się nie przewraca.
+- `render/downwash.ts`: siła podmuchu od wysokości i dwa najbliższe śmigłowce dla trawy (`uWash`). Cząstki robi `Effects.downwash`: kurz, a nad wodą i mokrą ziemią pył wodny.
+- `render/wetLook.ts` (`soak`): gdy pogoda jest mokra, każdy pobrany model dostaje ciemniejszy kolor i warstwę wody. Wywołuje go `cloneMaterials` w `glbModels.ts`. Żołnierze tylko ciemnieją. W suchą pogodę materiały są bez zmian.
+- Trawa: wysoki pas przy drogach wiejskich (`verge` w `grassView.ts`), na poziomach, które mają trawę.
+- Testy: `rts-roadside.test.ts`, `rts-roadside-view.test.ts`.
+
 ## Bazy w potyczce (2026-12-28, etap I)
 
 - Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.

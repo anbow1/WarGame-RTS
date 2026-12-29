@@ -5,6 +5,7 @@
 // his instance attribute names. Lighting, fog and shadows stay those of MeshStandardMaterial.
 
 import * as THREE from 'three';
+import { soak } from './wetLook';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -140,6 +141,7 @@ function patch(material: THREE.Material, bones: THREE.DataTexture, blend: boolea
     }
   };
   material.customProgramCacheKey = () => key + (blend ? 'b' : '');
+  if (withNormal) soak(material, true);
 }
 
 /** Sample every clip into the bone-matrix texture. */

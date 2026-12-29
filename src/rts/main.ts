@@ -18,6 +18,8 @@ import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
 import { Decals, decalBudget } from './render/decals';
 import { FarmProps } from './render/farmProps';
+import { RoadsideProps } from './render/roadsideView';
+import { WET_DETAIL } from './render/wetLook';
 import { BaseView } from './render/baseView';
 import { FieldWorksView } from './render/fieldWorksView';
 import { FrameWatch } from './render/post';
@@ -631,6 +633,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   if (saved?.sim.weather) weatherId = parseWeather(saved.sim.weather as string);
   else if ((saved || missionDef) && WEATHER_RULES[weatherId].on) weatherId = 'storm';
   setWeather(weatherId);
+  WET_DETAIL.on = preset !== 'minimal';
   const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
   // glTF models from public/models/rts, fitted to the length of the box models; the renderer
   // picks the KTX2 texture format, so this runs once the scene exists and before units are drawn
@@ -674,13 +677,15 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   const cars = new ParkedCars(map, carDensity(preset), quality.shadows, carDistance(preset));
   const marks = new RoadMarks(map, preset === 'ultra' ? 900 : preset === 'high' ? 450 : 220);
   const farm = new FarmProps(map, preset, quality.shadows);
+  const roadside = new RoadsideProps(map, preset, quality.shadows);
   const fieldWorks = new FieldWorksView(map, preset, quality.shadows, decals);
-  view.scene.add(terrain.group, decals.group, world.group, cars.group, farm.group, fieldWorks.group, marks.group, units.group, effects.group);
+  view.scene.add(terrain.group, decals.group, world.group, cars.group, farm.group, roadside.group, roadside.wires, fieldWorks.group, marks.group, units.group, effects.group);
   void cars.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('auta', e));
   void farm.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('wieś', e));
+  void roadside.load(view.renderer, Boolean(view.scene.environment)).catch((e) => console.warn('pobocza', e));
   if (!missionDef || missionDef.fieldWorks || keys.some((k) => SPEC[k as UnitKey]?.engineer)) void fieldWorks.load(Boolean(view.scene.environment)).catch((e) => console.warn('saperzy', e));
   if (grass) view.scene.add(grass.group);
-  if (quality.mirror) view.mirror = new WaterMirror(map.heights, [world.water, marks.group, decals.group, ...(grass ? [grass.group] : []), ...(rain ? [rain.lines] : [])]);
+  if (quality.mirror) view.mirror = new WaterMirror(map.heights, [world.water, marks.group, decals.group, roadside.wires, ...(grass ? [grass.group] : []), ...(rain ? [rain.lines] : [])]);
 
   let sim: Sim;
   let ai: AiCommander;
@@ -922,6 +927,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
     effects.handle(sim, sim.events);
     cars.update(sim, sim.events, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!);
     farm.update(sim, sim.events, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!);
+    roadside.update(sim, sim.events, paused || menuOpen ? 0 : dt * SPEEDS[speedIdx]!);
     const report = radio.update(sim, now / 1000);
     if (report && radioSound.mode !== 'off') {
       if (report.text) hud.log(report.text, report);
@@ -943,6 +949,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
     world.update(view.camera.position, cam.dist);
     cars.cull(view.camera.position);
     farm.cull(view.camera.position);
+    roadside.cull(view.camera.position);
     fieldWorks.update(sim, side, view.camera.position, dt);
     bases?.update(sim, side, view.camera.position, controls.mouseX >= 0 ? controls.buildPreview(controls.mouseX, controls.mouseY) : null, controls.mode === 'build' ? controls.buildKind : null);
     marks.cull(view.camera.position);
@@ -1021,7 +1028,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
     mem();
   });
   requestAnimationFrame(loop);
-  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, decals, cars, farm, mem };
+  (window as unknown as { __rts: unknown }).__rts = { sim, cam, controls, view, ai, units, effects, decals, cars, farm, roadside, mem };
 }
 
 function showEnd(end: BattleEnd): void {
