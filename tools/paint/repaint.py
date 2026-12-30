@@ -474,7 +474,46 @@ def pancyr():
     save(g, 'aa_pancyr.glb')
 
 
-STEPS = {f.__name__: f for f in (bradley, t90, bmp, bmp3, paladin, narew, mi28, himars, stryker, mortar_stryker, polish, kamaz, pancyr)}
+def _keep_brightness(name, before, after):
+    """The sidecar's measured albedo follows the picture (calibrate.py measures it properly in the browser)."""
+    import json
+    path = os.path.join(MODELS, name + '.json'); text = open(path).read(); old = json.loads(text)['albedo']
+    k = np.dot(to_lin(after).reshape(-1, 3).mean(0), [0.2126, 0.7152, 0.0722]) / np.dot(to_lin(before).reshape(-1, 3).mean(0), [0.2126, 0.7152, 0.0722])
+    open(path, 'w').write(text.replace(f'"albedo": {old}', f'"albedo": {round(old * k, 4)}'))
+
+
+def msta():
+    """2S19: turquoise and cream squares become the muted greens and brown of the Russian army; black joints stay."""
+    g = open_glb('art_msta.glb')
+    im = img_of(g, 0)
+    a = to_lin(im)
+    src = srgb_to_lin(np.array([[50, 70, 58], [222, 199, 143], [146, 119, 102], [27, 20, 26]], float))
+    dst = srgb_to_lin(np.array([[74, 82, 52], [108, 108, 74], [88, 76, 52], [30, 33, 26]], float))
+    light = a @ [0.2126, 0.7152, 0.0722]
+    hue = a / np.maximum(a.sum(-1, keepdims=True), 1e-4)
+    far = np.stack([np.abs(np.log(np.maximum(light, 1e-3) / (s @ [0.2126, 0.7152, 0.0722]))) * 0.5 + np.abs(hue - s / s.sum()).sum(-1) * 6 for s in src], -1)
+    w = np.exp(-8 * (far - far.min(-1, keepdims=True)))
+    w /= w.sum(-1, keepdims=True)
+    k = np.clip(light[..., None] / np.maximum(w @ (src @ [0.2126, 0.7152, 0.0722]), 1e-4)[..., None], 0, 1.4)
+    out = from_lin((w @ dst) * k)
+    _keep_brightness('art_msta', im, out)
+    put(g, 0, out, 90)
+    save(g, 'art_msta.glb')
+
+
+def t90_dull():
+    """T-90M / T-72B3M: the green of t90() was too strong next to real Russian paint."""
+    g = open_glb('mbt_east.glb')
+    im = img_of(g, 1)
+    a = to_lin(im)
+    grey = (a @ [0.2126, 0.7152, 0.0722])[..., None]
+    out = from_lin((grey + (a - grey) * 0.62) * [1.06, 0.98, 0.98])
+    _keep_brightness('mbt_east', im, out)
+    put(g, 1, out, 90)
+    save(g, 'mbt_east.glb')
+
+
+STEPS = {f.__name__: f for f in (bradley, t90, bmp, bmp3, paladin, narew, mi28, himars, stryker, mortar_stryker, polish, kamaz, pancyr, msta, t90_dull)}
 
 if __name__ == '__main__':
     want = sys.argv[1:] or ['all']

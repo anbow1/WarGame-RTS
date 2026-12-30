@@ -18,6 +18,15 @@ class Craft:
 	## metres in one unit of the hull mesh
 	var unit := 1.0
 
+## painted by the shader: their pictures are too coarse for a pattern. Where the Polish squares are:
+## along the hull and height (metres), half their size, how far from the middle the side is
+const NOWHERE := Vector4(0, 0, 0.001, 99)
+const PAINTED := {"aa_narew": Vector4(-3.6, 1.85, 0.14, 0.8), "aa_poprad": Vector4(-0.5, 1.3, 0.14, 1.2), "apc_rosomak": Vector4(-1.5, 1.65, 0.14, 1.2), "art_krab": Vector4(-1.4, 1.25, 0.14, 1.5),
+	"ifv_borsuk": Vector4(-1.0, 1.55, 0.14, 1.5), "mbt_k2": Vector4(-0.7, 1.3, 0.14, 1.8), "mlrs_homar": Vector4(-2.1, 1.6, 0.14, 0.95), "mortar_rak": Vector4(-1.5, 1.65, 0.14, 1.2),
+	"truck_jelcz": Vector4(-2.6, 1.6, 0.14, 1.15), "apc_stryker": NOWHERE, "mortar_stryker": NOWHERE, "mlrs_himars": NOWHERE}
+## these came out paler than the rest
+const TONE := {"mbt_west": 0.86, "mbt_east": 0.88, "ifv_west": 0.84, "ifv_east": 0.9, "heli_hind": 0.8, "truck_kamaz": 0.9}
+
 static var _list := {}
 static var _sidecars := {}
 static var _made := {}
@@ -55,13 +64,15 @@ static func paint(q: MeshInstance3D, k: float) -> void:
 	for i in q.mesh.get_surface_count(): q.set_surface_override_material(i, brighter(q.mesh.surface_get_material(i), k))
 
 # The shader for moving parts, with only the steps this material needs.
-static func _shader(cut: bool, relief: bool, thin := true) -> Shader:
-	var id := "%s%s%s" % [cut, relief, thin]
+static func _shader(cut: bool, relief: bool, thin := true, worn := false, bump := false) -> Shader:
+	var id := "%s%s%s%s%s" % [cut, relief, thin, worn, bump]
 	if not _shaders.has(id):
 		var s := Shader.new(); s.code = (load("res://vehicle.gdshader") as Shader).code
 		if cut: s.code = s.code.replace("/*CUT*/", "if (c.a < 0.5) discard;")
 		if relief: s.code = s.code.replace("/*RELIEF*/", "NORMAL_MAP = texture(relief, UV).rgb;")
 		if not thin: s.code = s.code.replace("/*SIDES*/cull_disabled", "cull_back")
+		if worn: s.code = s.code.replace("shader_type spatial;", "shader_type spatial;\n#define WORN")
+		if bump: s.code = s.code.replace("shader_type spatial;", "shader_type spatial;\n#define BUMP")
 		_shaders[id] = s
 	return _shaders[id]
 
@@ -78,7 +89,11 @@ static func _rolling(m: BaseMaterial3D, mesh: Mesh, surface: int, side: Dictiona
 	if not rolls and (m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA or m.emission_enabled or m.shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED): return m
 	var id := "%d roll %s %s" % [m.get_instance_id(), e.file, rolls]
 	if _made.has(id): return _made[id]
-	var s := ShaderMaterial.new(); s.shader = _shader(m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED, m.normal_enabled and m.normal_texture != null, rolls or m.cull_mode == BaseMaterial3D.CULL_DISABLED)
+	var file := String(e.file).get_basename(); var own := PAINTED.has(file) and m.albedo_texture != null and not String(m.resource_name).contains("track"); var relief := m.normal_enabled and m.normal_texture != null
+	var s := ShaderMaterial.new(); s.shader = _shader(m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED, relief, rolls or m.cull_mode == BaseMaterial3D.CULL_DISABLED, mesh.surface_get_format(surface) & Mesh.ARRAY_FORMAT_CUSTOM1 != 0, not relief and not own and m.albedo_texture != null)
+	s.set_shader_parameter("earth", load("res://ground/mud_col.jpg"))
+	if own: s.set_shader_parameter("camo", 1.0); s.set_shader_parameter("badge", PAINTED[file])
+	s.set_shader_parameter("rubber", 0.87 if side.get("anim", {}).get("tracks", false) else 0.64)
 	s.set_shader_parameter("tint", m.albedo_color); s.set_shader_parameter("roughness", m.roughness); s.set_shader_parameter("metal", m.metallic)
 	s.set_shader_parameter("painted", 1.0 if m.vertex_color_use_as_albedo else 0.0)
 	if m.albedo_texture: s.set_shader_parameter("picture", m.albedo_texture)
@@ -108,7 +123,7 @@ static func make(key: String) -> Craft:
 	var names := {}; c.scroll = e.get("trackScroll", 0.25); c.unit = side.get("anim", {}).get("unit", 1.0)
 	for q: MeshInstance3D in g.find_children("*", "MeshInstance3D", true, false):
 		names[String(q.name).to_lower()] = q; c.meshes.append(q); q.gi_mode = GeometryInstance3D.GI_MODE_DYNAMIC
-		paint(q, e.get("bright", clampf(0.15 / maxf(0.02, float(side.get("albedo", 0.12))), 1.0, 2.6)))
+		paint(q, e.get("bright", clampf(0.15 / maxf(0.02, float(side.get("albedo", 0.12))), 1.0, 2.6)) * TONE.get(file, 1.0))
 		for i in q.mesh.get_surface_count():
 			var m := _rolling(q.get_surface_override_material(i), q.mesh, i, side, e)
 			if m is ShaderMaterial: q.set_surface_override_material(i, m)
