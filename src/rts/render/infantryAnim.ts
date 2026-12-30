@@ -6,10 +6,22 @@ export type ClipName =
   | 'fire' | 'fire_move' | 'run_fire' | 'fire_kneel' | 'fire_prone' | 'fire_launcher'
   | 'reload' | 'throw'
   | 'stand_to_crouch' | 'stand_to_kneel' | 'kneel_to_stand' | 'kneel_to_prone' | 'prone_to_kneel' | 'prone_to_crouch'
-  | 'crouch_idle' | 'prone_idle' | 'crawl' | 'turn' | 'die';
+  | 'crouch_idle' | 'prone_idle' | 'crawl' | 'turn' | 'die'
+  | MoreClip;
 
-/** Seconds each clip of the soldier models lasts (the same in all three files; a test compares them). */
-export const CLIP_SECONDS: Record<ClipName, number> = {
+/** Which way a man goes, seen from the way he faces: ahead, ahead and left, left and so on round. */
+export const WAYS = ['f', 'fl', 'l', 'bl', 'b', 'br', 'r', 'fr'] as const;
+type Way = (typeof WAYS)[number];
+
+/** Movements added later; a soldier model may do without them (then clips.length() tells nothing and the old ones serve). */
+export type MoreClip =
+  | `walk_${Way}` | `creep_${Way}` | 'walk_2' | 'run_f'
+  | 'idle_2' | 'aim_2' | 'crouch_idle_2' | 'crouch_idle_3'
+  | 'turn_l' | 'turn_r' | 'crouch_turn_l' | 'crouch_turn_r' | 'reload_2' | 'hit'
+  | 'die_front' | 'die_back' | 'die_right' | 'die_head' | 'die_behead' | 'die_crouch' | 'die_walk' | 'die_prone';
+
+/** Seconds each clip of the soldier models lasts (the same in all files; a test compares them). */
+export const CLIP_SECONDS: Record<Exclude<ClipName, MoreClip>, number> = {
   idle: 8.6, aim: 3.1333, walk: 1.3333, run: 0.7667, sprint: 0.5333, crouch_run: 0.8,
   fire: 1.2, fire_move: 1.0333, run_fire: 0.9667, fire_kneel: 0.8, fire_prone: 0.4667, fire_launcher: 2.6,
   reload: 3.7, throw: 3.5333,
@@ -17,10 +29,45 @@ export const CLIP_SECONDS: Record<ClipName, number> = {
   crouch_idle: 6.7333, prone_idle: 4.9667, crawl: 2.6333, turn: 1.3333, die: 4.4333,
 };
 
+/** The same for the movements added later. */
+export const MORE_SECONDS: Record<MoreClip, number> = {
+  walk_f: 1, walk_fl: 1, walk_l: 1, walk_bl: 0.9667, walk_b: 0.9667, walk_br: 1, walk_r: 1, walk_fr: 1,
+  creep_f: 1, creep_fl: 1, creep_l: 1, creep_bl: 1, creep_b: 1, creep_br: 1, creep_r: 1, creep_fr: 1,
+  walk_2: 1.3667, run_f: 0.5,
+  idle_2: 2.1, aim_2: 2.1, crouch_idle_2: 2.1, crouch_idle_3: 2,
+  turn_l: 1, turn_r: 1, crouch_turn_l: 1.2667, crouch_turn_r: 1.2333, reload_2: 3.3, hit: 0.4333,
+  die_front: 3.4333, die_back: 2.9667, die_right: 3.3, die_head: 2.8333, die_behead: 3.7, die_crouch: 1.9, die_walk: 3.0667, die_prone: 0.8,
+};
+
+/** Ground speed (m/s) of those of them that travel, measured in the files. */
+export const MORE_SPEED: Partial<Record<ClipName, number>> = {
+  ...Object.fromEntries(WAYS.flatMap((w) => [[`walk_${w}`, 1.83], [`creep_${w}`, 1.93]])), walk_2: 0.94, run_f: 4.57,
+};
+
+/** Other ways to do the same: a man takes one of these, as chance has it. */
+export const VARIANTS: Partial<Record<ClipName, readonly ClipName[]>> = {
+  idle: ['idle', 'idle_2'], aim: ['aim', 'aim_2'], crouch_idle: ['crouch_idle', 'crouch_idle_2', 'crouch_idle_3'],
+  walk: ['walk', 'walk_2', 'walk_f'], run: ['run', 'walk_f'], sprint: ['sprint', 'run_f'], reload: ['reload', 'reload_2'],
+};
+
+/** How a man falls: by what he was doing, and by chance. */
+export function deathClips(was: { prone: boolean; crouching: boolean; moving: boolean }): readonly ClipName[] {
+  if (was.prone) return ['die_prone'];
+  if (was.crouching) return ['die_crouch'];
+  if (was.moving) return ['die_walk', 'die_front', 'die_back', 'die_behead'];
+  return ['die', 'die_front', 'die_back', 'die_right', 'die_head', 'die_behead'];
+}
+
+/** The movement for going one way while facing another: `angle` from where he faces to where he goes, to his left. */
+export function wayClip(gait: 'walk' | 'creep', angle: number): ClipName {
+  return `${gait}_${WAYS[((Math.round(angle / (Math.PI / 4)) % 8) + 8) % 8]!}`;
+}
+
 /** Clips that hold their last frame instead of repeating. */
 export const ONE_SHOT: ReadonlySet<ClipName> = new Set<ClipName>([
   'reload', 'throw', 'stand_to_crouch', 'stand_to_kneel', 'kneel_to_stand', 'kneel_to_prone',
-  'prone_to_kneel', 'prone_to_crouch', 'die',
+  'prone_to_kneel', 'prone_to_crouch', 'die', 'reload_2', 'hit',
+  'die_front', 'die_back', 'die_right', 'die_head', 'die_behead', 'die_crouch', 'die_walk', 'die_prone',
 ]);
 
 export interface InfantryInput {

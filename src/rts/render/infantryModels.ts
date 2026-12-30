@@ -1,4 +1,4 @@
-// Animated soldiers from the downloaded glTF models (inf_ru.glb, inf_pl.glb, inf_us.glb), drawn
+// Animated soldiers from the glTF models inf_ru.glb, inf_pl.glb, inf_us.glb (tools/anim/lekko.py), drawn
 // without a SkinnedMesh and AnimationMixer per man. Each model's clips are sampled once at load
 // into a float texture of bone matrices (one row per frame, four texels per bone); every man of a
 // model is then one instance of one InstancedMesh, and the vertex shader skins him from the row
@@ -10,7 +10,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import type { Faction } from '../config';
-import { type ClipName, ONE_SHOT } from './infantryAnim';
+import { type ClipName, MORE_SPEED, ONE_SHOT } from './infantryAnim';
 import { normaliseMaterials } from './glbModels';
 import {
   applyTextureBudget,
@@ -28,6 +28,8 @@ export const INFANTRY_FILES: Record<Faction, readonly string[]> = {
 
 export const BAKE_FPS = 20;
 const GAIT = new Set<ClipName>(['walk', 'run', 'sprint', 'crawl']);
+/** a soldier's picture keeps at least this size: the whole army shares it */
+const MIN_PICTURE = 1024;
 const BASE = `${import.meta.env.BASE_URL}models/rts/`;
 
 export interface ClipInfo {
@@ -40,7 +42,8 @@ export interface ClipInfo {
 
 export interface InfantryModel {
   file: string;
-  geometry: THREE.BufferGeometry;
+  /** the different men of the army ("a", "b", "c" in the file), each with his rifle */
+  men: THREE.BufferGeometry[];
   material: THREE.MeshStandardMaterial;
   depthMaterial: THREE.MeshDepthMaterial;
   clips: Partial<Record<ClipName, ClipInfo>>;
@@ -227,16 +230,17 @@ async function loadFile(
 ): Promise<InfantryModel | null> {
   try {
     const gltf = await loader.loadAsync(BASE + file);
-    let mesh: THREE.SkinnedMesh | null = null;
+    const men: THREE.SkinnedMesh[] = [];
     let lodMesh: THREE.SkinnedMesh | null = null;
     let atMesh: THREE.SkinnedMesh | null = null;
     gltf.scene.traverse((o) => {
       if (!(o as THREE.SkinnedMesh).isSkinnedMesh) return;
       if (/^lod/i.test(o.name)) lodMesh ??= o as THREE.SkinnedMesh;
       else if (o.name === 'at') atMesh ??= o as THREE.SkinnedMesh;
-      else mesh ??= o as THREE.SkinnedMesh;
+      else men.push(o as THREE.SkinnedMesh);
     });
-    const sm = mesh as THREE.SkinnedMesh | null;
+    men.sort((a, b) => a.name.localeCompare(b.name));
+    const sm = men[0];
     const lm = lodMesh as THREE.SkinnedMesh | null;
     const am = atMesh as THREE.SkinnedMesh | null;
     if (!sm || gltf.animations.length === 0) throw new Error('no skinned mesh or animations');
@@ -244,33 +248,30 @@ async function loadFile(
     normaliseMaterials(gltf.scene, { hasEnv, dropDetailMaps: budget?.dropDetailMaps });
     if (before) disposeUnusedTextures(before, gltf.scene);
     if (budget) {
-      await applyTextureBudget(gltf.scene, budget, { label: file });
+      await applyTextureBudget(gltf.scene, { ...budget, maxTextureSize: Math.max(budget.maxTextureSize, MIN_PICTURE) }, { label: file });
     }
     const pick = (m: THREE.SkinnedMesh) => (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
-    const { tex, clips, speeds } = bake(gltf.scene, sm, gltf.animations);
+    const { tex, clips, speeds: measured } = bake(gltf.scene, sm, gltf.animations);
+    const speeds = { ...Object.fromEntries(Object.entries(MORE_SPEED).filter(([c]) => c in clips)), ...measured };
     const material = pick(sm);
     patch(material, tex, blend, true, 'inf-std');
     const depthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     patch(depthMaterial, tex, blend, false, 'inf-depth');
-    const geometry = sm.geometry.clone();
-    geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2);
+    // all men share the skeleton and the material, so they read the same bone texture
+    const own = (m: THREE.SkinnedMesh) => {
+      const g = m.geometry.clone();
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2);
+      return g;
+    };
     let lod: InfantryModel['lod'] = null;
     if (lm) {
-      // the far mesh shares the skeleton (same bone order), so it reads the same bone texture
       const lodMaterial = pick(lm);
       if (lodMaterial !== material) patch(lodMaterial, tex, blend, true, 'inf-std');
-      const lodGeometry = lm.geometry.clone();
-      lodGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2);
-      lod = { geometry: lodGeometry, material: lodMaterial };
+      lod = { geometry: own(lm), material: lodMaterial };
     }
-    let at: THREE.BufferGeometry | null = null;
-    if (am) {
-      // the "at" mesh shares the skeleton and material, so it reads the same bone texture
-      at = am.geometry.clone();
-      at.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 2);
-    }
-    console.debug(`infantry ${file}: ${tex.image.width}x${tex.image.height} texels, ${Object.keys(clips).length} clips, lod ${lm ? 'yes' : 'no'}, at ${am ? 'yes' : 'no'}, foot speeds`, JSON.stringify(speeds));
-    return { file, geometry, material, depthMaterial, clips, bones: tex, clipSpeeds: speeds, lod, at };
+    const at = am ? own(am) : null;
+    console.debug(`infantry ${file}: ${tex.image.width}x${tex.image.height} texels, ${Object.keys(clips).length} clips, ${men.length} men, lod ${lm ? 'yes' : 'no'}, at ${am ? 'yes' : 'no'}, foot speeds`, JSON.stringify(speeds));
+    return { file, men: men.map(own), material, depthMaterial, clips, bones: tex, clipSpeeds: speeds, lod, at };
   } catch (e) {
     console.warn(`infantry: cannot load ${file}`, e);
     return null;
