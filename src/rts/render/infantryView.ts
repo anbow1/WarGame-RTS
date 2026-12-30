@@ -1,6 +1,6 @@
 // Draws the men of every infantry squad as animated soldiers: per soldier model one InstancedMesh
-// for the near band and, when the model file has a "lod" mesh, a second one for the far band (see
-// infantryModels.ts). Each man is an instance with his own clip, playback time, cross-fade and
+// for each of its different men and, when the model file has a "lod" mesh, one more for the far band
+// (see infantryModels.ts). Each man is an instance with his own clip, playback time, cross-fade and
 // facing; what he does comes from squadMen.ts. Men outside the camera frustum are skipped.
 
 import * as THREE from 'three';
@@ -41,7 +41,8 @@ interface Layer {
 }
 
 interface Batch {
-  near: Layer;
+  /** the army's different men */
+  near: Layer[];
   at: Layer | null;
   far: Layer | null;
 }
@@ -53,6 +54,8 @@ function makeLayer(geometry: THREE.BufferGeometry, material: THREE.Material, sha
   mesh.frustumCulled = false;
   mesh.count = 0;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 3).fill(1), 3);
+  mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
   const attr = (size: number) => {
     const a = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * size), size);
     a.setUsage(THREE.DynamicDrawUsage);
@@ -74,6 +77,8 @@ export class InfantryView {
   /** the frustum test can be switched off to compare */
   cull = true;
   lodDistance = INFANTRY_LOD_DISTANCE;
+  /** how many different men of an army are drawn; each is one more thing to draw */
+  kinds = 3;
   private readonly batches = new Map<InfantryModel, Batch>();
   private readonly states = new Map<number, DrawnMan[]>();
   private readonly frustum = new THREE.Frustum();
@@ -84,8 +89,8 @@ export class InfantryView {
   private batch(model: InfantryModel): Batch {
     let b = this.batches.get(model);
     if (!b) {
-      const near = makeLayer(model.geometry, model.material, model.depthMaterial);
-      this.group.add(near.mesh);
+      const near = model.men.slice(0, this.kinds).map((g) => makeLayer(g, model.material, model.depthMaterial));
+      for (const l of near) this.group.add(l.mesh);
       const at = model.at ? makeLayer(model.at, model.material, model.depthMaterial) : null;
       if (at) this.group.add(at.mesh);
       // the far band casts no shadows
@@ -102,7 +107,7 @@ export class InfantryView {
     this.stats.culled = 0;
     this.shadows = shadows;
     for (const b of this.batches.values()) {
-      b.near.n = 0;
+      for (const l of b.near) l.n = 0;
       if (b.at) b.at.n = 0;
       if (b.far) b.far.n = 0;
     }
@@ -115,10 +120,11 @@ export class InfantryView {
 
   end(sim: Sim): void {
     for (const b of this.batches.values()) {
-      for (const l of [b.near, b.at, b.far]) {
+      for (const l of [...b.near, b.at, b.far]) {
         if (!l) continue;
         l.mesh.count = l.n;
         l.mesh.instanceMatrix.needsUpdate = true;
+        l.mesh.instanceColor!.needsUpdate = true;
         l.anim.needsUpdate = true;
         l.prev.needsUpdate = true;
         l.fade.needsUpdate = true;
@@ -203,7 +209,7 @@ export class InfantryView {
         continue;
       }
       const kind = pickInfantryMesh(i, now.hasAt, far, !!batch.at, !!batch.far);
-      const layer = kind === 'lod' ? batch.far! : kind === 'at' ? batch.at! : batch.near;
+      const layer = kind === 'lod' ? batch.far! : kind === 'at' ? batch.at! : batch.near[(u.id * 2 + i) % batch.near.length]!;
       if (layer.n >= CAPACITY) continue;
       if (!st) {
         st = { ...newMan(sim, u, i, heading), pv: [0, 1, 0, 0], fade: 0 };
@@ -239,6 +245,13 @@ export class InfantryView {
       prev[a + 2] = st.pv[2];
       prev[a + 3] = st.pv[3];
       fade[k] = st.fade;
+      // sun, dust and mud have worked on every uniform differently
+      const tint = layer.mesh.instanceColor!.array as Float32Array;
+      const light = 0.84 + st.seed * 0.3;
+      const warm = (st.seed * 7.3) % 1;
+      tint[k * 3] = light * (0.97 + warm * 0.07);
+      tint[k * 3 + 1] = light;
+      tint[k * 3 + 2] = light * (1.04 - warm * 0.12);
     }
   }
 }

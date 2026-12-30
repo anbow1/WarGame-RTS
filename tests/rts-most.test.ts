@@ -144,14 +144,14 @@ describe('the battle behind the bridge', () => {
     expect(new Set(still.map((m) => `${m.clip} ${m.t.toFixed(1)}`)).size).toBeGreaterThan(3);
     b.command({ k: 'point', mode: 'attackMove', ids: [squad.id], ...above(200, 0), fast: true });
     run(b, 8);
-    expect(men().filter((m) => ['run', 'sprint', 'walk'].includes(m.clip!)).length).toBeGreaterThan(squad.soldiers.length / 2);
+    expect(men().filter((m) => /^(run|sprint|walk|creep)/.test(m.clip!)).length).toBeGreaterThan(squad.soldiers.length / 2);
     squad.soldiers[0]!.alive = false;
     run(b, 0.1);
     const fell = men()[0]!;
-    expect(fell.clip).toBe('die');
+    expect(fell.clip).toMatch(/^die/);
     run(b, 5);
     const lies = men()[0]!;
-    expect(lies.clip).toBe('die');
+    expect(lies.clip).toBe(fell.clip);
     expect(Math.hypot(lies.x - fell.x, lies.z - fell.z)).toBeLessThan(0.05);
     expect(lies.t).toBeGreaterThan(4);
   });

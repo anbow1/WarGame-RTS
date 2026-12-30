@@ -9,3 +9,5 @@ rules/
 .godot/
 build/
 *.import
+# pictures Godot takes out of the people
+people/*.webp

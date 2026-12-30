@@ -4,6 +4,7 @@ set -e
 cd "$(dirname "$0")/../.."
 G=godot; mkdir -p $G/models/base $G/models/field $G/models $G/forest $G/ground $G/sounds
 cp public/models/rts/*.glb public/models/rts/*.json $G/models/
+rm -f $G/models/inf_* # the program has its own soldiers, godot/people (tools/anim/ludzie.py)
 cp public/models/rts/base/*.glb $G/models/base/
 cp public/models/rts/field/*.glb $G/models/field/
 mkdir -p $G/models/buildings $G/models/farm $G/models/cars $G/models/ruins

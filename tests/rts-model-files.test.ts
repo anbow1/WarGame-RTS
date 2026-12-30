@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { SPEC } from '../src/rts/config';
-import { CLIP_SECONDS } from '../src/rts/render/infantryAnim';
+import { CLIP_SECONDS, MORE_SECONDS } from '../src/rts/render/infantryAnim';
 
 const DIR = 'public/models/rts/';
 
@@ -13,18 +13,19 @@ interface Gltf {
 }
 
 function head(file: string): Gltf {
-  const b = Uint8Array.from(atob(readFileSync(DIR + file, 'base64')), (c) => c.charCodeAt(0));
+  const b = Uint8Array.from(atob(readFileSync(file.includes('/') ? file : DIR + file, 'base64')), (c) => c.charCodeAt(0));
   const length = new DataView(b.buffer).getUint32(12, true);
   return JSON.parse(new TextDecoder().decode(b.subarray(20, 20 + length))) as Gltf;
 }
 
 describe('model files', () => {
   it('have soldiers whose clips last as long as the code says', () => {
-    for (const f of ['inf_pl.glb', 'inf_ru.glb', 'inf_us.glb']) {
+    const clips = { ...CLIP_SECONDS, ...MORE_SECONDS };
+    for (const f of ['pl', 'ru', 'us'].flatMap((n) => [`inf_${n}.glb`, `godot/people/${n}.glb`])) {
       const g = head(f);
       const lengths = Object.fromEntries(g.animations!.map((a) => [a.name, Math.max(...a.samplers.map((s) => g.accessors[s.input]!.max![0]!))]));
-      expect(Object.keys(lengths).sort()).toEqual(Object.keys(CLIP_SECONDS).sort());
-      for (const [name, s] of Object.entries(CLIP_SECONDS)) expect(lengths[name]).toBeCloseTo(s, 3);
+      expect(Object.keys(lengths).sort()).toEqual(Object.keys(clips).sort());
+      for (const [name, s] of Object.entries(clips)) expect(lengths[name]).toBeCloseTo(s, 3);
     }
   });
 

@@ -11,7 +11,7 @@ import { GameMap } from '../map/gameMap';
 import { type HouseHit, HouseHits } from '../map/houseHits';
 import { CHURCH_H, type HousePlacement, houseStuff, placeHouses } from '../map/housePlacement';
 import { ruinLayout } from '../map/ruinLayout';
-import { CLIP_SECONDS, type ClipName, DEFAULT_CLIP_SPEED, hasLauncherWeapon } from '../render/infantryAnim';
+import { CLIP_SECONDS, type ClipName, DEFAULT_CLIP_SPEED, hasLauncherWeapon, MORE_SECONDS, MORE_SPEED } from '../render/infantryAnim';
 import { RADIO_CLIPS } from '../render/radioSound';
 import { cuesFor, jetCue, type Cue, type Listener, loopMix } from '../render/soundBank';
 import { type Clips, type ManState, newMan, SquadNow } from '../render/squadMen';
@@ -51,8 +51,9 @@ const RUIN_HEAPS = 5;
 const cm = (h: HouseHit): HouseHit => h.map((v) => Math.round(v * 100) / 100) as HouseHit;
 /** the fallen lie on the ground this long */
 const BODY_S = 120;
+const ALL_SECONDS: Record<ClipName, number> = { ...CLIP_SECONDS, ...MORE_SECONDS };
 /** the soldier models' clips; the ground speeds are those the browser version measures from their feet */
-const SOLDIER_CLIPS: Clips = { length: (c) => CLIP_SECONDS[c], speeds: { ...DEFAULT_CLIP_SPEED, walk: 1.1, run: 2.64, sprint: 3.48 } };
+const SOLDIER_CLIPS: Clips = { length: (c) => ALL_SECONDS[c], speeds: { ...DEFAULT_CLIP_SPEED, ...MORE_SPEED, walk: 1.1, run: 2.64, sprint: 3.48 } };
 
 const json = (v: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(v));
 

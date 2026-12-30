@@ -4,10 +4,10 @@ render_mode diffuse_burley;
 // three texels a bone). His own numbers: moment now (a fraction runs into the next), the next row, the
 // row being faded out and how much of it is left.
 uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D relief : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D poses : filter_nearest, repeat_disable;
 global uniform float wet_g;
 global uniform float heat_g;
-uniform vec4 tint : source_color = vec4(1.0);
 
 mat4 bone(float row, float b) {
 	ivec2 p = ivec2(int(b + 0.5) * 3, int(row));
@@ -22,10 +22,12 @@ void vertex() {
 	m += (pose(n.y, CUSTOM0, CUSTOM1) - m) * (n.x - row);
 	if (n.w > 0.0) m += (pose(n.z, CUSTOM0, CUSTOM1) - m) * n.w;
 	VERTEX = (m * vec4(VERTEX, 1.0)).xyz;
-	NORMAL = normalize(mat3(m) * NORMAL);
+	NORMAL = normalize(mat3(m) * NORMAL); TANGENT = normalize(mat3(m) * TANGENT); BINORMAL = normalize(mat3(m) * BINORMAL);
 }
 void fragment() {
-	ALBEDO = texture(picture, UV).rgb * tint.rgb * COLOR.rgb;
-	ALBEDO *= 1.0 - 0.28 * wet_g; ROUGHNESS = mix(0.9, 0.55, wet_g); SPECULAR = 0.3;
+	// colour, and in its alpha how rough the thing is
+	vec4 c = texture(picture, UV);
+	ALBEDO = c.rgb * COLOR.rgb; ROUGHNESS = c.a; SPECULAR = 0.35; NORMAL_MAP = texture(relief, UV).rgb; NORMAL_MAP_DEPTH = 1.25;
+	ALBEDO *= 1.0 - 0.28 * wet_g * c.a; ROUGHNESS *= mix(1.0, 0.6, wet_g);
 	if (heat_g > 0.0) { EMISSION = vec3(1.0, 0.0, 1.0) * (0.45 + 0.45 * max(NORMAL.z, 0.0)); ALBEDO = vec3(0.0); SPECULAR = 0.0; ROUGHNESS = 1.0; }
 }

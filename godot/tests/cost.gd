@@ -17,7 +17,7 @@ func _run() -> void:
 		g.effects.event(e); var t3 := Time.get_ticks_usec(); g.effects.update(0.016); var t4 := Time.get_ticks_usec(); g.traces.update(); g.sounds.listen(g.camera, g.land, false, 0.0); var t5 := Time.get_ticks_usec()
 		for k in 5: var v: float = [t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4][k] / 1000.0; sum[k] += v; most[k] = maxf(most[k], v)
 		var men := 0
-		for a: Men.Army in g.units.men.armies: for c: int in a.count: men += c
+		for a: Men.Army in g.units.men.armies: for l in a.count.size(): if l >= Men.FAR or l % Men.MID < Men.KINDS: men += a.count[l]
 		crowd = [maxi(crowd[0], g.units.vehicles.rides.size()), maxi(crowd[1], men)]
 	print("at %d s: vehicles %.2f ms (most %.2f, %d of them), men %.2f ms (most %.2f, %d drawn)" % [g.battle.clock, sum[0] / n, most[0], crowd[0], sum[1] / n, most[1], crowd[1]])
 	print("a heavy shell %.2f ms (most %.2f), fires, smoke and rounds %.2f ms (most %.2f), tracks and sounds %.2f ms (most %.2f)" % [sum[2] / n, most[2], sum[3] / n, most[3], sum[4] / n, most[4]]); g._quit()

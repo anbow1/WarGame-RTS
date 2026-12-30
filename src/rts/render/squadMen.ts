@@ -8,14 +8,22 @@ import { COVER } from '../map/gameMap';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import {
-  type ClipName, hasLauncherWeapon, isLauncherMan, isThrower, pickInfantryAction, pickInfantryAnim, reloadsAfterBurst, TO_PRONE, TO_STAND,
+  type ClipName, deathClips, gaitRate, hasLauncherWeapon, isLauncherMan, isThrower, pickInfantryAction, pickInfantryAnim, reloadsAfterBurst,
+  TO_PRONE, TO_STAND, VARIANTS, wayClip,
 } from './infantryAnim';
-import { type Mind, newMind, think } from './soldierMind';
+import { type Mind, newMind, rnd, think } from './soldierMind';
 import { type Aside, ASIDE_REACH, type Passing, stepAside } from './stepAside';
 
 const TRANSITION_RATE = 1.5;
 /** an enemy this close (m) in a squad's sights makes one man throw grenades now and then */
 const CLOSE_COMBAT = 40;
+/** a standing man turns on the spot with his feet when he has to turn this much (rad), at this pace (rad/s) */
+const TURN_FROM = 0.6;
+const TURN_PACE = 2;
+/** under this much fire men on the move go bent low, if their soldiers know how */
+const CREEP_FROM = 0.14;
+/** a sudden jump of the fire he is under makes a man flinch */
+const FLINCH = 0.1;
 
 export interface Clips {
   /** seconds each clip lasts */
@@ -26,6 +34,14 @@ export interface Clips {
 
 export interface ManState {
   clip: ClipName;
+  /** what he is doing; `clip` may be another way of doing it */
+  base: ClipName;
+  /** how many times he has begun something */
+  takes: number;
+  /** turning on the spot: 1 to his left, -1 to his right */
+  turning: number;
+  /** the fire he was under a moment ago */
+  felt: number;
   t: number;
   yaw: number;
   prone: boolean;
@@ -67,9 +83,21 @@ function angleDiff(a: number, b: number): number {
 export function newMan(sim: Sim, u: Unit, i: number, heading: number): ManState {
   const seed = hash01(u.id, i);
   return {
-    clip: 'idle', t: seed * 8, yaw: heading, prone: false, queue: [], queueProne: false, action: false,
+    clip: 'idle', base: 'idle', takes: 0, turning: 0, felt: 0, t: seed * 8, yaw: heading, prone: false, queue: [], queueProne: false, action: false,
     aside: { x: 0, z: 0, id: -1, side: 0 }, mind: newMind(seed, sim.time), size: 0.96 + hash01(i + 7, u.id) * 0.08, diedAt: -1, fell: null, seed, yawInit: false, wasFiring: false, burst: 0, reloadAt: -1, nextThrow: -1, seenSmoke: u.smokeAt,
   };
+}
+
+const LOW: ReadonlySet<ClipName> = new Set<ClipName>(['crouch_idle', 'fire_kneel']);
+const isStep = (c: ClipName) => c.startsWith('walk_') || c.startsWith('creep_');
+
+/** One of the ways to do `base` that his soldiers' model knows and, on the move, that suits his speed. */
+function variant(base: ClipName, st: ManState, clips: Clips, speed: number, of: readonly ClipName[] | undefined = VARIANTS[base]): ClipName {
+  const known = of?.filter((c) => clips.length(c) !== undefined) ?? [];
+  const c = known[Math.floor(rnd(st.seed, st.takes, 21) * known.length)] ?? base;
+  const natural = clips.speeds[c];
+  const pace = natural === undefined ? 1 : speed / natural;
+  return pace > 0.55 && pace < 1.6 ? c : base;
 }
 
 /** The squad as its men see it at one moment. `heading` and `turret` are the drawn ones, `alpha` blends the last two ticks. */
@@ -126,8 +154,9 @@ export class SquadNow {
     const { sim, u, firedAgo } = this;
     if (!alive && st.diedAt < 0) {
       st.diedAt = time;
+      const low = LOW.has(st.base) || st.clip.startsWith('creep') || st.clip.startsWith('crouch');
+      play(variant('die', st, clips, 0, deathClips({ prone: st.prone, crouching: low, moving: u.speed > 0.6 && st.queue.length === 0 })), 0);
       st.queue.length = 0;
-      play('die', 0);
     }
     if (st.diedAt >= 0) {
       // the death clip plays out and holds its last frame; he does not turn any more
@@ -158,6 +187,13 @@ export class SquadNow {
       kneels: deed.kneels,
       clipSpeeds: clips.speeds,
     });
+    // his soldiers may know more: shooting on the move they face the target and step whichever way the squad goes, under fire they go bent low
+    const toTarget = this.heading + this.turret;
+    const aimed = !stationary && !pick.prone && firedAgo < 4 && Math.abs(angleDiff(0, this.turret)) > 0.3 && clips.length('walk_l') !== undefined;
+    if (!pick.prone && (aimed || (!stationary && deed.suppression > CREEP_FROM && ownSpeed < 3)) && clips.length('creep_f') !== undefined) {
+      pick.clip = wayClip(deed.suppression > CREEP_FROM ? 'creep' : 'walk', aimed ? angleDiff(toTarget, this.heading) : 0);
+      pick.rate = gaitRate(pick.clip, ownSpeed, clips.speeds);
+    }
     // a burst ends: some men reload a little later, each at his own moment
     if (firing) st.wasFiring = true;
     else if (st.wasFiring && firedAgo > 2.5) {
@@ -183,12 +219,22 @@ export class SquadNow {
       st.queue.length = 0;
       st.action = false;
     }
+    // rounds strike close by all of a sudden: some flinch
+    const jump = u.suppression - st.felt;
+    st.felt = u.suppression;
+    if (jump > FLINCH && stationary && !pick.prone && !st.prone && st.queue.length === 0 && st.base !== 'crouch_idle' && clips.length('hit') !== undefined && rnd(st.seed, st.takes, 22) < 0.5) {
+      st.queue = ['hit'];
+      st.queueProne = false;
+      st.action = true;
+      play('hit', 0);
+    }
     const act = pickInfantryAction({ stationary, prone: pick.prone || st.prone, busy: st.queue.length > 0, reloadDue, throwDue });
     if (act && !firing) {
-      st.queue = [act];
+      st.takes++;
+      st.queue = [variant(act, st, clips, 0)];
       st.queueProne = st.prone;
       st.action = true;
-      play(act, 0);
+      play(st.queue[0]!, 0);
       if (act === 'reload') st.reloadAt = -1;
       else st.nextThrow = time + 8 + st.seed * 8;
     } else if (reloadDue && (firing || !stationary)) st.reloadAt = -1;
@@ -210,16 +256,30 @@ export class SquadNow {
         } else play(st.queue[0]!, 0);
       }
     } else {
-      if (st.clip !== pick.clip) play(pick.clip, st.seed * (clips.length(pick.clip) ?? 1));
-      st.t += dt * pick.rate * deed.tempo;
+      if (st.base !== pick.clip) {
+        st.base = pick.clip;
+        st.takes++;
+      }
+      const own = pick.clip in VARIANTS ? variant(pick.clip, st, clips, ownSpeed) : pick.clip;
+      const clip = st.turning === 0 ? own : (`${LOW.has(pick.clip) ? 'crouch_' : ''}turn_${st.turning > 0 ? 'l' : 'r'}` as ClipName);
+      const length = clips.length(clip) ?? 1;
+      // one step into another keeps the same foot forward
+      if (st.clip !== clip) play(clip, st.turning === 0 && !(isStep(st.clip) && isStep(clip)) ? st.seed * length : isStep(clip) ? ((st.t % length) + length) % length : 0);
+      const rate = st.turning !== 0 ? (TURN_PACE * length) / (Math.PI / 2) : own === pick.clip ? pick.rate : gaitRate(own, ownSpeed, clips.speeds);
+      st.t += dt * rate * (st.turning !== 0 ? 1 : deed.tempo);
     }
     // face the way he moves, or his target while firing
-    const want = firedAgo < 4 && !u.moving ? this.heading + this.turret : this.heading + look;
+    const want = aimed || (firedAgo < 4 && !u.moving) ? toTarget : this.heading + look;
     if (!st.yawInit) {
       st.yaw = want;
       st.yawInit = true;
-    } else {
-      st.yaw += angleDiff(st.yaw, want) * Math.min(1, dt * (look !== 0 ? 2.5 : 8));
     }
+    const off = angleDiff(st.yaw, want);
+    // standing, he turns with his feet
+    if (!stationary || st.queue.length > 0 || pick.prone || st.prone || clips.length('turn_l') === undefined || Math.abs(off) < 0.05) st.turning = 0;
+    else if (st.turning === 0 && Math.abs(off) > TURN_FROM) st.turning = Math.sign(off);
+    else if (st.turning !== 0) st.turning = Math.sign(off);
+    if (st.turning !== 0) st.yaw += st.turning * Math.min(Math.abs(off), TURN_PACE * dt);
+    else st.yaw += off * Math.min(1, dt * (look !== 0 ? 2.5 : 8));
   }
 }

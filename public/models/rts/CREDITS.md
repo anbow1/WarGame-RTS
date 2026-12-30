@@ -110,6 +110,18 @@ Credit lines (CC BY requires them):
 > This work is based on "Classic M4" by Mateusz Woliński (jeandiz), licensed under CC BY 4.0 (https://sketchfab.com/3d-models/classic-m4-a747ebdbb3d941ecb09b459c62865a75). Used, decimated, as the rifle of the US infantry model.
 > This work is based on "RPG-7" by ArtEast., licensed under CC BY 4.0 (https://sketchfab.com/3d-models/rpg-7-23d13d69b7ab4ea1a438c57ca3a234b4). Used, decimated, as the anti-tank launcher of the Russian infantry model.
 > This work is based on "FGM-148 Javelin (Low-Poly)" by GoldbergR, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/fgm-148-javelin-low-poly-140a6ed5943b4b668401a46750fb0686). Used, decimated, as the anti-tank launcher of the US infantry model.
+> The soldiers (`godot/people/pl.glb`, `us.glb`, `ru.glb` in the PC program and, lighter, `inf_pl.glb`, `inf_us.glb`, `inf_ru.glb` in the browser) are put together by `tools/anim/ludzie.py` and `lekko.py` from the works below, downloaded through the Objaverse dataset: parts chosen and mixed, simplified, repainted, fingers bent, one texture an army.
+> This work is based on "Russian Soldier" by doctortex, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/e9aa211b67264dc086af1d2f4d4e3d84). Clothing, equipment, head and skeleton.
+> This work is based on "US Marine" by doctortex, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/3ef17e7c4a854d6996b23bd96c6469f4). Clothing, equipment and heads.
+> This work is based on "British Soldier" by doctortex, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/38b98a0222ff41acbe9bad7fe31c4b6c). Clothing and equipment, repainted in the Polish pattern.
+> This work is based on "Ukrainian Soldier" by doctortex, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/94f74f6bdd994733a8a40c7ff088e12f). Clothing and equipment.
+> This work is based on "Sniper" by doctortex, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/e1201dde63a247f7acb232ccaced9270). Clothing and equipment, repainted.
+> This work is based on "MSBS Grot C 5,56" by Neerhom_mod, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/fa267c15c5bc4438b8e421c61c3e7ecc). The Polish rifle, simplified.
+> This work is based on "M4 Carbine" by sinnik, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/b516a8416b1044a7839b4a89dc24ca38). The US rifle, simplified, spare magazine removed.
+> This work is based on "AK-12" by rwroclav, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/f78ad7ae10ad4335b3ad81be3ec15bb0). The Russian rifle, simplified.
+> This work is based on "RPG-7" by Tactical_Beard, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/01c0fa7bb9e0439cac27264b3119a3fd). The Russian launcher, simplified.
+> This work is based on "Javelin 148 FGM" by rociomichiojeda, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/59d3279712c1474287e551fdb0f103eb). The US launcher, simplified.
+> The Polish launcher is the Carl Gustaf named below. The works of buh, AxiØm, Armored Wave, Mateusz Woliński, ArtEast. and GoldbergR were used in earlier versions of these files.
 > Infantry motions (idle, walk, run, fire, kneel, prone, die and others) are from Adobe Mixamo (https://www.mixamo.com), retargeted to the soldier skeletons.
 > This work is based on "Military Supply Crate" by MaX3Dd, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/military-supply-crate-00814d950f8f40c9b5e1153201cb8186). Used, decimated, in the ammunition depot model (`depot_ammo.glb`).
 > This work is based on "Korean Military drum barrel" by Kwon_Hyuk, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/korean-military-drum-barrel-77179440b070419a91890b0e3222dd86). Used, decimated, for the drum rows of the fuel depot model (`depot_fuel.glb`).

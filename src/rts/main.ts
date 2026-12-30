@@ -674,6 +674,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   world.damage.fx = effects;
   const units = new UnitView(side, effects);
   if (preset === 'ultra') units.infantry.lodDistance = INFANTRY_LOD_DISTANCE_ULTRA;
+  if (preset === 'minimal') units.infantry.kinds = 1;
   const cars = new ParkedCars(map, carDensity(preset), quality.shadows, carDistance(preset));
   const marks = new RoadMarks(map, preset === 'ultra' ? 900 : preset === 'high' ? 450 : 220);
   const farm = new FarmProps(map, preset, quality.shadows);

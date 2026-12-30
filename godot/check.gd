@@ -46,7 +46,8 @@ func _try() -> void:
 		for i in 4: await get_tree().process_frame
 		await RenderingServer.frame_post_draw; _say("a picture", get_viewport().get_texture().get_image().save_png(args.picture) == OK)
 	g.hud.ask_menu(); g.save(); if not _say("it is saved", await _until(func() -> bool: return is_instance_valid(g.hud._saved) and g.hud._saved.text.begins_with("Zapisano"), 20)): return
-	var time: float = g.battle.newest().time; var was := g.get_instance_id(); g.go_on({"k": "load"})
+	var time: float = g.battle.newest().time; var was := g.get_instance_id(); var asked := Time.get_ticks_msec(); g.go_on({"k": "load"})
 	await _until(func() -> bool: return _game() != null and _game().get_instance_id() != was, 30)
 	if not _say("and loaded", await _fighting()): return
-	g = _game(); _say("at the same moment", absf(g.battle.newest().time - time) < 2.0 and g.start.loaded)
+	# a slow computer has played on for some seconds before it is looked at
+	g = _game(); var later: float = g.battle.newest().time - time; _say("at the same moment", later > -2.0 and later < 2.0 + (Time.get_ticks_msec() - asked) * 0.004 and g.start.loaded)

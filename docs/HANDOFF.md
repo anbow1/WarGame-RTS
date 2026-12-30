@@ -416,6 +416,18 @@ Przy okazji balansu na trudnym poziomie:
 - Zliczone na ultra (`tests/weigh.gd`, opcje `parts`, `crowds`), widok z ziemi przy lesie: rysowań 8900 → 1430, trójkątów w cieniach 8,5 → 4,0 mln. Wojsko z bliska: 4330 → 560 i 6,7 → 3,4 mln. Kl/s na prawdziwej karcie zna tylko użytkownik.
 - „Zmierz płynność” pisze teraz też, ile czasu karty zabiera każda opcja ultra.
 
+## Etap R (2026-12-30): nowi żołnierze i ruchy z Mixamo (Godot i przeglądarka)
+
+- Program na PC ma pełnych żołnierzy: `godot/people/pl.glb`, `us.glb`, `ru.glb`. Przeglądarka ma tych samych w lżejszej wersji: `public/models/rts/inf_*.glb`, robi je `tools/anim/lekko.py` z plików programu (po każdej zmianie w `ludzie.py` trzeba uruchomić oba). `prep_soldier.py` i `chwyt.py` to dawna droga, `chwyt.py` jest dalej potrzebny jako biblioteka.
+- W przeglądarce: trzech ludzi na armię po około 4 tys. trójkątów z karabinem, 1,9 MB na armię, obrazek 2048 x 1024 (iPad 1024 x 512, bez wypukłości). Na „minimalnej” jeden wygląd na armię (`InfantryView.kinds`). Pełne postacie po 11 tys. trójkątów są tylko w programie.
+- Pliki składa `tools/anim/ludzie.py <folder z pobranymi> [pl us ru]` (`--pobierz <folder>` ściąga modele z Objaverse, około 1,5 minuty na armię). Wszyscy żołnierze autora doctortex mają to samo ciało i szkielet Mixamo, więc ubrania pasują do siebie. Każda armia ma trzech różnych ludzi (`a`, `b`, `c`: hełm, gogle, maska, kolana, kabura), karabin i wyrzutnię osobno. Polska pantera jest malowana w przestrzeni, bez szwów.
+- Trójkąty: z bliska (45 m) około 11 tys. i 5 tys. karabin, dalej 3 tys. i 1 tys., bardzo daleko około 470 z karabinem.
+- Ruchy: 25 starych i 36 nowych z sześciu paczek Mixamo od użytkownika. `tools/anim/ruchy.py` (Python z pakietem `bpy`) czyta FBX do `ruchy.npz`, `ludzie.py` przenosi je na szkielet, zabiera drogę i obrót, wkłada karabin w obie dłonie. Przy śmierci karabin wypada i leży płasko. Samych plików FBX w repo nie ma.
+- Kto co robi, decydują zasady (`squadMen.ts`, `infantryAnim.ts`), Godot tylko rysuje. `CLIP_SECONDS` to dawne ruchy, `MORE_SECONDS` nowe. Wspólny kod pyta `clips.length(ruch)`; gdy model go nie zna, zostaje dawny ruch.
+- Nowe zachowania: osiem śmierci dobranych do pozy (stoi, idzie, klęczy, leży), kilka sposobów stania, klęczenia, celowania i chodzenia, strzelanie w marszu z twarzą do celu i krokiem w bok lub w tył, chód w przysiadzie pod lekkim ostrzałem, obrót na nogach, wzdrygnięcie po bliskim trafieniu.
+- Testy: `tests/rts-squad-men.test.ts`, długości ruchów w `tests/rts-model-files.test.ts`. Do oglądania: `godot/tests/portrait.gd` (żołnierze z bliska, dowolne ruchy) i `drill.gd`.
+- W paczkach nie było: rannych, pracy saperów, przewracania się na plecy na leżąco. Śmierć na leżąco (`die_prone`) jest złożona z dwóch póz.
+
 ## Bazy w potyczce (2026-12-28, etap I)
 
 - Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.

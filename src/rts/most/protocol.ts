@@ -7,7 +7,7 @@ import type { CampaignDifficulty, CampaignId, WestFaction } from '../campaign/ty
 import type { Faction } from '../config';
 import type { Part, State as PartState } from '../map/baseLayout';
 import type { HouseHit } from '../map/houseHits';
-import { CLIP_SECONDS, type ClipName } from '../render/infantryAnim';
+import { CLIP_SECONDS, type ClipName, MORE_SECONDS } from '../render/infantryAnim';
 import type { Weather } from '../render/weather';
 import type { BaseKind, BuildKind } from '../sim/base';
 import type { Formation } from '../sim/groups';
@@ -85,7 +85,7 @@ export const UNIT_FLAG = { ALIVE: 1, INSIDE: 2, HOLD_FIRE: 4, SUPPRESSED: 8, FIR
   SURRENDERED: 512,
 } as const;
 /** What a soldier can be playing, in the order STATE counts them. */
-export const CLIPS = Object.keys(CLIP_SECONDS) as ClipName[];
+export const CLIPS = Object.keys({ ...CLIP_SECONDS, ...MORE_SECONDS }) as ClipName[];
 export const DRONE_KINDS = ['recon', 'fpv', 'mission', 'lancet'] as const;
 
 export interface Hello {
