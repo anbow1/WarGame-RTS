@@ -217,6 +217,9 @@ export class UnitView {
     }
     const glb = glbInstance(u.key);
     if (glb) {
+      // no two are equally dirty; helicopters stay clean
+      glb.soil.value.x = u.isAir ? 0.12 : 0.28 + 0.34 * ((u.id * 0.618) % 1);
+      glb.soil.value.y = (u.id * 0.377) % 1;
       body.visible = false;
       root.add(glb.root);
     }
@@ -334,6 +337,11 @@ export class UnitView {
       stepSpring(view.suspRoll, susp.roll, dt);
       if (!jumped) {
         view.dist += ds;
+        if (view.glb && u.alive) {
+          // the way leaves its dirt, twice as fast in the wet
+          const soil = view.glb.soil.value;
+          soil.x = Math.min(1, soil.x + Math.abs(ds) * (soil.z > 0.5 ? 0.00066 : 0.00033));
+        }
         const hw = u.spec.size.w * 0.4;
         view.distL += ds - dh * hw;
         view.distR += ds + dh * hw;

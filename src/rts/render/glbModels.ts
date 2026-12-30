@@ -27,7 +27,7 @@
 
 import * as THREE from 'three';
 import { soak } from './wetLook';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { type GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { SUPPORT_HELI } from '../campaign/mission';
@@ -42,6 +42,9 @@ import {
   type TextureBudget,
 } from './textureBudget';
 import { type AnimUniforms, createAnimUniforms, patchAnimMaterials } from './vehicleAnim';
+import { addWear, PAINTED, readWear, type Soil, wearPatch } from './vehicleWear';
+import { addPatch } from '../../render/shaderPatch';
+import { weather } from './weather';
 
 type Vec3 = [number, number, number];
 type Axis = 'x' | 'y' | 'z';
@@ -82,6 +85,8 @@ export interface GlbInstance {
   gunRestZ: number;
   /** wheels, ramp and belts driven by the `_anim` vertex attribute: the unit's uniforms and the kinds present (bit mask) */
   anim: { uni: AnimUniforms; kinds: number; unit: number } | null;
+  /** how dirty this one is (vehicleWear.ts) */
+  soil: Soil;
 }
 
 interface Template {
@@ -155,6 +160,37 @@ async function readSidecar(file: string): Promise<Sidecar> {
   } catch {
     return {};
   }
+}
+
+/** Where dirt gathers and what is field paint, for the vehicles that have it (vehicleWear.ts). */
+async function loadWear(gltf: GLTF, file: string, entry: GlbEntry, side: Sidecar): Promise<void> {
+  let bytes: Uint8Array[];
+  try {
+    const res = await fetch(`${BASE}wear/${file.replace(/\.(glb|gltf)$/i, '.bin')}`);
+    if (!res.ok) return;
+    bytes = readWear(new Uint8Array(await res.arrayBuffer()));
+  } catch {
+    return;
+  }
+  // the primitives of the file in order, and the place each mesh has once turret and gun are put on
+  const starts: number[] = [];
+  let n = 0;
+  for (const m of (gltf.parser.json as { meshes: { primitives: unknown[] }[] }).meshes) {
+    starts.push(n);
+    n += m.primitives.length;
+  }
+  const meshes: THREE.Mesh[] = [];
+  gltf.scene.traverse((o) => (o as THREE.Mesh).isMesh && meshes.push(o as THREE.Mesh));
+  const posed = gltf.scene.clone(true);
+  const twins: THREE.Mesh[] = [];
+  posed.traverse((o) => (o as THREE.Mesh).isMesh && twins.push(o as THREE.Mesh));
+  rig(posed, entry, side);
+  posed.updateMatrixWorld(true);
+  meshes.forEach((mesh, i) => {
+    const at = gltf.parser.associations.get(mesh) as { meshes?: number; primitives?: number } | undefined;
+    if (at?.meshes === undefined) return;
+    if (!addWear(twins[i]!, bytes[starts[at.meshes]! + (at.primitives ?? 0)])) console.warn(`wear/${file}: made for another version of this model, run tools/godot/brud.py and brud_www.py`);
+  });
 }
 
 function byName(root: THREE.Object3D, name: string): THREE.Object3D | null {
@@ -547,7 +583,7 @@ export async function loadUnitModels(
   const known = new Set<string>(keys);
   // one load per file: the units sharing a model share its geometry and textures
   const files = new Map<string, Promise<{ scene: THREE.Group; side: Sidecar; k: number }>>();
-  const open = (file: string) => {
+  const open = (file: string, entry: GlbEntry, vehicle: boolean) => {
     let p = files.get(file);
     if (!p) {
       p = Promise.all([loader.loadAsync(BASE + file), readSidecar(file)]).then(async ([gltf, side]) => {
@@ -563,6 +599,7 @@ export async function loadUnitModels(
           hasEnv,
           dropDetailMaps: budget?.dropDetailMaps,
         });
+        if (vehicle) await loadWear(gltf, file, entry, side);
         if (before) disposeUnusedTextures(before, gltf.scene);
         if (budget) {
           const skipFree = collectTrackTextures(gltf.scene);
@@ -589,7 +626,7 @@ export async function loadUnitModels(
         return;
       }
       try {
-        const { scene: base, side, k } = await open(entry.file);
+        const { scene: base, side, k } = await open(entry.file, entry, jet === undefined && !isF35Jet && droneKey === undefined && depotKind === undefined);
         const copy = base.clone(true); // shares geometry and materials
         if (entry.bright !== undefined && entry.bright !== k) {
           rescaleMaterials(copy, entry.bright / k);
@@ -689,6 +726,29 @@ export function cloneTrackMaterials(root: THREE.Object3D): THREE.Texture[] {
   return tracks;
 }
 
+/** Paint, dirt and rain on the materials of one unit's model; those not yet its own become its own. */
+function dress(root: THREE.Object3D, file: string, tracked: boolean, soil: Soil): void {
+  const name = file.replace(/\.(glb|gltf)$/i, '');
+  const done = new Map<THREE.Material, THREE.Material>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const worn = mesh.geometry.hasAttribute('_wear');
+    const one = (m: THREE.Material) => {
+      let c = done.get(m);
+      if (c) return c;
+      const rolls = Array.isArray(m.userData.patches); // by patchAnimMaterials: already this unit's own
+      if (!worn && !rolls) return m;
+      c = rolls ? m : m.clone();
+      if (worn) addPatch(c, wearPatch(name, name in PAINTED && !TRACK_MAT_RE.test(m.name), tracked, rolls, soil));
+      soak(c);
+      done.set(m, c);
+      return c;
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(one) : one(mesh.material);
+  });
+}
+
 /** A copy of a loaded model for one unit, with its moving parts found by name. */
 export function glbInstance(key: string): GlbInstance | null {
   const t = templates.get(key);
@@ -700,6 +760,8 @@ export function glbInstance(key: string): GlbInstance | null {
   const groups = t.side.anim?.groups;
   const uni = createAnimUniforms(groups ?? [], t.entry.trackAxis ?? 'v');
   const kinds = groups ? patchAnimMaterials(root, uni) : 0;
+  const soil: Soil = { value: new THREE.Vector3(0.12, 0, weather().wet) };
+  dress(root, t.entry.file, Boolean(t.side.anim?.tracks), soil);
   const n = t.entry.nodes ?? {};
   const named = (name: string | undefined) => (name ? byName(root, name) : null);
   const gun = named(n.gun) ?? findNode(root, ['gun', 'barrel', 'cannon', 'lufa'], ['gunner']);
@@ -718,6 +780,7 @@ export function glbInstance(key: string): GlbInstance | null {
     elevPivot: gun && gun.parent?.name === 'elev_pivot' ? gun.parent : null,
     gunRestZ: gun?.position.z ?? 0,
     anim: kinds !== 0 ? { uni, kinds, unit: t.side.anim?.unit ?? 1 } : null,
+    soil,
   };
 }
 
