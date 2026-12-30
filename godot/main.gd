@@ -146,19 +146,26 @@ func _events(list: Array) -> void:
 		sounds.event(e)
 
 ## Puts a picture of Settings.LEVELS to work.
+## The best smoothing, reflected light and mirrors are for up to about 2560 x 1440; on a 4K screen, where the dots are half
+## as large, they cost more than twice as much and look the same as the good ones.
+const FINE := 5.0e6
+var _fine := true
+var _shown := {}
+func _dots(p: Dictionary) -> float: return float(get_window().size.x) * get_window().size.y * float(p.scale) ** 2
 func quality(p: Dictionary) -> void:
+	_shown = p; _fine = _dots(p) < FINE; var to_sun: Vector3 = weather.look.sun[0]; land.forest.shadow = minf(110.0, 28.0 * Vector2(to_sun.x, to_sun.z).length() / to_sun.y)
 	var v := get_viewport(); var sky := weather.sky; var light: int = p.light; weather.quality(light, p.fx, p.air); land.mirror(p.mirror)
 	# only wet ground and wet paint mirror anything; water has its own way (water.gdshader)
-	var m: int = p.mirror; sky.ssr_enabled = m > 0 and float(weather.look.get("wet", 0.0)) > 0.0; sky.ssr_max_steps = [0, 32, 56, 96][m]; sky.ssr_fade_in = 0.12; sky.ssr_fade_out = 1.6; sky.ssr_depth_tolerance = 0.6; RenderingServer.environment_set_ssr_half_size(m < 3)
+	var m: int = p.mirror; sky.ssr_enabled = m > 0 and float(weather.look.get("wet", 0.0)) > 0.0; sky.ssr_max_steps = [0, 32, 56, 96][m]; sky.ssr_fade_in = 0.12; sky.ssr_fade_out = 1.6; sky.ssr_depth_tolerance = 0.6; RenderingServer.environment_set_ssr_half_size(m < 3 or not _fine)
 	sky.ssao_enabled = light >= 1; sky.ssao_radius = 2.2; sky.ssao_intensity = 2.0; sky.ssil_enabled = light >= 2
 	sky.sdfgi_enabled = light >= 3; sky.sdfgi_use_occlusion = true; sky.sdfgi_min_cell_size = 0.8 if light < 4 else 0.5; sky.sdfgi_energy = 1.1
-	RenderingServer.gi_set_use_half_resolution(light < 4)
+	RenderingServer.gi_set_use_half_resolution(light < 4 or not _fine)
 	sky.glow_enabled = light >= 1; sky.glow_intensity = 0.55; sky.glow_bloom = 0.03; sky.glow_hdr_threshold = 1.3
 	v.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if p.scale < 1.0 else Viewport.SCALING_3D_MODE_BILINEAR; v.scaling_3d_scale = p.scale; v.fsr_sharpness = 0.4
-	v.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if p.smooth >= 1 else Viewport.SCREEN_SPACE_AA_DISABLED; v.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][p.smooth]
+	v.screen_space_aa = Viewport.SCREEN_SPACE_AA_SMAA if p.smooth >= 1 else Viewport.SCREEN_SPACE_AA_DISABLED; v.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X if _fine else Viewport.MSAA_2X][p.smooth]
 	var s: int = p.shadows; weather.sun.shadow_enabled = s > 0
 	if s > 0: RenderingServer.directional_shadow_atlas_set_size([2048, 4096, 8192, 8192][s - 1], s < 3); RenderingServer.directional_soft_shadow_filter_set_quality([RenderingServer.SHADOW_QUALITY_SOFT_VERY_LOW, RenderingServer.SHADOW_QUALITY_SOFT_LOW, RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM, RenderingServer.SHADOW_QUALITY_SOFT_HIGH][s - 1]); weather.sun.directional_shadow_max_distance = [500, 800, 900, 1300][s - 1]
-	var far: float = p.far; v.mesh_lod_threshold = 1.0 if far < 0.6 else (0.5 if far < 0.9 else 0.1); v.texture_mipmap_bias = -0.25
+	var far: float = p.far; v.mesh_lod_threshold = 1.0 if far < 0.6 else (0.5 if far < 0.9 else 0.4); v.texture_mipmap_bias = -0.25
 	_reach = 1.0; reach(crew.reach() if crew.on else 1.0, true); land.grass.detail(p.grass); units.men.full = 120.0 if far < 0.6 else (200.0 if far < 0.9 else 320.0 * far); effects.amount = [0.5, 1.0, 1.7][p.fx - 1]; land.village.damage.amount = effects.amount
 
 var _reach := 1.0
@@ -181,6 +188,7 @@ var _placed := false
 func _process(dt: float) -> void:
 	if not camera or not battle.ready_to_draw(): return
 	battle.advance(dt)
+	if (_dots(_shown) < FINE) != _fine: quality(_shown) # the window has changed
 	if not _placed:
 		_placed = true; _first_look()
 		if _args.has("events"): _events(JSON.parse_string(FileAccess.get_file_as_string(_args.events)))

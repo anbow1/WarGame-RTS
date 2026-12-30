@@ -406,6 +406,16 @@ Przy okazji balansu na trudnym poziomie:
 - `ruinLayout` układa inne gruzy: po drewnie zwęglone belki i niska ciemna hałda, po stacji dwie płyty dachu.
 - Test: `tests/rts-wooden-houses.test.ts`, `tests/rts-ruins.test.ts`.
 
+## Etap Q (2026-12-30): płynność ultra i równy obrót maszyny za sterami (Godot)
+
+- Zgłoszenie użytkownika: za sterami obraz obraca się płynnie, a maszyna szarpie; ultra na RTX 5090 ma 40-45 kl/s.
+- Maszyna: zasady liczą 30 razy na sekundę, kamera obraca się w każdej klatce. `battle.gd` (`hand`, `_turn_evenly`) prowadzi kadłub, wieżę i lufę przejętej maszyny sprężyną co klatkę; celownik bierze te same kąty. Rozkaz `steer` idzie do 95 razy na sekundę. Rozmycie szybkiego obrotu działa tylko z wnętrza i z dronów. Test: `tests/steady.gd` (największy skok na klatkę spadł z 2 stopni do 0,08).
+- Las: dawniej osobne rysowanie każdego gatunku w każdym polu 32 m. Teraz `forest.gd` składa drzewa z kadru w kilka dużych grup (`Crowd`): jedna siatka na gatunek i poziom. Cienie rzucają osobne, prostsze grupy, bo każdy cień rysuje się cztery razy. Test: `tests/woods.gd` (żadne drzewo z kadru nie znika).
+- Trawa na wysokiej i ultra: od połowy zasięgu 45% kęp, trochę szerszych.
+- Powyżej ok. 2560 x 1440 punktów (`FINE` w `main.gd`) wygładzanie 4x, odbite światło i odbicia w pełnej rozdzielczości schodzą o stopień.
+- Zliczone na ultra (`tests/weigh.gd`, opcje `parts`, `crowds`), widok z ziemi przy lesie: rysowań 8900 → 1430, trójkątów w cieniach 8,5 → 4,0 mln. Wojsko z bliska: 4330 → 560 i 6,7 → 3,4 mln. Kl/s na prawdziwej karcie zna tylko użytkownik.
+- „Zmierz płynność” pisze teraz też, ile czasu karty zabiera każda opcja ultra.
+
 ## Bazy w potyczce (2026-12-28, etap I)
 
 - Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.
