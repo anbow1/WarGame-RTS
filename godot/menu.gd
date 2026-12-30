@@ -13,6 +13,7 @@ const PAGES := [["west", "Kampania zachodnia"], ["east", "Kampania rosyjska"], [
 var pick := {}
 ## what each kind of battle is about, and the weathers, from the rules
 var kinds := {}
+var with_bases := {}
 var weathers := []
 ## the last first screen the rules told of
 var home := {}
@@ -37,7 +38,7 @@ func _ready() -> void:
 	_root.set_anchors_preset(Control.PRESET_FULL_RECT); _root.theme = Look.theme(); _root.mouse_filter = Control.MOUSE_FILTER_STOP; add_child(_root); say("")
 	if Settings.menu.get("page", "") in PAGES.map(func(q: Array) -> String: return q[0]): page = Settings.menu.page
 
-func tell(hello: Dictionary) -> void: kinds = hello.kinds; weathers = hello.weathers
+func tell(hello: Dictionary) -> void: kinds = hello.kinds; with_bases = hello.basesInfo; weathers = hello.weathers
 
 ## What the rules answer.
 func show_screen(s: Dictionary) -> void:
@@ -110,7 +111,7 @@ func _skirmish_page() -> void:
 	_choice("side", "Strona", [["Polska", "pl"], ["NATO", "nato"], ["Rosja", "ru"]]); _choice("enemy", "Przeciwnik", WEST); _choice("difficulty", "Trudność", [["łatwy", 0.75], ["normalny", 1.0], ["trudny", 1.35]], 1)
 	_choice("weather", "Pogoda", weathers.map(func(w: Dictionary) -> Array: return [w.name, w.id]), 1); _sky = Screens.text("", 13, Look.SOFT); _place.add_child(_sky)
 	_seed = SpinBox.new(); _seed.min_value = 1; _seed.max_value = 99999; _seed.value = randi_range(1, 9999); _row("Numer mapy", _seed); _seed.tooltip_text = "Ten sam numer to zawsze ta sama mapa"
-	_bases = CheckBox.new(); _bases.button_pressed = bool(Settings.menu.get("bases", true)); _bases.focus_mode = Control.FOCUS_NONE; _row("Bazy do rozbudowy", _bases); var b := _big(_place, "Zacznij bitwę", go); b.alignment = HORIZONTAL_ALIGNMENT_CENTER; _changed()
+	_bases = CheckBox.new(); _bases.button_pressed = bool(Settings.menu.get("bases", true)); _bases.focus_mode = Control.FOCUS_NONE; _row("Bazy do rozbudowy", _bases); _bases.toggled.connect(func(_on: bool) -> void: _changed()); var b := _big(_place, "Zacznij bitwę", go); b.alignment = HORIZONTAL_ALIGNMENT_CENTER; _changed()
 
 func _row(name_: String, what: Control) -> void:
 	var r := Look.box(false, 10); var l := Look.label(name_, 15); l.custom_minimum_size.x = 190; r.add_child(l); what.custom_minimum_size.x = 200; r.add_child(what); _place.add_child(r)
@@ -127,7 +128,7 @@ func choose(key: String, what: Variant) -> void:
 func _changed() -> void:
 	for k: String in pick: Settings.menu[k] = value(k)
 	if not _bases: Settings.write(); return
-	pick.enemy.get_parent().visible = value("side") == "ru"; _bases.get_parent().visible = value("kind") == "meeting"; Look.say(_about, kinds.get(value("kind"), ""))
+	pick.enemy.get_parent().visible = value("side") == "ru"; Look.say(_about, String(kinds.get(value("kind"), "")) + (String(with_bases.get(value("kind"), "")) if _bases.button_pressed else ""))
 	for w: Dictionary in weathers: if w.id == value("weather"): Look.say(_sky, w.hint); _sky.visible = w.hint != ""
 	Settings.menu.bases = _bases.button_pressed; Settings.write()
 

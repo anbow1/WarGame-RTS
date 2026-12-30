@@ -32,7 +32,6 @@ export interface SkirmishStart {
   factions: [Faction, Faction];
   difficulty: number;
   kind: BattleKind;
-  /** only in the meeting battle: the other two have prepared positions */
   bases: boolean;
   weather: WeatherId;
 }
@@ -43,8 +42,8 @@ export function skirmish(map: GameMap, s: SkirmishStart): Fight {
   sim.playerSide = s.side;
   if (s.kind === 'meeting') {
     for (const side of [0, 1] as Side[]) START_FORCE[s.factions[side]].forEach((pkg, i) => sim.spawnPackage(pkg, side, i, Math.floor(i / 2) * 100));
-    if (s.bases) setupBases(sim);
   } else setupSiege(sim, s.kind === 'attack' ? s.side : foe, s.kind === 'attack' ? 0 : SIEGE.prepS);
+  if (s.bases) setupBases(sim);
   const ai = new AiCommander(foe, s.difficulty);
   sim.setWeather(s.weather);
   return { sim, ai, side: s.side, difficulty: s.difficulty };

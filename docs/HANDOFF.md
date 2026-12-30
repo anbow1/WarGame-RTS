@@ -455,10 +455,11 @@ Przy okazji balansu na trudnym poziomie:
 - Oryginał ma jeden powtarzany obrazek farby. Narzędzie przenosi szczegóły (śruby, zawiasy, cienie w zagłębieniach) na dwa obrazki 2048 px lekkiego modelu, maluje na zielono, robi gumę na kołach i szkła reflektorów.
 - Jasność w Godocie przygasza `TONE` w `models.gd` (0.38), bo średnia obrazka jest zaniżona przez wmalowane cienie i gra rozjaśniała czołg za mocno.
 - Gąsienica to lekki pas ułożony przez środki prawdziwych ogniw, z obrazkiem czterech ogniw. `trackScroll` 2.218 sprawia, że pas na ziemi stoi w miejscu, gdy czołg jedzie.
+- Ta sama zasada działa od 2026-12-30 we wszystkich pojazdach: `trackScroll` w `models.json` to minus przyrost obrazka na metr pasa leżącego na ziemi (w osi v, a przy `trackAxis: "u"` w osi u). Wcześniej pasy szły za wolno, a w K2, Borsuku, Krabie i BMP-3 do tyłu. Pilnuje tego `tests/rts-model-files.test.ts`, mierząc same modele. MT-LB (`ew_mtlb`) nie ma ruchomego pasa.
 
 ## Bazy w potyczce (2026-12-28, etap I)
 
-- Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.
+- Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Działają we wszystkich trzech rodzajach potyczki (menu: „Bazy: tak/nie”, domyślnie tak). Kampania jest bez zmian.
 - Zasady: `src/rts/sim/base.ts`, liczby w `BASE` (`config.ts`). Budynki to wpisy `sim.depots` (`DepotState` z nowymi rodzajami `hq`, `supply`, `barracks`, `outpost`), więc wykrywanie, ostrzał i zapis działają jak dla składów z misji. Płaci się zwykłymi punktami dowodzenia.
 - Baza główna ma trzy stopnie: obóz, baza ogniowa (180 PD, wymaga zaopatrzenia lub koszar), twierdza (300 PD, wymaga posterunku, naprawia pojazdy obok). Zniszczenie bazy daje wrogowi 150 punktów zwycięstwa, można ją odbudować.
 - Punkt zaopatrzenia: +4 PD co 10 s, amunicja i paliwo. Koszary: uzupełniają drużyny. Posterunek: przy zajętym punkcie, wieża widzi do 1100 m, otwiera teren do budowy. Stanowisko z worków: to samo co robią saperzy (`sim.works`).
@@ -472,7 +473,16 @@ Przy okazji balansu na trudnym poziomie:
 - Poprawiony błąd strzałów do budynków bazy: pojazd strzelał, choć pocisk trafiał w garb terenu albo w dom tuż przed lufą. `hasLineToDepot` sprawdza też drogę pocisku od lufy. Składy w misjach zostały po staremu: z tą poprawką misja 4 przegrywała 1 z 8 rozsądnych prób, więc wymagałaby nowego strojenia.
 - Obrona bazy przez SI (`src/rts/sim/aiGuard.ts`, liczby w `GUARD`): dwie drużyny z pierwszej ciężarówki stoją na warcie przy bazie i zapleczu (na łatwym poziomie warty nie ma). Gdy SI widzi wroga do 1150 m od zaplecza albo przy ostrzeliwanym posterunku, wracają najbliższe grupy (najwyżej dwie), a śmigłowce wybierają najpierw tych napastników. Potem grupy wracają do swoich zadań.
 - Próba obrony (trzy czołgi zachodnie na tyłach wroga, mapa 2025): bez obrony baza główna padła i czołgi przeżyły, z obroną baza stoi, a czołgi zginęły. SI kontra SI z obroną: 20 bitew, 10 do 10.
-- Jeszcze nie ma: widocznych ciężarówek z dowozem, kopanych okopów (brak dobrego modelu), baz w obronie i natarciu.
+- Jeszcze nie ma: widocznych ciężarówek z dowozem, kopanych okopów (brak dobrego modelu).
+
+### Bazy w obronie i natarciu (2026-12-30)
+
+- Obrońca zaczyna z gotową bazą ogniową, punktem zaopatrzenia i koszarami, nacierający od obozu przy swojej krawędzi (`setupBases`). Dochód obrońcy z ról jest wtedy mniejszy (`defenderIncomeBases` 8 zamiast 14), bo resztę daje jego zaplecze.
+- Nie ma tu punktów zwycięstwa, więc zniszczenie bazy głównej przesuwa zegar: baza obrońcy daje nacierającemu 5 min, baza nacierającego zabiera mu 5 min (raz na stronę, zostają co najmniej 3 min). Liczby `campS` i `campLeastS` w `SIEGE`, zasada w `onCampLost`.
+- SI w obu rolach buduje, wystawia warty i broni bazy. Nacierające SI nie ma grup, więc odsyła do bazy najwyżej sześć najbliższych pojazdów (`protect` w `aiSiege.ts`). Wypadów na bazy w tych trybach SI nie robi (`aiRaid.ts`).
+- Naprawione przy okazji, dotyczy też bitew bez baz: nacierającemu SI po około 35 min kończyło się paliwo (jedna ciężarówka, która go nie dowoziła). Teraz trzyma trzy ciężarówki, jadą do pojazdów, którym brakuje najwięcej, a pojazdy czekają przy nich do pełna (`feed` w `aiSiege.ts`).
+- Naprawiony zator: pojazd złapany między narożnikami dwóch domów stał tam na zawsze i blokował następne. Teraz po nieudanym objeździe na chwilę się „zwęża” (`squeeze` w `movement.ts`, tylko w potyczce; misje są strojone bez tego).
+- Balans, SI kontra SI, mapy 2025, 42 (Polska), 7, 11 (NATO), obie role: z bazami natarcie wygrywa 5 z 8, bez baz 4 z 8, bitwy trwają 34-46 min.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

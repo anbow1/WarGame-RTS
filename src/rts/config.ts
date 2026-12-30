@@ -821,7 +821,7 @@ export const DEPOT = {
   ammoSecondaryArmourDmg: 0.1,
 } as const;
 
-/** Bases in a meeting battle (sim/base.ts). Index of `stages` and `limit`: the camp's stage (0: in ruins). */
+/** Bases in a skirmish (sim/base.ts). Index of `stages` and `limit`: the camp's stage (0: in ruins). */
 export const BASE = {
   stages: [
     { cost: 0, buildS: 0, hp: 0, income: 0, land: 0 },
@@ -841,7 +841,7 @@ export const BASE = {
   rebuildCost: 120,
   rebuildS: 60,
   rebuildAfterS: 45,
-  /** the enemy's victory points for a camp brought down */
+  /** the enemy's victory points for a camp brought down (a siege moves its clock instead: siege.ts) */
   hqVictory: 150,
   /** command points every 10 s */
   supplyIncome: 4,

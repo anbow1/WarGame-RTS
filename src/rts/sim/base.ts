@@ -1,5 +1,5 @@
-// Bases in a skirmish's meeting battle: each side starts with a tented camp near its edge of the map
-// and builds from there. Buildings are DepotState entries (depots.ts), so spotting, fire, blast and
+// Bases in a skirmish: each side starts with a tented camp near its edge of the map and builds from
+// there; in a siege the defender has had time to raise his and to set up stores and barracks. Buildings are DepotState entries (depots.ts), so spotting, fire, blast and
 // saving work for them as for a mission's depots. Command points pay for everything.
 //
 // - camp (hq): three stages; a higher one brings income, more land and, at the third, a workshop
@@ -12,6 +12,7 @@ import { BASE, type Side } from '../config';
 import { COVER } from '../map/gameMap';
 import type { DepotState } from './depots';
 import { groundForWork, mendAround } from './engineers';
+import { isDefender, onCampLost } from './siege';
 import type { Sim } from './sim';
 import { giveSupplies } from './support';
 
@@ -111,8 +112,49 @@ export function setupBases(sim: Sim): void {
         break;
       }
     }
-    addBuilding(sim, side, 'hq', best.x, best.z, side === 0 ? Math.PI / 2 : -Math.PI / 2, 0);
+    const hq = addBuilding(sim, side, 'hq', best.x, best.z, side === 0 ? Math.PI / 2 : -Math.PI / 2, 0);
+    if (!isDefender(sim, side)) continue;
+    hq.level = 2;
+    hq.maxHp = hq.hp = BASE.stages[2]!.hp;
+    for (const kind of ['supply', 'barracks'] as const) {
+      const spot = findSpot(sim, side, kind);
+      if (spot) addBuilding(sim, side, kind, spot.x, spot.z, spot.heading, 0);
+    }
   }
+}
+
+/** Whether an enemy the side can see is this close. */
+function danger(sim: Sim, side: Side, x: number, z: number, r: number): boolean {
+  return sim.unitList.some((e) => e.onMap && e.side !== side && !e.isAir && e.visibleTo[side] && Math.hypot(e.x - x, e.z - z) < r);
+}
+
+/** Behind the camp for stores and barracks, on the side's own side of a held place for an outpost, towards the enemy for sandbags. */
+export function findSpot(sim: Sim, side: Side, what: BuildKind): { x: number; z: number; heading: number } | null {
+  const out = side === 0 ? 1 : -1;
+  const heading = out * (Math.PI / 2);
+  const tries: { x: number; z: number; from: number; to: number; dir: number }[] = [];
+  if (what === 'outpost') {
+    const safe = sim.objectives.filter((o) => o.owner === side && !o.contested && !danger(sim, side, o.site.x, o.site.z, 900));
+    for (const o of safe.sort((a, b) => (b.site.x - a.site.x) * out)) tries.push({ x: o.site.x, z: o.site.z, from: 60, to: BASE.outpostLand, dir: Math.PI + (out < 0 ? Math.PI : 0) });
+  } else if (what === 'nest') {
+    for (const d of baseOf(sim, side, 'outpost')) {
+      if (sim.time >= (d.readyAt ?? 0) && !danger(sim, side, d.x, d.z, 700)) tries.push({ x: d.x, z: d.z, from: 40, to: BASE.outpostBuildLand, dir: out > 0 ? 0 : Math.PI });
+    }
+  } else {
+    const hq = hqOf(sim, side)!;
+    tries.push({ x: hq.x, z: hq.z, from: 40, to: BASE.stages[hq.level ?? 1]!.land, dir: out > 0 ? Math.PI : 0 });
+  }
+  for (const t of tries) {
+    for (let r = t.from; r < t.to; r += 22) {
+      for (const k of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5]) {
+        const a = t.dir + k * 0.55;
+        const x = t.x + Math.cos(a) * r;
+        const z = t.z + Math.sin(a) * r;
+        if (canPlace(sim, side, what, x, z)) return { x, z, heading };
+      }
+    }
+  }
+  return null;
 }
 
 /** Open, dry, fairly level ground off the roads, clear of houses and of other buildings. */
@@ -258,12 +300,12 @@ export function onBaseDestroyed(sim: Sim, d: DepotState): void {
   sim.message(d.side, `Utracono: ${d.label}`);
   if (d.kind !== 'hq') return;
   d.upgradeAt = 0;
-  sim.sides[(1 - d.side) as Side].victory += BASE.hqVictory;
+  if (sim.siege) onCampLost(sim, d.side);
+  else sim.sides[(1 - d.side) as Side].victory += BASE.hqVictory;
 }
 
 const TICKS = 30;
 
-/** Vehicles go round the buildings; once a second the buildings do their work. */
 /** Tells a side of enemies it can see closing in on its base. */
 function alarms(sim: Sim): void {
   for (const side of [0, 1] as const) {
@@ -280,6 +322,7 @@ function alarms(sim: Sim): void {
   }
 }
 
+/** Vehicles go round the buildings; once a second the buildings do their work. */
 export function updateBases(sim: Sim, dt: number): void {
   if (!sim.bases) return;
   for (const d of sim.depots) if (!d.destroyed && isBaseKind(d.kind)) keepOut(sim, d);

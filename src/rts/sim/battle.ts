@@ -38,7 +38,7 @@ export function updateBattle(sim: Sim, dt: number): void {
 
 /** Command points a side gets every 10 s in a skirmish. */
 export function incomeOf(sim: Sim, side: Side): number {
-  if (sim.siege) return side === sim.siege.attacker ? SIEGE.attackerIncome : SIEGE.defenderIncome;
+  if (sim.siege) return (side === sim.siege.attacker ? SIEGE.attackerIncome : sim.bases ? SIEGE.defenderIncomeBases : SIEGE.defenderIncome) + baseIncome(sim, side);
   return ECONOMY.baseIncome + ECONOMY.perObjective * sim.objectives.filter((o) => o.owner === side).length + baseIncome(sim, side);
 }
 

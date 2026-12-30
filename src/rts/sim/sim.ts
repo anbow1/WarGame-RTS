@@ -101,7 +101,7 @@ export class Sim {
   flares: Flare[] = [];
   mineFields: MineField[] = [];
   works: Work[] = [];
-  /** a meeting battle with bases (base.ts), and the sandbag positions ordered from them */
+  /** a skirmish with bases (base.ts), and the sandbag positions ordered from them */
   bases = false;
   nests: NestSite[] = [];
   /** weather and hour of the battle, and what they do; always clear daylight in the campaign */

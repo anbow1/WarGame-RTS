@@ -70,7 +70,7 @@ export class Raids {
 
   /** One drone is kept back until the enemy's rear has been seen. */
   keepsDrone(sim: Sim): boolean {
-    return sim.bases && !this.seenRear(sim) && sim.sides[this.side].reconMissions <= 1;
+    return sim.bases && !sim.siege && !this.seenRear(sim) && sim.sides[this.side].reconMissions <= 1;
   }
 
   private seenRear(sim: Sim): boolean {
@@ -85,7 +85,8 @@ export class Raids {
   }
 
   update(sim: Sim, groups: BattleGroup[], tactics: Tactics): void {
-    if (!sim.bases) return;
+    // in a siege the defender has nobody to spare, and the attacker fights as one force
+    if (!sim.bases || sim.siege) return;
     this.lookBehind(sim);
     if (this.raid) this.run(sim, tactics);
     else if (sim.time >= this.nextAt) this.start(sim, groups, tactics);

@@ -2,28 +2,32 @@
  "m1a2": {
   "file": "mbt_west.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": 1.484
  },
  "k2": {
   "file": "mbt_k2.glb",
   "rotY": 180,
   "scale": 1,
-  "trackScroll": -0.25
+  "trackScroll": 1.345
  },
  "m1a2pl": {
   "file": "mbt_west.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": 1.484
  },
  "m1": {
   "file": "mbt_west.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": 1.484
  },
  "t90m": {
   "file": "mbt_east.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": 3.198
  },
  "t72b3m": {
   "file": "mbt_t72.glb",
@@ -41,13 +45,13 @@
   "file": "ifv_west.glb",
   "rotY": 180,
   "scale": 1,
-  "trackScroll": -0.25
+  "trackScroll": -0.592
  },
  "borsuk": {
   "file": "ifv_borsuk.glb",
   "rotY": 180,
   "scale": 1,
-  "trackScroll": -0.25
+  "trackScroll": 1.42
  },
  "rosomak": {
   "file": "apc_rosomak.glb",
@@ -58,34 +62,34 @@
   "file": "ifv_west.glb",
   "rotY": 180,
   "scale": 1,
-  "trackScroll": -0.25
+  "trackScroll": -0.592
  },
  "bradley": {
   "file": "ifv_west.glb",
   "rotY": 180,
   "scale": 1,
-  "trackScroll": -0.25
+  "trackScroll": -0.592
  },
  "bmp2m": {
   "file": "ifv_east.glb",
   "rotY": 180,
   "scale": 1,
   "trackAxis": "u",
-  "trackScroll": -0.25
+  "trackScroll": -0.316
  },
  "bmp3": {
   "file": "ifv_bmp3.glb",
   "rotY": 180,
   "scale": 1,
   "trackAxis": "v",
-  "trackScroll": -0.25
+  "trackScroll": 1.62
  },
  "bmp2": {
   "file": "ifv_east.glb",
   "rotY": 180,
   "scale": 1,
   "trackAxis": "u",
-  "trackScroll": -0.25
+  "trackScroll": -0.316
  },
  "ah64": {
   "file": "heli_warden.glb",
@@ -192,7 +196,7 @@
   "file": "art_krab.glb",
   "rotY": 180,
   "scale": 1,
-  "trackScroll": -0.25
+  "trackScroll": 1.39
  },
  "homar": {
   "file": "mlrs_homar.glb",
@@ -217,19 +221,20 @@
  "msta": {
   "file": "art_msta.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": 2.961
  },
  "chosta": {
   "file": "art_chosta.glb",
   "rotY": 180,
   "scale": 1,
-  "trackScroll": -0.25
+  "trackScroll": -0.26
  },
  "paladin": {
   "file": "art_paladin.glb",
   "rotY": 180,
   "scale": 1,
-  "trackScroll": -0.25
+  "trackScroll": -1.448
  },
  "tornado": {
   "file": "mlrs_tornado.glb",

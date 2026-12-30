@@ -32,6 +32,11 @@ export const SIEGE = {
   /** command points every 10 s, whatever is held */
   attackerIncome: 34,
   defenderIncome: 14,
+  /** the defender's with bases: his stores standing from the start bring the rest */
+  defenderIncomeBases: 8,
+  /** the attacker's time won with the defender's camp and lost with his own, once each, and the least that is left him (s) */
+  campS: 300,
+  campLeastS: 180,
 };
 
 /** What the menu says about each. */
@@ -39,6 +44,13 @@ export const BATTLE_KIND_INFO: Record<BattleKind, string> = {
   meeting: 'Bój spotkaniowy: obie strony wjeżdżają i walczą o pięć miejscowości.',
   defend: `Obrona: trzy miejscowości, ${SIEGE.prepS / 60} min na przygotowanie, potem natarcie wroga falami.`,
   attack: `Natarcie: zdobądź trzy umocnione miejscowości w ${SIEGE.limitS / 60} min. Każda dodaje ${SIEGE.extendS / 60} min.`,
+};
+
+/** What the menu adds when both sides have bases. */
+export const BASES_INFO: Record<BattleKind, string> = {
+  meeting: ' Każda ma bazę, którą rozbudowuje.',
+  defend: ` Obie strony mają bazy. Utrata Twojej bazy głównej daje wrogowi ${SIEGE.campS / 60} min.`,
+  attack: ` Obie strony mają bazy. Zniszczenie głównej bazy wroga daje ${SIEGE.campS / 60} min.`,
 };
 
 export interface Siege {
@@ -53,6 +65,8 @@ export interface Siege {
   wave: number;
   /** a defender that was warned the clock is held up by fighting */
   overtime: boolean;
+  /** camps brought down so far (base.ts): the attacker's, the defender's */
+  campsLost?: [boolean, boolean];
 }
 
 /** Whether objective `i` matters to `side`: a defender leaves the attacker's own places alone. */
@@ -72,6 +86,21 @@ export function attackerHolds(sim: Sim): number {
 
 export function isAttacker(sim: Sim, side: Side): boolean {
   return sim.siege !== null && sim.siege.attacker === side;
+}
+
+/** A camp brought down for the first time moves the clock. */
+export function onCampLost(sim: Sim, side: Side): void {
+  const s = sim.siege!;
+  const lost = (s.campsLost ??= [false, false]);
+  const i = side === s.attacker ? 0 : 1;
+  if (lost[i]) return;
+  lost[i] = true;
+  const before = s.endsAt;
+  if (i === 1) s.endsAt += SIEGE.campS;
+  else s.endsAt = Math.max(Math.min(s.endsAt, sim.time + SIEGE.campLeastS), s.endsAt - SIEGE.campS);
+  const min = Math.round(Math.abs(s.endsAt - before) / 60);
+  if (min === 0) return;
+  for (const to of [0, 1] as const) sim.message(to, i === 1 ? `Baza obrońcy zniszczona: natarcie zyskuje ${min} min` : `Baza nacierających zniszczona: natarcie traci ${min} min`);
 }
 
 /** Seconds the attacker still has (before his start: the whole time). */
