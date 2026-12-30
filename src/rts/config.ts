@@ -910,7 +910,7 @@ export const START_FORCE: Record<Faction, Package[]> = {
     pkg('pl', 'p-aa'), pkg('pl', 'p-aainf'), pkg('pl', 'p-heli'),
   ],
   ru: [
-    pkg('ru', 'r-tank'), pkg('ru', 'r-tank2'), pkg('ru', 'r-tank2'),
+    pkg('ru', 'r-tank'), pkg('ru', 'r-tank'), pkg('ru', 'r-tank2'),
     pkg('ru', 'r-ifv'), pkg('ru', 'r-ifv'), pkg('ru', 'r-ifv'),
     pkg('ru', 'r-truck'), pkg('ru', 'r-truck'),
     pkg('ru', 'r-aa'), pkg('ru', 'r-aainf'), pkg('ru', 'r-heli'),

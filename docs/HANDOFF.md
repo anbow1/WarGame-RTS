@@ -492,6 +492,7 @@ Przy okazji balansu na trudnym poziomie:
 - Naprawione przy okazji, dotyczy też bitew bez baz: nacierającemu SI po około 35 min kończyło się paliwo (jedna ciężarówka, która go nie dowoziła). Teraz trzyma trzy ciężarówki, jadą do pojazdów, którym brakuje najwięcej, a pojazdy czekają przy nich do pełna (`feed` w `aiSiege.ts`).
 - Naprawiony zator: pojazd złapany między narożnikami dwóch domów stał tam na zawsze i blokował następne. Teraz po nieudanym objeździe na chwilę się „zwęża” (`squeeze` w `movement.ts`, tylko w potyczce; misje są strojone bez tego).
 - Balans, SI kontra SI, mapy 2025, 42 (Polska), 7, 11 (NATO), obie role: z bazami natarcie wygrywa 5 z 8, bez baz 4 z 8, bitwy trwają 34-46 min.
+- Większy pomiar bitew spotkaniowych (2026-12-30, `docs/POMIAR-BITWY.md`), mapy 101-124, każda w obie strony: z bazami Zachód wygrywa 28 z 48 (58%), bez baz 24 z 48 (50%). Rosja zaczyna teraz z dwoma plutonami T-90M i jednym T-72B3M (było odwrotnie), skutek jest mały. `tools/balans/bitwy.ts` daje w bitwach spotkaniowych siły startowe jak gra (wcześniej ich nie dawało, starsze wyniki z tego narzędzia dla bitew spotkaniowych są niepewne). Mapy 2025, 42, 7, 11 same faworyzują jedną stronę, więc nie mierzyć siły armii tylko na nich. Bez `bun`: `npx vite-node tools/balans/bitwy.ts`.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 
