@@ -57,7 +57,7 @@ elementy (rozpoznanie, zespoły OPL, APS) czekają na wdrożenie.
 | klucz | jednostka | rola | model |
 |---|---|---|---|
 | `t90m` | T-90M Proryv | czołg | mbt_east |
-| `t72b3m` | T-72B3M | czołg | mbt_east |
+| `t72b3m` | T-72B3M | czołg | mbt_t72 |
 | `bmp2m` | BMP-2M Berezhok | BWP | ifv_east |
 | `btr82a` | BTR-82A | kołowy transporter | — |
 | `ruInf` | drużyna zmotoryzowana (RPG-7V2, PKM) | piechota | — |

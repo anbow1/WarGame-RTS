@@ -447,6 +447,15 @@ Przy okazji balansu na trudnym poziomie:
 - Każdy pojazd ma własny brud (`GlbInstance.soil`, `unitView.ts`), rośnie z drogą jak na PC. Brud nie jest zapisywany.
 - Kolejność łatek na materiale: ruch kół, malowanie i brud, na końcu deszcz (`dress` w `glbModels.ts`). Przy okazji naprawione: kadłuby z ruchomymi kołami gubiły wcześniej mokry wygląd.
 
+## Etap U (2026-12-30): osobny model T-72 (przeglądarka i Godot)
+
+- T-72B3M (`t72b3m`) i stary klucz `t72` mają własny model `mbt_t72.glb`, wcześniej używały modelu T-90 (`mbt_east`). Źródło: „T-72”, inobi_ll, CC BY, ze zbioru Objaverse, 1,36 mln trójkątów. W grze 35 tys. trójkątów.
+- Wygląda jak T-72 w starszej odmianie: gładka odlewana wieża, reflektor przy lufie, bez kostek pancerza i ekranów T-72B3M. Jedyny T-72B3 w zbiorze pochodzi z innej gry (War Thunder), więc odpada.
+- Składa go `tools/blender/t72.py <plik> public/models/rts/mbt_t72` (Python z `bpy`, około 4 minut, `--quick` do prób). Potem kolejno: `tools/anim/tag.py mbt_t72`, `BEZ_BRUDU=1 tools/godot/przygotuj.sh`, `tools/godot/brud.py mbt_t72`, `tools/godot/brud_www.py`, `tools/godot/przygotuj.sh`.
+- Oryginał ma jeden powtarzany obrazek farby. Narzędzie przenosi szczegóły (śruby, zawiasy, cienie w zagłębieniach) na dwa obrazki 2048 px lekkiego modelu, maluje na zielono, robi gumę na kołach i szkła reflektorów.
+- Jasność w Godocie przygasza `TONE` w `models.gd` (0.38), bo średnia obrazka jest zaniżona przez wmalowane cienie i gra rozjaśniała czołg za mocno.
+- Gąsienica to lekki pas ułożony przez środki prawdziwych ogniw, z obrazkiem czterech ogniw. `trackScroll` 2.218 sprawia, że pas na ziemi stoi w miejscu, gdy czołg jedzie.
+
 ## Bazy w potyczce (2026-12-28, etap I)
 
 - Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.
