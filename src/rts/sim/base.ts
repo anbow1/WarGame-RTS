@@ -12,6 +12,7 @@ import { BASE, type Side } from '../config';
 import { COVER } from '../map/gameMap';
 import type { DepotState } from './depots';
 import { groundForWork, mendAround } from './engineers';
+import { hauledRate, updateHauls } from './haul';
 import { isDefender, onCampLost } from './siege';
 import type { Sim } from './sim';
 import { giveSupplies } from './support';
@@ -281,17 +282,21 @@ export function startStage(sim: Sim, side: Side): boolean {
   return true;
 }
 
-/** Command points the base adds every 10 s. */
+/** Command points the base adds every 10 s, on the whole: most of it comes by road (hauledIncome). */
 export function baseIncome(sim: Sim, side: Side): number {
   if (!sim.bases) return 0;
   let n = 0;
   for (const d of sim.depots) {
     if (d.side !== side || !isReady(sim, d)) continue;
-    if (d.kind === 'hq') n += BASE.stages[d.level ?? 1]!.income;
-    else if (d.kind === 'supply') n += BASE.supplyIncome;
-    else if (d.kind === 'outpost') n += BASE.outpostIncome;
+    n += d.kind === 'hq' ? BASE.stages[d.level ?? 1]!.income : hauledRate(d);
   }
   return n;
+}
+
+/** The part of it that trucks bring (haul.ts), so it is not paid out by the clock. */
+export function hauledIncome(sim: Sim, side: Side): number {
+  if (!sim.bases) return 0;
+  return sim.depots.reduce((a, d) => a + (d.side === side && isReady(sim, d) ? hauledRate(d) : 0), 0);
 }
 
 /** Called by depots.ts when a base building falls. */
@@ -339,6 +344,7 @@ export function updateBases(sim: Sim, dt: number): void {
     raise(sim, d, step);
     if (isReady(sim, d)) work(sim, d, step);
   }
+  updateHauls(sim, step);
   alarms(sim);
   // ruins are cleared after a while, the camp's stay where it can be put up again
   if (sim.depots.some((d) => cleared(sim, d))) sim.depots = sim.depots.filter((d) => !cleared(sim, d));

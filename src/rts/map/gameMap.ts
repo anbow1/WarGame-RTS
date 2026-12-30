@@ -26,7 +26,7 @@ const smoothstep = (a: number, b: number, x: number) => {
 /** Length (m) of the road before a bridge that has to join it for the path finder. */
 const BRIDGE_APPROACH_M = 20;
 /** Half the width (m) of a bridge deck. */
-const DECK_HALF_M = 5;
+export const DECK_HALF_M = 5;
 
 /** Reference speeds (m/s) behind the navigation costs: road, cross-country. */
 const NAV_SPEED: Record<NavClass, [number, number]> = {

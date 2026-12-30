@@ -105,6 +105,7 @@ export function panelOf(sim: Sim, side: Side): Panel {
     recon: st.reconMissions,
     objectives: sim.objectives.map((o) => ({ name: o.site.name, x: o.site.x, z: o.site.z, r: o.site.r, owner: o.owner, control: o.control, contested: o.contested })),
     own: ownUnits(sim, side),
+    hauls: sim.unitList.filter((u) => u.haul && u.side === side && u.alive).map((u) => ({ id: u.id, sign: signMark(u) })),
     ghosts: sim.unitList.flatMap((u) => {
       const g = u.side !== side && u.alive && !u.visibleTo[side] ? u.ghost[side] : null;
       return g ? [{ id: u.id, key: u.key, cls: u.spec.cls, x: g.x, z: g.z, age: sim.time - g.time }] : [];

@@ -91,6 +91,7 @@ export function barMark(u: Unit, time: number): string {
 
 /** Beside an own unit's map symbol: passengers, fire held, tracks gone, rearming, pinned down. */
 export function signMark(u: Unit): string {
+  if (u.haul) return u.haul.points > 0 ? `+${Math.round(u.haul.points)} PD` : '';
   let tag = '';
   if (u.passengers.length > 0) tag += `+${u.passengers.length}`;
   if (u.holdFire) tag += ' ⏸';

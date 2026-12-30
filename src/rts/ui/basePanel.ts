@@ -6,15 +6,15 @@ import { BUILD_KINDS, buildLabel, type BuildKind, countOf, hqOf, limitOf, nextSt
 import type { Sim } from '../sim/sim';
 
 const USE: Record<BuildKind, string> = {
-  supply: `+${BASE.supplyIncome} PD co 10 s, amunicja, paliwo`,
+  supply: `+${BASE.supplyIncome} PD co 10 s (dowóz), amunicja, paliwo`,
   barracks: 'uzupełnia straty drużyn obok',
   outpost: 'przy zajętym punkcie, widzi daleko',
   nest: 'osłona dla piechoty',
 };
 export const BUILD_TIP: Record<BuildKind, string> = {
-  supply: `Punkt zaopatrzenia: +${BASE.supplyIncome} PD co 10 s, amunicja i paliwo dla jednostek obok. Kliknij i wskaż teren albo przeciągnij.`,
+  supply: `Punkt zaopatrzenia: +${BASE.supplyIncome} PD co 10 s, amunicja i paliwo dla jednostek obok. Punkty wozi ciężarówka z krawędzi mapy: utracona przepada z ładunkiem. Kliknij i wskaż teren albo przeciągnij.`,
   barracks: 'Koszary: drużyny stojące obok uzupełniają straty. Kliknij i wskaż teren albo przeciągnij.',
-  outpost: `Posterunek przy zajętej miejscowości: +${BASE.outpostIncome} PD co 10 s, wieża widzi daleko, wokół można budować.`,
+  outpost: `Posterunek przy zajętej miejscowości: +${BASE.outpostIncome} PD co 10 s (wozi je ciężarówka), wieża widzi daleko, wokół można budować.`,
   nest: 'Stanowisko z worków: osłona dla piechoty, bez saperów. Kliknij i wskaż teren albo przeciągnij.',
 };
 const STAGE_TIP = ['', '', 'wieża, wał, więcej terenu, +3 PD', 'bunkier, warsztat, +6 PD'] as const;

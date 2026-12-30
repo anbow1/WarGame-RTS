@@ -7,7 +7,7 @@ import { missionObjectiveSiteNames, type MissionState, updateMissionAirSupport, 
 import { updateConvoy } from '../campaign/convoy';
 import type { Area, DepotKind, MissionDef } from '../campaign/types';
 import { DRONE, ECONOMY, type Faction, FIELD, type Package, type Side, SIM_DT, SPEC, type UnitKey, type WeaponKind } from '../config';
-import { type GameMap, type NavClass, COVER } from '../map/gameMap';
+import { type GameMap, type NavClass, COVER, DECK_HALF_M } from '../map/gameMap';
 import type { Settlement } from '../map/mapgen';
 import { type Airstrike, updateAirstrikes } from './air';
 import { updateBattle } from './battle';
@@ -437,7 +437,14 @@ export class Sim {
     let px = ax;
     let pz = az;
     let guard = 0;
-    for (let k = 0; k < out.length; k++) {
+    // from a bridge on to the end that lies on the way, never back to its beginning
+    const off = this.endOfDeck(ax, az, out);
+    if (off) {
+      out.splice(0, off.from, [off.x, off.z]);
+      px = off.x;
+      pz = off.z;
+    }
+    for (let k = off ? 1 : 0; k < out.length; k++) {
       const [qx, qz] = out[k]!;
       // a cell-centre waypoint out in the river (not the goal): skip it, the bridge ends replace it
       if (k < out.length - 1 && this.effectiveCoverAt(qx, qz) === COVER.WATER) {
@@ -480,6 +487,22 @@ export class Sim {
       pz = qz;
     }
     return out;
+  }
+
+  /** For a start on a deck with water between it and the way ahead: the bridge's end to leave by, and the first point after it. */
+  private endOfDeck(ax: number, az: number, path: readonly [number, number][]): { x: number; z: number; from: number } | null {
+    // (shoved to the very edge of the deck counts too)
+    if (!this.map.onDeck(ax, az) && this.effectiveCoverAt(ax, az) !== COVER.WATER) return null;
+    let from = path.findIndex(([x, z]) => !this.map.onDeck(x, z) && this.effectiveCoverAt(x, z) !== COVER.WATER);
+    if (from < 0) from = path.length - 1;
+    const [tx, tz] = path[from]!;
+    if (this.map.onDeck(tx, tz) || !this.firstDeepWater(ax, az, tx, tz)) return null;
+    const i = this.map.bridges.findIndex((b) => distToSegment(ax, az, b.ax, b.az, b.bx, b.bz) < DECK_HALF_M + 4);
+    if (i < 0 || this.bridges.find((s) => s.index === i)?.state === 'destroyed') return null;
+    const b = this.map.bridges[i]!;
+    // the end from which it goes on dry, else the shorter way
+    const way = (x: number, z: number) => Math.hypot(x - ax, z - az) + Math.hypot(tx - x, tz - z) + (this.firstDeepWater(x, z, tx, tz) ? 500 : 0);
+    return way(b.ax, b.az) <= way(b.bx, b.bz) ? { x: b.ax, z: b.az, from } : { x: b.bx, z: b.bz, from };
   }
 
   /** First point (3 m steps) on the line a to b over deep water, or null when the line stays dry. */

@@ -15,6 +15,10 @@ Ta notatka przenosi wiedzę z sesji na Windows do sesji na Ubuntu. Przeczytaj j�
 
 Użytkownik wybrał Godota (28 grudnia 2026). Plan etapów J1 do J8: [PLAN-GODOT.md](PLAN-GODOT.md). Zasady gry zostają w TypeScripcie, wersja w przeglądarce też zostaje.
 
+## Co dalej
+
+Wszystko, co zostało do zrobienia, rozpisane na małe zadania dla local-codera: [PLAN-LOCAL-CODER.md](PLAN-LOCAL-CODER.md).
+
 ## Zasady projektu
 
 - **Tylko pobrane modele.** Każdy pojazd, część i rekwizyt ma pochodzić z pobranego modelu (Sketchfab, CC BY itp.). Nie budujemy modeli z brył w Blenderze ani proceduralnie w three.js. Wolno: zmniejszać liczbę trójkątów, przemalować, dzielić i łączyć części pobranych modeli. Autorów wpisujemy do `public/models/rts/CREDITS.md`.
@@ -473,13 +477,18 @@ Przy okazji balansu na trudnym poziomie:
 - Poprawiony błąd strzałów do budynków bazy: pojazd strzelał, choć pocisk trafiał w garb terenu albo w dom tuż przed lufą. `hasLineToDepot` sprawdza też drogę pocisku od lufy. Składy w misjach zostały po staremu: z tą poprawką misja 4 przegrywała 1 z 8 rozsądnych prób, więc wymagałaby nowego strojenia.
 - Obrona bazy przez SI (`src/rts/sim/aiGuard.ts`, liczby w `GUARD`): dwie drużyny z pierwszej ciężarówki stoją na warcie przy bazie i zapleczu (na łatwym poziomie warty nie ma). Gdy SI widzi wroga do 1150 m od zaplecza albo przy ostrzeliwanym posterunku, wracają najbliższe grupy (najwyżej dwie), a śmigłowce wybierają najpierw tych napastników. Potem grupy wracają do swoich zadań.
 - Próba obrony (trzy czołgi zachodnie na tyłach wroga, mapa 2025): bez obrony baza główna padła i czołgi przeżyły, z obroną baza stoi, a czołgi zginęły. SI kontra SI z obroną: 20 bitew, 10 do 10.
-- Jeszcze nie ma: widocznych ciężarówek z dowozem, kopanych okopów (brak dobrego modelu).
+- Dowóz ciężarówkami (`src/rts/sim/haul.ts`, liczby w `BASE.haul`): dochód z punktów zaopatrzenia i posterunków nie przychodzi już z zegara, tylko z ciężarówką (`jelczS`, `hemtt`, `kamazS`; własnego modelu nie ma). Ładunek zbiera się w `d.due`, ciężarówka jedzie od krawędzi drogą wjazdową, stoi 8 s i dopiero wtedy strona dostaje punkty. Jedna ciężarówka na budynek, następna rusza po rozładunku poprzedniej. Pierwsza jest załadowana od razu (`first`), po polach jadą szybciej niż inne ciężarówki (`fieldPace`), kurs w jedną stronę trwa 1-4 min. Zniszczona: ładunek przepada, następna po 45 s. Gracz widzi je na mapie, ale nimi nie kieruje (`u.haul`, `aiControlled`), nie wydają zapasów wojsku i nie liczą się jako siła strony. Przy symbolu własnej ciężarówki stoi „+N PD” (`signMark`, w Godocie `panel.hauls`).
+- Jeszcze nie ma: kopanych okopów (brak dobrego modelu).
 
 ### Bazy w obronie i natarciu (2026-12-30)
 
 - Obrońca zaczyna z gotową bazą ogniową, punktem zaopatrzenia i koszarami, nacierający od obozu przy swojej krawędzi (`setupBases`). Dochód obrońcy z ról jest wtedy mniejszy (`defenderIncomeBases` 8 zamiast 14), bo resztę daje jego zaplecze.
 - Nie ma tu punktów zwycięstwa, więc zniszczenie bazy głównej przesuwa zegar: baza obrońcy daje nacierającemu 5 min, baza nacierającego zabiera mu 5 min (raz na stronę, zostają co najmniej 3 min). Liczby `campS` i `campLeastS` w `SIEGE`, zasada w `onCampLost`.
-- SI w obu rolach buduje, wystawia warty i broni bazy. Nacierające SI nie ma grup, więc odsyła do bazy najwyżej sześć najbliższych pojazdów (`protect` w `aiSiege.ts`). Wypadów na bazy w tych trybach SI nie robi (`aiRaid.ts`).
+- SI w obu rolach buduje, wystawia warty i broni bazy. Nacierające SI nie ma grup, więc odsyła do bazy najwyżej sześć najbliższych pojazdów (`protect` w `aiSiege.ts`). Wypady robi tylko nacierający, patrz niżej.
+- Wypady w natarciu (`updateSiege` w `aiRaid.ts`, liczby w `SIEGE_RAID`): od około 5 min po fazie przygotowania SI wyjmuje z sił uderzeniowych 2-5 czołgów lub BWP z paliwem, bez desantu i bez wroga w pobliżu (`raiders` w `aiSiege.ts`, żeby natarcie nimi nie kierowało). Jadą najprostszą znaną drogą, bez zmiany trasy w marszu, bo skakała między mostami. Dwa drony czekają na rozpoznanie zaplecza. Gdy wszystkie zginą i nikt nic nie widział, wypad jedzie w stronę obozu obrońcy i na miejscu bierze pierwszy zauważony budynek.
+- Gdy ogień wypadu przez 25 s nic nie daje (garb terenu, drzewa), pojazdy podjeżdżają pod sam budynek z kolejnej strony (`vainS`). Dotyczy też zwykłych bitew.
+- Balans z wypadami i dowozem, SI kontra SI, mapy 2025, 42 (Polska), 7, 11 (NATO): natarcie wygrywa 4 z 8 (33-44 min), w bitwach spotkaniowych z bazami po 2 z 4. Wypady rusza każde nacierające SI, przeciw SI z wartami zwykle są odparte, czasem niszczą 1-3 budynki. Strona traci 0-21 ciężarówek na bitwę. Bitwy spotkaniowe bez baz na tych czterech mapach wygrywa Rosja (4 z 4, tak samo przed tą zmianą).
+- Naprawiony błąd mostów (`endOfDeck` w `sim.ts`, dotyczy też misji): pojazd, który na ukośnym moście liczył drogę od nowa, dostawał jazdę z powrotem na początek mostu i kolumna stała w korku.
 - Naprawione przy okazji, dotyczy też bitew bez baz: nacierającemu SI po około 35 min kończyło się paliwo (jedna ciężarówka, która go nie dowoziła). Teraz trzyma trzy ciężarówki, jadą do pojazdów, którym brakuje najwięcej, a pojazdy czekają przy nich do pełna (`feed` w `aiSiege.ts`).
 - Naprawiony zator: pojazd złapany między narożnikami dwóch domów stał tam na zawsze i blokował następne. Teraz po nieudanym objeździe na chwilę się „zwęża” (`squeeze` w `movement.ts`, tylko w potyczce; misje są strojone bez tego).
 - Balans, SI kontra SI, mapy 2025, 42 (Polska), 7, 11 (NATO), obie role: z bazami natarcie wygrywa 5 z 8, bez baz 4 z 8, bitwy trwają 34-46 min.

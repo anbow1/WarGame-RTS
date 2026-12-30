@@ -43,6 +43,10 @@ export interface DepotState {
   /** when its owner was last told of enemies closing in */
   warnedAt?: number;
   announced?: boolean;
+  /** Supply runs (haul.ts): command points waiting for the next truck, the truck on its way (-1: none), when the next may come after a loss. */
+  due?: number;
+  truckId?: number;
+  truckAt?: number;
 }
 
 export function depotRadius(kind: DepotState['kind']): number {

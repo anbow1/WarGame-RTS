@@ -4,7 +4,7 @@
 import { updateMission } from '../campaign/mission';
 import { missionById } from '../campaign/missions';
 import { ECONOMY, type Package, packagesFor, type Side } from '../config';
-import { baseIncome } from './base';
+import { baseIncome, hauledIncome } from './base';
 import { orderMove } from './orders';
 import { SIEGE, updateSiege } from './siege';
 import type { Objective, Sim } from './sim';
@@ -31,7 +31,7 @@ export function updateBattle(sim: Sim, dt: number): void {
   sim.incomeAcc += 1;
   if (sim.incomeAcc >= 10) {
     sim.incomeAcc = 0;
-    for (const s of [0, 1] as const) sim.sides[s].points += incomeOf(sim, s);
+    for (const s of [0, 1] as const) sim.sides[s].points += incomeOf(sim, s) - hauledIncome(sim, s);
   }
   checkVictory(sim);
 }
@@ -119,7 +119,7 @@ function checkVictory(sim: Sim): void {
     if (sim.siege?.attacker === enemy && sim.siege.wave < SIEGE.wavesS.length) continue;
     if (sim.sides[s].victory >= ECONOMY.victoryPoints) sim.winner = s;
     // an enemy with nothing left on the map and nothing on the way has lost
-    const alive = sim.unitList.some((u) => u.alive && u.side === enemy);
+    const alive = sim.unitList.some((u) => u.alive && u.side === enemy && !u.haul);
     const cheapest = Math.min(...packagesFor(sim.factions[enemy]).map((p) => p.cost));
     if (!alive && sim.sides[enemy].queue.length === 0 && sim.sides[enemy].points < cheapest && sim.time > 30) sim.winner = s;
   }
