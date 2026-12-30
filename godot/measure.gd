@@ -1,6 +1,6 @@
 class_name Measure extends Node
 ## Measures how smooth the game is on this computer: one battle, four views, every level of the picture.
-## Takes about half a minute. Says which level suits it, and writes the account to user://pomiar.txt.
+## Then what each part of the best level costs. Takes about a minute. Says which level suits it, and writes the account to user://pomiar.txt.
 
 const SETTLE := 0.7
 const TIME := 1.1
@@ -31,10 +31,20 @@ func run() -> void:
 		var sum := 0.0
 		for t: Dictionary in row.views: sum += 1.0 / t.fps
 		row.fps = row.views.size() / sum; rows.append(row); print(line(row))
-	RenderingServer.viewport_set_measure_render_time(v, false); Settings.quality = level; Settings.picture = own; game.hud.measuring("")
+	await _parts(v); RenderingServer.viewport_set_measure_render_time(v, false); Settings.quality = level; Settings.picture = own; game.hud.measuring("")
 	var best := 1
 	for r: Dictionary in rows: if r.fps >= GOOD and r.worst >= LEAST: best = r.level
 	_write(rows, best); done.emit(rows, best)
+
+## How much time the card wins when one thing of the best level is taken a step down.
+var costs := PackedStringArray()
+func _parts(v: RID) -> void:
+	var best: Dictionary = Settings.LEVELS[-1]; game.quality(best); _look(0); await _wait(SETTLE); var full := await _count(v)
+	for o: Array in Settings.OPTIONS:
+		var at: int = o[2].find_custom(func(q: Array) -> bool: return q[1] == best[o[0]])
+		if at < 1: continue
+		var p := best.duplicate(); p[o[0]] = o[2][at - 1][1]; game.quality(p); game.hud.measuring("Pomiar płynności: ultra, co ile kosztuje: %s" % o[1]); await _wait(SETTLE)
+		var t := await _count(v); costs.append("    %s, %s zamiast %s: karta %.1f ms mniej (%.0f kl/s zamiast %.0f)" % [o[1], o[2][at - 1][0], o[2][at][0], full.card - t.card, t.fps, full.fps])
 
 func _look(i: int) -> void:
 	var at := Vector3.ZERO
@@ -66,6 +76,7 @@ func _write(rows: Array, best: int) -> void:
 	for r: Dictionary in rows:
 		out.append(line(r))
 		for i in VIEWS.size(): var t: Dictionary = r.views[i]; out.append("    %s: %.0f kl/s, najwolniejsze %.0f, karta %.1f ms, przygotowanie %.1f ms, rysowań %d, trójkątów %.1f mln" % [VIEWS[i][0], t.fps, t.low, t.card, t.drawing, t.calls, t.tris])
+	out.append("\nCo kosztuje ultra (%s):" % VIEWS[0][0]); out.append_array(costs)
 	out.append("\nPolecana jakość: " + Settings.LEVEL_NAMES[best]); text = "\n".join(out)
 	if Settings.testing: return
 	var f := FileAccess.open(FILE, FileAccess.WRITE)

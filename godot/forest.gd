@@ -3,20 +3,25 @@ class_name Forest extends Node3D
 ## rules put them, because they hide units. Three detail levels near the camera, a picture turned to it far away.
 
 const KINDS := {"spruce1": ["swierk_a", "sosna_a", "swierk_b"], "spruce2": ["swierk_a", "sosna_b", "swierk_b"], "broadleaf": ["lisc_a", "lisc_b", "lisc_a"]}
-const POLE := 32.0        # the trees are kept in cells of 32 m and turned into models only round the camera
-# side of a cell in POLE, nearest and farthest detail level it holds: small cells, because a whole cell goes to the card for one near tree
-const PIETRA := [[1, 0.0, 260.0], [2, 260.0, 620.0], [1, 0.0, 130.0]]
-const RUNO := 2           # the last of them: ferns, seedlings, stumps and logs, made up on the spot from the place alone
+const POLE := 32.0        # the trees are kept in cells of 32 m, each with ready numbers for the card
+const BLOCK := 128.0      # so much is looked at as a whole: is it in the picture or not
 const STEP := 2.0         # one possible plant of the undergrowth every so many metres
 const BUSH_FAR := 1300.0  # bushes are not drawn farther than this
-const DALEKO := 512.0     # cells of the far pictures
+const DALEKO := 2048.0    # cells of the far pictures
+const NUM := 16           # numbers that say where one tree stands and what colour it has
+const PLANTS := 130.0     # ferns, seedlings, stumps and logs reach this far; they are made up on the spot, from the place alone
 var siatki := {}          # name -> Array of [mesh, from, to]
-var pola := {}            # cell -> name -> [transforms, colours]
-var gotowe := [{}, {}, {}]    # for each of PIETRA: cell -> its node
-var ostatnio := Vector3(1e9, 0, 0)
+var _names: Array[String] = []
+var _cells := {}          # cell -> name -> its trees as numbers
+var _blocks := {}         # block -> Array of [middle, numbers of the names, their trees]
+var _plants := {}         # block -> cell -> the same for the undergrowth, only round the camera
+var _crowds: Array[Crowd] = []
+var _plants_at := Vector3(1e9, 0, 0)
 var szczegol := 1.0
 ## where the woods are: the whole map, 8 m a cell
 var mask: ImageTexture
+## how long the shadow of a tree is on the ground (m): so far beside the picture trees are kept, for their shadows
+var shadow := 40.0
 var _dense := PackedByteArray()
 var _tufts := FastNoiseLite.new()
 var _far: Array = []
@@ -24,6 +29,21 @@ var _far: Array = []
 var ground := Callable()
 ## whether a bush may stand at a place: not on a road, set by Land
 var free := Callable()
+
+## All trees of one level of detail in and near the picture, kind by kind: one thing for the card instead of one for
+## every cell. Trees that throw shadows are crowds of their own, simpler ones, since a shadow does not show leaves.
+class Crowd:
+	var level := 0
+	var casts := false
+	var step := 8.0       # chosen anew when the camera has moved this far (m)
+	var bands := PackedVector2Array() # for each kind from where to where (m), before the reach of the quality; y below 0 none
+	var nodes: Array[MultiMeshInstance3D] = []
+	var far := 0.0
+	var near := 0.0
+	var eye := Vector3(1e9, 0, 0)
+	var ahead := Vector3.ZERO
+	var fov := 0.0
+	var due := 0.0
 
 func build(lists: Dictionary, bushes: PackedFloat32Array) -> void:
 	var noise := FastNoiseLite.new(); noise.seed = 11; noise.frequency = 0.006
@@ -51,14 +71,13 @@ func build(lists: Dictionary, bushes: PackedFloat32Array) -> void:
 		_stand(far, "krzak_a" if fposmod(bushes[o + 5] * 13.0, 1.0) < 0.5 else "krzak_b", t, Color(k, k, k * 0.92))
 	for k: Vector2i in far:
 		for n: String in far[k]:
-			var q := _mm(siatki[n][3][0], far[k][n][0], far[k][n][1]); q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; q.extra_cull_margin = 16.0
-			var reach: float = siatki[n][3][1] * 0.45 - DALEKO * 0.75
-			if reach > 0: q.visibility_range_begin = reach
-			if n.begins_with("krzak"): q.visibility_range_end = BUSH_FAR
+			var q := _mm(siatki[n][3][0]); q.multimesh.instance_count = far[k][n].size() / NUM; q.multimesh.buffer = far[k][n]; q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; q.extra_cull_margin = 16.0
 			add_child(q)
+	for k: Vector2i in _cells: _entry(k, _cells[k], _blocks)
+	_cells.clear(); _gather_crowds()
 
 func _stand(far: Dictionary, model: String, t: Transform3D, c: Color) -> void:
-	var p := t.origin; _put(pola, Vector2i(floori(p.x / POLE), floori(p.z / POLE)), model, t, c); _put(far, Vector2i(floori(p.x / DALEKO), floori(p.z / DALEKO)), model, t, c)
+	var p := t.origin; _put(_cells, Vector2i(floori(p.x / POLE), floori(p.z / POLE)), model, t, c); _put(far, Vector2i(floori(p.x / DALEKO), floori(p.z / DALEKO)), model, t, c)
 
 ## Bushes and young spruces along the edge of a wood, so that one does not look in under the trees.
 func _thicket(places: PackedVector2Array, far: Dictionary) -> void:
@@ -83,13 +102,59 @@ func wood(x: float, z: float) -> float:
 
 func _put(cells: Dictionary, k: Vector2i, n: String, t: Transform3D, c: Color) -> void:
 	if not cells.has(k): cells[k] = {}
-	if not cells[k].has(n): cells[k][n] = [[], []]
-	cells[k][n][0].append(t); cells[k][n][1].append(c)
+	if not cells[k].has(n): cells[k][n] = PackedFloat32Array()
+	var b := t.basis; var o := t.origin; cells[k][n].append_array(PackedFloat32Array([b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z, c.r, c.g, c.b, c.a]))
 
-func _mm(mesh: Mesh, tr: Array, kol: Array) -> MultiMeshInstance3D:
-	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.use_colors = true; mm.mesh = mesh; mm.instance_count = tr.size()
-	for i in tr.size(): mm.set_instance_transform(i, tr[i]); mm.set_instance_color(i, kol[i])
+func _number(n: String) -> int:
+	var i := _names.find(n)
+	if i < 0: i = _names.size(); _names.append(n)
+	return i
+
+# A cell with its trees, put with the others of its block.
+func _entry(k: Vector2i, trees: Dictionary, blocks: Dictionary) -> void:
+	var b := Vector2i(floori(k.x * POLE / BLOCK), floori(k.y * POLE / BLOCK)); var mid := (Vector2(k) + Vector2(0.5, 0.5)) * POLE; var kinds := PackedInt32Array(); var lists: Array[PackedFloat32Array] = []
+	for n: String in trees: kinds.append(_number(n)); lists.append(trees[n])
+	var e := [Vector3(mid.x, ground.call(mid.x, mid.y), mid.y), kinds, lists]
+	if blocks == _blocks:
+		if not blocks.has(b): blocks[b] = []
+		blocks[b].append(e)
+	else:
+		if not blocks.has(b): blocks[b] = {}
+		blocks[b][k] = e
+
+func _mm(mesh: Mesh) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.use_colors = true; mm.mesh = mesh
 	var n := MultiMeshInstance3D.new(); n.multimesh = mm; n.gi_mode = GeometryInstance3D.GI_MODE_DISABLED; return n
+
+func _gather_crowds() -> void:
+	for n: String in siatki: _number(n)
+	for l in 3: _crowd(l, false, [4.0, 8.0, 16.0][l], func(z: Array) -> Vector2: return Vector2(z[l - 1] if l > 0 else 0.0, z[l]))
+	# every shadow is drawn four times, once for each part of the picture's depth, so what throws it has fewer leaves the farther it is
+	_crowd(0, true, 4.0, func(z: Array) -> Vector2: return Vector2(0.0, z[0] * 0.3))
+	_crowd(1, true, 8.0, func(z: Array) -> Vector2: return Vector2(z[0] * 0.3, z[0]))
+	_crowd(2, true, 12.0, func(z: Array) -> Vector2: return Vector2(z[0], z[2] * 0.5))
+	_crowd(2, true, 16.0, func(z: Array) -> Vector2: return Vector2(z[2] * 0.5, z[2]))
+
+## What throws the shadow of a tree: near by all its leaves on simple branches, far off only the leaves.
+func _shade(steps: Array, level: int) -> Mesh:
+	if level == 1: return steps[1][0]
+	var m := ArrayMesh.new(); var leaves: ArrayMesh = steps[level][0]; var from := [[leaves, 0]]
+	if level == 0: for i in range(1, (steps[1][0] as ArrayMesh).get_surface_count()): from.append([steps[1][0], i])
+	for f: Array in from: m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, (f[0] as ArrayMesh).surface_get_arrays(f[1])); m.surface_set_material(m.get_surface_count() - 1, (f[0] as ArrayMesh).surface_get_material(f[1]))
+	return m
+
+func _crowd(level: int, casts: bool, step: float, band: Callable) -> void:
+	var c := Crowd.new(); c.level = level; c.casts = casts; c.step = step; c.near = 1e9
+	for n in _names:
+		var steps: Array = siatki[n]; var small := steps.size() < 3; var b := Vector2(0, -1); var node: MultiMeshInstance3D = null
+		# the small things of the ground have two levels, and only the near ones but ferns throw shadows
+		if small and level < 2 and (not casts or (level == 0 and not n.begins_with("paproc"))): b = Vector2(steps[level][1], steps[level][2])
+		elif not small: b = band.call([steps[0][2], steps[1][2], steps[2][2]])
+		if b.y > 0.0:
+			node = _mm(_shade(steps, level) if casts and not small else steps[level][0]); node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY if casts else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			node.set_instance_shader_parameter("pas", b); node.visible = false; add_child(node); c.far = maxf(c.far, b.y); c.near = minf(c.near, b.x)
+		c.bands.append(b); c.nodes.append(node)
+	_crowds.append(c)
 
 func _json(p: String) -> Dictionary: return JSON.parse_string(FileAccess.get_file_as_string("res://forest/%s.json" % p))
 func _f(p: String) -> PackedFloat32Array: return FileAccess.get_file_as_bytes("res://forest/%s.f32" % p).to_float32_array()
@@ -117,19 +182,19 @@ func _dodaj(mesh: ArrayMesh, plik: String, mat: Material, ile: int) -> void:
 func _drzewo(n: String, zas: Array, wiatr: float, przesw: float) -> void:
 	var o := _json(n); var poz := []
 	for l in 3:
-		var m := ArrayMesh.new(); var od: float = zas[l - 1] if l > 0 else 0.0; var lim := {"od": od, "do_": zas[l], "wiatr": wiatr}; var pl := lim.duplicate(); pl.przeswit = przesw
+		var m := ArrayMesh.new(); var od: float = zas[l - 1] if l > 0 else 0.0; var lim := {"wiatr": wiatr}; var pl := lim.duplicate(); pl.przeswit = przesw
 		_dodaj(m, "%s_l%d" % [n, l], _mat("forest_leaves", "%s_l%d_k.webp" % [n, l], "%s_l%d_n.webp" % [n, l], pl), 5)
 		for p in o.pnie:
 			if int(p.lod) == l: _dodaj(m, p.plik, _mat("forest_trunk", "%s_%s_k.webp" % [n, p.rodz], "%s_%s_n.webp" % [n, p.rodz], lim), 9)
 		poz.append([m, od, zas[l]])
 	var q := QuadMesh.new(); q.size = Vector2(2, 2); var d: Dictionary = o.dal
-	q.material = _mat("forest_far", n + "_dal_k.webp", n + "_dal_n.webp", {"od": zas[2], "r": d.r, "h": Vector2(d.h[0], d.h[1]), "wys": o.wys}); poz.append([q, zas[2], 1e9]); siatki[n] = poz
+	q.material = _mat("forest_far", n + "_dal_k.webp", n + "_dal_n.webp", {"od": zas[2], "do_": BUSH_FAR if n.begins_with("krzak") else 1e9, "r": d.r, "h": Vector2(d.h[0], d.h[1]), "wys": o.wys}); poz.append([q, zas[2], 1e9]); siatki[n] = poz
 
 func _small(n: String, nr: int, zas: Array, sh: String) -> void:
 	var poz := []
 	for l in 2:
 		var m := ArrayMesh.new(); var od: float = zas[0] if l else 0.0
-		_dodaj(m, "%s_%d_l%d" % [n, nr, l], _mat(sh, n + "_k.webp", n + "_n.webp", {"od": od, "do_": zas[l], "wiatr": 0.0 if sh == "forest_trunk" else 1.0}), 9); poz.append([m, od, zas[l]])
+		_dodaj(m, "%s_%d_l%d" % [n, nr, l], _mat(sh, n + "_k.webp", n + "_n.webp", {"wiatr": 0.0 if sh == "forest_trunk" else 1.0}), 9); poz.append([m, od, zas[l]])
 	siatki["%s_%d" % [n, nr]] = poz
 
 func _mask(p: PackedVector2Array) -> void:
@@ -142,48 +207,87 @@ func _mask(p: PackedVector2Array) -> void:
 		if m[i] > 0.7: b[i] = int(smoothstep(0.7, 1.7, m[i]) * 255)
 	_dense = b; mask = ImageTexture.create_from_image(Image.create_from_data(1024, 1024, false, Image.FORMAT_R8, b))
 
-# Makes the near trees before the camera comes, a few milliseconds a frame, and drops those left behind.
-func follow(oko: Vector3, nad: float, wszystko := false) -> void:
-	if oko.distance_squared_to(ostatnio) < 64.0: return
-	var od := Time.get_ticks_usec(); var pelne := true
-	for w in PIETRA.size():
-		var bok: float = POLE * PIETRA[w][0]; var s := Vector2(oko.x, oko.z) / bok; var pol := Vector2(0.5, 0.5); var mam: Dictionary = gotowe[w]
-		var zas: float = PIETRA[w][2] * 1.06 * szczegol + bok * 0.71 + 40.0; var r := sqrt(maxf(0.0, zas * zas - nad * nad)) / bok; var brak: Array[Vector2i] = []
-		for j in range(floori(s.y - r), floori(s.y + r) + 1):
-			for i in range(floori(s.x - r), floori(s.x + r) + 1):
-				var k := Vector2i(i, j)
-				if not mam.has(k) and (Vector2(k) + pol).distance_to(s) <= r: brak.append(k)
-		if brak.size() > 1: brak.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (Vector2(a) + pol).distance_squared_to(s) < (Vector2(b) + pol).distance_squared_to(s))
-		for k in brak:
-			if not wszystko and Time.get_ticks_usec() - od > 3000: pelne = false; break
-			if w == RUNO: _undergrowth(k)
-			else: _pole(w, k)
-		for k: Vector2i in mam.keys():
-			if (Vector2(k) + pol).distance_to(s) > r + 200.0 / bok:
-				if mam[k]: mam[k].queue_free()
-				mam.erase(k)
-	if pelne: ostatnio = oko
+## Chooses the trees round the camera and in its picture; the shaders pick the level for every single tree.
+## `now`: everything at once, otherwise what is most out of date first, a little in each frame.
+func follow(eye: Vector3, above: float, now := false) -> void:
+	_grow(eye, above, now)
+	var cam := get_viewport().get_camera_3d()
+	if not cam: return
+	var ahead := -cam.global_basis.z; var sides: Array[Plane] = []; var most := 1.0; var worst: Crowd = null
+	for c in _crowds:
+		var late := maxf(maxf(eye.distance_to(c.eye) / c.step, ahead.angle_to(c.ahead) / 0.07), c.due)
+		if cam.fov > c.fov * 1.02: late = 9.0
+		elif cam.fov < c.fov * 0.7: late = maxf(late, 1.1)
+		if now or late > 1.7:
+			if sides.is_empty(): sides = _sides(cam)
+			_choose(c, eye, ahead, cam.fov, sides)
+		elif late > most: most = late; worst = c
+	if worst: _choose(worst, eye, ahead, cam.fov, _sides(cam))
 
-func _pole(w: int, k: Vector2i) -> void:
-	var ile: int = PIETRA[w][0]; var bok := POLE * ile; var razem := {}; gotowe[w][k] = null
-	for j in ile:
-		for i in ile:
-			var q := k * ile + Vector2i(i, j)
-			if not pola.has(q): continue
-			for n: String in pola[q]:
-				if not razem.has(n): razem[n] = [[], []]
-				razem[n][0].append_array(pola[q][n][0]); razem[n][1].append_array(pola[q][n][1])
-	if razem.is_empty(): return
-	var wezel := Node3D.new(); gotowe[w][k] = wezel
-	for n: String in razem:
-		for p: Array in siatki[n]:
-			if p[2] <= PIETRA[w][1] or p[2] > PIETRA[w][2]: continue
-			var q: MultiMeshInstance3D = _mm(p[0], razem[n][0], razem[n][1])
-			q.set_meta("zas", Vector3(p[1], p[2], bok * 0.71 + 12.0)); _zasieg(q); wezel.add_child(q)
-	add_child(wezel)
+func _sides(cam: Camera3D) -> Array[Plane]:
+	var f := cam.get_frustum(); return [f[0], f[2], f[3], f[4], f[5]]
+
+func _choose(c: Crowd, eye: Vector3, ahead: Vector3, fov: float, sides: Array[Plane]) -> void:
+	c.eye = eye; c.ahead = ahead; c.fov = fov; c.due = 0.0; var lists: Array[PackedFloat32Array] = []; var bands := PackedVector2Array(); var slack := POLE * 0.71 + 6.0 + c.step * 2.0
+	for i in _names.size(): lists.append(PackedFloat32Array()); var b := c.bands[i]; bands.append(Vector2(b.x * szczegol * 0.94 - slack, b.y * szczegol * 1.06 + slack) if b.y > 0.0 else Vector2(0, -1))
+	var far := c.far * szczegol * 1.06 + slack; var near := c.near * szczegol * 0.94 - slack; const HALF := BLOCK * 0.71; var wide := HALF + 26.0 + (shadow if c.casts else 0.0); var box := AABB(); var none := true; var round_ := POLE * 0.71 + 6.0 + (shadow if c.casts else 0.0)
+	var r := ceili((far + HALF) / BLOCK); var at := Vector2i(floori(eye.x / BLOCK), floori(eye.z / BLOCK))
+	for j in range(-r, r + 1):
+		for i in range(-r, r + 1):
+			var k := at + Vector2i(i, j); var trees: Array = _blocks.get(k, []); var plants: Dictionary = _plants.get(k, {}) if c.level < 2 else {}
+			if trees.is_empty() and plants.is_empty(): continue
+			var first: Array = trees[0] if not trees.is_empty() else plants.values()[0]; var mid := Vector3((k.x + 0.5) * BLOCK, (first[0] as Vector3).y + 10.0, (k.y + 0.5) * BLOCK); var d := eye.distance_to(mid)
+			if d - HALF - 10.0 > far or d + HALF + 10.0 < near: continue
+			# a margin for what the camera turns until the next choice
+			var seen := true
+			for p in sides: if p.distance_to(mid) > wide + d * 0.13: seen = false; break
+			if not seen: continue
+			for e: Array in (trees if plants.is_empty() else trees + plants.values()):
+				var o: Vector3 = e[0]; var a := eye.distance_to(o)
+				if a > far or a < near: continue
+				# near trees have thousands of leaves: none is drawn in vain
+				if c.level < 2:
+					var out := false; var top := o + Vector3(0, 9, 0)
+					for p in sides: if p.distance_to(top) > round_ + a * 0.13: out = true; break
+					if out: continue
+				if none: none = false; box = AABB(o, Vector3.ZERO)
+				else: box = box.expand(o)
+				var kinds: PackedInt32Array = e[1]
+				for q in kinds.size(): var n := kinds[q]; var b := bands[n]; if a < b.y and a > b.x: lists[n].append_array(e[2][q])
+	box = box.grow(POLE * 0.5 + 6.0).expand(box.position + Vector3(0, box.size.y + 45.0, 0))
+	for i in c.nodes.size():
+		var n := c.nodes[i]
+		if not n: continue
+		var list := lists[i]; var many := list.size() / NUM; n.visible = many > 0
+		if many == 0: continue
+		var m := n.multimesh; n.custom_aabb = box
+		if many > m.instance_count or many * 4 + 64 < m.instance_count: m.instance_count = many + many / 3 + 8; m.custom_aabb = AABB(Vector3.ONE * -5000, Vector3.ONE * 10000)
+		list.resize(m.instance_count * NUM); m.buffer = list; m.visible_instance_count = many
+
+# Makes the undergrowth before the camera comes, a few milliseconds a frame, and drops what is left behind.
+func _grow(eye: Vector3, above: float, now: bool) -> void:
+	if eye.distance_squared_to(_plants_at) < 64.0: return
+	var from := Time.get_ticks_usec(); var s := Vector2(eye.x, eye.z) / POLE; var half := Vector2(0.5, 0.5); var far := PLANTS * 1.06 * szczegol + POLE * 0.71 + 40.0; var r := sqrt(maxf(0.0, far * far - above * above)) / POLE; var none: Array[Vector2i] = []
+	for j in range(floori(s.y - r), floori(s.y + r) + 1):
+		for i in range(floori(s.x - r), floori(s.x + r) + 1): var k := Vector2i(i, j); if not _made.has(k) and (Vector2(k) + half).distance_to(s) <= r: none.append(k)
+	if none.size() > 1: none.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return (Vector2(a) + half).distance_squared_to(s) < (Vector2(b) + half).distance_squared_to(s))
+	for k: Vector2i in _made.keys():
+		if (Vector2(k) + half).distance_to(s) <= r + 200.0 / POLE: continue
+		_made.erase(k); var b := Vector2i(floori(k.x * POLE / BLOCK), floori(k.y * POLE / BLOCK))
+		if _plants.has(b): _plants[b].erase(k); if _plants[b].is_empty(): _plants.erase(b)
+	for k in none:
+		if not now and Time.get_ticks_usec() - from > 3000: return
+		_undergrowth(k); _made[k] = true
+	_plants_at = eye
+	# the last of them are to be seen, too
+	if _grew:
+		_grew = false
+		for c in _crowds: if c.level < 2: c.due = 1.2
+var _made := {}
+var _grew := false
 
 func _undergrowth(k: Vector2i) -> void:
-	gotowe[RUNO][k] = null; var mid := (Vector2(k) + Vector2(0.5, 0.5)) * POLE; var some := false
+	var mid := (Vector2(k) + Vector2(0.5, 0.5)) * POLE; var some := false
 	for d: Vector2 in [Vector2.ZERO, Vector2(12, 12), Vector2(-12, 12), Vector2(12, -12), Vector2(-12, -12)]: some = some or wood(mid.x + d.x, mid.y + d.y) > 0.1
 	if not some: return
 	var r := RandomNumberGenerator.new(); r.seed = k.x * 73856093 ^ k.y * 19349663; var found := {}; var n := int(POLE / STEP)
@@ -204,24 +308,11 @@ func _undergrowth(k: Vector2i) -> void:
 			var y: float = ground.call(x, z)
 			if y < 0.4: continue
 			var c := 0.85 + w * 0.27
-			if not found.has(what): found[what] = [[], []]
-			found[what][0].append(Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * s), Vector3(x, y - deep, z))); found[what][1].append(Color(c, c, c * 0.95))
-	if found.is_empty(): return
-	var wezel := Node3D.new(); gotowe[RUNO][k] = wezel
-	for what: String in found:
-		for p: Array in siatki[what]:
-			var q := _mm(p[0], found[what][0], found[what][1]); q.set_meta("zas", Vector3(p[1], p[2], POLE * 0.71 + 6.0)); _zasieg(q)
-			if what.begins_with("paproc") or p[1] > 0: q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			wezel.add_child(q)
-	add_child(wezel)
-
-func _zasieg(q: MultiMeshInstance3D) -> void:
-	var z: Vector3 = q.get_meta("zas"); q.visibility_range_begin = maxf(0.0, z.x * 0.94 * szczegol - z.z); q.visibility_range_end = z.y * 1.06 * szczegol + z.z
+			_put(found, k, what, Transform3D(Basis(Vector3.UP, turn).scaled(Vector3.ONE * s), Vector3(x, y - deep, z)), Color(c, c, c * 0.95))
+	if not found.is_empty(): _entry(k, found[k], _plants); _grew = true
 
 # How far the detailed trees reach: the same number as lod_g in the shaders.
 func detail(x: float) -> void:
-	szczegol = x; ostatnio = Vector3(1e9, 0, 0)
-	for w in PIETRA.size():
-		for k: Vector2i in gotowe[w]:
-			if gotowe[w][k]:
-				for q in gotowe[w][k].get_children(): _zasieg(q)
+	if x == szczegol: return
+	szczegol = x; _plants_at = Vector3(1e9, 0, 0)
+	for c in _crowds: c.eye = Vector3(1e9, 0, 0)

@@ -7,8 +7,8 @@ global uniform float heat_g;
 #include "res://cloud.gdshaderinc"
 uniform sampler2D tex_k : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D tex_n : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform float od = 0.0;
-uniform float do_ = 1e9;
+// drawn only from here to there (m), before the reach of the quality: a tree has a mesh for every distance
+instance uniform vec2 pas = vec2(0.0, 1e9);
 uniform float wiatr = 0.35;
 uniform float jasno = 1.0;
 varying float ao;
@@ -21,7 +21,7 @@ void vertex() {
 	vec3 v = VERTEX;
 	v.x += b * (0.8 + sin(TIME * 1.3 + f) * 0.7);
 	v.z += b * 0.4 * sin(TIME * 1.7 + f * 1.3);
-	VERTEX = d < od || d >= do_ ? vec3(0.0) : v;
+	VERTEX = d < pas.x || d >= pas.y ? vec3(0.0) : v;
 	ao = UV2.x; shade = cloud_shade(o.xz);
 }
 void fragment() {

@@ -30,7 +30,7 @@ func _run() -> void:
 	else: var f := FileAccess.open(Settings.FILE, FileAccess.WRITE); f.store_buffer(had); f.close()
 	Settings.level(2); buttons("Zmierz")[0].pressed.emit(); check("the measurement begins", await until(func() -> bool: return g.hud != null and g.hud._measuring != null, 30))
 	check("and ends with an account", await until(func() -> bool: return g.measure.text != "" and not buttons("Ustaw").is_empty(), 60)); print(g.measure.text); check("nothing was changed by it", Settings.quality == 2)
-	check("four levels", g.measure.text.count("średnio") == 4); g.hud.measuring("")
+	check("four levels", g.measure.text.count(": średnio ") == 4); g.hud.measuring("")
 	# each thing by itself, in the battle
 	var v := g.get_viewport()
 	for q in range(1, 5): Settings.level(q); g.apply(); await process_frame; check("level %d" % q, is_equal_approx(v.scaling_3d_scale, Settings.picture.scale) and g.weather.sky.sdfgi_enabled == (q >= 3) and g.weather.sun.shadow_enabled)

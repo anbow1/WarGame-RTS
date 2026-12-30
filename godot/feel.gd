@@ -55,7 +55,8 @@ func show_on(cam: Camera3D, kind: String, inside: bool, weather: Weather, dt: fl
 	var smear := Vector2.ZERO; var rush := 0.0; var mud := dirt
 	if how == 0: rain = 0.0; mud = 0.0
 	if heat > 0: rain *= 0.4
-	if how >= 2 and not _fresh and dt > 0.0:
+	# from behind it the machine turns with the camera, so the picture must not smear
+	if how >= 2 and not _fresh and dt > 0.0 and (inside or kind in ["recon", "fpv"]):
 		# the shutter stands open for a hundredth of a second, however often pictures come
 		var d := here.inverse() * -_was.z; var up := tan(deg_to_rad(cam.fov) / 2.0) * 2.0; var open := minf(1.0, 0.01 / dt)
 		if d.z < -0.5: smear = Vector2(d.x / -d.z / (up * _wide()), -d.y / -d.z / up).limit_length(0.12) * open

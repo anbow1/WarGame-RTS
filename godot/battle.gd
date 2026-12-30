@@ -38,6 +38,14 @@ var _shots: Array[Shot] = []
 var _a: Shot
 var _b: Shot
 var _k := 0.0
+## the unit the player steers by hand (crew.gd), -1 none. Its hull, turret and gun follow the mouse through the rules,
+## in steps of uneven size; against a camera that turns with every picture that shows, so here they turn evenly.
+var hand := -1:
+	set(id): hand = id; _even.clear()
+## heading, direction of the turret on the field, height of the gun: where they are and how fast they turn
+var _even := []
+## how quickly they follow what the rules say (1/s)
+const FOLLOW := [26.0, 26.0, 14.0]
 
 func add_cards(list: Array) -> void:
 	for c: Dictionary in list: cards[int(c.id)] = c
@@ -78,6 +86,17 @@ func advance(dt: float) -> void:
 	while _shots.size() > 2 and _shots[1].time <= clock: _shots.pop_front()
 	_a = _shots[0]; _b = _shots[1] if _shots.size() > 1 else _shots[0]
 	_k = clampf((clock - _a.time) / (_b.time - _a.time), 0.0, 1.0) if _b.time > _a.time else 1.0
+	_turn_evenly(dt * speed)
+
+func _turn_evenly(dt: float) -> void:
+	if hand < 0: return
+	if not has_unit(hand): _even.clear(); return
+	var yaw := _angle(hand, _a.units, _b.units, 4); var goal := [yaw, yaw + _angle(hand, _a.units, _b.units, 5), _num(hand, _a.units, _b.units, 9)]
+	if _even.is_empty(): _even = goal.map(func(v: float) -> Vector2: return Vector2(v, 0)); return
+	for i in 3:
+		# a spring that comes to rest without swinging over, the same at any number of pictures
+		var w: float = FOLLOW[i]; var s: Vector2 = _even[i]; var off := -angle_difference(s.x, goal[i]); var t := (s.y + w * off) * dt; var e := exp(-w * dt)
+		_even[i] = Vector2(goal[i] + (off + t) * e, (s.y - w * t) * e)
 
 func unit_ids() -> Array: return _b.units.keys()
 func has_unit(id: int) -> bool: return _b != null and _b.units.has(id)
@@ -93,15 +112,16 @@ func _angle(id: int, list_a: Dictionary, list_b: Dictionary, field: int) -> floa
 func _place(id: int, a: Dictionary, b: Dictionary) -> Vector3: return Vector3(_num(id, a, b, 1), _num(id, a, b, 2), _num(id, a, b, 3))
 
 func unit_pos(id: int) -> Vector3: return _place(id, _a.units, _b.units)
-func unit_heading(id: int) -> float: return _angle(id, _a.units, _b.units, 4)
-func unit_turret(id: int) -> float: return _angle(id, _a.units, _b.units, 5)
+func unit_heading(id: int) -> float: return _angle(id, _a.units, _b.units, 4) if id != hand or _even.is_empty() else wrapf(_even[0].x, -PI, PI)
+## against the hull
+func unit_turret(id: int) -> float: return _angle(id, _a.units, _b.units, 5) if id != hand or _even.is_empty() else wrapf(_even[1].x - _even[0].x, -PI, PI)
 func unit_speed(id: int) -> float: return _b.data[int(_b.units[id]) + 6]
 func unit_strength(id: int) -> float: return _b.data[int(_b.units[id]) + 7]
 func unit_flag(id: int, f: Flag) -> bool: return int(_b.data[int(_b.units[id]) + 8]) & f != 0
 func is_mine(id: int, side: int) -> bool: return int(cards[id].side) == side
 
 ## how high the gun is raised (rad)
-func unit_elevation(id: int) -> float: return _num(id, _a.units, _b.units, 9)
+func unit_elevation(id: int) -> float: return _num(id, _a.units, _b.units, 9) if id != hand or _even.is_empty() else _even[2].x
 ## how far the ramp is open or the antenna is up, 0..1
 func unit_part(id: int) -> float: return _num(id, _a.units, _b.units, 10)
 

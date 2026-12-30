@@ -8,6 +8,7 @@ global uniform float heat_g;
 uniform sampler2D tex_k : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D tex_n : filter_linear_mipmap, repeat_disable;
 uniform float od = 0.0;
+uniform float do_ = 1e9; // (m) not drawn beyond
 uniform float r;
 uniform vec2 h;
 uniform float wys;
@@ -25,7 +26,7 @@ void vertex() {
 	float e = step(0.42, ez.y);
 	vec3 p = s + ex * VERTEX.x * r * sk.x + ey * VERTEX.y * mix(h.x, h.y, e) * mix(sk.y, sk.x, e * 0.5);
 	UV = (vec2(a, e) + clamp(vec2(VERTEX.x, -VERTEX.y) * 0.5 + 0.5, 0.004, 0.996)) / vec2(8.0, 2.0);
-	VERTEX = d < od ? vec3(0.0) : (inverse(MODEL_MATRIX) * vec4(p, 1.0)).xyz;
+	VERTEX = d < od || distance(o, oko_g) > do_ ? vec3(0.0) : (inverse(MODEL_MATRIX) * vec4(p, 1.0)).xyz;
 	kol = COLOR.rgb * cloud_shade(o.xz);
 }
 void fragment() {

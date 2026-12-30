@@ -12,7 +12,8 @@ const VIEWS := {"tank": [58.0, 24.0, 9.0, 4.0], "heli": [62.0, 40.0, 12.0, 4.5],
 const LEAN := {"tank": [-0.4, 0.5], "heli": [-1.2, 0.5], "recon": [-1.5, 0.35], "fpv": [-1.45, 1.1]}
 ## how far behind and how high over it the camera stands (m)
 const BEHIND := {"tank": [10.5, 4.2], "heli": [24.0, 7.5]}
-const SEND_S := 1.0 / 40.0
+## the rules are told of the hands with every picture, but not more often than this
+const SEND_S := 1.0 / 95.0
 
 var game: Node3D
 var sight := Sight.new()
@@ -79,10 +80,11 @@ func _sit(c: Dictionary) -> void:
 	if b.drone_ids().has(id): yaw = b.drone_heading(id)
 	pitch = {"tank": 0.0, "heli": -0.08, "recon": -0.35, "fpv": 0.0}[kind]
 	_back = {"distance": clampf(cam.distance, 90.0, 700.0), "yaw": cam.yaw, "tilt": cam.tilt, "fov": cam.fov}
+	b.hand = -1 if flying() else id
 	game.hand.leave(); game.hand.clear(); sight.visible = true; sight.seated(); feel.seated(); _mouse(true); changed.emit(true)
 
 func _get_up() -> void:
-	on = false; id = -1; data = {}; _still = 0.0; sight.visible = false; feel.off(); game.weather.heat(false); _show_all(); _mouse(false); game.reach(1.0)
+	on = false; id = -1; data = {}; game.battle.hand = -1; _still = 0.0; sight.visible = false; feel.off(); game.weather.heat(false); _show_all(); _mouse(false); game.reach(1.0)
 	var cam: RtsCamera = game.camera; cam.fov = _back.fov; cam.look_at_place(_place, _back.distance); cam.yaw = _back.yaw; cam.tilt = _back.tilt; changed.emit(false)
 
 func flying() -> bool: return kind in ["recon", "fpv"]

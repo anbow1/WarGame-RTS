@@ -55,8 +55,10 @@ func _tank(id: int) -> void:
 	check("a tank can be taken over, a drone of it not", g.hand.can("take") and not g.hand.can("take-recon")); g.hud.orders.update(); check("there is a button", g.hud.orders.buttons.take.visible)
 	check("Enter sits down in the tank", await take(id) and c.id == id and c.kind == "tank"); check("the sight is there, the shop is not", c.sight.visible and not g.hud.shop.visible and g.hand.selected.is_empty())
 	var from := b.unit_pos(id); press(KEY_W); await wait(4.0); press(KEY_W, false); check("W drives (%.0f m, %.0f km/h)" % [b.unit_pos(id).distance_to(from), c.data.speed * 3.6], b.unit_pos(id).distance_to(from) > 8 and c.data.speed > 2)
-	var near: Vector3 = g.camera.global_position + Vector3(4, 0, 4); g._events([{"t": "impact", "x": near.x, "y": near.y, "z": near.z, "size": 3.0, "water": false}]); await process_frame
-	check("a blast nearby shakes the view, not the aim, and throws earth on the glass", c.feel.turned.length() > 0.004 and c.feel.dirt > 0.1 and (c._aim[1] as Vector3).angle_to(c.ahead()) < 0.003)
+	var near: Vector3 = g.camera.global_position + Vector3(4, 0, 4); g._events([{"t": "impact", "x": near.x, "y": near.y, "z": near.z, "size": 3.0, "water": false}]); var shaken := 0.0
+	# it swings to and fro: one picture may catch it in the middle
+	for i in 12: await process_frame; shaken = maxf(shaken, c.feel.turned.length())
+	check("a blast nearby shakes the view, not the aim, and throws earth on the glass", shaken > 0.004 and c.feel.dirt > 0.1 and (c._aim[1] as Vector3).angle_to(c.ahead()) < 0.003)
 	Settings.shake = 0.0; await process_frame; await process_frame; check("shaking can be turned off", c.feel.turned == Vector3.ZERO); Settings.shake = 1.0
 	var h := b.unit_heading(id); press(KEY_D); await wait(1.5); press(KEY_D, false); check("D turns to the right", angle_difference(h, b.unit_heading(id)) < -0.2)
 	check("the camera stands behind it", g.camera.global_position.distance_to(b.unit_pos(id)) < 14); button(MOUSE_BUTTON_RIGHT, true); await wait(0.5)

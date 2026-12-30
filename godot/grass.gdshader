@@ -8,6 +8,9 @@ uniform sampler2D aux : filter_linear, repeat_disable;
 uniform sampler2D woods : filter_linear, repeat_disable;
 uniform sampler2D tufts : source_color, filter_linear_mipmap_anisotropic, repeat_disable; // 8 photographed tufts
 uniform float reach = 80.0;
+// far off only the first `few` of a square stand, a little wider; the others go down between these distances (m)
+uniform int few = 1000000;
+uniform vec2 thin = vec2(1e6, 1e7);
 uniform sampler2DArray trodden : filter_linear, repeat_disable; // 16 x 16 squares of 512 m: how far the ground is run over
 #include "res://field.gdshaderinc"
 #include "res://cloud.gdshaderinc"
@@ -31,6 +34,7 @@ void vertex() {
 	vec4 a = textureLod(aux, u, 0.0);
 	float y = hs(c);
 	float d = length(vec3(c.x, y, c.y) - oko_g);
+	float gone = smoothstep(thin.x, thin.y, d);
 	if (a.b > 0.5 && d < reach) {
 		int crop; float edge, half_w, v_in, strip;
 		field(c, map_seed, crop, edge, half_w, v_in, strip);
@@ -53,7 +57,7 @@ void vertex() {
 	float weed = verge * smoothstep(0.25, 0.6, rnd(floor(c / 2.3)) * 0.5 + rnd(floor(c / 0.9 + 3.0)) * 0.5);
 	z = max(z, verge * 0.85); k = mix(k, mix(vec3(0.085, 0.115, 0.03), vec3(0.27, 0.225, 0.10), step(0.62, rnd(floor(c / 1.3 + 11.0)))), verge * 0.62);
 	z *= smoothstep(3.7, 6.5, road) * smoothstep(0.7, 1.5, y); z *= 1.0 + weed * 0.95;
-	float s = z * (1.0 - smoothstep(reach * 0.6, reach, d)) * (0.42 + INSTANCE_CUSTOM.z * 0.42);
+	float s = z * (1.0 - smoothstep(reach * 0.6, reach, d)) * (0.42 + INSTANCE_CUSTOM.z * 0.42) * (INSTANCE_ID < few ? 1.0 + 0.3 * gone : 1.0 - gone);
 	high = VERTEX.y; away = d; shade = cloud_shade(c);
 	float nr = floor(fract(INSTANCE_CUSTOM.z * 7.31 + INSTANCE_CUSTOM.x * 3.7) * 10.0); nr = nr > 7.0 ? nr - 8.0 : nr; // the thick tufts are used more often
 	UV = (UV + vec2(mod(nr, 4.0), floor(nr / 4.0))) / vec2(4.0, 2.0);
