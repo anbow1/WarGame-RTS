@@ -28,5 +28,7 @@ for m in ew_mtlb ew_hmmwv; do python3 tools/godot/rozpakuj.py public/models/rts/
 for m in mbt_west ifv_west cargo_truck; do node tools/godot/ktx2png.cjs public/models/rts/$m.glb $G/models/$m.glb; done
 # wheels, belts and ramps
 python3 tools/godot/ruch.py $G/models/*.glb
+# where dirt gathers and paint wears off (godot/wear, made by tools/godot/brud.py)
+[ -n "$BEZ_BRUDU" ] || python3 tools/godot/nakladka.py $G/models/*.glb
 # Godot never tries again a file it once failed to import
 { grep -l '^valid=false' -r $G/models --include='*.import' || true; } | while read -r f; do rm "$f"; done

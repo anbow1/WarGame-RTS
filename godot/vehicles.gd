@@ -30,6 +30,8 @@ class Ride:
 	var falling := false
 	var drop := 0.0
 	var dust := 0.0             # seconds since the last puff of dust
+	var soil := 0.0             # how dirty it is, 0..1, and what the picture was last told
+	var shown := -1.0
 
 var battle: Battle
 var land: Land
@@ -59,7 +61,12 @@ func _new(id: int) -> Ride:
 	var card: Dictionary = battle.cards[id]; var r := Ride.new(); r.craft = Models.make(card.key); add_child(r.craft.node)
 	r.flies = card.cls == "heli"; r.length = card.size[0]; r.width = card.size[1]; r.hull = card.size[2]
 	if r.flies and battle.unit_flag(id, Battle.Flag.AIRBORNE): r.spin = 1.0
+	r.soil = 0.12 if r.flies else 0.28 + 0.34 * fposmod(id * 0.618, 1.0); _soil(id, r)
 	rides[id] = r; return r
+
+func _soil(id: int, r: Ride) -> void:
+	r.shown = r.soil
+	for q in r.craft.meshes: q.set_instance_shader_parameter("soil", Vector2(r.soil, fposmod(id * 0.377, 1.0)))
 
 # Speed, turn and push of this moment from where the unit was drawn before.
 func _feel(id: int, r: Ride, yaw: float, dt: float) -> void:
@@ -73,6 +80,9 @@ func _drive(id: int, r: Ride, p: Vector3, dt: float, near: bool) -> void:
 	var c := r.craft; var yaw := battle.unit_heading(id); var turret := battle.unit_turret(id); var v := battle.unit_speed(id)
 	var fresh := not r.at.is_finite() or r.at.distance_squared_to(p) > 400.0
 	if near and v > 3.0: _dust(id, r, p, yaw, v, dt)
+	# three kilometres of driving, half of that in the wet, make a clean vehicle as dirty as it gets
+	r.soil = minf(1.0, r.soil + absf(v) * dt * (0.00066 if effects.wet > 0.5 else 0.00033))
+	if absf(r.soil - r.shown) > 0.02: _soil(id, r)
 	if not near and not fresh:
 		# only where it is; it is put right when it comes into view
 		c.node.position = p; c.node.rotation.y = yaw; r.at = Vector3.INF; return

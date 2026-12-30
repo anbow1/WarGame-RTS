@@ -428,6 +428,16 @@ Przy okazji balansu na trudnym poziomie:
 - Testy: `tests/rts-squad-men.test.ts`, długości ruchów w `tests/rts-model-files.test.ts`. Do oglądania: `godot/tests/portrait.gd` (żołnierze z bliska, dowolne ruchy) i `drill.gd`.
 - W paczkach nie było: rannych, pracy saperów, przewracania się na plecy na leżąco. Śmierć na leżąco (`die_prone`) jest złożona z dwóch póz.
 
+## Etap T (2026-12-30): malowanie, brud i ślady zużycia pojazdów (Godot)
+
+- Obrazki polskich maszyn to tysiące skrawków po kilka punktów, więc kamuflaż maluje shader w przestrzeni pojazdu (`vehicle.gdshader`, `camo`): zieleń, brąz, czerń, ostre z każdej odległości. Tak samo HIMARS i oba Strykery. Lista i miejsca szachownic: `PAINTED` w `models.gd`; szachownica jest ostra i leży na płaskim boku kadłuba.
+- `tools/godot/brud.py` (potrzebuje bpy, uruchamiane ręcznie) ogląda każdy pojazd raz i zapisuje `godot/wear/<model>.bin`: jak bardzo miejsce jest osłonięte, które krawędzie są ostre, co jest lakierem, co szybą. `tools/godot/nakladka.py` (sam Python, wołane z `przygotuj.sh`) dokłada to do modeli Godota jako dalsze UV (`CUSTOM0`, `CUSTOM1`).
+- Po zmianie modelu pojazdu: `BEZ_BRUDU=1 tools/godot/przygotuj.sh`, `python tools/godot/brud.py <model>`, `tools/godot/przygotuj.sh`. Niezgodny plik przerywa przygotowanie z podpowiedzią.
+- Shader dokłada: błoto od dołu i na kołach, krople, kurz na wierzchu i w zagłębieniach, zacieki, gołe krawędzie, wypukłości z obrazka tam, gdzie model nie ma mapy wypukłości (`BUMP`). W deszczu kurz znika, błoto ciemnieje.
+- Każdy pojazd ma własny brud (`soil`, `vehicles.gd`): rośnie z przejechaną drogą, w deszczu dwa razy szybciej. Śmigłowce i samoloty są prawie czyste.
+- Msta i T-90 mają nowe, przygaszone kolory w samych obrazkach (`tools/paint/repaint.py msta t90_dull`), więc też w przeglądarce. Tych dwóch kroków nie wolno powtarzać na już przemalowanych plikach.
+- Podgląd z bliska: `tests/garage.gd -- obraz.png k2,krab [brud] [mokro] [odległość] [kąt] [odstęp]`.
+
 ## Bazy w potyczce (2026-12-28, etap I)
 
 - Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.
