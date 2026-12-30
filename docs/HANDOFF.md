@@ -438,6 +438,15 @@ Przy okazji balansu na trudnym poziomie:
 - Msta i T-90 mają nowe, przygaszone kolory w samych obrazkach (`tools/paint/repaint.py msta t90_dull`), więc też w przeglądarce. Tych dwóch kroków nie wolno powtarzać na już przemalowanych plikach.
 - Podgląd z bliska: `tests/garage.gd -- obraz.png k2,krab [brud] [mokro] [odległość] [kąt] [odstęp]`.
 
+### Przeglądarka: kamuflaż i brud (2026-12-30)
+
+- `src/rts/render/vehicleWear.ts` to lżejsza siostra `vehicle.gdshader`: te same trzy barwy, szachownice (`PAINTED`, te same miejsca co w `models.gd`), opony, szyby, zabrudzone zakamarki, błoto i kurz. Barwy są jaśniejsze niż w Godocie, bo przeglądarka rozjaśnia ciemne modele.
+- Nie ma tu: gołych krawędzi (wymagałyby więcej punktów w modelach), wypukłości z obrazka i brudu na samolotach.
+- Dane: `python3 tools/godot/brud_www.py` robi z `godot/wear/` małe pliki `public/models/rts/wear/` (0,85 MB na 29 modeli, jeden bajt na punkt). Uruchamiać po `brud.py`. Zgodność pilnuje `tests/rts-vehicle-wear.test.ts`; gdy pliku brak, pojazd wygląda po staremu.
+- Poziomy (`WEAR_LEVEL`): minimalna czyta mały obraz szumu 2 razy na punkt, niska dokłada zacieki i nierówne brzegi, wysoka i ultra drobne plamki. Liczba rysowanych rzeczy bez zmian, 1-2 programy karty więcej.
+- Każdy pojazd ma własny brud (`GlbInstance.soil`, `unitView.ts`), rośnie z drogą jak na PC. Brud nie jest zapisywany.
+- Kolejność łatek na materiale: ruch kół, malowanie i brud, na końcu deszcz (`dress` w `glbModels.ts`). Przy okazji naprawione: kadłuby z ruchomymi kołami gubiły wcześniej mokry wygląd.
+
 ## Bazy w potyczce (2026-12-28, etap I)
 
 - Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Na razie działają w boju spotkaniowym (menu: „Bazy: tak/nie”, domyślnie tak). Obrona, natarcie i kampania są bez zmian.

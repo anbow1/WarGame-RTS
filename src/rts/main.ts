@@ -21,6 +21,7 @@ import { Decals, decalBudget } from './render/decals';
 import { FarmProps } from './render/farmProps';
 import { RoadsideProps } from './render/roadsideView';
 import { WET_DETAIL } from './render/wetLook';
+import { WEAR_LEVEL } from './render/vehicleWear';
 import { BaseView } from './render/baseView';
 import { FieldWorksView } from './render/fieldWorksView';
 import { FrameWatch } from './render/post';
@@ -635,6 +636,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   else if ((saved || missionDef) && WEATHER_RULES[weatherId].on) weatherId = 'storm';
   setWeather(weatherId);
   WET_DETAIL.on = preset !== 'minimal';
+  WEAR_LEVEL.level = preset === 'minimal' ? 0 : preset === 'low' ? 1 : 2;
   const view = new RtsScene($<HTMLCanvasElement>('view'), quality);
   // glTF models from public/models/rts, fitted to the length of the box models; the renderer
   // picks the KTX2 texture format, so this runs once the scene exists and before units are drawn
