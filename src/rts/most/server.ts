@@ -9,7 +9,7 @@ import { type Faction, packagesFor, SIM_HZ } from '../config';
 import { BURNS, FILES, LAYOUT } from '../map/baseLayout';
 import { bagWall } from '../map/fieldSpots';
 import { GROUPS, LOOP_PAD_S, LOOPS, SHOTS } from '../render/soundBank';
-import { BATTLE_KIND_INFO } from '../sim/siege';
+import { BASES_INFO, BATTLE_KIND_INFO } from '../sim/siege';
 import { BUILD_TIP } from '../ui/basePanel';
 import { SYMBOL } from '../ui/unitBar';
 import { WEATHERS } from '../render/weather';
@@ -78,7 +78,7 @@ function obey(line: string): void {
 const shop = (f: Faction) => packagesFor(f).map(({ id, label, cost }) => ({ id, label, cost }));
 const hello: Hello = {
   protocol: PROTOCOL, hz: SIM_HZ, clips: CLIPS, sounds: { shots: SHOTS, groups: GROUPS, loops: LOOPS, pad: LOOP_PAD_S }, shop: { pl: shop('pl'), nato: shop('nato'), ru: shop('ru') },
-  symbols: SYMBOL, bases: LAYOUT, parts: FILES, burns: [...BURNS], bags: bagWall(4), tips: BUILD_TIP, kinds: BATTLE_KIND_INFO,
+  symbols: SYMBOL, bases: LAYOUT, parts: FILES, burns: [...BURNS], bags: bagWall(4), tips: BUILD_TIP, kinds: BATTLE_KIND_INFO, basesInfo: BASES_INFO,
   weathers: Object.values(WEATHERS).map((w) => ({ ...w, name: WEATHER_RULES[w.id].name, hint: WEATHER_RULES[w.id].hint })),
 };
 send([[MSG.HELLO, new TextEncoder().encode(JSON.stringify(hello))]]);

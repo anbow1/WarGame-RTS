@@ -167,6 +167,12 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
             u.detourBackT = 1.8;
             u.speed = Math.min(u.speed, 0);
             u.detourFails = 0;
+            // caught between two corners, each pushing it back to the other: squeeze through
+            // (the missions are balanced without it)
+            if (!sim.mission) {
+              u.squeezeUntil = sim.time + SQUEEZE_S;
+              u.squeeze = SQUEEZE;
+            }
           } else {
             u.detourStuck = 1;
           }

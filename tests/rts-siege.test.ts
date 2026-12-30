@@ -4,7 +4,9 @@
 import { describe, expect, it } from 'vitest';
 import { GameMap } from '../src/rts/map/gameMap';
 import { AiCommander } from '../src/rts/sim/ai';
+import { baseIncome, baseOf, hqOf, isReady, setupBases } from '../src/rts/sim/base';
 import { incomeOf } from '../src/rts/sim/battle';
+import { damageDepot } from '../src/rts/sim/depots';
 import { loadGame, saveGame } from '../src/rts/sim/save';
 import { attackerHolds, isDefender, parseBattleKind, setupSiege, SIEGE, siegeTimeLeft, wants } from '../src/rts/sim/siege';
 import { Sim } from '../src/rts/sim/sim';
@@ -164,6 +166,98 @@ describe('siege: rules', () => {
   });
 });
 
+describe('siege: with bases', () => {
+  const based = (attacker: Side, prep: number, seed = 2025) => {
+    const sim = battle(attacker, prep, seed);
+    setupBases(sim);
+    return sim;
+  };
+
+  it.each([[2025, 0], [2025, 1], [42, 0], [42, 1], [7, 1], [11, 0]] as [number, Side][])('the defender starts from a base he has built up, map %i, attacker %i', (seed, attacker) => {
+    const sim = based(attacker, SIEGE.prepS, seed);
+    const defender = (1 - attacker) as Side;
+    expect(hqOf(sim, attacker)!.level).toBe(1);
+    expect(baseOf(sim, attacker)).toHaveLength(1);
+    expect(hqOf(sim, defender)!.level).toBe(2);
+    expect(baseOf(sim, defender).map((d) => d.kind).sort()).toEqual(['barracks', 'hq', 'supply']);
+    for (const d of sim.depots) {
+      expect(isReady(sim, d)).toBe(true);
+      expect(d.hp).toBe(d.maxHp);
+    }
+    // his stores bring about what his income is without them
+    expect(incomeOf(sim, defender)).toBe(SIEGE.defenderIncomeBases + baseIncome(sim, defender));
+    expect(Math.abs(incomeOf(sim, defender) - SIEGE.defenderIncome)).toBeLessThanOrEqual(2);
+    expect(incomeOf(sim, attacker)).toBe(SIEGE.attackerIncome);
+  });
+
+  it('a camp brought down moves the clock, once for each side, and leaves the attacker some time', () => {
+    const sim = based(1, 0);
+    const end = sim.siege!.endsAt;
+    const fall = (side: Side) => {
+      const hq = hqOf(sim, side)!;
+      hq.destroyed = false;
+      hq.hp = 1;
+      damageDepot(sim, hq, 1e6, 1 - side);
+    };
+    const points = [...sim.sides].map((s) => s.victory);
+    fall(0);
+    expect(sim.siege!.endsAt).toBe(end + SIEGE.campS);
+    fall(0);
+    expect(sim.siege!.endsAt).toBe(end + SIEGE.campS);
+    sim.time = end - 20;
+    fall(1);
+    expect(sim.siege!.endsAt).toBe(sim.time + SIEGE.campLeastS);
+    expect([...sim.sides].map((s) => s.victory)).toEqual(points);
+  });
+
+  it('the attacking opponent builds, and sends a few vehicles back when its camp is in danger', () => {
+    const sim = based(1, 0);
+    const ai = new AiCommander(1, 1);
+    const play = (seconds: number) => {
+      for (let i = 0; i < seconds * 30 && sim.winner < 0; i++) {
+        ai.update(sim);
+        sim.step();
+        sim.events.length = 0;
+      }
+    };
+    play(100);
+    expect(baseOf(sim, 1, 'supply').length).toBeGreaterThan(0);
+    const hq = hqOf(sim, 1)!;
+    const raiders = [-60, 0, 60].map((k) => sim.spawn('k2', 0, hq.x - 700, hq.z + k, Math.PI / 2));
+    for (const r of raiders) r.revealedUntil[1] = 1e6;
+    play(6);
+    const st = (ai as unknown as { assault: { st: { recalled: number[]; force: number[] } } }).assault.st;
+    expect(st.recalled.length).toBeGreaterThan(0);
+    expect(st.recalled.length).toBeLessThanOrEqual(6);
+    for (const id of st.recalled) expect(st.force).not.toContain(id);
+    // and lets them go again once the danger is over
+    for (const r of raiders) sim.units.delete(r.id);
+    sim.unitList = sim.unitList.filter((u) => !raiders.includes(u));
+    play(60);
+    expect(st.recalled.length === 0 || (ai as unknown as { assault: { st: typeof st } }).assault.st.recalled.length === 0).toBe(true);
+  }, 60000);
+
+  it('goes on the same after a save in the middle', () => {
+    const sim = based(1, 20);
+    const ai = new AiCommander(1, 1);
+    const play = (s: Sim, a: AiCommander, seconds: number) => {
+      for (let i = 0; i < seconds * 30; i++) {
+        a.update(s);
+        s.step();
+        s.events.length = 0;
+      }
+    };
+    play(sim, ai, 90);
+    const meta = { seed: 2025, side: 0 as Side, factions: sim.factions, difficulty: 1, camera: { tx: 0, tz: 0, dist: 900, yaw: 0, tilt: 1 } };
+    const { sim: again, ai: ai2 } = loadGame(JSON.parse(JSON.stringify(saveGame(sim, ai, meta as never))), mapOf(2025));
+    play(sim, ai, 30);
+    play(again, ai2, 30);
+    expect(again.depots).toEqual(sim.depots);
+    expect(again.siege).toEqual(sim.siege);
+    expect(again.unitList.map((u) => [u.id, u.x, u.z, u.hp])).toEqual(sim.unitList.map((u) => [u.id, u.x, u.z, u.hp]));
+  }, 60000);
+});
+
 describe('siege: saving, the AI and other battles', () => {
   it('goes on the same after a save in the middle', () => {
     const sim = battle(1, 20);
@@ -188,6 +282,25 @@ describe('siege: saving, the AI and other battles', () => {
     const where = (s: Sim) => s.unitList.map((u) => [u.id, Math.round(u.x), Math.round(u.z), u.hp]);
     expect(where(back.sim)).toEqual(where(sim));
   });
+
+  it('an attacking AI brings fuel to its vehicles, and trucks to bring it', () => {
+    const sim = battle(1, 0);
+    const ai = new AiCommander(1, 1);
+    const tank = sim.spawn('t90m', 1, 2600, -200, 0);
+    tank.fuel = 0;
+    const truck = sim.spawn('kamazS', 1, 3000, -200, 0);
+    let most = 0;
+    for (let i = 0; i < 30 * 170; i++) {
+      ai.update(sim);
+      sim.step();
+      sim.events.length = 0;
+      most = Math.max(most, tank.fuel);
+    }
+    expect(truck.alive).toBe(true);
+    expect(most).toBeGreaterThan(0.8);
+    const trucks = sim.unitList.filter((u) => u.side === 1 && u.alive && u.spec.cls === 'supply').length;
+    expect(trucks + sim.sides[1].queue.filter((q) => q.pkg.units.includes('kamazS')).length).toBeGreaterThanOrEqual(3);
+  }, 30000);
 
   it('a defending AI stays at its objectives and leaves the others alone', () => {
     const sim = battle(0, 0);

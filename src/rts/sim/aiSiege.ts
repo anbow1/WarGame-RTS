@@ -3,9 +3,10 @@
 // together, and what comes up later joins in. A beaten attack falls back, forms up and tries again,
 // after two failures somewhere else. A few units stay to hold what was taken.
 
-import { isIndirectWeapon, type Side } from '../config';
+import { isIndirectWeapon, type Side, SUPPLY } from '../config';
+import { type BaseGuard, GUARD, type Threat } from './aiGuard';
 import { combatPower } from './aiTactics';
-import { cannotMove } from './fuel';
+import { cannotMove, usesFuel } from './fuel';
 import { disband } from './groups';
 import { orderFireMission, orderMove, orderUnload } from './orders';
 import type { Objective, Sim } from './sim';
@@ -22,6 +23,8 @@ const BARRAGE_S = 26;
 /** An attack that gains no ground for this long (s) stops trading shots from afar and drives in. */
 const STALL_S = 40;
 const STRIKE_LIMIT_S = 420;
+/** At most so many vehicles go back to save the camp. */
+const RECALL_MAX = 6;
 
 export interface AssaultState {
   phase: 'form' | 'barrage' | 'strike';
@@ -37,16 +40,23 @@ export interface AssaultState {
   /** units in the attack, and those left behind to hold what was taken */
   force: number[];
   holding: number[];
+  /** units called back to the base, and until when */
+  recalled?: number[];
+  recallUntil?: number;
   /** nearest the force has got to the objective (m), and when */
   best: number;
   bestAt: number;
   charge: boolean;
 }
 
+/** Supply trucks keep this far from enemies in sight (m). */
+const TRUCK_KEEP_M = 900;
+
 const FIGHTS = new Set(['tank', 'ifv', 'aa', 'infantry']);
 
 export class SiegeAssault {
   st: AssaultState | null = null;
+  private keeps: (u: Unit) => boolean = () => false;
 
   constructor(private readonly side: Side) {}
 
@@ -55,19 +65,22 @@ export class SiegeAssault {
     return this.st ? this.st.target : -1;
   }
 
-  update(sim: Sim): void {
+  update(sim: Sim, guard: BaseGuard): void {
     const siege = sim.siege!;
     if (sim.time < siege.startsAt) return;
     for (const g of [...sim.groups.values()]) if (g.side === this.side) disband(sim, g);
+    this.keeps = (u) => guard.keeps(u);
     const st = this.st ?? this.begin(sim, null);
+    const threat = guard.watch(sim);
     if (!st) return;
+    this.protect(sim, st, threat);
     const o = sim.objectives[st.target]!;
     if (o.owner === this.side) {
       this.leaveGuard(sim, st, o);
       this.begin(sim, st);
       return;
     }
-    const force = this.own(sim).filter((u) => !st.holding.includes(u.id));
+    const force = this.own(sim).filter((u) => !st.holding.includes(u.id) && !st.recalled?.includes(u.id));
     const age = sim.time - st.since;
     if (st.phase === 'form') this.form(sim, st, o, force, age);
     else if (st.phase === 'barrage') {
@@ -76,10 +89,88 @@ export class SiegeAssault {
     } else this.press(sim, st, o, force, age);
   }
 
+  /**
+   * Supply trucks go where the most is missing among vehicles standing together. The force has no
+   * groups to look after, and with only its first tank of fuel it would never see the third objective.
+   */
+  feed(sim: Sim): void {
+    const own = sim.unitList.filter((u) => u.alive && u.onMap && u.side === this.side && !u.isAir);
+    const trucks = own.filter((u) => u.spec.supply !== undefined);
+    const wanting = own
+      .filter((u) => u.spec.supply === undefined && !u.moving)
+      .map((u) => ({ x: u.x, z: u.z, need: needOf(u) }))
+      .filter((n) => n.need > 0.25 && !sim.unitList.some((e) => e.onMap && e.side !== this.side && !e.isAir && e.visibleTo[this.side] && Math.hypot(e.x - n.x, e.z - n.z) < TRUCK_KEEP_M));
+    const served: { x: number; z: number }[] = [];
+    const home = sim.map.entries.find((e) => e.side === this.side)!;
+    for (const t of trucks) {
+      if (t.supplyLeft < t.spec.supply! * 0.15 || (t.supplyLeft < t.spec.supply! * 0.9 && Math.hypot(home.x - t.x, home.z - t.z) < SUPPLY.refillRange)) {
+        if (Math.hypot(home.x - t.x, home.z - t.z) > 400 && t.orders.length === 0 && !t.path) orderMove(sim, [t], home.x, home.z);
+        continue;
+      }
+      const near = (n: { x: number; z: number }, p: { x: number; z: number }, r: number) => Math.hypot(n.x - p.x, n.z - p.z) < r;
+      const sum = (p: { x: number; z: number }) => wanting.reduce((a, n) => a + (near(n, p, SUPPLY.radius * 0.8) ? n.need : 0), 0);
+      if (t.orders.length > 0 || t.path) {
+        served.push(t.path ? { x: t.path.at(-1)![0], z: t.path.at(-1)![1] } : t);
+        continue;
+      }
+      // stays while there is work round it
+      if (sum(t) > 0.6) {
+        served.push(t);
+        continue;
+      }
+      let best: { x: number; z: number } | null = null;
+      let bestScore = 0.4;
+      for (const n of wanting) {
+        if (served.some((p) => near(n, p, SUPPLY.radius * 1.5))) continue;
+        const score = sum(n) / (1 + Math.hypot(n.x - t.x, n.z - t.z) / 2500);
+        if (score > bestScore) {
+          bestScore = score;
+          best = n;
+        }
+      }
+      if (!best) {
+        // nothing to do: up with the force, so that it is at hand
+        const st = this.st;
+        if (st && !near(st, t, 350) && !sim.unitList.some((e) => e.onMap && e.side !== this.side && !e.isAir && e.visibleTo[this.side] && near(e, st, TRUCK_KEEP_M))) orderMove(sim, [t], st.x, st.z);
+        continue;
+      }
+      served.push(best);
+      if (!near(best, t, 40)) orderMove(sim, [t], best.x + (this.side === 0 ? -22 : 22), best.z);
+    }
+  }
+
+  /** Sends the nearest vehicles back when enemies close in on the camp, as many as it takes. */
+  private protect(sim: Sim, st: AssaultState, t: Threat | null): void {
+    const back = (st.recalled ?? []).filter((id) => sim.units.get(id)?.alive);
+    if (!t) {
+      // they drive to the gathering point again on their own (bringUp)
+      st.recalled = sim.time > (st.recallUntil ?? 0) ? [] : back;
+      return;
+    }
+    st.recallUntil = sim.time + GUARD.stayS;
+    const far = (u: Unit) => Math.hypot(u.x - t.x, u.z - t.z);
+    let power = back.reduce((a, id) => a + combatPower(sim.units.get(id)!), 0);
+    for (const u of this.own(sim).filter((v) => !v.isInfantry && v.spec.cls !== 'aa' && v.passengers.length === 0 && !st.holding.includes(v.id) && !back.includes(v.id) && far(v) < GUARD.reachM).sort((a, b) => far(a) - far(b))) {
+      if (power >= t.power * GUARD.odds || back.length >= RECALL_MAX) break;
+      back.push(u.id);
+      power += combatPower(u);
+      orderMove(sim, [u], t.x, t.z, { aggressive: true });
+    }
+    st.force = st.force.filter((id) => !back.includes(id));
+    st.recalled = back;
+    for (const id of back) {
+      const u = sim.units.get(id)!;
+      if (u.orders.length === 0 && !u.path && far(u) > 300) orderMove(sim, [u], t.x, t.z, { aggressive: true });
+    }
+  }
+
   /** Vehicles, squads on foot and loaded trucks that take part. */
   private own(sim: Sim): Unit[] {
+    const trucks = sim.unitList.filter((t) => t.onMap && t.side === this.side && t.spec.supply !== undefined && t.supplyLeft > 0 && !t.moving);
+    // standing by a truck: stays the few seconds until the tank is full
+    const filling = (u: Unit) => usesFuel(u) && !u.moving && u.fuel < 0.9 && trucks.some((t) => Math.hypot(t.x - u.x, t.z - u.z) < SUPPLY.radius);
     return sim.unitList.filter(
-      (u) => u.alive && u.onMap && u.side === this.side && !u.isAir && !u.spec.engineer && !cannotMove(u) &&
+      (u) => u.alive && u.onMap && u.side === this.side && !u.isAir && !u.spec.engineer && !cannotMove(u) && !this.keeps(u) && !filling(u) &&
         (FIGHTS.has(u.spec.cls) || (u.spec.cls === 'truck' && u.passengers.some((id) => !sim.units.get(id)?.spec.engineer))),
     );
   }
@@ -89,7 +180,7 @@ export class SiegeAssault {
     const siege = sim.siege!;
     const entries = sim.map.entries.filter((e) => e.side === this.side);
     const fails = last?.fails ?? sim.objectives.map(() => 0);
-    const force = this.own(sim).filter((u) => !last?.holding.includes(u.id));
+    const force = this.own(sim).filter((u) => !last?.holding.includes(u.id) && !last?.recalled?.includes(u.id));
     const from = force.length > 0 ? force : entries;
     const cx = from.reduce((a, p) => a + p.x, 0) / from.length;
     const cz = from.reduce((a, p) => a + p.z, 0) / from.length;
@@ -117,7 +208,7 @@ export class SiegeAssault {
     }
     this.st = {
       phase: 'form', since: sim.time, target, x: at.x, z: at.z,
-      startPower: 0, fails, first: last === null, force: [], holding: last?.holding ?? [], best: Infinity, bestAt: sim.time, charge: false,
+      startPower: 0, fails, first: last === null, force: [], holding: last?.holding ?? [], recalled: last?.recalled, recallUntil: last?.recallUntil, best: Infinity, bestAt: sim.time, charge: false,
     };
     this.bringUp(sim, this.st, force);
     return this.st;
@@ -238,6 +329,13 @@ export class SiegeAssault {
     const stay = [...near.filter((u) => u.isInfantry).slice(0, 2), ...near.filter((u) => !u.isInfantry && u.spec.cls !== 'truck').slice(0, 1)];
     st.holding.push(...stay.map((u) => u.id));
   }
+}
+
+/** What a unit lacks: a full load of ammunition is 1, an empty tank 2. */
+function needOf(u: Unit): number {
+  let ammo = 0;
+  for (const w of u.weapons) if (w.spec.ammo < 9999) ammo = Math.max(ammo, 1 - w.ammo / w.spec.ammo);
+  return ammo + (usesFuel(u) ? (1 - u.fuel) * 2 : 0);
 }
 
 function orderBack(sim: Sim, units: Unit[], st: AssaultState): void {

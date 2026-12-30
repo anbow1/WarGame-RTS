@@ -36,6 +36,8 @@ const MIX: Record<string, number> = { tank: 0.28, ifv: 0.28, truck: 0.17, aa: 0.
 
 /** An army this big (squads and vehicles) buys no more in an attack-and-defence battle (at normal difficulty). */
 const SIEGE_MAX_UNITS = 62;
+/** Supply trucks an attack keeps on the road. */
+const SIEGE_SUPPLY = 3;
 
 export interface WaveTask {
   groupId: number;
@@ -191,7 +193,8 @@ export class AiCommander {
     } else if (this.posture === 'ambush') {
       this.runAmbush(sim);
     } else if (isAttacker(sim, this.side)) {
-      this.assault.update(sim);
+      this.assault.update(sim, this.guard);
+      this.assault.feed(sim);
     } else {
       this.formGroups(sim);
       if (!sim.mission) {
@@ -472,6 +475,15 @@ export class AiCommander {
   private buy(sim: Sim): void {
     const pkgs = packagesFor(sim.factions[this.side]).filter((p) => !p.special);
     const units = this.own(sim);
+    // an attack far from home lives on its supply trucks
+    if (isAttacker(sim, this.side) && sim.time > sim.siege!.startsAt + 120) {
+      const truck = pkgs.find((p) => kindOf(p) === 'supply');
+      const have = units.filter((u) => u.spec.cls === 'supply').length + sim.sides[this.side].queue.filter((q) => kindOf(q.pkg) === 'supply').length;
+      if (truck && have < SIEGE_SUPPLY) {
+        buyPackage(sim, this.side, truck);
+        return;
+      }
+    }
     // the waves of an attack come on top of what is bought: keep the field manageable
     if (sim.siege && units.length >= SIEGE_MAX_UNITS * this.difficulty) return;
     const queued = sim.sides[this.side].queue.map((q) => q.pkg);
@@ -806,6 +818,7 @@ export class AiCommander {
           orderMove(sim, [u], tx, tz);
         }
       } else if (u.spec.cls === 'supply') {
+        if (isAttacker(sim, this.side)) continue; // (aiSiege.ts)
         // back home to refill, else to the nearest group or artillery unit short of ammunition
         if (u.supplyLeft < (u.spec.supply ?? 0) * 0.15) {
           const e = sim.map.entries.find((en) => en.side === this.side)!;

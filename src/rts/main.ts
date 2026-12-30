@@ -51,7 +51,7 @@ import { WorldView } from './render/worldView';
 import { nudgeViewport, ViewportGuard } from './ui/viewportGuard';
 import type { AiCommander } from './sim/ai';
 import { missionFight, openingView, saveMeta, skirmish } from './sim/launch';
-import { BATTLE_KIND_INFO, parseBattleKind } from './sim/siege';
+import { BASES_INFO, BATTLE_KIND_INFO, parseBattleKind } from './sim/siege';
 import { loadGame, mapForSave, readSave, type SaveData, saveGame, storeSave } from './sim/save';
 import type { Sim } from './sim/sim';
 import { RtsCamera } from './ui/camera';
@@ -253,11 +253,9 @@ basesSel.onchange = () => {
     // ignore
   }
 };
-/** Bases go with the meeting battle only: the other two have their own prepared positions. */
 const showKind = () => {
   const kind = parseBattleKind(kindSel.value);
-  $('wrap-bases').style.display = kind === 'meeting' ? '' : 'none';
-  $('kind-info').textContent = BATTLE_KIND_INFO[kind] + (kind === 'meeting' && basesSel.value === '1' ? ' Każda ma bazę, którą rozbudowuje.' : '');
+  $('kind-info').textContent = BATTLE_KIND_INFO[kind] + (basesSel.value === '1' ? BASES_INFO[kind] : '');
 };
 try {
   kindSel.value = parseBattleKind(localStorage.getItem(KIND_KEY));

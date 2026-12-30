@@ -1,4 +1,4 @@
-// The opposing commander looks after its own base in a meeting battle (base.ts): squads from an early
+// The opposing commander looks after its own base in a skirmish (base.ts): squads from an early
 // truck stay there as sentries, and when enemies it can see close in on the buildings the nearest
 // battle groups come back, as many as it takes, until they are gone.
 
@@ -42,7 +42,7 @@ export interface GuardState {
   relieveAt: number;
 }
 
-interface Threat {
+export interface Threat {
   x: number;
   z: number;
   power: number;
@@ -69,6 +69,13 @@ export class BaseGuard {
   /** How much more a helicopter should want an enemy at (x, z). */
   urgency(sim: Sim, x: number, z: number): number {
     return sim.bases && this.rear(sim).some((d) => Math.hypot(d.x - x, d.z - z) < GUARD.alarmM) ? 3 : 1;
+  }
+
+  /** What closes in on the base, for a side that fights as one force (aiSiege.ts); its sentries are posted as well. */
+  watch(sim: Sim): Threat | null {
+    if (!sim.bases) return null;
+    this.post(sim);
+    return this.threat(sim);
   }
 
   update(sim: Sim, groups: BattleGroup[], tactics: Tactics, raiders: number): void {

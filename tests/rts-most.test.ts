@@ -462,12 +462,16 @@ describe('the panels behind the bridge', () => {
       const { b, sim, last } = start({ kind });
       run(b, 0.4);
       const p = last<Panel>(MSG.PANEL)!;
-      expect(p.base).toBeNull();
+      // the defender has had time to build his up
+      expect(p.base!.stage).toBe(kind === 'defend' ? 'baza ogniowa' : 'obóz');
       expect(p.siege!.defended.length).toBe(3);
       expect(p.siege!.attacker).toBe(kind === 'attack' ? 0 : 1);
       expect(p.siege!.startsIn > 0).toBe(kind === 'defend');
       expect(p.own.length).toBeGreaterThan(5);
       expect(sim.siege).not.toBeNull();
+      const bare = start({ kind, bases: false });
+      run(bare.b, 0.4);
+      expect(bare.last<Panel>(MSG.PANEL)!.base).toBeNull();
     }
   });
 });

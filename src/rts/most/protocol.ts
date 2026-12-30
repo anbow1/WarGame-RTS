@@ -108,6 +108,8 @@ export interface Hello {
   tips: Record<BuildKind, string>;
   /** the kinds of battle in the menu, and what each is about */
   kinds: Record<BattleKind, string>;
+  /** what it adds to that when there are bases */
+  basesInfo: Record<BattleKind, string>;
   /** the look of each weather and what it does to the fighting */
   weathers: (Weather & { name: string; hint: string })[];
 }

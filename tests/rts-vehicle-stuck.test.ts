@@ -87,6 +87,18 @@ describe('vehicle on a short steep slope', () => {
     expect(Math.hypot(u.x + 1504.7, u.z + 736)).toBeLessThan(60);
   }, 20000);
 
+  it('a vehicle caught between two house corners squeezes through, and so does the truck behind it', () => {
+    const sim = new Sim(new GameMap(2025), 5, ['pl', 'ru']);
+    sim.spawn('t90m', 1, 3500, 3500, 0);
+    const pair = [sim.spawn('borsuk', 0, -380, -429, 1.94), sim.spawn('jelczS', 0, -392, -424, 1.87)];
+    for (const u of pair) orderMove(sim, [u], 100, -714);
+    for (let i = 0; i < 60 * SIM_HZ; i++) {
+      sim.step();
+      sim.events.length = 0;
+    }
+    for (const u of pair) expect(u.x).toBeGreaterThan(-345);
+  }, 20000);
+
   it('deep water still stops what cannot swim', () => {
     const map = steep();
     const sim = new Sim(map, 1, ['pl', 'ru']);
