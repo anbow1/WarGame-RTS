@@ -173,7 +173,7 @@ export function updateSupport(sim: Sim, dt: number): void {
 /** Once a second: supply vehicles at a halt rearm the units around them. */
 function resupply(sim: Sim, dt: number): void {
   for (const s of sim.unitList) {
-    if (!s.onMap || s.spec.supply === undefined) continue;
+    if (!s.onMap || s.spec.supply === undefined || s.haul) continue;
     const cap = s.spec.supply;
     // refill near the own map edge
     const home = sim.map.entries.some((e) => e.side === s.side && Math.hypot(e.x - s.x, e.z - s.z) < SUPPLY.refillRange);

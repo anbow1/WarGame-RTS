@@ -258,6 +258,8 @@ export interface Panel {
   objectives: { name: string; x: number; z: number; r: number; owner: number; control: number; contested: boolean }[];
   own: OwnUnit[];
   /** where enemies out of sight were last seen */
+  /** what the side's own supply trucks bring in, as told by their symbol */
+  hauls: { id: number; sign: string }[];
   ghosts: { id: number; key: string; cls: string; x: number; z: number; age: number }[];
   /** buildings of the bases and depots the player knows of; `parts`: how each part of Hello.bases looks (r real, g ghost, b burnt, h hidden) */
   depots: { id: string; kind: string; side: number; x: number; y: number; z: number; rotation: number; hp: number; destroyed: boolean; label: string; progress: number; parts: string }[];

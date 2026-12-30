@@ -52,7 +52,7 @@ export class Specialists {
         this.st.dronesSeen++;
       }
     }
-    const own = sim.unitList.filter((u) => u.alive && u.side === this.side);
+    const own = sim.unitList.filter((u) => u.alive && u.side === this.side && !u.haul);
     if (mayBuy) this.buy(sim, own);
     const held = sim.objectives.filter((o) => o.owner === this.side);
     for (const u of own) {

@@ -4,7 +4,7 @@ import { setupMission } from '../src/rts/campaign/mission';
 import { MISSIONS } from '../src/rts/campaign/missions';
 import type { MissionDef } from '../src/rts/campaign/types';
 import { BRIDGE, type Faction, type Side, SPEC } from '../src/rts/config';
-import { GameMap } from '../src/rts/map/gameMap';
+import { COVER, GameMap } from '../src/rts/map/gameMap';
 import type { Bridge } from '../src/rts/map/mapgen';
 import { AiCommander } from '../src/rts/sim/ai';
 import { distToSegment, initDestructibleBridges } from '../src/rts/sim/bridges';
@@ -308,4 +308,32 @@ describe('bridges of random maps', () => {
       expect(Math.abs(tank.x - goal)).toBeLessThan(15);
     }
   }, 60000);
+
+  it('a vehicle that plans its way anew on a slanting bridge goes on, not back to where it drove on', () => {
+    const map = new GameMap(2025);
+    const sim = new Sim(map, 1, ['pl', 'ru']);
+    let n = 0;
+    for (const b of map.bridges) {
+      const len = Math.hypot(b.bx - b.ax, b.bz - b.az);
+      if (len < 60) continue;
+      const [ux, uz] = [(b.bx - b.ax) / len, (b.bz - b.az) / len];
+      for (const t of [0.35, 0.5, 0.65]) {
+        for (const off of [-4, 0, 4]) {
+          const at: [number, number] = [b.ax + ux * len * t - uz * off, b.az + uz * len * t + ux * off];
+          for (const [ex, ez, s] of [[b.ax, b.az, -1], [b.bx, b.bz, 1]] as const) {
+            const goal: [number, number] = [ex + ux * s * 150, ez + uz * s * 150];
+            if (map.coverAt(...goal) === COVER.WATER) continue;
+            const path = sim.findPath('tracked', 0, 'other', ...at, ...goal, true);
+            if (!path) continue;
+            n++;
+            // never the far end first, and no going to and fro
+            const back = s === 1 ? [b.ax, b.az] : [b.bx, b.bz];
+            expect(Math.hypot(path[0]![0] - back[0]!, path[0]![1] - back[1]!), `${at} -> ${goal}`).toBeGreaterThan(5);
+            expect(new Set(path.map(String)).size).toBe(path.length);
+          }
+        }
+      }
+    }
+    expect(n).toBeGreaterThan(20);
+  });
 });

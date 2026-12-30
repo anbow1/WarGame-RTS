@@ -1,7 +1,7 @@
 // Ground and air movement: path following, steering with real turn rates, speed from road /
 // cover / slope, separation between vehicles, floating amphibians and terrain-following helicopters.
 
-import { EDGE_MARGIN_M, MAP_HALF_M, WATER_LEVEL_M } from '../config';
+import { BASE, EDGE_MARGIN_M, MAP_HALF_M, WATER_LEVEL_M } from '../config';
 import { COVER, coverSpeedFactor } from '../map/gameMap';
 import { isOnDestroyedBridgeSpan } from './bridges';
 import { isEngaging } from './combat';
@@ -192,7 +192,7 @@ function updateGround(sim: Sim, u: Unit, dt: number): void {
     : (order?.kind === 'garrison' && order.fast === false) ||
       (order?.kind === 'move' && (order.fast === false || (explicitScale !== undefined && explicitScale < 0.85)));
   const paceScale = explicitScale !== undefined && !u.formationTarget ? explicitScale : u.marching && !u.formationTarget ? MARCH_PACE : 1;
-  const maxV = (onRoad ? u.spec.roadSpeed : u.spec.offSpeed * mud(sim, u) * Math.max(factor, 0.15)) * paceScale;
+  const maxV = (onRoad ? u.spec.roadSpeed : u.spec.offSpeed * (u.haul ? BASE.haul.fieldPace : 1) * mud(sim, u) * Math.max(factor, 0.15)) * paceScale;
 
   if (backingUp && goal) {
     u.detourBackT = Math.max(0, u.detourBackT - dt);

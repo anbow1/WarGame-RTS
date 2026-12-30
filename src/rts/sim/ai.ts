@@ -193,7 +193,10 @@ export class AiCommander {
     } else if (this.posture === 'ambush') {
       this.runAmbush(sim);
     } else if (isAttacker(sim, this.side)) {
+      const raiders = sim.groups.get(this.raids.raid?.groupId ?? -1);
+      this.assault.raiders = raiders ? new Set(raiders.members) : new Set();
       this.assault.update(sim, this.guard);
+      this.raids.updateSiege(sim, this.assault.free(sim), this.tactics);
       this.assault.feed(sim);
     } else {
       this.formGroups(sim);
@@ -469,7 +472,7 @@ export class AiCommander {
   }
 
   private own(sim: Sim): Unit[] {
-    return sim.unitList.filter((u) => u.alive && u.side === this.side);
+    return sim.unitList.filter((u) => u.alive && u.side === this.side && !u.haul);
   }
 
   private buy(sim: Sim): void {

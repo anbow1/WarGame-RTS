@@ -175,6 +175,8 @@ export class Unit {
   supplyLeft: number;
   /** ground vehicles: remaining fuel fraction in 0..1 */
   fuel = 1;
+  /** a truck on a supply run to a base building (haul.ts): the building, its load in command points, on the way back, since when, unloading until */
+  haul: { to: string; points: number; back: boolean; since: number; unloadUntil: number } | null = null;
   /** convoy cargo tag (used by convoy missions) */
   cargo?: 'fuel' | 'ammo';
   /** infantry squads: squad-level recon and FPV strike drone charges */

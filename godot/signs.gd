@@ -194,6 +194,8 @@ func _units() -> void:
 				if u.sign != "": Look.marks(self, x, u.sign, 11, Color("e8f4ff"))
 				if int(u.group) >= 0: draw_rect(Rect2(q + Vector2(-2, -14 * k), Vector2(4, 3)), Look.GOLD)
 				if int(u.rank) > 0: draw_texture_rect(Look.rank(int(u.rank)), Rect2(q + Vector2(-29, -7) * k, Vector2(14, 14) * k), false)
+	for h: Dictionary in _b.panel.get("hauls", []): # supply trucks on their way in, and what they bring
+		if at.has(int(h.id)) and h.sign != "": var q: Vector2 = at[int(h.id)].get_center() + Vector2(16, 4) * k; draw_string_outline(font, q, h.sign, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, 4, Color(0, 0, 0, 0.7)); draw_string(font, q, h.sign, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color("e8f4ff"))
 	var under := hand.unit_at(hand.mouse) if not game.crew.on and not game.hud.over_panel() and _cam.distance < 4000 else -1
 	if under >= 0 and at.has(under): draw_string_outline(font, at[under].position + Vector2(0, -8), _b.cards[under].name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 4, Color(0, 0, 0, 0.8)); draw_string(font, at[under].position + Vector2(0, -8), _b.cards[under].name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
 

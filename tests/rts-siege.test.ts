@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import { GameMap } from '../src/rts/map/gameMap';
 import { AiCommander } from '../src/rts/sim/ai';
+import { SIEGE_RAID } from '../src/rts/sim/aiRaid';
 import { baseIncome, baseOf, hqOf, isReady, setupBases } from '../src/rts/sim/base';
 import { incomeOf } from '../src/rts/sim/battle';
 import { damageDepot } from '../src/rts/sim/depots';
@@ -235,6 +236,40 @@ describe('siege: with bases', () => {
     sim.unitList = sim.unitList.filter((u) => !raiders.includes(u));
     play(60);
     expect(st.recalled.length === 0 || (ai as unknown as { assault: { st: typeof st } }).assault.st.recalled.length === 0).toBe(true);
+  }, 60000);
+
+  it('the attacking opponent sends a few vehicles round the front against the defender\'s base', () => {
+    const sim = based(1, 0);
+    // nobody to stop them: one tank of the defender is left, in a far corner
+    const off = new Set(sim.unitList.filter((u) => u.side === 0));
+    sim.unitList = sim.unitList.filter((u) => !off.has(u));
+    for (const u of off) sim.units.delete(u.id);
+    sim.groups.clear();
+    sim.spawn('k2', 0, 3000, -3400, 0).holdFire = true;
+    for (const d of sim.depots) d.knownTo[1] = true;
+    const ai = new AiCommander(1, 1);
+    const hq = hqOf(sim, 0)!;
+    // five tanks already past the front, and a reserve that only just arrives
+    const team = [0, 1, 2, 3, 4].map((i) => sim.spawn('t90m', 1, hq.x + 1900 + i * 30, hq.z + 900, 0));
+    for (const u of sim.unitList) if (u.side === 1 && !team.includes(u)) u.fuel = 0.5;
+    for (let i = 0; i < 6; i++) sim.spawn('t90m', 1, sim.pads[1].x - 200, sim.pads[1].z + (i - 2.5) * 500, 0);
+    sim.time = SIEGE_RAID.first + 1;
+    const raids = () => ai.raids.raid;
+    let began: number[] = [];
+    const hurt = () => sim.depots.some((d) => d.side === 0 && d.hp < d.maxHp * 0.6);
+    for (let i = 0; i < 360 * 30 && sim.winner < 0 && !hurt(); i++) {
+      ai.update(sim);
+      sim.step();
+      sim.events.length = 0;
+      if (raids() && began.length === 0) began = [...sim.groups.get(raids()!.groupId)!.members];
+    }
+    expect(began.length).toBeGreaterThanOrEqual(2);
+    expect(began.length).toBeLessThanOrEqual(SIEGE_RAID.max);
+    expect(began.every((id) => team.some((t) => t.id === id))).toBe(true);
+    expect(hurt()).toBe(true);
+    // the rest goes on with the attack and leaves the raiders alone
+    const st = (ai as unknown as { assault: { st: { force: number[] } } }).assault.st;
+    for (const id of began) expect(st.force).not.toContain(id);
   }, 60000);
 
   it('goes on the same after a save in the middle', () => {

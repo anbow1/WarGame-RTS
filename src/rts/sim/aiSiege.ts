@@ -56,6 +56,8 @@ const FIGHTS = new Set(['tank', 'ifv', 'aa', 'infantry']);
 
 export class SiegeAssault {
   st: AssaultState | null = null;
+  /** vehicles away on a raid (aiRaid.ts), not under this command until they are back */
+  raiders: ReadonlySet<number> = new Set();
   private keeps: (u: Unit) => boolean = () => false;
 
   constructor(private readonly side: Side) {}
@@ -68,7 +70,7 @@ export class SiegeAssault {
   update(sim: Sim, guard: BaseGuard): void {
     const siege = sim.siege!;
     if (sim.time < siege.startsAt) return;
-    for (const g of [...sim.groups.values()]) if (g.side === this.side) disband(sim, g);
+    for (const g of [...sim.groups.values()]) if (g.side === this.side && !g.members.some((id) => this.raiders.has(id))) disband(sim, g);
     this.keeps = (u) => guard.keeps(u);
     const st = this.st ?? this.begin(sim, null);
     const threat = guard.watch(sim);
@@ -89,12 +91,19 @@ export class SiegeAssault {
     } else this.press(sim, st, o, force, age);
   }
 
+  /** Who could leave the force for a raid: nobody while the camp is in danger or a strike has gone in. */
+  free(sim: Sim): Unit[] {
+    const st = this.st;
+    if (!st || st.recalled?.length) return [];
+    return this.own(sim).filter((u) => !st.holding.includes(u.id) && (st.phase !== 'strike' || !st.force.includes(u.id)));
+  }
+
   /**
    * Supply trucks go where the most is missing among vehicles standing together. The force has no
    * groups to look after, and with only its first tank of fuel it would never see the third objective.
    */
   feed(sim: Sim): void {
-    const own = sim.unitList.filter((u) => u.alive && u.onMap && u.side === this.side && !u.isAir);
+    const own = sim.unitList.filter((u) => u.alive && u.onMap && u.side === this.side && !u.isAir && !u.haul);
     const trucks = own.filter((u) => u.spec.supply !== undefined);
     const wanting = own
       .filter((u) => u.spec.supply === undefined && !u.moving)
@@ -166,11 +175,11 @@ export class SiegeAssault {
 
   /** Vehicles, squads on foot and loaded trucks that take part. */
   private own(sim: Sim): Unit[] {
-    const trucks = sim.unitList.filter((t) => t.onMap && t.side === this.side && t.spec.supply !== undefined && t.supplyLeft > 0 && !t.moving);
+    const trucks = sim.unitList.filter((t) => t.onMap && t.side === this.side && t.spec.supply !== undefined && !t.haul && t.supplyLeft > 0 && !t.moving);
     // standing by a truck: stays the few seconds until the tank is full
     const filling = (u: Unit) => usesFuel(u) && !u.moving && u.fuel < 0.9 && trucks.some((t) => Math.hypot(t.x - u.x, t.z - u.z) < SUPPLY.radius);
     return sim.unitList.filter(
-      (u) => u.alive && u.onMap && u.side === this.side && !u.isAir && !u.spec.engineer && !cannotMove(u) && !this.keeps(u) && !filling(u) &&
+      (u) => u.alive && u.onMap && u.side === this.side && !u.isAir && !u.spec.engineer && !cannotMove(u) && !this.keeps(u) && !this.raiders.has(u.id) && !filling(u) &&
         (FIGHTS.has(u.spec.cls) || (u.spec.cls === 'truck' && u.passengers.some((id) => !sim.units.get(id)?.spec.engineer))),
     );
   }

@@ -107,6 +107,7 @@ function lookouts(sim: Sim): void {
   }
 }
 
+const HAUL_SIGHT_M = 500;
 const LOOKOUT = { spec: { thermal: false } };
 
 export function updateSpotting(sim: Sim, tick: number): void {
@@ -114,7 +115,8 @@ export function updateSpotting(sim: Sim, tick: number): void {
   for (const o of sim.unitList) {
     if (!o.onMap || o.id % SPOT_SLICES !== slice) continue;
     o.los.clear();
-    const reach = reachOf(o);
+    // a driver on a supply run watches the road
+    const reach = o.haul ? HAUL_SIGHT_M : reachOf(o);
     const oEyeY = o.y + o.eyeHeight;
     for (const t of sim.unitList) {
       if (t.side === o.side || !t.onMap) continue;
