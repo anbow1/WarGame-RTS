@@ -142,4 +142,143 @@ describe('supply runs', () => {
     expect(again.sides[0].points).toBe(sim.sides[0].points);
     expect(again.unitList.map((u) => [u.id, u.x, u.z, u.haul])).toEqual(sim.unitList.map((u) => [u.id, u.x, u.z, u.haul]));
   }, 60000);
+
+  describe('lost cargo messages', () => {
+    type Msg = { side: number; text: string; time: number };
+    const drain = (sim: Sim): Msg[] => {
+      const out = sim.events
+        .filter((e): e is Extract<typeof e, { t: 'message' }> => e.t === 'message')
+        .map((e) => ({ side: e.side, text: e.text, time: sim.time }));
+      sim.events.length = 0;
+      return out;
+    };
+    const collect = (sim: Sim, seconds: number, out: Msg[], until: () => boolean = () => false) => {
+      for (let i = 0; i < seconds * 30 && !until(); i++) {
+        sim.step();
+        out.push(...drain(sim));
+      }
+    };
+    const haulMsgs = (msgs: Msg[]) => msgs.filter((m) => m.text.startsWith('Stracono dowóz'));
+    const spawnLoaded = (sim: Sim, side: Side, depotId: string, points: number): Unit => {
+      const u = sim.spawn(side === 0 ? 'jelczS' : 'kamazS', side, 3000, -3000, 0);
+      u.aiControlled = true;
+      u.supplyLeft = 0;
+      u.haul = { to: depotId, points, back: false, since: sim.time, unloadUntil: 0 };
+      return u;
+    };
+
+    it.each([0, 1] as Side[])('reports exact text to the owner only and counts each truck once (side %i)', (side) => {
+      const sim = scene(side);
+      run(sim, 60, () => trucks(sim).length > 0);
+      const t = trucks(sim)[0]!;
+      const expected = `Stracono dowóz: ${Math.round(t.haul!.points)} PD`;
+      sim.events.length = 0;
+      sim.destroy(t, false, (1 - side) as Side);
+      sim.destroy(t, false, (1 - side) as Side);
+      const msgs = haulMsgs(drain(sim));
+      expect(msgs).toHaveLength(1);
+      expect(msgs[0]!.side).toBe(side);
+      expect(msgs[0]!.text).toBe(expected);
+      expect(msgs.some((m) => m.side === 1 - side)).toBe(false);
+    }, 60000);
+
+    it('sums losses during the cooldown and sends one message after it, even without buildings left', () => {
+      const sim = scene(0);
+      run(sim, 60, () => trucks(sim).length > 0);
+      const supply = baseOf(sim, 0, 'supply')[0]!;
+      const t1 = trucks(sim)[0]!;
+      const load1 = Math.round(t1.haul!.points);
+      const msgs: Msg[] = [];
+      sim.events.length = 0;
+      sim.destroy(t1, false, 1);
+      msgs.push(...drain(sim));
+      expect(haulMsgs(msgs).map((m) => [m.side, m.text])).toEqual([[0, `Stracono dowóz: ${load1} PD`]]);
+
+      collect(sim, 5, msgs);
+      sim.destroy(spawnLoaded(sim, 0, supply.id, 17.4), false, 1);
+      msgs.push(...drain(sim));
+      collect(sim, 5, msgs);
+      sim.destroy(spawnLoaded(sim, 0, supply.id, 12.6), false, 1);
+      msgs.push(...drain(sim));
+      // remove every building of side 0 while the summed loss is still waiting
+      for (const d of baseOf(sim, 0)) damageDepot(sim, d, 1e6, 1);
+      msgs.push(...drain(sim));
+
+      // still inside the 30 s cooldown (10 s elapsed since t1)
+      collect(sim, BASE.haul.lostEveryS - 12, msgs);
+      expect(haulMsgs(msgs)).toHaveLength(1);
+
+      // after the cooldown expires: one message with the sum
+      collect(sim, 5, msgs);
+      expect(haulMsgs(msgs).map((m) => [m.side, m.text])).toEqual([
+        [0, `Stracono dowóz: ${load1} PD`],
+        [0, 'Stracono dowóz: 30 PD'],
+      ]);
+    }, 60000);
+
+    it('sends no message for an empty truck or a truck removed via remove()', () => {
+      const sim = scene(0);
+      run(sim, 60, () => trucks(sim).length > 0);
+      const t = trucks(sim)[0]!;
+      run(sim, 600, () => t.haul!.points === 0 && t.haul!.back);
+      expect(t.haul!.points).toBe(0);
+      sim.events.length = 0;
+      sim.destroy(t, false, 1);
+      expect(haulMsgs(drain(sim))).toHaveLength(0);
+
+      // loaded truck exits map after its building is destroyed (goes through remove())
+      const sim2 = scene(0);
+      run(sim2, 60, () => trucks(sim2).length > 0);
+      const t2 = trucks(sim2)[0]!;
+      expect(t2.haul!.points).toBeGreaterThan(0);
+      const msgs: Msg[] = [];
+      sim2.events.length = 0;
+      damageDepot(sim2, baseOf(sim2, 0, 'supply')[0]!, 1e6, 1);
+      collect(sim2, 200, msgs, () => !sim2.units.has(t2.id));
+      expect(sim2.units.has(t2.id)).toBe(false);
+      expect(haulMsgs(msgs)).toHaveLength(0);
+    }, 60000);
+
+    it('produces the same message at the same time after save and load mid-cooldown', () => {
+      const sim = scene(0);
+      const ai = new AiCommander(1, 1);
+      run(sim, 60, () => trucks(sim).length > 0);
+      const supply = baseOf(sim, 0, 'supply')[0]!;
+      sim.destroy(trucks(sim)[0]!, false, 1);
+      sim.events.length = 0;
+      run(sim, 10);
+      sim.destroy(spawnLoaded(sim, 0, supply.id, 25), false, 1);
+      expect(haulMsgs(drain(sim))).toHaveLength(0);
+
+      const meta = { seed: 2025, side: 0 as Side, factions: sim.factions, difficulty: 1, camera: { tx: 0, tz: 0, dist: 900, yaw: 0, tilt: 1 } };
+      const { sim: again } = loadGame(JSON.parse(JSON.stringify(saveGame(sim, ai, meta as never))), map);
+
+      const origMsgs: Msg[] = [];
+      const loadedMsgs: Msg[] = [];
+      collect(sim, BASE.haul.lostEveryS, origMsgs);
+      collect(again, BASE.haul.lostEveryS, loadedMsgs);
+      expect(haulMsgs(origMsgs)).toEqual([{ side: 0, text: 'Stracono dowóz: 25 PD', time: expect.any(Number) }]);
+      expect(haulMsgs(loadedMsgs)).toEqual(haulMsgs(origMsgs));
+    }, 60000);
+
+    it('loads an old save without haulLost fields', () => {
+      const sim = scene(0);
+      const ai = new AiCommander(1, 1);
+      run(sim, 60, () => trucks(sim).length > 0);
+      const meta = { seed: 2025, side: 0 as Side, factions: sim.factions, difficulty: 1, camera: { tx: 0, tz: 0, dist: 900, yaw: 0, tilt: 1 } };
+      const saved = JSON.parse(JSON.stringify(saveGame(sim, ai, meta as never)));
+      for (const st of saved.sim.sides) {
+        delete st.haulLost;
+        delete st.haulLostReadyAt;
+      }
+      const { sim: loaded } = loadGame(saved, map);
+      expect(loaded.sides[0].haulLost).toBe(0);
+      expect(loaded.sides[0].haulLostReadyAt).toBe(0);
+      const t = trucks(loaded)[0]!;
+      const expected = `Stracono dowóz: ${Math.round(t.haul!.points)} PD`;
+      loaded.events.length = 0;
+      loaded.destroy(t, false, 1);
+      expect(haulMsgs(drain(loaded)).map((m) => [m.side, m.text])).toEqual([[0, expected]]);
+    }, 60000);
+  });
 });

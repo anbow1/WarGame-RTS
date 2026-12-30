@@ -3,7 +3,7 @@
 // unloads at the building and drives out again, while the next one sets out. A truck lost on the way
 // in is points lost, and the next one takes a while. The trucks are nobody's to command.
 
-import { BASE, type UnitKey } from '../config';
+import { BASE, type Side, type UnitKey } from '../config';
 import type { DepotState } from './depots';
 import { orderMove } from './orders';
 import type { Sim } from './sim';
@@ -55,6 +55,30 @@ export function updateHauls(sim: Sim, step: number): void {
     if (sim.time >= (d.truckAt ?? 0) && d.due >= rate * BASE.haul.least) setOut(sim, d);
   }
   for (const u of sim.unitList) if (u.haul && u.alive) drive(sim, u);
+  flushHaulLosses(sim);
+}
+
+/** Records cargo lost with a destroyed haul truck and reports it when the side's cooldown allows. */
+export function onHaulDestroyed(sim: Sim, u: Unit): void {
+  if (!u.haul || u.haul.points <= 0) return;
+  if (u.side !== 0 && u.side !== 1) return;
+  const st = sim.sides[u.side];
+  st.haulLost = (st.haulLost ?? 0) + u.haul.points;
+  flushHaulLosses(sim, u.side);
+}
+
+/** Sends any accumulated haul-loss message for `only` (or both sides) once its cooldown has passed. */
+export function flushHaulLosses(sim: Sim, only?: Side): void {
+  const sides: readonly Side[] = only !== undefined ? [only] : [0, 1];
+  for (const side of sides) {
+    const st = sim.sides[side];
+    if (st.haulLost <= 0 || sim.time < st.haulLostReadyAt) continue;
+    const n = Math.round(st.haulLost);
+    if (n <= 0) continue;
+    st.haulLost = 0;
+    st.haulLostReadyAt = sim.time + BASE.haul.lostEveryS;
+    sim.message(side, `Stracono dowóz: ${n} PD`);
+  }
 }
 
 function drive(sim: Sim, u: Unit): void {

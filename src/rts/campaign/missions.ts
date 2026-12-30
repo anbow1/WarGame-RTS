@@ -664,7 +664,6 @@ export const MISSIONS: MissionDef[] = [
         // Kamionka node defenders
         { units: ['ruInf'], at: { site: 'Kamionka', dx: 0, dz: 0 }, heading: -Math.PI / 2 },
         { units: ['bmp2m'], at: { site: 'Kamionka', dx: 40, dz: -50 }, heading: -Math.PI / 2 },
-        { units: ['ruAtgm'], at: { site: 'Kamionka', dx: 10, dz: 60 }, heading: -Math.PI / 2 },
         // Grabowo node defenders
         { units: ['ruInf'], at: { site: 'Grabowo', dx: 0, dz: 0 }, heading: -Math.PI / 2 },
         { units: ['bmp2m'], at: { site: 'Grabowo', dx: -60, dz: 50 }, heading: -Math.PI / 2 },
@@ -696,6 +695,8 @@ export const MISSIONS: MissionDef[] = [
         { units: ['msta'], at: { site: 'Mostki', dx: -320, dz: 120 }, heading: -Math.PI / 2 },
       ],
       hardForces: [
+        // on normal the North group meets no anti-tank team at Kamionka: it used to lose half its force there
+        { units: ['ruAtgm'], at: { site: 'Kamionka', dx: 10, dz: 60 }, heading: -Math.PI / 2 },
         {
           units: ['t90m'],
           at: { site: 'Mostki', dx: -470, dz: 0 },

@@ -264,12 +264,14 @@
  "plEw": {
   "file": "ew_mtlb.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": 2.201
  },
  "ruEw": {
   "file": "ew_mtlb.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": 2.201
  },
  "usEw": {
   "file": "ew_hmmwv.glb",

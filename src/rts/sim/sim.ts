@@ -15,6 +15,7 @@ import { blockDestroyedBridgeNav, type BridgeSimState, distToSegment, isOnDestro
 import { updateCombat } from './combat';
 import { coverProtection } from './damage';
 import { type BaseKind, besideBase, type NestSite, updateBases } from './base';
+import { onHaulDestroyed } from './haul';
 import { type DepotState, updateDepots } from './depots';
 import { type Drone, updateDrones } from './drones';
 import {
@@ -69,6 +70,10 @@ export interface SideState {
   kills: number;
   /** where fresh reinforcements drive to; null = a little inside the entry */
   rally: { x: number; z: number } | null;
+  /** cargo (command points) lost with haul trucks waiting to be reported */
+  haulLost: number;
+  /** earliest sim.time when the next haul-loss message may be sent */
+  haulLostReadyAt: number;
 }
 
 export interface Objective {
@@ -148,7 +153,7 @@ export class Sim {
     mission?: MissionDef,
   ) {
     this.rng = new Rng(seed);
-    const side = (): SideState => ({ points: ECONOMY.startPoints, victory: 0, airReadyAt: 60, reconMissions: DRONE.missionCount, queue: [], groupsMade: 0, platoons: 0, losses: 0, kills: 0, rally: null });
+    const side = (): SideState => ({ points: ECONOMY.startPoints, victory: 0, airReadyAt: 60, reconMissions: DRONE.missionCount, queue: [], groupsMade: 0, platoons: 0, losses: 0, kills: 0, rally: null, haulLost: 0, haulLostReadyAt: 0 });
     this.sides = [side(), side()];
     if (mission) {
       this.objectives = [];
@@ -573,6 +578,7 @@ export class Sim {
     u.passengers = [];
     this.emit({ t: 'death', unitId: u.id, catastrophic, x: u.x, z: u.z });
     if (u.side === 0 || u.side === 1) this.message(u.side, `Stracono: ${u.spec.short}`);
+    onHaulDestroyed(this, u);
   }
 
   /** Removes a unit that surrendered: intact, non-burning, passengers surrender with it, emits 'surrender'. */
