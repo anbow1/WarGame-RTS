@@ -26,14 +26,16 @@
   "scale": 1
  },
  "t72b3m": {
-  "file": "mbt_east.glb",
+  "file": "mbt_t72.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": 2.218
  },
  "t72": {
-  "file": "mbt_east.glb",
+  "file": "mbt_t72.glb",
   "rotY": 180,
-  "scale": 1
+  "scale": 1,
+  "trackScroll": 2.218
  },
  "m2a4": {
   "file": "ifv_west.glb",

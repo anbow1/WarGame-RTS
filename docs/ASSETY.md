@@ -8,6 +8,7 @@ Modele ze zbioru Objaverse (Sketchfab, CC BY). Liczba w nawiasie to trójkąty p
 
 | Do czego | Model |
 | --- | --- |
+| Czołg T-72 (w grze) | [T-72](https://sketchfab.com/3d-models/t-72-fe83405ad7c441ff851b2760b3370b1c) (1,36 mln) |
 | Zakłócarka polska i rosyjska (w grze) | [MT-LB](https://sketchfab.com/3d-models/369d8a7eb1ed4daeaa52843ba7563beb) (89 tys.) |
 | Zakłócarka NATO (w grze) | [Humvee](https://sketchfab.com/3d-models/a6936c219966427c8f444d39ce87410e) (7,5 tys.) |
 | Wóz dowodzenia i łączności | [GAZ Tigr](https://sketchfab.com/3d-models/b5820299afc6429385d1662137db4f43) (8,2 tys.) |
