@@ -61,7 +61,11 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #log .radio.underFire, #log .radio.artillery, #log .radio.immobile, #log .radio.casualties { color: #ffb3a1; border-color: #d9553b; }
 @media (pointer: coarse) { #log .radio { padding-top: 5px; padding-bottom: 5px; } }
 
-#shop { position: fixed; top: 70px; right: 8px; width: 238px; padding: 8px; }
+/* longer than the screen: it scrolls, and its title and tabs stay in reach */
+#shop { position: fixed; top: 70px; right: 8px; width: 238px; padding: 0 8px 8px; max-height: calc(100vh - 78px); max-height: calc(100dvh - 78px - env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+#shop * { touch-action: pan-y; }
+#shop .shop-head { position: sticky; top: 0; z-index: 1; margin: 0 -8px; padding: 6px 8px 1px; background: #141912; }
+#shop.collapsed #shop-tabs { display: none !important; }
 #shop h3 { margin: 4px 0 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #b8c4a4; }
 #shop-list button { display: flex; justify-content: space-between; width: 100%; margin-bottom: 4px; text-align: left; }
 #shop-list b { color: #ffe38a; }
@@ -74,7 +78,7 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #base-up b, #base-list b { color: #ffe38a; }
 #base-up.off, #base-list button.off { opacity: 0.55; }
 #base-list { display: grid; grid-template-columns: 1fr; gap: 4px; margin-bottom: 8px; }
-#shop #base-list button { display: grid; grid-template-columns: 1fr auto; column-gap: 6px; text-align: left; line-height: 1.3; touch-action: none; }
+#shop #base-list button { display: grid; grid-template-columns: 1fr auto; column-gap: 6px; text-align: left; line-height: 1.3; touch-action: pan-y; }
 #base-list button small { grid-column: 1 / 3; font-size: 10.5px; color: #c8d0b8; }
 #base-list button.active { border-color: #9dffd8; color: #9dffd8; }
 #queue { font-size: 11px; color: #c8d0b8; margin: 4px 0; }
@@ -112,8 +116,9 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #commands button { font-size: 12px; padding: 3px 6px; min-height: 30px; }
 #commands button[hidden] { display: none; }
 
-#ingame { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(5, 6, 5, 0.6); z-index: 20; touch-action: none; }
-#ingame * { touch-action: none; }
+#ingame { position: fixed; inset: 0; display: flex; align-items: flex-start; justify-content: center; overflow-y: auto; overscroll-behavior: contain; background: rgba(5, 6, 5, 0.6); z-index: 20; touch-action: pan-y; }
+#ingame * { touch-action: pan-y; }
+#ingame > .box { margin: auto 0; } /* in the middle when it fits, scrolled when it does not */
 .box.small { width: min(360px, 92%); }
 .box .col { display: flex; flex-direction: column; gap: 8px; margin: 16px 0; }
 .box .col button { padding: 8px; font-size: 15px; }
@@ -229,8 +234,7 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
   .menu-campaign { border-left: none; border-top: 1px solid #3c4636; padding-left: 0; padding-top: 14px; }
 }
 @media (max-width: 900px) {
-  #shop { width: 190px; top: 56px; max-height: calc(100vh - 300px); overflow-y: auto; touch-action: pan-y; }
-  #shop * { touch-action: pan-y; }
+  #shop { width: 190px; top: 56px; max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px - env(safe-area-inset-bottom)); }
   #minimap { width: 100px; height: 100px; }
   #bottom-right { max-width: calc(100% - 306px); }
   #log { max-width: 240px; font-size: 11px; }
@@ -241,8 +245,7 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
 @media (max-height: 520px) {
   #selection { max-height: 58px; overflow-y: auto; touch-action: pan-y; }
   #selection * { touch-action: pan-y; }
-  #shop { top: 50px; max-height: calc(100vh - 215px); overflow-y: auto; touch-action: pan-y; }
-  #shop * { touch-action: pan-y; }
+  #shop { top: 50px; max-height: calc(100vh - 58px); max-height: calc(100dvh - 58px - env(safe-area-inset-bottom)); }
   #minimap { width: 80px; height: 80px; }
   #bottom-right { max-width: calc(100% - 284px); }
   #unit-bar { height: 64px; }
