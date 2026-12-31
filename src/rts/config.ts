@@ -846,8 +846,8 @@ export const BASE = {
   /** command points every 10 s */
   supplyIncome: 4,
   outpostIncome: 2,
-  /** trucks bringing in the two above (haul.ts): where they come on to the map (m along the road), the first and the least load (as so many tens of seconds of income), how much faster than others their drivers go over fields they know, time to unload, wait after a loss, and longest drive one way (s) */
-  haul: { startM: 160, first: 8, least: 3, fieldPace: 1.7, reachM: 14, unloadS: 8, replaceS: 45, limitS: 900 },
+  /** trucks bringing in the two above (haul.ts): where they come on to the map (m along the road), the first and the least load (as so many tens of seconds of income), how much faster than others their drivers go over fields they know, time to unload, wait after a loss, shortest gap between haul-loss messages per side, and longest drive one way (s) */
+  haul: { startM: 160, first: 8, least: 3, fieldPace: 1.7, reachM: 14, unloadS: 8, replaceS: 45, lostEveryS: 30, limitS: 900 },
   /** outposts: from the centre of a held place, from one another, and the land they open (m) */
   outpostLand: 340,
   outpostApart: 420,
@@ -910,7 +910,7 @@ export const START_FORCE: Record<Faction, Package[]> = {
     pkg('pl', 'p-aa'), pkg('pl', 'p-aainf'), pkg('pl', 'p-heli'),
   ],
   ru: [
-    pkg('ru', 'r-tank'), pkg('ru', 'r-tank2'), pkg('ru', 'r-tank2'),
+    pkg('ru', 'r-tank'), pkg('ru', 'r-tank'), pkg('ru', 'r-tank2'),
     pkg('ru', 'r-ifv'), pkg('ru', 'r-ifv'), pkg('ru', 'r-ifv'),
     pkg('ru', 'r-truck'), pkg('ru', 'r-truck'),
     pkg('ru', 'r-aa'), pkg('ru', 'r-aainf'), pkg('ru', 'r-heli'),

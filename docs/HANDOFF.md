@@ -111,7 +111,7 @@ Nie skończone:
 
 - Poprad zostaje jak jest (8 Piorunów, strzał co 2,5 s, WKM), decyzja użytkownika z 2026-12-15. Odpowiednik NATO, M-SHORAD, ma mniej rakiet, ale działko 30 mm.
 - RPG-7 zostaje skuteczne na miękkie cele (zmiana z misji 3), decyzja użytkownika z 2026-12-15.
-- Misja 5: zgrupowanie Północ często traci ponad połowę sił. Poziom trudny nie był testowany osobno.
+- Misja 5 (2026-12-30): na zwykłym poziomie w Kamionce nie ma już zespołu ppk, stoi tam tylko na trudnym (`hardForces`). Północ traci średnio 30% (Polska) i 35% (NATO), wcześniej 50% i 36%, po 10 ziaren. Rozsądna gra wygrywa 10 z 10 dla obu stron. Skład wroga na trudnym jest bez zmian. Na trudnym Północ nadal traci około 60-70% (tylko 5 ziaren na stronę).
 - Misja 6 (zmiana bez commita): morale w kotle spada wolniej (`morale.cutOffScale: 0.7`, nowe pole), przebicia o 4. i 8. minucie (trudny: 3,5. i 7.). Test balansu: 8/8, misja trwa 5 do 10 minut, oba przebicia w 7 z 8 gier. W kampanii (wróg z poziomu trudnego): 7,5 do 8 minut, wygrana.
 - Poziom trudny (2026-12-15): test `HARD=1 npx vitest run tests/rts-hard-sweep.test.ts` (każda misja osobno, `HARD_ONLY=n`) i `HARD=1 npx vitest run tests/rts-campaign-chain.test.ts -t hard` (cała kampania, do 2 powtórek misji). Kampania na trudnym przechodzi dla PL i NATO (najwyżej 1 powtórka misji). Osłabione dodatki trudnego: m1 tylko +1 drużyna w mieście, m5 bez BMP-3 w kontrataku, m7 bez osłony na wschodnim brzegu. Straty na trudnym są wysokie (m2 około 8/9, m7 do 85%).
 - Limit plot na wysokie drony: radarowe 5 km, przenośne 4 km (`DRONE.radarSamRange`, `manpadsSamRange`). Działka BWP na drony: `droneFcs` (Bradley 1,25, ZSSW-30 1,5, BMP 1,0).
@@ -459,7 +459,7 @@ Przy okazji balansu na trudnym poziomie:
 - Oryginał ma jeden powtarzany obrazek farby. Narzędzie przenosi szczegóły (śruby, zawiasy, cienie w zagłębieniach) na dwa obrazki 2048 px lekkiego modelu, maluje na zielono, robi gumę na kołach i szkła reflektorów.
 - Jasność w Godocie przygasza `TONE` w `models.gd` (0.38), bo średnia obrazka jest zaniżona przez wmalowane cienie i gra rozjaśniała czołg za mocno.
 - Gąsienica to lekki pas ułożony przez środki prawdziwych ogniw, z obrazkiem czterech ogniw. `trackScroll` 2.218 sprawia, że pas na ziemi stoi w miejscu, gdy czołg jedzie.
-- Ta sama zasada działa od 2026-12-30 we wszystkich pojazdach: `trackScroll` w `models.json` to minus przyrost obrazka na metr pasa leżącego na ziemi (w osi v, a przy `trackAxis: "u"` w osi u). Wcześniej pasy szły za wolno, a w K2, Borsuku, Krabie i BMP-3 do tyłu. Pilnuje tego `tests/rts-model-files.test.ts`, mierząc same modele. MT-LB (`ew_mtlb`) nie ma ruchomego pasa.
+- Ta sama zasada działa od 2026-12-30 we wszystkich pojazdach: `trackScroll` w `models.json` to minus przyrost obrazka na metr pasa leżącego na ziemi (w osi v, a przy `trackAxis: "u"` w osi u). Wcześniej pasy szły za wolno, a w K2, Borsuku, Krabie i BMP-3 do tyłu. Pilnuje tego `tests/rts-model-files.test.ts`, mierząc same modele. MT-LB (`ew_mtlb`) ma pas od 2026-12-30: `tools/blender/mtlb_belt.py` wyjmuje z kadłuba luźne ogniwa i układa z nich pas z obrazkiem czterech ogniw, reszta kadłuba i maszt zostają bez zmian. Narzędzie działa raz, na pliku bez pasa (jest w historii gita). Zęby wewnątrz pasa znikły. W Godocie jeszcze nieobejrzane, trzeba puścić `tools/godot/przygotuj.sh`.
 
 ## Bazy w potyczce (2026-12-28, etap I)
 
@@ -478,6 +478,7 @@ Przy okazji balansu na trudnym poziomie:
 - Obrona bazy przez SI (`src/rts/sim/aiGuard.ts`, liczby w `GUARD`): dwie drużyny z pierwszej ciężarówki stoją na warcie przy bazie i zapleczu (na łatwym poziomie warty nie ma). Gdy SI widzi wroga do 1150 m od zaplecza albo przy ostrzeliwanym posterunku, wracają najbliższe grupy (najwyżej dwie), a śmigłowce wybierają najpierw tych napastników. Potem grupy wracają do swoich zadań.
 - Próba obrony (trzy czołgi zachodnie na tyłach wroga, mapa 2025): bez obrony baza główna padła i czołgi przeżyły, z obroną baza stoi, a czołgi zginęły. SI kontra SI z obroną: 20 bitew, 10 do 10.
 - Dowóz ciężarówkami (`src/rts/sim/haul.ts`, liczby w `BASE.haul`): dochód z punktów zaopatrzenia i posterunków nie przychodzi już z zegara, tylko z ciężarówką (`jelczS`, `hemtt`, `kamazS`; własnego modelu nie ma). Ładunek zbiera się w `d.due`, ciężarówka jedzie od krawędzi drogą wjazdową, stoi 8 s i dopiero wtedy strona dostaje punkty. Jedna ciężarówka na budynek, następna rusza po rozładunku poprzedniej. Pierwsza jest załadowana od razu (`first`), po polach jadą szybciej niż inne ciężarówki (`fieldPace`), kurs w jedną stronę trwa 1-4 min. Zniszczona: ładunek przepada, następna po 45 s. Gracz widzi je na mapie, ale nimi nie kieruje (`u.haul`, `aiControlled`), nie wydają zapasów wojsku i nie liczą się jako siła strony. Przy symbolu własnej ciężarówki stoi „+N PD” (`signMark`, w Godocie `panel.hauls`).
+- Meldunek „Stracono dowóz: N PD” dla właściciela, gdy ginie ciężarówka z ładunkiem (`onHaulDestroyed` w `haul.ts`). Najwyżej co 30 s (`BASE.haul.lostEveryS`), straty z przerwy sumują się w następnym meldunku. Pusta ciężarówka nie daje meldunku. Stan (`haulLost`, `haulLostReadyAt`) jest w zapisie.
 - Jeszcze nie ma: kopanych okopów (brak dobrego modelu).
 
 ### Bazy w obronie i natarciu (2026-12-30)
@@ -492,6 +493,7 @@ Przy okazji balansu na trudnym poziomie:
 - Naprawione przy okazji, dotyczy też bitew bez baz: nacierającemu SI po około 35 min kończyło się paliwo (jedna ciężarówka, która go nie dowoziła). Teraz trzyma trzy ciężarówki, jadą do pojazdów, którym brakuje najwięcej, a pojazdy czekają przy nich do pełna (`feed` w `aiSiege.ts`).
 - Naprawiony zator: pojazd złapany między narożnikami dwóch domów stał tam na zawsze i blokował następne. Teraz po nieudanym objeździe na chwilę się „zwęża” (`squeeze` w `movement.ts`, tylko w potyczce; misje są strojone bez tego).
 - Balans, SI kontra SI, mapy 2025, 42 (Polska), 7, 11 (NATO), obie role: z bazami natarcie wygrywa 5 z 8, bez baz 4 z 8, bitwy trwają 34-46 min.
+- Większy pomiar bitew spotkaniowych (2026-12-30, `docs/POMIAR-BITWY.md`), mapy 101-124, każda w obie strony: z bazami Zachód wygrywa 28 z 48 (58%), bez baz 24 z 48 (50%). Rosja zaczyna teraz z dwoma plutonami T-90M i jednym T-72B3M (było odwrotnie), skutek jest mały. `tools/balans/bitwy.ts` daje w bitwach spotkaniowych siły startowe jak gra (wcześniej ich nie dawało, starsze wyniki z tego narzędzia dla bitew spotkaniowych są niepewne). Mapy 2025, 42, 7, 11 same faworyzują jedną stronę, więc nie mierzyć siły armii tylko na nich. Bez `bun`: `npx vite-node tools/balans/bitwy.ts`.
 
 ## Wnioski z pracy z wykonawcami (Gemini przez agy)
 

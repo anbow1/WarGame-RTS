@@ -27,7 +27,7 @@ function groundRun(file: string, axis: number): [number, number][] {
   const g = head(file) as unknown as {
     accessors: Acc[];
     bufferViews: { byteOffset?: number; byteStride?: number }[];
-    nodes: { name?: string; mesh?: number }[];
+    nodes: { name?: string; mesh?: number; scale?: number[] }[];
     meshes: { primitives: { attributes: Record<string, number>; indices: number }[] }[];
   };
   const read = (i: number, part: number) => {
@@ -43,10 +43,13 @@ function groundRun(file: string, axis: number): [number, number][] {
     };
   };
   const out: [number, number][] = [];
-  for (const p of g.meshes[g.nodes.find((n) => n.name === 'hull')!.mesh!]!.primitives) {
+  const hull = g.nodes.find((n) => n.name === 'hull')!;
+  // a hull packed into small numbers is drawn bigger by its node: back to metres
+  const unit = hull.scale?.[0] ?? 1;
+  for (const p of g.meshes[hull.mesh!]!.primitives) {
     if (p.attributes._ANIM === undefined) continue;
     const kind = read(p.attributes._ANIM, 0);
-    const [x, y, z] = [0, 1, 2].map((i) => read(p.attributes.POSITION!, i)) as [typeof kind, typeof kind, typeof kind];
+    const [x, y, z] = [0, 1, 2].map((i) => { const at = read(p.attributes.POSITION!, i); return (k: number) => at(k) * unit; }) as [typeof kind, typeof kind, typeof kind];
     const uv = read(p.attributes.TEXCOORD_0!, axis);
     const index = read(p.indices, 0);
     const belt: number[][] = [];
@@ -117,5 +120,6 @@ describe('model files', () => {
       seen++;
     }
     expect(seen).toBeGreaterThan(12);
+    expect(runs.has('ew_mtlb.glb')).toBe(true);
   });
 });

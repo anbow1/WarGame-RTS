@@ -1,9 +1,11 @@
 // Bitwy próbne komputer kontra komputer, do mierzenia równowagi.
 // Uruchomienie: bun tools/balans/bitwy.ts 2025,pl,meeting,1 42,nato,attack,0 ...
 //   ziarno mapy, strona zachodnia (pl | nato), rodzaj, bazy (1 | 0), a na końcu może być ziarno losowania
+//   strona zachodnia z ukośnikiem (ru/pl) to próba lustrzana: pierwsza armia stoi na zachodzie mapy, druga na wschodzie
 //   rodzaj: meeting (spotkanie), attack (Zachód naciera), defend (Zachód się broni)
 // Jedna bitwa trwa około 0,5-1,5 minuty. Najwyżej dwie naraz, np.: ... | xargs -P 2 -n 1 bun tools/balans/bitwy.ts
 import { GameMap } from '../../src/rts/map/gameMap';
+import { type Faction, type Side, START_FORCE } from '../../src/rts/config';
 import { AiCommander } from '../../src/rts/sim/ai';
 import { baseOf, setupBases } from '../../src/rts/sim/base';
 import { setupSiege } from '../../src/rts/sim/siege';
@@ -14,8 +16,11 @@ const LIMIT_S = 5400;
 
 for (const job of process.argv.slice(2)) {
   const [seed = '42', west = 'pl', kind = 'meeting', bases = '1', roll] = job.split(',');
-  const sim = new Sim(new GameMap(+seed), roll ? +roll : +seed * 31 + 7, [west === 'nato' ? 'nato' : 'pl', 'ru']);
+  const armies = (west.includes('/') ? west.split('/') : [west, 'ru']) as [Faction, Faction];
+  const sim = new Sim(new GameMap(+seed), roll ? +roll : +seed * 31 + 7, armies);
   if (kind !== 'meeting') setupSiege(sim, kind === 'attack' ? 0 : 1, PREP_S);
+  // the same start as in the game (skirmish in launch.ts)
+  else for (const side of [0, 1] as Side[]) START_FORCE[armies[side]].forEach((pkg, i) => sim.spawnPackage(pkg, side, i, Math.floor(i / 2) * 100));
   if (bases === '1') setupBases(sim);
   const ai = [new AiCommander(0, 1), new AiCommander(1, 1)];
   const sent = new Set<number>();
@@ -42,6 +47,6 @@ for (const job of process.argv.slice(2)) {
     }
   }
   const alive = (s: number) => sim.unitList.filter((u) => u.side === s && u.alive && !u.haul).length;
-  const who = sim.winner < 0 ? 'nikt' : sim.winner === 0 ? west : 'ru';
+  const who = sim.winner < 0 ? 'nikt' : armies[sim.winner];
   console.log(`${job} -> wygrywa ${who} po ${Math.floor(sim.time / 60)} min | jednostki ${alive(0)}:${alive(1)} | budynki ${baseOf(sim, 0).length}:${baseOf(sim, 1).length} | wypady ${raids.join(':')}, najwięcej zniszczonych ${razed.join(':')} | ciężarówki z dowozem ${sent.size}, stracone ${lost.join(':')}`);
 }

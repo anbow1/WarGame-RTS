@@ -165,6 +165,8 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   (s.sides as Plain[]).forEach((p, i) => {
     const st = sim.sides[i]!;
     Object.assign(st, p);
+    st.haulLost = typeof p.haulLost === 'number' && Number.isFinite(p.haulLost) ? p.haulLost : 0;
+    st.haulLostReadyAt = typeof p.haulLostReadyAt === 'number' && Number.isFinite(p.haulLostReadyAt) ? p.haulLostReadyAt : 0;
     st.queue = (p.queue as { pkg: string; eta: number; entry: number }[]).map((q) => ({
       pkg: packagesFor(factions[i as Side]).find((k) => k.id === q.pkg)!, eta: q.eta, entry: q.entry,
     })).filter((q) => q.pkg);
