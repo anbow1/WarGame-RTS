@@ -540,6 +540,13 @@ export const UNITS = {
     armour: SOFT, size: { l: 7.9, w: 2.55, hullH: 1.7, h: 3.1 }, optics: 1500, signature: 0.9,
     weapons: [], capacity: 0, supply: 600,
   },
+  ka52: {
+    key: 'ka52', name: 'Śmigłowiec Ka-52', short: 'Ka-52', side: 1, cls: 'heli', mobility: 'air', hp: 1.25,
+    roadSpeed: 78, offSpeed: 78, turnRate: 50 * DEG, accel: 8.5, amphibious: true,
+    armour: LIGHT(18, 14), size: { l: 16.0, w: 3.2, hullH: 2.8, h: 4.3 }, optics: 5000, thermal: true, signature: 1.2,
+    weapons: [W.vikhr, W.a42heli], pods: W.s8, capacity: 0, flightAlt: 38,
+  },
+  // kept in reserve: no package or mission uses it (see tests/rts-reserve.test.ts)
   mi28: {
     key: 'mi28', name: 'Śmigłowiec Mi-28NM', short: 'Mi-28NM', side: 1, cls: 'heli', mobility: 'air', hp: 1.25,
     roadSpeed: 78, offSpeed: 78, turnRate: 50 * DEG, accel: 8.5, amphibious: true,
@@ -606,7 +613,7 @@ export const PACKAGES: Package[] = [
   { id: 'r-truck', faction: 'ru', label: 'KAMAZ + 2 drużyny', cost: 95, units: ['kamaz'], passengers: ['ruInf', 'ruInf'], grouped: false },
   { id: 'r-aa', faction: 'ru', label: 'Pancyr-S1', cost: 125, units: ['pancyr'], passengers: [], grouped: false },
   { id: 'r-aainf', faction: 'ru', label: 'Zespół Wierba', cost: 50, units: ['ruAaInf'], passengers: [], grouped: false },
-  { id: 'r-heli', faction: 'ru', label: 'Mi-28NM', cost: 250, units: ['mi28'], passengers: [], grouped: false },
+  { id: 'r-heli', faction: 'ru', label: 'Ka-52', cost: 250, units: ['ka52'], passengers: [], grouped: false },
   { id: 'r-mortar', faction: 'ru', label: 'Moździerze 2× 2S34 Chosta', cost: 120, units: ['chosta', 'chosta'], passengers: [], grouped: false },
   { id: 'r-howitzer', faction: 'ru', label: 'Haubica 2S19 Msta-S', cost: 400, units: ['msta'], passengers: [], grouped: false },
   { id: 'r-mlrs', faction: 'ru', label: 'Wyrzutnia 9K515 Tornado-S', cost: 490, units: ['tornado'], passengers: [], grouped: false },

@@ -2143,7 +2143,7 @@ function updatePatrols(sim: Sim, state: MissionState): void {
 /** The helicopter each side gets as on-demand support. */
 export const SUPPORT_HELI: Record<Side, { key: UnitKey; name: string }> = {
   0: { key: 'ah64', name: 'AH-64E' },
-  1: { key: 'mi28', name: 'Mi-28NM' },
+  1: { key: 'ka52', name: 'Ka-52' },
 };
 
 /** Loitering munitions come from launchers this far behind the target (m), out of the player's sight. */
@@ -2151,7 +2151,7 @@ const LANCET_FROM_M = 2300;
 /** A Lancet called near a spotted vehicle goes for that one (m). */
 const LANCET_PICK_M = 260;
 
-/** Calls mission-defined on-demand support (AH-64E or Mi-28NM helicopter, or a Lancet) onto `(x, z)` if uses and cooldown allow. */
+/** Calls mission-defined on-demand support (AH-64E or Ka-52 helicopter, or a Lancet) onto `(x, z)` if uses and cooldown allow. */
 export function callMissionAirSupport(sim: Sim, side: Side, x: number, z: number): boolean {
   const state = sim.mission;
   if (!state || sim.winner >= 0 || state.result !== -1) return false;

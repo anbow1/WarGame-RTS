@@ -235,7 +235,8 @@ Przy okazji balansu na trudnym poziomie:
 - Plan i podział na etapy: `docs/PLAN-ROSJA.md`. Misje są w `src/rts/campaign/missionsEast.ts` (`MISSIONS_EAST`), spis z zablokowanymi w `CAMPAIGN_CATALOG_EAST`. Dodanie misji: dane plus `available: true`, resztę menu robi samo.
 - Pole `faction` w zapisie, w starcie misji i w `MissionState.playerFaction` to zawsze strona ZACHODNIA (`WestFaction`): gracz w kampanii zachodniej, przeciwnik w rosyjskiej. Prawdziwą frakcję strony daje `factionOnSide(side, west)` z `roles.ts`. Siły wroga w misjach rosyjskich podaje się przez `unitsFor: { pl, nato }`.
 - Kampania ma swój identyfikator (`CampaignId`: `west`, `east`) i osobny zapis (`CAMPAIGN_SAVE_KEYS`). Stare zapisy bez identyfikatora to kampania zachodnia. Która kampania, mówi `campaignOf(def)`.
-- Nowe w danych misji: `fieldWorks` (pola minowe i okopy wroga, `hardOnly` tylko na trudnym) i rola `engineers`. Śmigłowiec na żądanie dla Rosji to Mi-28NM (`SUPPORT_HELI`).
+- Nowe w danych misji: `fieldWorks` (pola minowe i okopy wroga, `hardOnly` tylko na trudnym) i rola `engineers`. Śmigłowiec na żądanie dla Rosji to Ka-52 (`SUPPORT_HELI`).
+- Mi-28NM (`mi28`, `heli_bulat.glb`) zostaje w repozytorium w rezerwie, nieużywany przez sklep i misje; nie usuwać.
 - Pojazd zaklinowany między domami wydostaje się sam także w misjach rosyjskich (`planDetour`). W zachodnich ta zasada jest dalej wyłączona, bo ich balans był strojony bez niej.
 - Skrypty testowe: wspólne części w `tests/scripts/east.ts` (moździerze z pamięcią celów, drony FPV, zakupy), misja w `tests/scripts/missionR1.ts`.
 - R1, wynik na 10 ziarnach (zwykły): przeciw Polsce 9 wygranych, przeciw NATO 10. Trudny: 3 na 8. Jazda wszystkim naraz po zaminowanej drodze przegrywa zawsze.

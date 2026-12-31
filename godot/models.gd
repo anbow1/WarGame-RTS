@@ -142,6 +142,6 @@ static func make(key: String) -> Craft:
 		var q: Node3D = names[n]; var tail := n.begins_with("tail")
 		if n in ["rotor_blades", "rotor_hub"] and side.has("hub"): q.position = vec(side.hub)
 		if n in ["tail_blades", "tail_hub"] and side.has("tailHub"): q.position = vec(side.tailHub)
-		if n.contains("rotor") or n == "tail_blades": c.rotors.append([q, Vector3.RIGHT if tail else Vector3.UP, 40.0 / 28.0 if tail else 1.0])
+		if n.contains("rotor") or n == "tail_blades": c.rotors.append([q, Vector3.RIGHT if tail else Vector3.UP, 40.0 / 28.0 if tail else (-1.0 if n == "rotor_lower" else 1.0)])
 		if key.begins_with("jet") and (n.contains("gear") or n.contains("wheel")): q.visible = false
 	return c

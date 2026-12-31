@@ -1,0 +1,5 @@
+src/
+w/
+__pycache__/
+*.png
+*.glb

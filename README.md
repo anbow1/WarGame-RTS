@@ -42,7 +42,7 @@ miasteczko (5 punktów kontrolnych), drogi prowadzone po terenie, lasy, pola, sa
 **Jednostki** — M1A2 SEPv3, BWP M2A4 Bradley, ciężarówki FMTV, piechota zmechanizowana (Javelin, M249),
 M-SHORAD, moździerze Stryker M1129, HEMTT z amunicją, AH-64E Apache; po drugiej stronie T-90M, T-72B3M, BMP-2M,
 KAMAZ-5350, piechota zmotoryzowana (RPG-7V2, Metis-M1, PKM), Pancyr-S1, moździerze 2S34 Chosta, KAMAZ z
-amunicją, Mi-28NM. Piechota jedzie ciężarówkami lub w BWP, a po wysadzeniu walczy pieszo.
+amunicją, Ka-52. Piechota jedzie ciężarówkami lub w BWP, a po wysadzeniu walczy pieszo.
 
 **Dowodzenie** — jak w Marchland: pojedyncze jednostki albo zgrupowania (G) w szyku (kolumna,
 linia, klin); przeciągnięcie PPM wyznacza front i kierunek; marsz albo bieg (B); ruch bojowy (F).

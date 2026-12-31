@@ -235,7 +235,7 @@ function heli(side: Side): UnitModel {
     const rotor = merge([box(14.6, 0.08, 0.6, 0, 0, 0, 0x1c1c1c), box(0.4, 0.5, 0.4, 0, -0.25, 0, DARK)]);
     return { hull, turret: null, turretAt: new THREE.Vector3(), rotor, rotorAt: new THREE.Vector3(0, 3.1, 0.9) };
   }
-  // Mi-28NM: tandem cockpit, stub wings, main rotor
+  // Ka-52 / Mi-28NM stand-in: tandem cockpit, stub wings, coaxial rotors
   const hull = merge([
     box(1.8, 1.9, 6.4, 0, 1.7, 1.0, c),
     box(1.4, 0.9, 2.4, 0, 2.1, 4.6, GLASS),
@@ -331,6 +331,7 @@ export function unitModel(key: UnitKey, side: Side): UnitModel {
       m = aa(side);
       break;
     case 'ah64':
+    case 'ka52':
     case 'mi28':
       m = heli(side);
       break;

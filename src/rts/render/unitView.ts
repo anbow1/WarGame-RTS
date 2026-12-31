@@ -517,6 +517,7 @@ export class UnitView {
     if (!this.animVisible(at.x, at.y, at.z, u.spec.size.l)) return;
     if (view.rotor) view.rotor.rotation.y = view.rotorAngle;
     if (view.glb?.rotor) turnNode(view.glb.rotor, 'y', view.rotorAngle);
+    if (view.glb?.rotorLower) turnNode(view.glb.rotorLower, 'y', -view.rotorAngle);
     if (view.glb?.tailRotor) turnNode(view.glb.tailRotor, view.glb.tailAxis, view.rotorAngle * (40 / 28));
   }
 

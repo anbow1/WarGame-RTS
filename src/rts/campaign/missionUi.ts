@@ -332,7 +332,7 @@ export function supportName(kind: 'apache' | 'lancet', side: Side): string {
 /**
  * Decides what the support panel's air-support button(s) show:
  * - skirmish: existing point-bought airstrike ("Nalot F-16C" / "Nalot Su-25SM3")
- * - campaign mission with `support.air`: AH-64E (Mi-28NM for Russia) or fixed-wing support (F-16C / F-35A, Su-25SM3) with uses and cooldown
+ * - campaign mission with `support.air`: AH-64E (Ka-52 for Russia) or fixed-wing support (F-16C / F-35A, Su-25SM3) with uses and cooldown
  * - campaign mission without `support.air`: not offered
  */
 export function getAirSupportPanelState(sim: Sim, side: Side): AirSupportPanelState {

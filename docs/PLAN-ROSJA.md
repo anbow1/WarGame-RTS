@@ -32,7 +32,7 @@ Stan na 25 grudnia 2026. Gotowe są wszystkie cztery etapy: strona rosyjska i mi
 
 ### R2: Bateria pod Zalesiem
 - **Sytuacja:** haubice (Krab albo Paladin) ostrzeliwują drogę do mostu. Dopóki strzelają, każdy postój kosztuje.
-- **Gracz:** ocaleli, 2 BMP-3 z piechotą, dron rozpoznawczy, 2 naloty śmigłowca Mi-28NM.
+- **Gracz:** ocaleli, 2 BMP-3 z piechotą, dron rozpoznawczy, 2 naloty śmigłowca Ka-52.
 - **Wróg:** 2 haubice zmieniające stanowiska, osłona plot., patrol na drodze, piechota w Zalesiu.
 - **Cele:** zniszcz obie haubice w 30 minut. Dodatkowy: zniszcz obronę plot.
 
@@ -67,7 +67,7 @@ Stan na 25 grudnia 2026. Gotowe są wszystkie cztery etapy: strona rosyjska i mi
 |---|---|---|
 | Kampania po stronie Rosji: wybór strony i przeciwnika, osobny zapis, paczki uzupełnień (gotowe) | wszystkie | średnia |
 | Pola minowe i okopy w danych misji (gotowe) | R1, R6 | mała |
-| Rosyjskie wsparcie na żądanie: Mi-28NM i Su-25 (gotowe) | R2, R6 | mała |
+| Rosyjskie wsparcie na żądanie: Ka-52 i Su-25 (gotowe) | R2, R6 | mała |
 | Haubice wroga zmieniające stanowisko po strzale (gotowe) | R2 | mała |
 | Wysadzenie mostu przez obrońcę z licznikiem (gotowe) | R3 | średnia |
 | Śmigłowce w falach wroga (gotowe) | R4 | mała |
