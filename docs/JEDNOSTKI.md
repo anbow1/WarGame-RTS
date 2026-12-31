@@ -19,8 +19,8 @@ elementy (rozpoznanie, zespoły OPL, APS) czekają na wdrożenie.
 | `m2a4` | M2A4 Bradley | BWP | ifv_west |
 | `stryker` | Stryker Dragoon (30 mm) | kołowy transporter | — |
 | `usInf` | drużyna piechoty (Javelin) | piechota | — |
-| `fmtv` | ciężarówka FMTV | transport | cargo_truck |
-| `hemtt` | HEMTT z amunicją | zaopatrzenie | cargo_truck |
+| `fmtv` | ciężarówka FMTV | transport | truck_fmtv |
+| `hemtt` | HEMTT z amunicją | zaopatrzenie | truck_hemtt |
 | `m1129` | moździerz Stryker M1129 120 mm | moździerz | — |
 | `mshorad` | M-SHORAD (Stinger + 30 mm) | OPL | — |
 | `stinger` | zespół Stinger | OPL (naramienna) | — |
