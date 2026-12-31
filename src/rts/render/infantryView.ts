@@ -14,6 +14,8 @@ import { type Clips, type ManState, newMan, SquadNow } from './squadMen';
 /** how far men are drawn: with a far mesh in the model file, or without it */
 export const INFANTRY_RANGE_LOD = 1200;
 export const INFANTRY_RANGE = 450;
+/** within this distance on the ultra preset a model with full meshes draws those */
+export const INFANTRY_FULL_DISTANCE_ULTRA = 70;
 /** beyond this distance a model with a far mesh draws that one */
 export const INFANTRY_LOD_DISTANCE = 120;
 /** the same on the ultra preset */
@@ -42,6 +44,9 @@ interface Layer {
 }
 
 interface Batch {
+  /** full-detail men (only on ultra when the model has them) */
+  full: Layer[];
+  fullAt: Layer | null;
   /** the army's different men */
   near: Layer[];
   at: Layer | null;
@@ -77,6 +82,7 @@ export class InfantryView {
   readonly stats = { drawn: 0, culled: 0 };
   /** the frustum test can be switched off to compare */
   cull = true;
+  fullDistance = 0;
   lodDistance = INFANTRY_LOD_DISTANCE;
   /** how many different men of an army are drawn; each is one more thing to draw */
   kinds = 3;
@@ -87,17 +93,21 @@ export class InfantryView {
   private readonly sphere = new THREE.Sphere();
   private shadows = false;
 
+  private layersOf(b: Batch): Array<Layer | null> {
+    return [...b.full, b.fullAt, ...b.near, b.at, b.far];
+  }
+
   private batch(model: InfantryModel): Batch {
     let b = this.batches.get(model);
     if (!b) {
+      const full = this.fullDistance > 0 ? model.full.slice(0, this.kinds).map((g) => makeLayer(g, model.material, model.depthMaterial)) : [];
+      const fullAt = this.fullDistance > 0 && model.fullAt ? makeLayer(model.fullAt, model.material, model.depthMaterial) : null;
       const near = model.men.slice(0, this.kinds).map((g) => makeLayer(g, model.material, model.depthMaterial));
-      for (const l of near) this.group.add(l.mesh);
       const at = model.at ? makeLayer(model.at, model.material, model.depthMaterial) : null;
-      if (at) this.group.add(at.mesh);
       // the far band casts no shadows
       const far = model.lod ? makeLayer(model.lod.geometry, model.lod.material, null) : null;
-      if (far) this.group.add(far.mesh);
-      b = { near, at, far };
+      b = { full, fullAt, near, at, far };
+      for (const l of this.layersOf(b)) if (l) this.group.add(l.mesh);
       this.batches.set(model, b);
     }
     return b;
@@ -108,9 +118,7 @@ export class InfantryView {
     this.stats.culled = 0;
     this.shadows = shadows;
     for (const b of this.batches.values()) {
-      for (const l of b.near) l.n = 0;
-      if (b.at) b.at.n = 0;
-      if (b.far) b.far.n = 0;
+      for (const l of this.layersOf(b)) if (l) l.n = 0;
     }
     if (camera) {
       camera.updateMatrixWorld();
@@ -121,7 +129,7 @@ export class InfantryView {
 
   end(sim: Sim): void {
     for (const b of this.batches.values()) {
-      for (const l of [...b.near, b.at, b.far]) {
+      for (const l of this.layersOf(b)) {
         if (!l) continue;
         l.mesh.count = l.n;
         l.mesh.instanceMatrix.needsUpdate = true;
@@ -189,6 +197,7 @@ export class InfantryView {
     }
     const batch = this.batch(model);
     const far = d2 > this.lodDistance * this.lodDistance;
+    const close = this.fullDistance > 0 && d2 <= this.fullDistance * this.fullDistance;
     let states = this.states.get(u.id);
     if (!states) {
       states = [];
@@ -209,8 +218,14 @@ export class InfantryView {
         this.stats.culled++;
         continue;
       }
-      const kind = pickInfantryMesh(i, now.hasAt, far, !!batch.at, !!batch.far);
-      const layer = kind === 'lod' ? batch.far! : kind === 'at' ? batch.at! : batch.near[(u.id * 2 + i) % batch.near.length]!;
+      const kind = pickInfantryMesh(i, now.hasAt, far, !!batch.at, !!batch.far, close, batch.full.length > 0, !!batch.fullAt);
+      const variant = u.id * 2 + i;
+      const layer =
+        kind === 'lod' ? batch.far!
+          : kind === 'full_at' ? batch.fullAt!
+          : kind === 'full' ? batch.full[variant % batch.full.length]!
+          : kind === 'at' ? batch.at!
+          : batch.near[variant % batch.near.length]!;
       if (layer.n >= CAPACITY) continue;
       if (!st) {
         st = { ...newMan(sim, u, i, heading), pv: [0, 1, 0, 0], fade: 0 };

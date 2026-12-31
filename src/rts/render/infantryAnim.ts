@@ -187,17 +187,26 @@ export function isLauncherMan(index: number, hasLauncher: boolean): boolean {
   return hasLauncher && index === 1;
 }
 
-export type InfantryMeshKind = 'near' | 'at' | 'lod';
+export type InfantryMeshKind = 'full' | 'full_at' | 'near' | 'at' | 'lod';
 
-/** Which instanced mesh draws this soldier: far LOD if available, else AT mesh for the launcher man, else rifle. */
+/** Which instanced mesh draws this soldier: far LOD if available, else full (ultra close range) or medium, with AT mesh for the launcher man. */
 export function pickInfantryMesh(
   index: number,
   hasLauncher: boolean,
   far: boolean,
   hasAtMesh: boolean,
   hasLodMesh: boolean,
+  close = false,
+  hasFullMesh = false,
+  hasFullAtMesh = false,
 ): InfantryMeshKind {
   if (hasLodMesh && far) return 'lod';
-  if (hasAtMesh && isLauncherMan(index, hasLauncher)) return 'at';
+  const at = isLauncherMan(index, hasLauncher);
+  if (close && hasFullMesh) {
+    if (at && hasFullAtMesh) return 'full_at';
+    if (at && hasAtMesh) return 'at';
+    return 'full';
+  }
+  if (at && hasAtMesh) return 'at';
   return 'near';
 }

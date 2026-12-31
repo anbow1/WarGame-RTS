@@ -43,7 +43,7 @@ import { parseRadioMode, polishVoice, RADIO_CLIP_NAMES, RadioSound } from './ren
 import { BattleSound } from './render/sound';
 import { GrassField } from './render/grassView';
 import { TerrainView } from './render/terrainView';
-import { INFANTRY_LOD_DISTANCE_ULTRA } from './render/infantryView';
+import { INFANTRY_FULL_DISTANCE_ULTRA, INFANTRY_LOD_DISTANCE_ULTRA } from './render/infantryView';
 import { UnitView } from './render/unitView';
 import { WaterMirror } from './render/waterMirror';
 import { unitModel } from './render/unitModels';
@@ -682,7 +682,10 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   world.onRubble = (x, y, z, w, d, h, stuff) => effects.collapse(x, y, z, w, d, h, stuff);
   world.damage.fx = effects;
   const units = new UnitView(side, effects);
-  if (preset === 'ultra') units.infantry.lodDistance = INFANTRY_LOD_DISTANCE_ULTRA;
+  if (preset === 'ultra') {
+    units.infantry.fullDistance = INFANTRY_FULL_DISTANCE_ULTRA;
+    units.infantry.lodDistance = INFANTRY_LOD_DISTANCE_ULTRA;
+  }
   if (preset === 'minimal') units.infantry.kinds = 1;
   const cars = new ParkedCars(map, carDensity(preset), quality.shadows, carDistance(preset));
   const marks = new RoadMarks(map, preset === 'ultra' ? 900 : preset === 'high' ? 450 : 220);

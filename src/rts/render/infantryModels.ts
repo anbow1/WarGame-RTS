@@ -27,6 +27,13 @@ export const INFANTRY_FILES: Record<Faction, readonly string[]> = {
   nato: ['inf_us.glb', 'inf_pl.glb'],
 };
 
+/** Candidate model files for a faction; on ultra each file's full-detail version precedes the regular fallback. */
+export function infantryFiles(faction: Faction, ultra: boolean): readonly string[] {
+  const base = INFANTRY_FILES[faction];
+  if (!ultra) return base;
+  return base.flatMap((file) => [file.replace(/\.glb$/, '_ultra.glb'), file]);
+}
+
 export const BAKE_FPS = 20;
 const GAIT = new Set<ClipName>(['walk', 'run', 'sprint', 'crawl']);
 /** a soldier's picture keeps at least this size: the whole army shares it */
@@ -55,6 +62,10 @@ export interface InfantryModel {
   lod: { geometry: THREE.BufferGeometry; material: THREE.MeshStandardMaterial } | null;
   /** the anti-tank soldier geometry ("at" mesh of the file), sharing skeleton and material, when present */
   at: THREE.BufferGeometry | null;
+  /** full-detail men ("full_a", "full_b", "full_c"), empty when the file does not have them */
+  full: THREE.BufferGeometry[];
+  /** full-detail anti-tank soldier ("full_at"), when present */
+  fullAt: THREE.BufferGeometry | null;
 }
 
 const byFile = new Map<string, Promise<InfantryModel | null>>();
@@ -232,18 +243,24 @@ async function loadFile(
   try {
     const gltf = await loader.loadAsync(BASE + file);
     const men: THREE.SkinnedMesh[] = [];
+    const fullMen: THREE.SkinnedMesh[] = [];
     let lodMesh: THREE.SkinnedMesh | null = null;
     let atMesh: THREE.SkinnedMesh | null = null;
+    let fullAtMesh: THREE.SkinnedMesh | null = null;
     gltf.scene.traverse((o) => {
       if (!(o as THREE.SkinnedMesh).isSkinnedMesh) return;
       if (/^lod/i.test(o.name)) lodMesh ??= o as THREE.SkinnedMesh;
       else if (o.name === 'at') atMesh ??= o as THREE.SkinnedMesh;
+      else if (o.name === 'full_at') fullAtMesh ??= o as THREE.SkinnedMesh;
+      else if (o.name.startsWith('full_')) fullMen.push(o as THREE.SkinnedMesh);
       else men.push(o as THREE.SkinnedMesh);
     });
     men.sort((a, b) => a.name.localeCompare(b.name));
+    fullMen.sort((a, b) => a.name.localeCompare(b.name));
     const sm = men[0];
     const lm = lodMesh as THREE.SkinnedMesh | null;
     const am = atMesh as THREE.SkinnedMesh | null;
+    const fam = fullAtMesh as THREE.SkinnedMesh | null;
     if (!sm || gltf.animations.length === 0) throw new Error('no skinned mesh or animations');
     const before = budget?.dropDetailMaps ? collectMaterialTextures(gltf.scene, file) : null;
     normaliseMaterials(gltf.scene, { hasEnv, dropDetailMaps: budget?.dropDetailMaps });
@@ -275,8 +292,10 @@ async function loadFile(
       lod = { geometry: own(lm), material: lodMaterial };
     }
     const at = am ? own(am) : null;
-    console.debug(`infantry ${file}: ${tex.image.width}x${tex.image.height} texels, ${Object.keys(clips).length} clips, ${men.length} men, lod ${lm ? 'yes' : 'no'}, at ${am ? 'yes' : 'no'}, foot speeds`, JSON.stringify(speeds));
-    return { file, men: men.map(own), material, depthMaterial, clips, bones: tex, clipSpeeds: speeds, lod, at };
+    const full = fullMen.map(own);
+    const fullAt = fam ? own(fam) : null;
+    console.debug(`infantry ${file}: ${tex.image.width}x${tex.image.height} texels, ${Object.keys(clips).length} clips, ${men.length} men, full ${full.length}, fullAt ${fullAt ? 'yes' : 'no'}, lod ${lm ? 'yes' : 'no'}, at ${am ? 'yes' : 'no'}, foot speeds`, JSON.stringify(speeds));
+    return { file, men: men.map(own), material, depthMaterial, clips, bones: tex, clipSpeeds: speeds, lod, at, full, fullAt };
   } catch (e) {
     console.warn(`infantry: cannot load ${file}`, e);
     return null;
@@ -298,8 +317,9 @@ export async function loadInfantryModels(
   const loader = new GLTFLoader().setKTX2Loader(ktx2).setMeshoptDecoder(MeshoptDecoder);
   const hasEnv = Boolean(scene?.environment);
   const targetFactions = factions ?? (Object.keys(INFANTRY_FILES) as Faction[]);
+  const ultra = budget?.preset === 'ultra';
   for (const faction of targetFactions) {
-    for (const file of INFANTRY_FILES[faction]) {
+    for (const file of infantryFiles(faction, ultra)) {
       let p = byFile.get(file);
       if (!p) {
         p = loadFile(file, loader, hasEnv, blend, budget);

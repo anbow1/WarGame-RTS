@@ -5,6 +5,14 @@ import { fileURLToPath } from 'node:url';
 import type { Plugin } from 'vite';
 
 const here = dirname(fileURLToPath(import.meta.url));
+const ULTRA_ONLY = /_ultra\.glb$/;
+
+/** Whether a built file (path relative to outDir, forward slashes) belongs on the offline FILES list in sw.js. */
+export function shouldPrecache(rel: string): boolean {
+  if (rel === 'sw.js' || rel.endsWith('.map')) return false;
+  if (ULTRA_ONLY.test(rel)) return false;
+  return true;
+}
 
 /**
  * Writes dist/sw.js (tools/pwa/sw-template.js) after the build, with every file of the build and a
@@ -26,7 +34,7 @@ export function offlineFiles(): Plugin {
           if (statSync(path).isDirectory()) walk(path);
           else {
             const rel = relative(outDir, path).split('\\').join('/');
-            if (rel === 'sw.js' || rel.endsWith('.map')) continue;
+            if (!shouldPrecache(rel)) continue;
             files[rel] = createHash('sha1').update(readFileSync(path)).digest('hex').slice(0, 12);
           }
         }
