@@ -68,7 +68,7 @@ function findTownSpot(): [number, number] {
 
 describe('thermal sights and spotting', () => {
   it('assigns thermal sights to modern combat units and omits them on trucks/mortars/legacy squads', () => {
-    for (const k of ['m1a2', 'k2', 'm1a2pl', 't90m', 't72b3m', 'm2a4', 'borsuk', 'rosomak', 'bmp2m', 'mshorad', 'poprad', 'pancyr', 'narew', 'ah64', 'mi28', 'usInf', 'plInf'] as const) {
+    for (const k of ['m1a2', 'k2', 'm1a2pl', 't90m', 't72b3m', 'm2a4', 'borsuk', 'rosomak', 'bmp2m', 'mshorad', 'poprad', 'pancyr', 'narew', 'ah64', 'ka52', 'mi28', 'usInf', 'plInf'] as const) {
       expect(SPEC[k].thermal).toBe(true);
     }
     for (const k of ['fmtv', 'jelcz', 'kamaz', 'hemtt', 'jelczS', 'kamazS', 'm1129', 'rak', 'chosta', 'paladin', 'krab', 'msta', 'himars', 'homar', 'tornado', 'ruInf'] as const) {

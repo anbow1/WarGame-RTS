@@ -7,6 +7,7 @@ mają z bliska szczegółowe modele z Tanks, ale plik GLB ma przed nimi pierwsze
 ```json
 {
   "m2a4": { "file": "ifv_west.glb" },
+  "ka52": { "file": "heli_ka52.glb", "rotY": 0 },
   "mi28": { "file": "heli_bulat.glb", "rotY": 180 },
   "kamaz": { "file": "cargo_truck.glb", "scale": 1 }
 }
@@ -56,7 +57,8 @@ Punkt obrotu wieży to początek układu jej węzła. Wraki dostają materiał s
 | `kamazS` | KAMAZ-5350 z amunicją | RU |
 | `pancyr` | Plot. Pancyr-S1 | RU |
 | `chosta` | Moździerz 2S34 Chosta | RU |
-| `mi28` | Śmigłowiec Mi-28NM | RU |
+| `ka52` | Śmigłowiec Ka-52 | RU |
+| `mi28` | Śmigłowiec Mi-28NM (w rezerwie) | RU |
 
 Piechota (`usInf`, `ruInf`) jest rysowana instancjami i nie bierze plików GLB.
 Pamiętaj o licencji modeli (np. CC-BY wymaga podania autora).
@@ -64,7 +66,7 @@ Pamiętaj o licencji modeli (np. CC-BY wymaga podania autora).
 ## Dołączone modele
 
 `models.json` mapuje klucze jednostek (obecne i starsze) na pliki: `mbt_west` (M1A2), `mbt_east` (T-90AM),
-`ifv_west` (M2 Bradley), `ifv_east` (BMP-2), `ifv_bmp3` (BMP-3), `heli_warden` (AH-64D), `heli_bulat` (Mi-28NM), `cargo_truck` (M939; także dla
+`ifv_west` (M2 Bradley), `ifv_east` (BMP-2), `ifv_bmp3` (BMP-3), `heli_warden` (AH-64D), `heli_ka52` (Ka-52), `heli_bulat` (Mi-28NM, w rezerwie), `cargo_truck` (M939; także dla
 ciężarówek rosyjskich — plik `staff_car` z repozytorium fps okazał się białym kombi, więc go nie dołączono),
 `heli_hind` (Mi-35M; `scale: 0.835`, wirniki rozdzielone skryptem `tools/blender/split_rotors.py`),
 `jet_viper` (F-16C, `jet_west`) i `jet_frogfoot` (Su-25SM3, `jet_east`). Modele lądowe i śmigłowce mają `rotY: 180`

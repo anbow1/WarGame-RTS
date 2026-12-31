@@ -1,0 +1,12 @@
+{
+ "source": "kamov-ka-52-alligator (mgg8, CC0)",
+ "size": [
+  12.707,
+  4.93,
+  15.9
+ ],
+ "rotorRadius": 7.25,
+ "blades": 3,
+ "albedo": 0.076,
+ "triangles": 39584
+}

@@ -72,6 +72,8 @@ export interface GlbInstance {
   turret: THREE.Object3D | null;
   gun: THREE.Object3D | null;
   rotor: THREE.Object3D | null;
+  /** lower rotor of a coaxial pair, turns the other way */
+  rotorLower: THREE.Object3D | null;
   tailRotor: THREE.Object3D | null;
   /** axis the tail rotor turns about */
   tailAxis: Axis;
@@ -513,7 +515,7 @@ export function missionUnitKeys(
         for (const f of act.wave.forces) addForce(f, foe);
         for (const f of act.wave.hardForces ?? []) addForce(f, foe);
       } else if (act.kind === 'heliRaid') {
-        keys.add(foe === 'ru' ? 'mi28' : 'ah64');
+        keys.add(foe === 'ru' ? 'ka52' : 'ah64');
       }
     }
   }
@@ -772,12 +774,14 @@ export function glbInstance(key: string): GlbInstance | null {
   const n = t.entry.nodes ?? {};
   const named = (name: string | undefined) => (name ? byName(root, name) : null);
   const gun = named(n.gun) ?? findNode(root, ['gun', 'barrel', 'cannon', 'lufa'], ['gunner']);
+  const lowerRotor = byName(root, 'rotor_lower');
   return {
     root,
     // repivoted groups first ('turret_pivot' ...), then the plain nodes by name
     turret: named(n.turret) ?? byName(root, 'turret_pivot') ?? findNode(root, ['turret', 'wieza', 'wieża', 'bashnya']),
     gun,
-    rotor: byName(root, 'rotor_pivot') ?? named(n.rotor) ?? findNode(root, ['rotor', 'wirnik'], ['tail', 'ogon']),
+    rotor: lowerRotor ? byName(root, 'rotor_upper') : (byName(root, 'rotor_pivot') ?? named(n.rotor) ?? findNode(root, ['rotor', 'wirnik'], ['tail', 'ogon'])),
+    rotorLower: lowerRotor,
     tailRotor: byName(root, 'tail_rotor_pivot') ?? named(n.tailRotor) ?? findNode(root, ['tail_rotor', 'tailrotor', 'tail rotor', 'tail_blades', 'ogon']),
     tailAxis: n.tailAxis ?? 'x',
     mast: byName(root, 'mast'),
@@ -797,6 +801,7 @@ export function burnGlb(inst: GlbInstance, burnt: THREE.Material): void {
     if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = burnt;
   });
   if (inst.rotor) inst.rotor.visible = false;
+  if (inst.rotorLower) inst.rotorLower.visible = false;
   if (inst.tailRotor) inst.tailRotor.visible = false;
   inst.root.traverse((o) => {
     (o as THREE.Mesh).customDepthMaterial = undefined; // a wreck stands still

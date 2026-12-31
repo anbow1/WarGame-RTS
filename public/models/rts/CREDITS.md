@@ -16,6 +16,7 @@ downloads in `tools/blender/external/downloads`.
 | ifv_bmp3.glb | [BMP-3F - Russia](https://sketchfab.com/3d-models/bmp-3f-russia-b5872c3528744e98b867628318b38bc5) (interior and antennas removed, turret and gun split, decimated; stands in for the BMP-3) | [Mr_Chiko](https://sketchfab.com/Mr_Chiko) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | heli_warden.glb | [AH-64D attack helicopter](https://sketchfab.com/3d-models/boeing-ah-64d-apache-combat-helicopter-c3b58008c46b45048fdd7dd283a3c8c8) | [Muhamad Mirza Arrafi](https://sketchfab.com/nazidefenseforceofficial) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | heli_bulat.glb | [Mi-28N Havoc](https://sketchfab.com/3d-models/mi-28n-havoc-3e80c95bbadf46abbafba9d9a08afc68) (its turned gun mount straightened) | [Rukh3D](https://sketchfab.com/rukh3d) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
+| heli_ka52.glb | [Kamov Ka-52 Alligator](https://sketchfab.com/3d-models/kamov-ka-52-alligator-d443a085319a4cfd8abf304e1934e1ed) (reshaped, decimated, repainted, new textures; gun barrel from Mi-28N Havoc by Rukh3D, CC BY 4.0; made by tools/blender/ka52) | [mgg8](https://sketchfab.com/mgg8) | [CC0 1.0](http://creativecommons.org/publicdomain/zero/1.0/) |
 | heli_hind.glb | [Russian Mil Mi-35M](https://sketchfab.com/3d-models/russian-mil-mi-35m-cf353814ef14488599336f752b85d5d4) (rotors split into separate nodes) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | cargo_truck.glb | [M939 utility truck](https://sketchfab.com/3d-models/m939-utility-truck-7613cbde1857466ab4dd49b44fbfb959) (door chevron painted out) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
 | jet_frogfoot.glb | [Russian Su-25](https://sketchfab.com/3d-models/russian-su-25-947ef770b49742c3aa439177daabcf51) | [42manako](https://sketchfab.com/42manako) | [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/) |
@@ -81,7 +82,7 @@ Credit lines (CC BY requires them):
 > This work is based on "M2 Bradley IFV", "BMP-2" and "M939 utility truck" by 42manako, licensed under CC BY 4.0.
 > This work is based on "BMP-3F - Russia" by Mr_Chiko, licensed under CC BY 4.0 (https://sketchfab.com/3d-models/bmp-3f-russia-b5872c3528744e98b867628318b38bc5).
 > This work is based on "Boeing AH-64D Apache Combat Helicopter" by Muhamad Mirza Arrafi, licensed under CC BY 4.0.
-> This work is based on "Mi-28N Havoc" by Rukh3D, licensed under CC BY 4.0.
+> This work is based on "Mi-28N Havoc" by Rukh3D, licensed under CC BY 4.0 (also used for the gun barrel of heli_ka52.glb).
 > This work is based on "Russian Mil Mi-35M" and "Russian Su-25" by 42manako, licensed under CC BY 4.0.
 > This work is based on "General Dynamics F-16 - Falcon" by karelkiers, licensed under CC BY 4.0.
 > This work is based on "Sky Sabre SAM" by Jeyhun1985, licensed under CC BY 4.0.

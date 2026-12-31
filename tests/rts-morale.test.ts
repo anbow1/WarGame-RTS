@@ -109,7 +109,7 @@ describe('enemy morale, retreat, surrender, and prisoners', () => {
         forces: [
           { units: ['bmp3'], passengers: ['ruInf'], at: { x: 1200, z: 0 }, group: 'g1' },
           { units: ['t72b3m'], at: { x: 1400, z: 0 }, morale: 0.45, group: 'g1' },
-          { units: ['mi28'], at: { x: 2000, z: 0 } },
+          { units: ['ka52'], at: { x: 2000, z: 0 } },
         ],
         posture: 'defend',
         buy: false,
@@ -124,7 +124,7 @@ describe('enemy morale, retreat, surrender, and prisoners', () => {
     const bmp = sim.unitList.find((u) => u.side === 1 && u.key === 'bmp3')!;
     const pax = sim.unitList.find((u) => u.side === 1 && u.key === 'ruInf')!;
     const tank = sim.unitList.find((u) => u.side === 1 && u.key === 't72b3m')!;
-    const heli = sim.unitList.find((u) => u.side === 1 && u.key === 'mi28')!;
+    const heli = sim.unitList.find((u) => u.side === 1 && u.key === 'ka52')!;
 
     expect(playerTank.morale).toBe(1);
     expect(bmp.morale).toBeCloseTo(DEFAULT_START_MORALE, 6);

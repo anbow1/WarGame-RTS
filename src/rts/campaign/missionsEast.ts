@@ -117,7 +117,7 @@ export const MISSIONS_EAST: MissionDef[] = [
     briefing: [
       'Olszyny są nasze, ale drogi na północ pilnują dwie haubice ukryte za Zalesiem. Ostrzeliwują każdego, kto się na niej zatrzyma. Dopóki strzelają, nie ruszymy na most.',
       'Haubice zmieniają stanowisko po każdej salwie. Osłania je zestaw przeciwlotniczy, w Zalesiu siedzi piechota, a po drodze krąży patrol bojowych wozów.',
-      'Nie stój w otwartym polu. Każda salwa zdradza haubicę na 40 sekund. Bliżej niż dwa kilometry haubice nie sięgają. Masz dwa naloty śmigłowca Mi-28NM, ale najpierw zniszcz obronę przeciwlotniczą, bo inaczej go stracisz.',
+      'Nie stój w otwartym polu. Każda salwa zdradza haubicę na 40 sekund. Bliżej niż dwa kilometry haubice nie sięgają. Masz dwa naloty śmigłowca Ka-52, ale najpierw zniszcz obronę przeciwlotniczą, bo inaczej go stracisz.',
     ],
     briefingHard: {
       1: 'Haubice zmieniają stanowisko po każdej salwie i strzelają częściej. Osłaniają je dwa zestawy przeciwlotnicze i czołg, w Zalesiu siedzi wzmocniona piechota, a po drodze krąży patrol bojowych wozów.',

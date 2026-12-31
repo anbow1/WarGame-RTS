@@ -74,7 +74,7 @@ describe('RTS armour and gunnery', () => {
     expect(sq.visibleTo[0]).toBe(false);
   });
 
-  it('Javelin top-attack defeats T-90M roof armour and M-SHORAD Stingers shoot down a Mi-28NM', () => {
+  it('Javelin top-attack defeats T-90M roof armour and M-SHORAD Stingers shoot down a Ka-52', () => {
     const [x, z] = openStrip();
     const sim = new Sim(map, 11);
     const inf = sim.spawn('usInf', 0, x, z, Math.PI / 2);
@@ -89,7 +89,7 @@ describe('RTS armour and gunnery', () => {
 
     const sim2 = new Sim(map, 12);
     const aa = sim2.spawn('mshorad', 0, x, z, Math.PI / 2);
-    const heli = sim2.spawn('mi28', 1, x + 2200, z, -Math.PI / 2);
+    const heli = sim2.spawn('ka52', 1, x + 2200, z, -Math.PI / 2);
     heli.y = map.heightAt(heli.x, heli.z) + 38;
     heli.holdFire = true;
     for (let i = 0; i < 30 * 20 && heli.alive; i++) {

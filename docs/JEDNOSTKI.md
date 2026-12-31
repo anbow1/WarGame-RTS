@@ -68,7 +68,8 @@ elementy (rozpoznanie, zespoły OPL, APS) czekają na wdrożenie.
 | `tor` | Tor-M2 | OPL | — |
 | `verba` | zespół Wierba | OPL (naramienna) | — |
 | `brm3k` | BRM-3K Ryś | rozpoznanie | — |
-| `mi28` | Mi-28NM | śmigłowiec | heli_bulat |
+| `ka52` | Ka-52 | śmigłowiec | heli_ka52 |
+| `mi28` | Mi-28NM *(w rezerwie)* | śmigłowiec | heli_bulat |
 | `msta` | 2S19 Msta-S *(wdrożony)* | haubica samobieżna 152 mm (na mapie, daleki zasięg) | mbt_east (tymczasowo) |
 | `tornado` | 9K515 Tornado-S *(wdrożony)* | wyrzutnia rakietowa (na mapie, daleki zasięg) | cargo_truck (tymczasowo) |
 | — | Su-34 / Su-25SM3 | nalot | jet_east (Su-25) |

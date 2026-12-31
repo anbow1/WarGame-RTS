@@ -252,7 +252,7 @@ describe('a helicopter in the player’s hands', () => {
   };
 
   it('has guided missiles, a cannon and unguided rockets', () => {
-    for (const key of ['ah64', 'mi28'] as const) {
+    for (const key of ['ah64', 'ka52', 'mi28'] as const) {
       const { list, u } = hover(1, [], key);
       expect(list.map((r) => r.round.guided)).toEqual([true, false, false]);
       expect(list[2]!.w).toBe(u.pods);
@@ -295,7 +295,7 @@ describe('a helicopter in the player’s hands', () => {
       expect(list[missile]!.w.ammo).toBeLessThan(list[missile]!.w.spec.ammo);
       expect(foe!.strength()).toBeLessThan(before);
     }
-    for (const key of ['ah64', 'mi28'] as const) {
+    for (const key of ['ah64', 'ka52', 'mi28'] as const) {
       const { sim, u, list, missile } = hover(4, [], key);
       const spot: [number, number, number] = [X + 500, map.heightAt(X + 500, Z + 40), Z + 40];
       steps(sim, 2.5, () => at(u, ...spot));

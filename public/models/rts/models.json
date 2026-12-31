@@ -101,6 +101,11 @@
   "rotY": 180,
   "scale": 1
  },
+ "ka52": {
+  "file": "heli_ka52.glb",
+  "rotY": 0,
+  "scale": 1
+ },
  "mi28": {
   "file": "heli_bulat.glb",
   "rotY": 180,
