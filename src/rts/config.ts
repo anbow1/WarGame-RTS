@@ -917,6 +917,14 @@ export const START_FORCE: Record<Faction, Package[]> = {
   ],
 };
 
+/** Opening force when both western armies fight together on side 0 (independent of who leads). */
+export const ALLIED_START: Package[] = [
+  pkg('pl', 'p-tank'), pkg('nato', 'n-mix'),
+  pkg('nato', 'n-ifv'), pkg('pl', 'p-ifv'), pkg('pl', 'p-apc'), pkg('pl', 'p-apc'),
+  pkg('nato', 'n-truck'), pkg('pl', 'p-truck'),
+  pkg('nato', 'n-aa'), pkg('nato', 'n-aainf'), pkg('pl', 'p-heli'),
+];
+
 export const ECONOMY = {
   startPoints: 250,
   /** command points every 10 s, plus per objective held */

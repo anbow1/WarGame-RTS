@@ -8,9 +8,10 @@ import { type MissionSaveData, MissionState } from '../campaign/mission';
 import { campaignAiDifficulty } from '../campaign/missionUi';
 import { missionById } from '../campaign/missions';
 import type { Area, WestFaction } from '../campaign/types';
-import { type Faction, packagesFor, type Round, type Side, SPEC, type UnitKey } from '../config';
+import { type Faction, type Round, type Side, SPEC, type UnitKey } from '../config';
 import { GameMap } from '../map/gameMap';
 import { AiCommander } from './ai';
+import { packagesOf, resolveAlly } from './armies';
 import type { BridgeSimState } from './bridges';
 import type { DepotState } from './depots';
 import { clampFuel } from './fuel';
@@ -29,6 +30,8 @@ export interface SaveMeta {
   seed: number;
   side: Side;
   factions: [Faction, Faction];
+  /** Optional second western army on side 0; omitted when absent. */
+  ally?: Faction;
   difficulty: number;
   /** wall-clock time of the save (ms) */
   savedAt: number;
@@ -142,6 +145,7 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
   if (missionId && !missionDef) throw new Error(`zapis: nieznana misja ${missionId}`);
   const sim = new Sim(map, 1, factions, missionDef);
   if (s.mission) sim.mission = MissionState.fromPlain(s.mission as MissionSaveData);
+  if (!sim.mission && data.meta.ally) sim.ally = resolveAlly(factions[0], data.meta.ally);
   if (s.area) sim.area = s.area as Area;
   else if (missionDef) sim.area = { ...missionDef.area };
   if (s.siege) sim.siege = structuredClone(s.siege) as Siege;
@@ -168,7 +172,7 @@ export function loadGame(data: SaveData, map: GameMap): { sim: Sim; ai: AiComman
     st.haulLost = typeof p.haulLost === 'number' && Number.isFinite(p.haulLost) ? p.haulLost : 0;
     st.haulLostReadyAt = typeof p.haulLostReadyAt === 'number' && Number.isFinite(p.haulLostReadyAt) ? p.haulLostReadyAt : 0;
     st.queue = (p.queue as { pkg: string; eta: number; entry: number }[]).map((q) => ({
-      pkg: packagesFor(factions[i as Side]).find((k) => k.id === q.pkg)!, eta: q.eta, entry: q.entry,
+      pkg: packagesOf(sim, i as Side).find((k) => k.id === q.pkg)!, eta: q.eta, entry: q.entry,
     })).filter((q) => q.pkg);
   });
   (s.objectives as Plain[]).forEach((p, i) => {

@@ -18,6 +18,7 @@ import { type Clips, type ManState, newMan, SquadNow } from '../render/squadMen'
 import { rotorSpunUp, VehiclePose } from '../render/vehicleMotion';
 import { isRocketRound } from '../render/rocketRound';
 import type { AiCommander } from '../sim/ai';
+import { allyOf } from '../sim/armies';
 import { startStage } from '../sim/base';
 import { buyPackage } from '../sim/battle';
 import { type ClickTarget, contextOrder } from '../sim/contextOrder';
@@ -82,7 +83,7 @@ export interface BattleJob {
 function skirmishJob(s: StartCommand, map: GameMap): BattleJob {
   // the same battle as in the browser (main.ts): the west is always side 0
   const west = s.player === 'ru' ? (s.enemy === 'nato' ? 'nato' : 'pl') : s.player;
-  const fight = skirmish(map, { seed: s.seed, side: factionSide(s.player), factions: [west, 'ru'], difficulty: s.difficulty, kind: s.kind ?? 'meeting', bases: s.bases, weather: s.weather ?? 'fair' });
+  const fight = skirmish(map, { seed: s.seed, side: factionSide(s.player), factions: [west, 'ru'], ally: s.ally, difficulty: s.difficulty, kind: s.kind ?? 'meeting', bases: s.bases, weather: s.weather ?? 'fair' });
   return { fight, seed: s.seed, level: 'normal', camera: openingView(fight.sim, fight.side), loaded: false };
 }
 
@@ -154,8 +155,9 @@ export class RemoteBattle {
     const { def, camera: c } = job;
     const news = def ? (this.training ? [] : [`${def.title}. Wykonaj cele misji.`])
       : [`Dowodzisz siłami: ${FACTION_NAME[sim.factions[side]]}.${sim.siege ? '' : ' Zdobądź i utrzymaj punkty kontrolne.'}`, ...(sim.wx.hint ? [sim.wx.hint] : [])];
+    const ally = allyOf(sim, 0);
     return {
-      side, factions: [sim.factions[0], sim.factions[1]], weather: sim.weather, news, area: sim.area,
+      side, factions: [sim.factions[0], sim.factions[1]], ...(ally ? { ally } : {}), weather: sim.weather, news, area: sim.area,
       shop: missionPackages(sim, side).map(({ id, label, cost }) => ({ id, label, cost })),
       // Godot counts the angle from where the camera stands, the browser from where it looks
       view: { x: c.x, z: c.z, dist: c.dist, yaw: c.yaw + Math.PI, tilt: c.tilt ?? 0 },

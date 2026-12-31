@@ -126,6 +126,8 @@ export interface View {
 export interface Begin {
   side: number;
   factions: [Faction, Faction];
+  /** Optional second western army fighting on side 0. */
+  ally?: Faction;
   weather: WeatherId;
   /** what the player can buy */
   shop: { id: string; label: string; cost: number }[];
@@ -329,6 +331,8 @@ export interface StartCommand {
   k: 'start';
   player: Faction;
   enemy: Faction;
+  /** Optional second western army fighting on side 0. */
+  ally?: Faction;
   seed: number;
   difficulty: number;
   /** only in the meeting battle: the other two have prepared positions */

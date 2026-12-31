@@ -511,3 +511,12 @@ Przy okazji balansu na trudnym poziomie:
 - Dobrze działa podział: najpierw mechanika z testami, osobno dane misji i test balansu z limitem około 18 minut.
 - Gdy skryptowany test balansu utknie, najpierw sprawdź samemu, czemu (np. pojazd zablokowany na domu), a potem daj wykonawcy jedną wąską poprawkę.
 - Wykonawcy: wszystkie komendy na pierwszym planie, bez zadań w tle (zawieszają przebieg).
+
+## Polska i NATO razem w potyczce (zasady, 2026-12-31)
+
+- Pole `ally?: Faction` w `SkirmishStart` (`sim/launch.ts`), `SaveMeta` (`sim/save.ts`), `StartCommand` i `Begin` (`most/protocol.ts`), oraz `sim.ally: Faction | null` na `Sim`. Dotyczy tylko strony 0 w potyczce; główną armią zostaje `sim.factions[0]` (nazwa strony, nalot, drony, bomby, głosy). Nieprawidłowa wartość (`'ru'`, taka sama jak główna) albo misja daje brak sojusznika.
+- Wspólne funkcje w `src/rts/sim/armies.ts`: `resolveAlly`, `allyOf`, `packagesOf` i `startForceOf`. Wspólna lista startowa `ALLIED_START` jest w `src/rts/config.ts` (ta sama dla `pl+nato` i `nato+pl`).
+- W oblężeniu (`sim/siege.ts`) obrona i fale mieszają obie armie (ciężarówki na zmianę, moździerz z głównej, saperzy z sojusznika). Dowóz (`sim/haul.ts`) puszcza `jelczS` i `hemtt` na zmianę według kolejności budynków `supply`/`outpost` strony 0.
+- `VERSION` zapisu i `PROTOCOL` mostu nie zostały podniesione; pole `ally` jest opcjonalne i omijane, gdy sojusznika nie ma.
+- Menu, sklep z nagłówkami, modele, mundury i głosy to następne zadanie (zadanie 9).
+- Pomiar balansu: `npx vite-node tools/balans/bitwy.ts 7,pl+nato,meeting,1 7,nato+pl,attack,1` (pierwsza armia jest główną, w wyniku `wygrywa pl+nato` albo `wygrywa nato+pl`). Wynik: 22 z 48 na mapach 101-124 (46%), szczegóły w `docs/POMIAR-BITWY.md`. Mierzyć na tych mapach, nie na 2025, 42, 7 i 11.

@@ -135,6 +135,8 @@ export class Sim {
   readonly pads: [{ x: number; z: number }, { x: number; z: number }];
   events: SimEvent[] = [];
   winner = -1;
+  /** Optional second western army fighting on side 0 in a skirmish (not used in missions). */
+  ally: Faction | null = null;
   mission: MissionState | null = null;
   /** attack and defence in a skirmish (siege.ts); null in a meeting battle and in missions */
   siege: Siege | null = null;

@@ -3,8 +3,9 @@
 // taken for the first time gives the attacker more time. The meeting battle has no Siege.
 
 import { findFreeSpot } from '../campaign/placement';
-import { FIELD, packagesFor, type Package, type Side, SPEC, START_FORCE, type UnitKey } from '../config';
+import { FIELD, packagesFor, type Package, type Side, SPEC, type UnitKey } from '../config';
 import { COVER } from '../map/gameMap';
+import { allyOf, startForceOf } from './armies';
 import { groundForWork } from './engineers';
 import { createGroup } from './groups';
 import type { Objective, Sim } from './sim';
@@ -130,8 +131,9 @@ export function setupSiege(sim: Sim, attacker: Side, prep: number): Siege {
   const names = defended.map((i) => sim.objectives[i]!.site.name).join(', ');
   sim.message(defender, prep > 0 ? `Obrona: utrzymaj ${names}. Natarcie wroga za ${Math.round(prep / 60)} min` : `Obrona: utrzymaj ${names}`);
   sim.message(attacker, `Natarcie: zdobądź ${names}`);
-  if (prep <= 0) START_FORCE[sim.factions[attacker]].forEach((pkg, i) => sim.spawnPackage(pkg, attacker, i, Math.floor(i / 2) * 100));
-  else sendWave(sim, attacker, START_FORCE[sim.factions[attacker]], prep);
+  const attackerStart = startForceOf(sim, attacker);
+  if (prep <= 0) attackerStart.forEach((pkg, i) => sim.spawnPackage(pkg, attacker, i, Math.floor(i / 2) * 100));
+  else sendWave(sim, attacker, attackerStart, prep);
   return siege;
 }
 
@@ -145,17 +147,31 @@ function sendWave(sim: Sim, side: Side, pkgs: readonly Package[], at: number): v
 
 /** A later wave. */
 function waveForce(sim: Sim, side: Side): Package[] {
-  const all = packagesFor(sim.factions[side]);
-  const of = (...ends: string[]) => ends.map((e) => all.find((p) => p.id.endsWith(e))).filter((p): p is Package => p !== undefined);
-  // two armoured packages (their second kind differs between the armies), infantry in vehicles
-  return [...of('-tank'), ...of('-tank2', '-mix').slice(0, 1), ...of('-ifv', '-ifv', '-truck')];
+  const ally = allyOf(sim, side);
+  const main = packagesFor(sim.factions[side]);
+  const of = (list: Package[], ...ends: string[]) => ends.map((e) => list.find((p) => p.id.endsWith(e))).filter((p): p is Package => p !== undefined);
+  if (!ally) {
+    // two armoured packages (their second kind differs between the armies), infantry in vehicles
+    return [...of(main, '-tank'), ...of(main, '-tank2', '-mix').slice(0, 1), ...of(main, '-ifv', '-ifv', '-truck')];
+  }
+  const other = packagesFor(ally);
+  const truckFrom = (sim.siege?.wave ?? 1) % 2 === 1 ? main : other;
+  return [
+    ...of(main, '-tank'),
+    ...of(other, '-tank2', '-mix').slice(0, 1),
+    ...of(main, '-ifv'),
+    ...of(other, '-ifv'),
+    ...of(truckFrom, '-truck'),
+  ];
 }
 
 function deployDefence(sim: Sim, side: Side, held: Objective[]): void {
-  const faction = sim.factions[side];
-  const eng = packagesFor(faction).find((p) => p.id.endsWith('-eng'));
-  const mortar = packagesFor(faction).find((p) => p.id.endsWith('-mortar'));
-  const pkgs = [...START_FORCE[faction], ...(mortar ? [mortar] : []), ...(eng ? [eng] : [])];
+  const main = packagesFor(sim.factions[side]);
+  const ally = allyOf(sim, side);
+  const other = ally ? packagesFor(ally) : main;
+  const mortar = main.find((p) => p.id.endsWith('-mortar'));
+  const eng = other.find((p) => p.id.endsWith('-eng'));
+  const pkgs = [...startForceOf(sim, side), ...(mortar ? [mortar] : []), ...(eng ? [eng] : [])];
   // the place nearest the enemy gets the most: every other package, the rest go round the others
   const front = [...held].sort((a, b) => (b.site.x - a.site.x) * toEnemy(side));
   const order = [0, 1, 0, 2];

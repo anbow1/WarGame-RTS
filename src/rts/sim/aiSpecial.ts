@@ -3,7 +3,8 @@
 // enemy jammers it has a bearing on, and light over the fighting at night.
 
 import { COVER } from '../map/gameMap';
-import { packagesFor, type Side } from '../config';
+import { type Side } from '../config';
+import { packagesOf } from './armies';
 import { buyPackage } from './battle';
 import { type FieldOrder, groundForWork, needsRepair, orderFieldWork } from './engineers';
 import { orderFireMission, orderMove, orderUnload } from './orders';
@@ -75,7 +76,7 @@ export class Specialists {
 
   private buy(sim: Sim, own: Unit[]): void {
     const st = sim.sides[this.side];
-    const pkgs = packagesFor(sim.factions[this.side]).filter((p) => p.special);
+    const pkgs = packagesOf(sim, this.side).filter((p) => p.special);
     const order = (id: string): boolean => {
       const p = pkgs.find((k) => k.id.endsWith(id));
       return Boolean(p && st.points >= p.cost + 20 && buyPackage(sim, this.side, p));
