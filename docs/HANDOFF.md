@@ -461,6 +461,16 @@ Przy okazji balansu na trudnym poziomie:
 - Gąsienica to lekki pas ułożony przez środki prawdziwych ogniw, z obrazkiem czterech ogniw. `trackScroll` 2.218 sprawia, że pas na ziemi stoi w miejscu, gdy czołg jedzie.
 - Ta sama zasada działa od 2026-12-30 we wszystkich pojazdach: `trackScroll` w `models.json` to minus przyrost obrazka na metr pasa leżącego na ziemi (w osi v, a przy `trackAxis: "u"` w osi u). Wcześniej pasy szły za wolno, a w K2, Borsuku, Krabie i BMP-3 do tyłu. Pilnuje tego `tests/rts-model-files.test.ts`, mierząc same modele. MT-LB (`ew_mtlb`) ma pas od 2026-12-30: `tools/blender/mtlb_belt.py` wyjmuje z kadłuba luźne ogniwa i układa z nich pas z obrazkiem czterech ogniw, reszta kadłuba i maszt zostają bez zmian. Narzędzie działa raz, na pliku bez pasa (jest w historii gita). Zęby wewnątrz pasa znikły. W Godocie jeszcze nieobejrzane, trzeba puścić `tools/godot/przygotuj.sh`.
 
+## Modele ciężarówek NATO: FMTV i HEMTT (2026-12-31)
+
+- Jednostki `fmtv` i `hemtt` mają własne modele `truck_fmtv.glb` (6,95 m, 6 kół z `_ANIM`, 34 tys. trójkątów) i `truck_hemtt.glb` (10,2 m, 8 kół z `_ANIM`). Stare wpisy `m35`, `m35s`, `ural`, `urals` w `models.json` zostały bez zmian (nie istnieją jako jednostki w grze), `cargo_truck.glb` nie był usuwany.
+- Źródła (CC BY 4.0): FMTV z „M1083 MTV” (ALI1388), HEMTT z „HEMTT Lowpoly” (Calviking073), linki w `public/models/rts/CREDITS.md`.
+- Odtworzenie:
+  - `blender -b --factory-startup --python-exit-code 1 --python tools/blender/slim_wheeled.py -- fmtv --src <fmtv/scene.gltf> --out public/models/rts/truck_fmtv`
+  - `blender -b --factory-startup --python-exit-code 1 --python tools/blender/slim_wheeled.py -- hemtt --src <hemtt_lowpoly.glb> --out public/models/rts/truck_hemtt`
+  - Dane brudu: `brud.py` dla `truck_fmtv` i `truck_hemtt` do `godot/wear/`, potem `python3 tools/godot/brud_www.py` do `public/models/rts/wear/`. Modele nie są na listach `PAINTED`.
+- `tools/godot/przygotuj.sh` kopiuje `public/models/rts/*.glb` i uruchamia `ruch.py` oraz `nakladka.py`, więc oba modele trafiają do programu na PC bez zmian w tym skrypcie.
+
 ## Bazy w potyczce (2026-12-28, etap I)
 
 - Wzór: zdjęcie od użytkownika. Decyzja: najpierw w obecnej grze i tylko w potyczce, te same modele później w Godocie. Działają we wszystkich trzech rodzajach potyczki (menu: „Bazy: tak/nie”, domyślnie tak). Kampania jest bez zmian.
