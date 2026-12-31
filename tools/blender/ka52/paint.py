@@ -34,7 +34,7 @@ paint = is_(1, 13); col = base.copy(); rough = np.full((N, N), .75, 'f4'); metal
 w1 = fbm(pos*.55+3, 3); w2 = fbm(pos*.55+31, 3); q = np.stack([x*.8+w2*1.6, y*.62+w1*1.2, z*.9+w2], -1)
 a, b = fbm(q*.95+5, 3), fbm(q*.95+40, 3)
 camo = np.broadcast_to(S(121, 114, 82), (N, N, 3)).copy(); camo = mix(camo, S(73, 86, 57), ss(.485, .497, a)); camo = mix(camo, S(44, 47, 42), ss(.575, .587, b))
-belly = ss(.06, -.06, (nrm[..., 2]+.42)+(fbm(pos*1.6+9, 3)-.5)*.25)*ss(2.25, 1.95, z)*(1-ss(5.0, 5.3, y)*ss(2.0, 2.3, z))*~is_(13); camo = mix(camo, S(124, 140, 148), belly)
+belly = ss(.06, -.06, (nrm[..., 2]+.42)+(fbm(pos*1.6+9, 3)-.5)*.25)*ss(2.25, 1.95, z)*(1-ss(5.0, 5.3, y)*ss(2.0, 2.3, z))*~is_(13)*~((y > -4.9) & (y < -2.6) & (z > 1.75)); camo = mix(camo, S(124, 140, 148), belly)
 nose = ss(-5.32, -5.36, y)*(ax < .8); camo = mix(camo, S(103, 104, 82), nose*(1-belly*.6))
 # ---- panels
 fus = paint & (ax < 1.02) & ~((y > 5.2) & (z > 2.75)); gon = is_(13)
@@ -83,9 +83,26 @@ s = stamp(2.35, 1.98, .50, side & (y > 1.9) & (y < 2.9)); col = mix(col, S(205, 
 # intake dust-filter dome and ring gap: dark grey metal so the intake reads from a distance
 intk = is_(13) & (y < -2.53) & (np.hypot(ax-.98, z-2.22) < .418)
 col[intk] = (S(46, 48, 50)*(1+(fine-.5)*.18)[..., None])[intk]; rough[intk] = .46; metal[intk] = .72; h[intk] = 0.
-# ---- the rest
-g = is_(2); sh = fbm(pos*1.1+4, 2)[..., None]; col[g] = (S(14, 21, 22)*(.8+.5*sh))[g]; rough[g] = .09
-fr = g & (y > -4.2) & ((np.abs(y+3.40) < .032) | (np.abs(y+2.93) < .028) | (z < 1.865) | (np.abs(ax-.50) < .03) & (z > 2.3) | (ax < .055)); col[fr] = (camo*.8)[fr]; rough[fr] = .75
+# ---- the rest (glass is a separate un-textured node; frames are class paint in body)
+cab = is_(14)
+if cab.any():
+    # dark grey-blue Russian cockpit for walls & consoles
+    col[cab] = (S(104, 113, 108)*(1+(fine-.5)*.22+(fade-.5)*.18)[..., None])[cab]
+    # seats (centered around x = +-0.39, behind panel, above floor) darker olive-black
+    xc_rel = np.abs(ax - .39)
+    seat = cab & (y > -3.45) & (y < -2.92) & (xc_rel < .24) & (z > 1.72)
+    col[seat] = (S(104, 98, 78)*(1+(fine-.5)*.25)[..., None])[seat]
+    # instrument panel & coaming near black, with a few small dim greenish/amber lit screens/dials facing the pilot
+    panel = cab & (y < -3.52) & (y > -3.95) & (z > 1.92)
+    lum_b = base.mean(-1)
+    col[panel] = (S(44, 47, 47)*(1+(fine-.5)*.18)[..., None])[panel]
+    pface = panel & (nrm[..., 1] > .35) & (z < 2.34) & (xc_rel < .24)
+    dials = pface & (lum_b > .28) & (lum_b < .85)
+    amber = dials & (base[..., 0] > base[..., 1] + .10)
+    green = dials & ~amber
+    col[green] = S(64, 122, 82)
+    col[amber] = S(156, 108, 44)
+    rough[cab] = .80; metal[cab] = 0.
 def put(k, c, ro, me=0., v=.35):
     m = is_(k); col[m] = (np.asarray(c)*(1+(fine-.5)*v+(fade-.5)*v)[..., None])[m]; rough[m] = ro; metal[m] = me
 put(3, S(33, 33, 32), .92); hub = is_(3) & (base.mean(-1) > .12); col[hub] = S(86, 92, 80); put(4, S(64, 68, 60), .55, .35); ole = is_(4) & (z < 1.25) & (z > .2); col[ole] = S(104, 108, 100); rough[ole] = .5; put(5, S(47, 49, 47), .62)
@@ -97,7 +114,7 @@ put(11, S(12, 16, 20), .08); gim = is_(12) & (y < -4.65) & (z < 1.02) & (ax < .3
 oth = is_(12) & ~gim; lum = base.mean(-1, keepdims=True); col[oth] = (np.where(lum > .3, S(74, 82, 62), base*.9+.02)*(1+(fine-.5)*.3+(fade-.5)*.3)[..., None])[oth]
 pyl = is_(12) & (ax > 1.9) & (ax < 3.35) & (z < 1.7) & (z > 1.2); col[pyl] = camo[pyl]*.9
 # shade in the corners, kept in the colour as well (the browser has no other)
-aok = np.clip(ao/np.percentile(ao[full], 92), 0, 1); rot = is_(4, 5); aok = np.where(rot, .5+.5*aok, aok); col = col*(.45+.55*aok**.9)[..., None]
+aok = np.clip(ao/np.percentile(ao[full], 92), 0, 1); rot = is_(4, 5); aok = np.where(rot, .5+.5*aok, aok); aok = np.where(cab, .82+.18*aok, aok); col = col*(.45+.55*aok**.9)[..., None]
 # ---- out
 gy, gx = np.gradient(np.asarray(h)); k = 1.5; n = np.stack([-gx*k, gy*k, np.ones_like(gx)], -1); n /= np.linalg.norm(n, axis=-1, keepdims=True)
 known = cls > 0; col = grow(np.clip(col, 0, 1), known, 8); out = lambda a, f, m='RGB': Image.fromarray((np.clip(a, 0, 1)*255+.5).astype('u1'), m).save(f'{W}/{f}')
