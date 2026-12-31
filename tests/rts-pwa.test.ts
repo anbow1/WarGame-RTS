@@ -16,6 +16,7 @@ describe('PWA build output', () => {
     expect(files['index.html']).toBeTypeOf('string');
     const modelFiles = Object.keys(files).filter((k) => k.startsWith('models/'));
     expect(modelFiles.length).toBeGreaterThan(0);
+    expect(Object.keys(files).filter((k) => /_ultra\.glb$/.test(k))).toEqual([]);
 
     const manifestUrl = new URL('manifest.webmanifest', distDir);
     expect(existsSync(manifestUrl)).toBe(true);
