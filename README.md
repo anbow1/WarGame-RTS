@@ -28,7 +28,7 @@ aktualizacje.
 
 Katalog `godot/` to pełna gra w silniku Godot: lepsza grafika, obie kampanie, szkolenie i tryb „Za sterami”
 (czołg, śmigłowiec, dron). Zasady są te same co w przeglądarce. `.github/workflows/godot.yml` buduje ją na
-GitHubie, instaluje na próbę na obu systemach, a po pushu na `main` wkłada pliki do wydania
+GitHubie, instaluje na próbę na obu systemach, a uruchomiony na `main` wkłada pliki do wydania
 **https://github.com/anbow1/WarGame-RTS/releases/tag/pc** (instalator i zip na Windows, `.deb` i `tar.gz` na Linuxa).
 
 Starszy program na Windows (`desktop/`, gra z przeglądarki we własnym oknie, Electron) jest wycofany i nie trafia

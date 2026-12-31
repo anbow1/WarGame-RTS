@@ -1,5 +1,6 @@
 # Builds the Godot version (godot/) for Windows and Linux, packs it (installer, .deb, archives), installs it on both
 # systems and lets the installed program try itself: a mission begun, a tank ordered, saved, loaded (godot/check.gd).
+# Runs only by hand, not on a push: Actions -> this workflow -> Run workflow, or: gh workflow run godot.yml --ref main
 # From main it also puts the files on the "pc" release:
 #   https://github.com/anbow1/WarGame-RTS/releases/tag/pc
 # On other branches the files stay with the run for a week, as artifacts.
@@ -7,9 +8,6 @@
 name: Żelazna Kurtyna for PC (Godot)
 
 on:
-  push:
-    branches: [main, 'claude/**']
-    paths: ['godot/**', 'tools/godot/**', 'src/rts/**', 'public/models/**', 'public/sounds/**', 'public/textures/**', 'proba-silnikow/dane/las/**', 'package-lock.json', '.github/workflows/godot.yml']
   workflow_dispatch:
 
 permissions:

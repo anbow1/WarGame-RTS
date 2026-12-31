@@ -8,7 +8,7 @@ Plan na wszystko, co zostało. Zadania są małe i idą po kolei. Claude na komp
 2. Sprawdź `list_backends` i `claude_usage`, wybierz wykonawcę. Zadania z oznaczeniem **L** są dla modelu lokalnego, **G** dla mocniejszego (Gemini), **C** robi sam Claude, bo trzeba ocenić obraz albo podjąć decyzję.
 3. Wklej wykonawcy „Nagłówek zlecenia” i jedno zadanie. Nic więcej.
 4. Po wykonawcy zawsze obejrzyj `git diff`, sam uruchom testy z zadania i dopiero potem przyjmij pracę.
-5. Commit, wysłanie i scalenie tylko za zgodą użytkownika. Scalenie z `main` samo podmienia stronę i pliki wydania `pc`.
+5. Commit, wysłanie i scalenie tylko za zgodą użytkownika. Scalenie z `main` samo podmienia stronę; pliki wydania `pc` buduje się tylko na żądanie (`godot.yml`).
 
 Limity z doświadczenia: Gemini ma 30 minut na przebieg, więc strojenie i mechanika to osobne zlecenia. Wszystkie komendy na pierwszym planie, bez zadań w tle.
 
