@@ -3,6 +3,8 @@ class_name Shop extends PanelContainer
 
 signal bought(pkg: String)
 
+const ARMY_NAME := {"pl": "Polska", "nato": "NATO"}
+
 var game: Node3D
 var hand: Commander
 var build_buttons := {}
@@ -12,6 +14,7 @@ var recon_button: Button
 var rally_button: Button
 var tabs := {}
 var _army: BoxContainer
+var _scroll: ScrollContainer
 var _base: BoxContainer
 var _stage: Label
 var _queue: Label
@@ -20,8 +23,21 @@ var _now := "army"
 func setup(list: Array) -> void:
 	custom_minimum_size.x = 268; var v := Look.box(true, 6); add_child(v); var top := Look.box(false, 4); v.add_child(top)
 	for t: Array in [["army", "Wojsko"], ["base", "Baza"]]: var b := Look.button(t[1], show_tab.bind(t[0])); b.toggle_mode = true; b.size_flags_horizontal = Control.SIZE_EXPAND_FILL; top.add_child(b); tabs[t[0]] = b
-	_army = Look.box(true, 3); v.add_child(_army); _base = Look.box(true, 3); v.add_child(_base)
-	for p: Dictionary in list: var b := _row(_army, p.label, "", func() -> void: bought.emit(p.id)); b.set_meta("cost", p.cost); b.get_meta("price").text = "%d" % int(p.cost)
+	var grouped: bool = list.any(func(p: Dictionary) -> bool: return p.has("army"))
+	_army = Look.box(true, 3)
+	if grouped:
+		_scroll = ScrollContainer.new(); _scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED; _scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		# the wheel at either end of the list must not go on to the map
+		_scroll.mouse_force_pass_scroll_events = false
+		_army.size_flags_horizontal = Control.SIZE_EXPAND_FILL; _scroll.add_child(_army); v.add_child(_scroll)
+	else: v.add_child(_army)
+	_base = Look.box(true, 3); v.add_child(_base)
+	var last_army := ""
+	for p: Dictionary in list:
+		if grouped:
+			var army: String = String(p.get("army", ""))
+			if army != "" and army != last_army: last_army = army; _army.add_child(Look.label(String(ARMY_NAME.get(army, army)), 12, Look.SOFT))
+		var b := _row(_army, p.label, "", func() -> void: bought.emit(p.id)); b.set_meta("cost", p.cost); b.get_meta("price").text = "%d" % int(p.cost)
 	_stage = Look.label("", 12, Look.GOLD); _base.add_child(_stage); stage_button = _row(_base, "", "", func() -> void: hand.rules.send({"k": "stage"}))
 	for kind: String in game.hello.tips:
 		var b := _row(_base, "", "", hand.build_mode.bind(kind)); b.icon = Look.icon(kind); b.toggle_mode = true; b.tooltip_text = game.hello.tips[kind]; b.gui_input.connect(_drag.bind(kind, b)); build_buttons[kind] = b
@@ -39,6 +55,7 @@ func _row(to: Control, title: String, note: String, call: Callable) -> Button:
 
 func show_tab(name_: String) -> void:
 	_now = name_; _army.visible = name_ == "army"; _base.visible = name_ == "base"
+	if _scroll: _scroll.visible = name_ == "army"
 	for t: String in tabs: tabs[t].set_pressed_no_signal(t == name_)
 
 ## A building may also be dragged from the panel onto the ground.
@@ -63,5 +80,10 @@ func update(p: Dictionary) -> void:
 	for i in 2:
 		var b := air_buttons[i]; b.visible = i < p.air.size()
 		if b.visible: Look.say(b, Look.plain(p.air[i].text)); b.disabled = p.air[i].off; b.set_pressed_no_signal(hand.mode == ["airstrike", "airstrike2"][i])
+	if _scroll and _scroll.visible:
+		var list_h: float = _army.get_combined_minimum_size().y
+		var other_h: float = get_combined_minimum_size().y - _scroll.get_combined_minimum_size().y
+		var want: float = minf(list_h, maxf(160.0, get_viewport_rect().size.y - other_h - 24.0))
+		if absf(_scroll.custom_minimum_size.y - want) > 1.0: _scroll.custom_minimum_size.y = want
 	if size.y != get_combined_minimum_size().y: reset_size()
 	Look.say(recon_button, "Dron rozpoznawczy (%d)  K" % int(p.recon)); recon_button.disabled = p.recon <= 0; recon_button.set_pressed_no_signal(hand.mode == "reconMission"); rally_button.set_pressed_no_signal(hand.mode == "rally")

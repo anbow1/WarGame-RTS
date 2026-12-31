@@ -66,7 +66,12 @@ func _ready() -> void:
 
 # start=player,enemy,number of the map,kind of battle,weather
 func _asked(s: PackedStringArray) -> Dictionary:
-	return {"k": "start", "player": s[0], "enemy": s[1], "seed": int(s[2]), "difficulty": 1.0, "bases": not _args.has("nobases"), "kind": s[3] if s.size() > 3 else "meeting", "weather": s[4] if s.size() > 4 else "fair"}
+	var pl: PackedStringArray = Menu.split_side(s[0])
+	var en: PackedStringArray = Menu.split_side(s[1])
+	var cmd: Dictionary = {"k": "start", "player": pl[0], "enemy": en[0], "seed": int(s[2]), "difficulty": 1.0, "bases": not _args.has("nobases"), "kind": s[3] if s.size() > 3 else "meeting", "weather": s[4] if s.size() > 4 else "fair"}
+	var ally: String = en[1] if pl[0] == "ru" else pl[1]
+	if ally != "": cmd["ally"] = ally
+	return cmd
 
 func _begin(command: Dictionary) -> void:
 	if command.k == "measure": measure = Measure.new(); command = _asked(["pl", "ru", "42", "meeting", "storm"])
@@ -92,7 +97,7 @@ func _build(header: Dictionary, data: PackedByteArray) -> void:
 	weather = Weather.new(); add_child(weather); weather.setup(hello.weathers, start.weather); land = Land.new(); add_child(land); land.build(header, data)
 	effects = Effects.new(); units = Units.new(); effects.battle = battle; effects.land = land; land.village.battle = battle; land.village.damage.effects = effects; effects.units = units
 	traces = Marks.new(); traces.land = land; traces.battle = battle; add_child(traces); traces.build(); effects.marks = traces
-	units.battle = battle; units.land = land; units.effects = effects; units.west = start.factions[0]
+	units.battle = battle; units.land = land; units.effects = effects; units.west = start.factions[0]; units.ally = String(start.get("ally", ""))
 	add_child(effects); add_child(units); units.build(hello.clips)
 	sounds = Sounds.new(); add_child(sounds); sounds.setup(hello.sounds, _args.has("shot")); sounds.rules = rules
 	camera = RtsCamera.new(); camera.land = land; if start.area != null: camera.area = Rect2(start.area.x0, start.area.z0, start.area.x1 - start.area.x0, start.area.z1 - start.area.z0); land.show_area(camera.area)

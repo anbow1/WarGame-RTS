@@ -8,9 +8,10 @@ import { campaignAiDifficulty } from '../campaign/missionUi';
 import { factionOnSide } from '../campaign/roles';
 import type { MissionStart } from '../campaign/screens';
 import type { CampaignDifficulty, CampaignSave, MissionDef } from '../campaign/types';
-import { type Faction, type Side, START_FORCE } from '../config';
+import { type Faction, type Side } from '../config';
 import type { GameMap } from '../map/gameMap';
 import { AiCommander } from './ai';
+import { allyOf, resolveAlly, startForceOf } from './armies';
 import { setupBases } from './base';
 import type { SaveMeta } from './save';
 import { type BattleKind, isDefender, setupSiege, SIEGE } from './siege';
@@ -30,6 +31,8 @@ export interface SkirmishStart {
   side: Side;
   /** the western army and the eastern one */
   factions: [Faction, Faction];
+  /** optional second western army on side 0 */
+  ally?: Faction;
   difficulty: number;
   kind: BattleKind;
   bases: boolean;
@@ -39,9 +42,10 @@ export interface SkirmishStart {
 export function skirmish(map: GameMap, s: SkirmishStart): Fight {
   const foe = (1 - s.side) as Side;
   const sim = new Sim(map, s.seed * 31 + 7, s.factions);
+  sim.ally = resolveAlly(s.factions[0], s.ally);
   sim.playerSide = s.side;
   if (s.kind === 'meeting') {
-    for (const side of [0, 1] as Side[]) START_FORCE[s.factions[side]].forEach((pkg, i) => sim.spawnPackage(pkg, side, i, Math.floor(i / 2) * 100));
+    for (const side of [0, 1] as Side[]) startForceOf(sim, side).forEach((pkg, i) => sim.spawnPackage(pkg, side, i, Math.floor(i / 2) * 100));
   } else setupSiege(sim, s.kind === 'attack' ? s.side : foe, s.kind === 'attack' ? 0 : SIEGE.prepS);
   if (s.bases) setupBases(sim);
   const ai = new AiCommander(foe, s.difficulty);
@@ -94,8 +98,9 @@ export function openingView(sim: Sim, side: Side): OpeningView {
 export function saveMeta(sim: Sim, side: Side, seed: number, difficulty: number, level: CampaignDifficulty, def: MissionDef | undefined, camera: SaveMeta['camera'], savedAt: number): SaveMeta {
   const m = sim.mission;
   const limit = def?.fail.timeLimit;
+  const ally = allyOf(sim, 0);
   return {
-    seed, side, factions: sim.factions as SaveMeta['factions'], difficulty, savedAt, camera,
+    seed, side, factions: sim.factions as SaveMeta['factions'], ...(ally ? { ally } : {}), difficulty, savedAt, camera,
     ...(m ? { mission: { id: m.defId, faction: m.playerFaction, difficulty: level, ...(m.campaign ? { campaign: true } : {}), ...(limit !== undefined ? { timeLimit: limit } : {}) } } : {}),
   };
 }

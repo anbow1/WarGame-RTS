@@ -96,3 +96,67 @@
 | 2025 | pl/ru | 4 | pl | 21 | 29:29 |
 | 2025 | pl/ru | 5 | pl | 21 | 35:24 |
 | 2025 | pl/ru | 6 | pl | 19 | 33:24 |
+
+## Polska i NATO razem (2026-12-31)
+
+- Strona zachodnia z polem `ally` (zapis `pl+nato` albo `nato+pl`), wspólne siły startowe `ALLIED_START`. Cel: od 40 do 65% wygranych.
+
+| Zestaw | Wygrywa Polska i NATO |
+| --- | ---: |
+| Z bazami, mapy 101-124, ziarno 11 | 11 z 24 (46%) |
+| Bez baz, mapy 101-124, ziarno 11 | 11 z 24 (46%) |
+| Stare mapy 2025, 42, 7, 11, ziarna 1-3, z bazami i bez | 18 z 24 (75%) |
+
+- Dla porównania jedna armia po tej samej stronie tych samych map 101-124, z bazami: 14 z 24. Różnica mieści się w przypadku.
+- Stare cztery mapy sprzyjają zachodniej stronie (wnioski wyżej), więc liczy się wynik z map 101-124. Równowagi nie trzeba było stroić.
+
+| Mapa | Zachód | Bazy | Wygrał | Czas (min) | Jednostki na końcu |
+| --- | --- | --- | --- | ---: | ---: |
+| 101 | pl+nato | tak | ru | 21 | 18:42 |
+| 102 | nato+pl | tak | nato+pl | 20 | 36:18 |
+| 103 | pl+nato | tak | pl+nato | 18 | 27:14 |
+| 104 | nato+pl | tak | nato+pl | 21 | 29:22 |
+| 105 | pl+nato | tak | ru | 20 | 24:40 |
+| 106 | nato+pl | tak | nato+pl | 18 | 27:23 |
+| 107 | pl+nato | tak | ru | 18 | 23:26 |
+| 108 | nato+pl | tak | ru | 19 | 15:37 |
+| 109 | pl+nato | tak | pl+nato | 19 | 26:27 |
+| 110 | nato+pl | tak | ru | 22 | 21:46 |
+| 111 | pl+nato | tak | pl+nato | 24 | 25:47 |
+| 112 | nato+pl | tak | nato+pl | 20 | 35:23 |
+| 113 | pl+nato | tak | ru | 24 | 36:24 |
+| 114 | nato+pl | tak | ru | 21 | 29:32 |
+| 115 | pl+nato | tak | pl+nato | 19 | 21:41 |
+| 116 | nato+pl | tak | nato+pl | 20 | 22:24 |
+| 117 | pl+nato | tak | ru | 24 | 31:28 |
+| 118 | nato+pl | tak | ru | 27 | 46:22 |
+| 119 | pl+nato | tak | pl+nato | 22 | 35:32 |
+| 120 | nato+pl | tak | ru | 25 | 34:25 |
+| 121 | pl+nato | tak | pl+nato | 20 | 34:21 |
+| 122 | nato+pl | tak | ru | 20 | 20:39 |
+| 123 | pl+nato | tak | ru | 18 | 18:32 |
+| 124 | nato+pl | tak | ru | 17 | 23:31 |
+| 101 | pl+nato | nie | pl+nato | 19 | 29:29 |
+| 102 | nato+pl | nie | ru | 20 | 20:26 |
+| 103 | pl+nato | nie | pl+nato | 18 | 31:18 |
+| 104 | nato+pl | nie | nato+pl | 24 | 30:20 |
+| 105 | pl+nato | nie | ru | 21 | 19:33 |
+| 106 | nato+pl | nie | nato+pl | 17 | 23:23 |
+| 107 | pl+nato | nie | ru | 20 | 20:29 |
+| 108 | nato+pl | nie | ru | 20 | 24:21 |
+| 109 | pl+nato | nie | ru | 23 | 28:24 |
+| 110 | nato+pl | nie | nato+pl | 20 | 23:31 |
+| 111 | pl+nato | nie | pl+nato | 24 | 20:37 |
+| 112 | nato+pl | nie | ru | 21 | 27:23 |
+| 113 | pl+nato | nie | pl+nato | 21 | 21:24 |
+| 114 | nato+pl | nie | ru | 20 | 22:36 |
+| 115 | pl+nato | nie | ru | 22 | 30:29 |
+| 116 | nato+pl | nie | ru | 22 | 17:31 |
+| 117 | pl+nato | nie | pl+nato | 22 | 37:15 |
+| 118 | nato+pl | nie | nato+pl | 25 | 35:23 |
+| 119 | pl+nato | nie | ru | 23 | 21:25 |
+| 120 | nato+pl | nie | ru | 24 | 21:32 |
+| 121 | pl+nato | nie | pl+nato | 19 | 33:13 |
+| 122 | nato+pl | nie | nato+pl | 19 | 26:23 |
+| 123 | pl+nato | nie | ru | 16 | 22:25 |
+| 124 | nato+pl | nie | ru | 17 | 26:31 |

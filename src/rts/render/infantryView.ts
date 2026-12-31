@@ -4,6 +4,7 @@
 // facing; what he does comes from squadMen.ts. Men outside the camera frustum are skipped.
 
 import * as THREE from 'three';
+import { armyOf } from '../sim/armies';
 import type { Sim } from '../sim/sim';
 import type { Unit } from '../sim/unit';
 import { type ClipName, pickInfantryMesh } from './infantryAnim';
@@ -171,7 +172,7 @@ export class InfantryView {
       this.states.delete(u.id);
       return;
     }
-    const model = infantryModel(sim.factions[u.side]);
+    const model = infantryModel(armyOf(sim, u.side, u.key));
     if (!model) return;
     const x = u.prevX + (u.x - u.prevX) * alpha;
     const z = u.prevZ + (u.z - u.prevZ) * alpha;

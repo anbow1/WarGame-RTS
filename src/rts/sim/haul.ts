@@ -4,6 +4,7 @@
 // in is points lost, and the next one takes a while. The trucks are nobody's to command.
 
 import { BASE, type Side, type UnitKey } from '../config';
+import { allyOf } from './armies';
 import type { DepotState } from './depots';
 import { orderMove } from './orders';
 import type { Sim } from './sim';
@@ -27,11 +28,20 @@ function entryFor(sim: Sim, d: DepotState): Sim['map']['entries'][number] {
   return sim.map.entries.filter((e) => e.side === d.side).reduce((a, b) => (far(b) < far(a) ? b : a));
 }
 
+function truckFor(sim: Sim, d: DepotState): UnitKey {
+  const main = sim.factions[d.side];
+  const ally = allyOf(sim, d.side);
+  if (!ally) return TRUCKS[main];
+  // index among this side's haul buildings stays fixed even if one is destroyed or reloaded
+  const idx = sim.depots.filter((k) => k.side === d.side && (k.kind === 'supply' || k.kind === 'outpost')).indexOf(d);
+  return TRUCKS[idx % 2 === 0 ? main : ally];
+}
+
 function setOut(sim: Sim, d: DepotState): void {
   const at = sim.map.alongEntryRoad(entryFor(sim, d), BASE.haul.startM);
   // the road must be clear there
   if (sim.unitList.some((u) => u.onMap && !u.isAir && Math.hypot(u.x - at.x, u.z - at.z) < 18)) return;
-  const u = sim.spawn(TRUCKS[sim.factions[d.side]], d.side, at.x, at.z, at.heading);
+  const u = sim.spawn(truckFor(sim, d), d.side, at.x, at.z, at.heading);
   u.aiControlled = true;
   u.supplyLeft = 0;
   u.haul = { to: d.id, points: d.due ?? 0, back: false, since: sim.time, unloadUntil: 0 };

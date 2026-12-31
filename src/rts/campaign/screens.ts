@@ -2,7 +2,8 @@
 // missions and the end of a battle. Plain data without any drawing, so that the browser (main.ts) and the
 // Godot version (most/office.ts) show the same.
 
-import { type Faction, FACTION_NAME, type Side, SPEC } from '../config';
+import { type Faction, type Side, SPEC } from '../config';
+import { sideName } from '../sim/armies';
 import { rankOf } from '../sim/experience';
 import type { SaveData } from '../sim/save';
 import type { Sim } from '../sim/sim';
@@ -270,7 +271,7 @@ export function skirmishEnd(sim: Sim, side: Side): BattleEnd {
 export function describeSave(d: SaveData): string {
   const min = `${Math.floor(Math.floor(Number(d.sim.time)) / 60)} min`;
   const when = new Date(d.meta.savedAt).toLocaleString('pl-PL', { dateStyle: 'short', timeStyle: 'short' });
-  const own = FACTION_NAME[d.meta.factions[d.meta.side] as Faction];
+  const own = sideName(d.meta.factions[d.meta.side] as Faction, d.meta.side === 0 && !d.meta.mission ? d.meta.ally : null);
   const m = d.meta.mission;
   if (m) return `${missionById(m.id)?.title ?? m.id} (${own}), ${min} — zapisano ${when}`;
   return `${own}, ${min} bitwy — zapisano ${when}`;

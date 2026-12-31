@@ -12,6 +12,7 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #hud, #hud * { touch-action: none; }
 #topbar { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; background: rgba(16, 20, 15, 0.86); border: 1px solid #3c4636; border-radius: 4px; padding: 5px 12px; }
 .vp { display: flex; align-items: center; gap: 8px; min-width: 250px; }
+.vp span { white-space: nowrap; }
 .vp.enemy { justify-content: flex-end; }
 .bar { width: 160px; height: 9px; background: #222820; border: 1px solid #444; position: relative; }
 .bar i { position: absolute; top: 0; bottom: 0; left: 0; background: #5ab4ff; }
@@ -67,6 +68,8 @@ kbd { font: 10px monospace; opacity: 0.6; margin-left: 3px; }
 #shop .shop-head { position: sticky; top: 0; z-index: 1; margin: 0 -8px; padding: 6px 8px 1px; background: #141912; }
 #shop.collapsed #shop-tabs { display: none !important; }
 #shop h3 { margin: 4px 0 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #b8c4a4; }
+#shop-list h4 { margin: 8px 0 4px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #b8c4a4; border-bottom: 1px solid #3c4636; padding-bottom: 2px; }
+#shop-list h4:first-child { margin-top: 2px; }
 #shop-list button { display: flex; justify-content: space-between; width: 100%; margin-bottom: 4px; text-align: left; }
 #shop-list b { color: #ffe38a; }
 #base-panel h3 small { color: #ffe38a; letter-spacing: 0; text-transform: none; font-weight: 400; }

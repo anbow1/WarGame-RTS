@@ -9,6 +9,7 @@ signal asks(command: Dictionary)
 
 const KIND := [["Bitwa spotkaniowa", "meeting"], ["Obrona", "defend"], ["Natarcie", "attack"]]
 const WEST := [["Polska", "pl"], ["NATO", "nato"]]
+const WEST_SKIRMISH := [["Polska", "pl"], ["NATO", "nato"], ["Polska i NATO", "pl+nato"]]
 const PAGES := [["west", "Kampania zachodnia"], ["east", "Kampania rosyjska"], ["skirmish", "Potyczka"], ["settings", "Ustawienia"]]
 var pick := {}
 ## what each kind of battle is about, and the weathers, from the rules
@@ -108,7 +109,7 @@ func _fresh() -> void:
 func _skirmish_page() -> void:
 	_place.add_child(Look.label("Potyczka", 24)); _place.add_child(Look.label("Pole walki 8 na 8 km, za każdym razem inne", 15, Look.SOFT))
 	_choice("kind", "Rodzaj bitwy", KIND); _about = Screens.text("", 13, Look.SOFT); _about.custom_minimum_size = Vector2(400, 40); _place.add_child(_about)
-	_choice("side", "Strona", [["Polska", "pl"], ["NATO", "nato"], ["Rosja", "ru"]]); _choice("enemy", "Przeciwnik", WEST); _choice("difficulty", "Trudność", [["łatwy", 0.75], ["normalny", 1.0], ["trudny", 1.35]], 1)
+	_choice("side", "Strona", [["Polska", "pl"], ["NATO", "nato"], ["Polska i NATO", "pl+nato"], ["Rosja", "ru"]]); _choice("enemy", "Przeciwnik", WEST_SKIRMISH); _choice("difficulty", "Trudność", [["łatwy", 0.75], ["normalny", 1.0], ["trudny", 1.35]], 1)
 	_choice("weather", "Pogoda", weathers.map(func(w: Dictionary) -> Array: return [w.name, w.id]), 1); _sky = Screens.text("", 13, Look.SOFT); _place.add_child(_sky)
 	_seed = SpinBox.new(); _seed.min_value = 1; _seed.max_value = 99999; _seed.value = randi_range(1, 9999); _row("Numer mapy", _seed); _seed.tooltip_text = "Ten sam numer to zawsze ta sama mapa"
 	_bases = CheckBox.new(); _bases.button_pressed = bool(Settings.menu.get("bases", true)); _bases.focus_mode = Control.FOCUS_NONE; _row("Bazy do rozbudowy", _bases); _bases.toggled.connect(func(_on: bool) -> void: _changed()); var b := _big(_place, "Zacznij bitwę", go); b.alignment = HORIZONTAL_ALIGNMENT_CENTER; _changed()
@@ -132,9 +133,19 @@ func _changed() -> void:
 	for w: Dictionary in weathers: if w.id == value("weather"): Look.say(_sky, w.hint); _sky.visible = w.hint != ""
 	Settings.menu.bases = _bases.button_pressed; Settings.write()
 
+## Splits a skirmish choice like "pl+nato" into [main, ally]; ally is empty without a coalition.
+static func split_side(choice: String) -> PackedStringArray:
+	var p: PackedStringArray = choice.split("+", false, 1)
+	return PackedStringArray([p[0] if not p.is_empty() else choice, p[1] if p.size() > 1 else ""])
+
 func go() -> void:
-	_changed(); var side: String = value("side")
-	begin({"k": "start", "player": side, "enemy": value("enemy") if side == "ru" else "ru", "seed": int(_seed.value), "difficulty": value("difficulty"), "bases": _bases.button_pressed, "kind": value("kind"), "weather": value("weather")})
+	_changed()
+	var pl: PackedStringArray = split_side(String(value("side")))
+	var en: PackedStringArray = split_side(String(value("enemy"))) if pl[0] == "ru" else PackedStringArray(["ru", ""])
+	var cmd: Dictionary = {"k": "start", "player": pl[0], "enemy": en[0], "seed": int(_seed.value), "difficulty": value("difficulty"), "bases": _bases.button_pressed, "kind": value("kind"), "weather": value("weather")}
+	var ally: String = en[1] if pl[0] == "ru" else pl[1]
+	if ally != "": cmd["ally"] = ally
+	begin(cmd)
 
 ## The map is on its way: nothing more can be pressed.
 func begin(command: Dictionary) -> void: _clear(); say("Przygotowuję pole walki…"); chosen.emit(command)

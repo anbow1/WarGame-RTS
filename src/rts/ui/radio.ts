@@ -1,7 +1,8 @@
 // Radio reports of the player's units: contacts, losses, fire, ammunition. They are read from the
 // battle and shown and heard only by the player; nothing here changes the battle itself.
 
-import type { Side, UnitClass } from '../config';
+import type { Faction, Side, UnitClass } from '../config';
+import { armyOf } from '../sim/armies';
 import { usesFuel } from '../sim/fuel';
 import type { Sim, SimEvent } from '../sim/sim';
 import type { Unit } from '../sim/unit';
@@ -18,6 +19,8 @@ export interface RadioReport {
   speech: string;
   x: number;
   z: number;
+  /** army of the speaking unit; omitted when no unit speaks */
+  army?: Faction;
 }
 
 interface Pending extends RadioReport {
@@ -133,10 +136,10 @@ export class RadioNet {
     return r!;
   }
 
-  private push(now: number, kind: RadioKind, speaker: string, text: string, x: number, z: number): void {
+  private push(now: number, kind: RadioKind, speaker: string, text: string, x: number, z: number, army?: Faction): void {
     if (now < (this.quietUntil.get(kind) ?? -1)) return;
     this.quietUntil.set(kind, now + (COOLDOWN[kind] ?? 5));
-    this.queue.push({ kind, text: `${speaker}: ${text}`, speech: text, x, z, rank: RANK[kind] ?? 1, at: now });
+    this.queue.push({ kind, text: `${speaker}: ${text}`, speech: text, x, z, ...(army ? { army } : {}), rank: RANK[kind] ?? 1, at: now });
     if (this.queue.length > 6) this.queue.shift();
   }
 
@@ -162,7 +165,7 @@ export class RadioNet {
       };
       this.watch.set(u.id, is);
       if (!this.started || !was) continue;
-      const say = (kind: RadioKind, text: string): void => this.push(now, kind, u.spec.short, text, u.x, u.z);
+      const say = (kind: RadioKind, text: string): void => this.push(now, kind, u.spec.short, text, u.x, u.z, armyOf(sim, u.side, u.key));
       if (is.immobile && !was.immobile) say('immobile', 'dostaliśmy, nie możemy jechać');
       else if (is.weak && !was.weak) say('casualties', 'mamy duże straty, potrzebujemy wsparcia');
       else if (is.ammoLow && !was.ammoLow) say('ammo', 'kończy się amunicja');
@@ -191,7 +194,7 @@ export class RadioNet {
     const d = own ? Math.hypot(own.x - x, own.z - z) : Infinity;
     const close = own && d < 3500;
     const place = near ? `rejon ${near.site.name}` : close ? `${compass(x - own.x, z - own.z)}, ${distanceText(d)}` : '';
-    this.push(now, kind, close ? own.spec.short : 'Rozpoznanie', `kontakt! ${describeUnits(group.map((u) => u.spec.cls))}${place ? `, ${place}` : ''}`, x, z);
+    this.push(now, kind, close ? own.spec.short : 'Rozpoznanie', `kontakt! ${describeUnits(group.map((u) => u.spec.cls))}${place ? `, ${place}` : ''}`, x, z, close ? armyOf(sim, own.side, own.key) : undefined);
   }
 
   private nearest(sim: Sim, x: number, z: number): Unit | null {
@@ -213,7 +216,7 @@ export class RadioNet {
       if (e.t === 'death') this.readDeath(sim, now, e);
       else if (e.t === 'impact' && e.size > 1.6 && now >= (this.quietUntil.get('artillery') ?? -1)) {
         const u = this.nearest(sim, e.x, e.z);
-        if (u && !u.isAir && Math.hypot(u.x - e.x, u.z - e.z) < 120) this.push(now, 'artillery', u.spec.short, 'ostrzał artyleryjski!', u.x, u.z);
+        if (u && !u.isAir && Math.hypot(u.x - e.x, u.z - e.z) < 120) this.push(now, 'artillery', u.spec.short, 'ostrzał artyleryjski!', u.x, u.z, armyOf(sim, u.side, u.key));
       } else if (e.t === 'message' && e.side === this.side) {
         const kind = messageKind(e.text);
         // the text is already in the message list: this one is only heard
@@ -229,7 +232,8 @@ export class RadioNet {
     if (!u || u.side === this.side || !u.visibleTo[this.side]) return;
     const own = this.nearest(sim, e.x, e.z);
     if (!own) return;
-    this.push(now, 'kill', Math.hypot(own.x - e.x, own.z - e.z) < 3500 ? own.spec.short : 'Rozpoznanie', `cel zniszczony, ${NOUN[u.spec.cls][0]}`, e.x, e.z);
+    const close = Math.hypot(own.x - e.x, own.z - e.z) < 3500;
+    this.push(now, 'kill', close ? own.spec.short : 'Rozpoznanie', `cel zniszczony, ${NOUN[u.spec.cls][0]}`, e.x, e.z, close ? armyOf(sim, own.side, own.key) : undefined);
   }
 }
 

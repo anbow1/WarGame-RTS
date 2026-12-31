@@ -2,7 +2,7 @@
 // groups, sends groups and motorised infantry at the objectives that matter most, halts groups to
 // fight when they make contact, and uses its helicopters and air support on what it can see.
 
-import { AIRSTRIKE, DRONE, isIndirectWeapon, MAP_HALF_M, type Package, packagesFor, type Side, SPEC } from '../config';
+import { AIRSTRIKE, DRONE, isIndirectWeapon, MAP_HALF_M, type Package, type Side, SPEC } from '../config';
 import { airstrikeReadyIn, callAirstrike } from './air';
 import { BaseBuilder } from './aiBase';
 import { BaseGuard, type GuardState } from './aiGuard';
@@ -10,6 +10,7 @@ import { Raids, type RaidsState } from './aiRaid';
 import { type AssaultState, SiegeAssault } from './aiSiege';
 import { canReach, Tactics, type TacticsState } from './aiTactics';
 import { Specialists, type SpecialState } from './aiSpecial';
+import { packagesOf } from './armies';
 import { buyPackage } from './battle';
 import { callReconMission, launchFpvDrone, launchReconDrone } from './drones';
 import { buildingCapacity, canGarrison, garrisonWindow } from './garrison';
@@ -476,12 +477,13 @@ export class AiCommander {
   }
 
   private buy(sim: Sim): void {
-    const pkgs = packagesFor(sim.factions[this.side]).filter((p) => !p.special);
+    const pkgs = packagesOf(sim, this.side).filter((p) => !p.special);
     const units = this.own(sim);
     // an attack far from home lives on its supply trucks
     if (isAttacker(sim, this.side) && sim.time > sim.siege!.startsAt + 120) {
-      const truck = pkgs.find((p) => kindOf(p) === 'supply');
+      const trucks = pkgs.filter((p) => kindOf(p) === 'supply');
       const have = units.filter((u) => u.spec.cls === 'supply').length + sim.sides[this.side].queue.filter((q) => kindOf(q.pkg) === 'supply').length;
+      const truck = trucks[have % Math.max(1, trucks.length)];
       if (truck && have < SIEGE_SUPPLY) {
         buyPackage(sim, this.side, truck);
         return;

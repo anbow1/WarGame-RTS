@@ -40,8 +40,12 @@ var land: Land
 var full := 200.0
 var armies: Array[Army] = []
 var squads := {}
+var _ally := ""
 
-func build(west: String, clips: Array) -> void: armies = [_army("inf_us" if west == "nato" else "inf_pl", clips), _army("inf_ru", clips)]
+func build(west: String, clips: Array, ally := "") -> void:
+	_ally = ally if (ally == "pl" or ally == "nato") and ally != west else ""
+	armies = [_army("inf_us" if west == "nato" else "inf_pl", clips), _army("inf_ru", clips)]
+	if _ally != "": armies.append(_army("inf_us" if _ally == "nato" else "inf_pl", clips))
 
 func _army(file: String, clips: Array) -> Army:
 	var a := Army.new(); var g: Node3D = (load("res://people/%s.glb" % PEOPLE[file]) as PackedScene).instantiate(); add_child(g)
@@ -112,7 +116,9 @@ func update(dt: float, eye: Camera3D) -> void:
 	for id: int in squads.keys(): if not battle.has_unit(id): squads.erase(id)
 
 func _squad(id: int, p: Vector3, level: int, dt: float) -> void:
-	var card: Dictionary = battle.cards[id]; var a := armies[int(card.side)]; var view := battle.squad(id)
+	var card: Dictionary = battle.cards[id]
+	var a: Army = armies[2] if _ally != "" and armies.size() > 2 and int(card.side) == 0 and String(card.get("army", "")) == _ally else armies[int(card.side)]
+	var view := battle.squad(id)
 	var now: PackedFloat32Array = view[0]; var o: int = view[1]; var was: PackedFloat32Array = view[2]; var w: int = view[3]; var k: float = view[4]
 	if not squads.has(id): squads[id] = []
 	var men: Array = squads[id]; var ground := land.height(p.x, p.z); var lift := p.y - ground if p.y > ground + 0.8 else 0.0

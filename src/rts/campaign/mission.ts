@@ -1,7 +1,8 @@
 // Campaign mission runtime: force spawning, objective tracking, win/loss rules and save state.
 
-import { BRIDGE, EDGE_MARGIN_M, FIELD, MAP_HALF_M, MISSION_JETS, type MissionJetId, PACKAGES, packagesFor, type Package, type Side, SPEC, type UnitKey, WATER_LEVEL_M } from '../config';
+import { BRIDGE, EDGE_MARGIN_M, FIELD, MAP_HALF_M, MISSION_JETS, type MissionJetId, PACKAGES, type Package, type Side, SPEC, type UnitKey, WATER_LEVEL_M } from '../config';
 import { spawnAirstrike } from '../sim/air';
+import { packagesOf } from '../sim/armies';
 import { type BridgeSimState, initDestructibleBridges } from '../sim/bridges';
 import { isEngaging } from '../sim/combat';
 import { launchLancetDrone, launchOffmapFpvDrone } from '../sim/drones';
@@ -1192,9 +1193,9 @@ export function setupMission(
 
 /** Allowed shop packages for `side` in a mission (filtered by player roles), or all faction packages. */
 export function missionPackages(sim: Sim, side: Side): Package[] {
-  if (!sim.mission) return packagesFor(sim.factions[side]);
+  if (!sim.mission) return packagesOf(sim, side);
   const def = missionById(sim.mission.defId);
-  if (!def || side !== def.playerSide) return packagesFor(sim.factions[side]);
+  if (!def || side !== def.playerSide) return packagesOf(sim, side);
   const faction = factionOnSide(side, sim.mission.playerFaction);
   const out: Package[] = [];
   for (const role of def.player.roles) {

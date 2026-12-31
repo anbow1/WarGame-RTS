@@ -36,6 +36,14 @@ func _run() -> void:
 	check("battle starts", await until(func() -> bool: return g.battle.ready_to_draw() and g.camera != null, 30))
 	if bad: quit(1); return
 	for i in 20: await process_frame
+	if g.start.has("ally"):
+		check("three soldier armies for coalition", g.units.men.armies.size() == 3)
+		var heads: Array[String] = []
+		for c: Node in g.hud.shop._army.get_children():
+			if c is Label:
+				var l: Label = c as Label
+				if l.visible: heads.append(l.text)
+		check("shop shows both army headings", heads.has("Polska") and heads.has("NATO"))
 	check("no enemy is seen across the map", g.battle.unit_ids().all(func(q: int) -> bool: return g.battle.is_mine(q, g.side)))
 	for q: int in g.battle.unit_ids(): if not g.battle.is_mine(q, g.side): print("      ", g.battle.cards[q].name, " ", g.battle.unit_pos(q), " t=", g.battle.clock)
 	var mine: Array = g.battle.unit_ids().filter(func(id: int) -> bool: return g.battle.is_mine(id, g.side) and g.battle.cards[id].cls != "infantry")

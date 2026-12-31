@@ -45,18 +45,18 @@ export class RadioSound {
     speechSynthesis.speak(u);
   }
 
-  ack(kind: RadioKind, speech: string): void {
+  ack(kind: RadioKind, speech: string, army?: Faction): void {
     const now = performance.now() / 1000;
     if (now - this.ackAt < ACK_GAP_S) return;
     this.ackAt = now;
-    this.play(kind, speech, 0.6);
+    this.play(kind, speech, 0.6, army);
   }
 
-  report(kind: RadioKind, speech: string): void {
-    this.play(kind, speech, 1);
+  report(kind: RadioKind, speech: string, army?: Faction): void {
+    this.play(kind, speech, 1, army);
   }
 
-  private play(kind: RadioKind, speech: string, loud: number): void {
+  private play(kind: RadioKind, speech: string, loud: number, army?: Faction): void {
     if (this.mode === 'off' || this.mode === 'text' || this.volume === 0) return;
     const out = this.sound.output;
     if (!out || out.ctx.state !== 'running') return;
@@ -64,7 +64,7 @@ export class RadioSound {
     const t = Math.max(ctx.currentTime + 0.02, this.busyUntil);
     // several at once: only the first is heard
     if (t > ctx.currentTime + 0.6) return;
-    const clips = RADIO_CLIPS[this.faction]?.[kind]?.map((n) => this.sound.recording(n)).filter((b) => b !== undefined) ?? [];
+    const clips = RADIO_CLIPS[army ?? this.faction]?.[kind]?.map((n) => this.sound.recording(n)).filter((b) => b !== undefined) ?? [];
     const clip = clips.length > 0 ? clips[Math.floor(Math.random() * clips.length)]! : null;
     const voice = !clip && this.mode === 'voice' ? polishVoice() : null;
     const dur = clip ? clip.duration + 0.12 : voice ? 0.6 + speech.length * 0.062 : loud < 1 ? 0.18 : 0.5;

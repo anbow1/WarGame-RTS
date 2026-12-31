@@ -69,8 +69,9 @@ jobs:
 
       - name: Play it with the mouse and keys (no window)
         run: |
-          t() { timeout 400 ~/godot/godot --headless --path godot --script "res://tests/$1" -- "${@:2}" 2>&1 | tee "$RUNNER_TEMP/$1.txt" | grep -E '^(ok|FAIL|ALL|SCRIPT)' || true; grep -q '^ALL GOOD' "$RUNNER_TEMP/$1.txt"; }
+          t() { local log="$RUNNER_TEMP/${1}-${2//[^a-zA-Z0-9._-]/_}.txt"; timeout 400 ~/godot/godot --headless --path godot --script "res://tests/$1" -- "${@:2}" 2>&1 | tee "$log" | grep -E '^(ok|FAIL|ALL|SCRIPT)' || true; grep -q '^ALL GOOD' "$log"; }
           t play.gd start=pl,ru,42
+          t play.gd start=pl+nato,ru,42
           t settings.gd haste=0.1 saves="$RUNNER_TEMP/s1"
           t campaign.gd part=single saves="$RUNNER_TEMP/s2"
           t crew.gd start=pl,ru,42 nobases only=tank saves="$RUNNER_TEMP/s3"

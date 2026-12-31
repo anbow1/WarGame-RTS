@@ -126,9 +126,11 @@ export interface View {
 export interface Begin {
   side: number;
   factions: [Faction, Faction];
+  /** Optional second western army fighting on side 0. */
+  ally?: Faction;
   weather: WeatherId;
   /** what the player can buy */
-  shop: { id: string; label: string; cost: number }[];
+  shop: { id: string; label: string; cost: number; army?: Faction }[];
   view: View;
   /** what is said at the start */
   news: string[];
@@ -180,6 +182,8 @@ export interface UnitCard {
   short: string;
   cls: string;
   side: number;
+  /** Optional army of an infantry squad when its side has an ally. */
+  army?: Faction;
   /** length, width, height (m) */
   size: [number, number, number];
   tracked: boolean;
@@ -329,6 +333,8 @@ export interface StartCommand {
   k: 'start';
   player: Faction;
   enemy: Faction;
+  /** Optional second western army fighting on side 0. */
+  ally?: Faction;
   seed: number;
   difficulty: number;
   /** only in the meeting battle: the other two have prepared positions */
