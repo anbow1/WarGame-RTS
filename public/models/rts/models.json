@@ -96,11 +96,6 @@
   "rotY": 180,
   "scale": 1
  },
- "cobra": {
-  "file": "heli_warden.glb",
-  "rotY": 180,
-  "scale": 1
- },
  "ka52": {
   "file": "heli_ka52.glb",
   "rotY": 0,
@@ -110,11 +105,6 @@
   "file": "heli_bulat.glb",
   "rotY": 180,
   "scale": 1
- },
- "hind": {
-  "file": "heli_hind.glb",
-  "rotY": 180,
-  "scale": 0.835
  },
  "fmtv": {
   "file": "truck_fmtv.glb",

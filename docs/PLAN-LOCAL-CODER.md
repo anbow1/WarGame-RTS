@@ -110,6 +110,7 @@ Na koniec: npx tsc --noEmit -p . oraz testy z zadania. Podaj wynik testów słow
 
 ### 7. Osobne modele Apache i Cobry (C + L)
 
+- **Zamknięte 31 grudnia 2026:** Apache ma własny model, a Cobry nie ma w grze; wpis `cobra` usunięty z `models.json`.
 - **Problem:** `ah64` i `cobra` mają ten sam plik `heli_warden.glb`.
 - **Zrób:** tak samo jak w zadaniu 6. Śmigłowiec potrzebuje osobnych węzłów wirnika głównego i ogonowego (`tools/blender/split_rotors.py`) oraz zgodnych miejsc na rakiety i działko.
 - **Dodatkowe testy:** `rts-air`, a w Godocie `godot/tests/crew.gd` z `only=heli`, bo śmigłowcem można latać osobiście.

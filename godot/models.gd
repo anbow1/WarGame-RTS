@@ -25,7 +25,7 @@ const PAINTED := {"aa_narew": Vector4(-3.6, 1.85, 0.14, 0.8), "aa_poprad": Vecto
 	"ifv_borsuk": Vector4(-1.0, 1.55, 0.14, 1.5), "mbt_k2": Vector4(-0.7, 1.3, 0.14, 1.8), "mlrs_homar": Vector4(-2.1, 1.6, 0.14, 0.95), "mortar_rak": Vector4(-1.5, 1.65, 0.14, 1.2),
 	"truck_jelcz": Vector4(-2.6, 1.6, 0.14, 1.15), "apc_stryker": NOWHERE, "mortar_stryker": NOWHERE, "mlrs_himars": NOWHERE}
 ## these came out paler than the rest
-const TONE := {"mbt_west": 0.86, "mbt_east": 0.88, "mbt_t72": 0.38, "ifv_west": 0.84, "ifv_east": 0.9, "heli_hind": 0.8, "truck_kamaz": 0.9}
+const TONE := {"mbt_west": 0.86, "mbt_east": 0.88, "mbt_t72": 0.38, "ifv_west": 0.84, "ifv_east": 0.9, "truck_kamaz": 0.9}
 
 static var _list := {}
 static var _sidecars := {}
