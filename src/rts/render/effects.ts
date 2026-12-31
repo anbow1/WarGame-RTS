@@ -14,6 +14,7 @@ import { smokeRadius } from '../sim/support';
 import { craterWidth, type Decals } from './decals';
 import { isRocketRound } from './rocketRound';
 import { HDR_OUTPUT } from './post';
+import { HEAT_UNIFORM, isHeatInstalled } from './heat';
 import { flareGlow, type LightPools } from './lightPools';
 import { weather } from './weather';
 import { flareHeight } from '../sim/weatherRules';
@@ -103,6 +104,7 @@ class Particles {
     g.setAttribute('prand', new THREE.InstancedBufferAttribute(this.rnd, 1));
     g.setAttribute('pbasey', new THREE.InstancedBufferAttribute(this.baseY, 1).setUsage(THREE.DynamicDrawUsage));
     g.instanceCount = 0;
+    const withHeat = isHeatInstalled();
     const mat = new THREE.ShaderMaterial({
       defines: { ADDITIVE: additive ? 1 : 0 },
       transparent: true,
@@ -146,9 +148,11 @@ class Particles {
           mv.xy += position.xy * psize * 0.5;
           gl_Position = projectionMatrix * mv;
         }`,
-      uniforms: { uLight: { value: weather().smokeLight }, uHdr: HDR_OUTPUT },
+      uniforms: withHeat
+        ? { uLight: { value: weather().smokeLight }, uHdr: HDR_OUTPUT, uHeat: HEAT_UNIFORM }
+        : { uLight: { value: weather().smokeLight }, uHdr: HDR_OUTPUT },
       fragmentShader: `
-        uniform float uLight; uniform float uHdr;
+        uniform float uLight; uniform float uHdr;${withHeat ? ' uniform vec4 uHeat;' : ''}
         varying vec4 vColor; varying vec2 vUv; varying float vRand; varying vec4 vGround;
         float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)) + vRand * 91.7) * 43758.5453); }
         float vnoise(vec2 p){
@@ -178,6 +182,16 @@ class Particles {
             float bottomFade = mix(1.0, smoothstep(-1.0, -0.42, vUv.y), smoothstep(4.0, 8.0, vGround.z) * smoothstep(0.2, 0.5, vGround.w) * nearGround);
             a *= mix(1.0, hFade * bottomFade, groundMask);
           #endif
+          ${withHeat ? `if (uHeat.x > 0.5) {
+            #if ADDITIVE
+              // white hot also through its own smoke; faint puffs stay faint, the last pass cuts at white
+              float hLum = max(vColor.r, max(vColor.g, vColor.b));
+              gl_FragColor = vec4(vec3(min(hLum, 1.0) * 1.6), vColor.a * a);
+            #else
+              gl_FragColor = vec4(vec3(0.20 + 0.05 * n), vColor.a * a);
+            #endif
+            return;
+          }` : ''}
           vec3 rgb = vColor.rgb;
           #if !ADDITIVE
             // lighter on top, darker underneath, slightly grey
@@ -382,7 +396,17 @@ export class Effects {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.linePos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('color', new THREE.BufferAttribute(this.lineCol, 3).setUsage(THREE.DynamicDrawUsage));
-    this.lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    const lineMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    if (isHeatInstalled()) {
+      lineMat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <fog_fragment>',
+          '#include <fog_fragment>\n  if (tkHeat.x > 0.5) gl_FragColor.rgb = vec3(clamp(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)) * 1.2, 0.0, 1.0));',
+        );
+      };
+      lineMat.customProgramCacheKey = () => 'tracer-heat';
+    }
+    this.lines = new THREE.LineSegments(g, lineMat);
     this.lines.frustumCulled = false;
     // fire and sparks glow through the smoke drawn before them
     this.fire.points.renderOrder = 1;

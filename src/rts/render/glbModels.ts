@@ -27,6 +27,7 @@
 
 import * as THREE from 'three';
 import { soak } from './wetLook';
+import { warmTree } from './heat';
 import { type GLTF, GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -635,15 +636,19 @@ export async function loadUnitModels(
         copy.userData.gain = entry.bright ?? k; // colour gain applied by normaliseMaterials (read by tools/paint/lineup.ts)
         if (jet !== undefined) {
           hideGear(copy);
+          warmTree(copy, 0.7);
           jetTemplates.set(jet, centreFlying(fitModel(copy, entry, entry.length ?? JET_LENGTH[key]!)));
         } else if (isF35Jet) {
           hideGear(copy);
+          warmTree(copy, 0.7);
           f35JetTemplate = centreFlying(fitModel(copy, entry, entry.length ?? JET_LENGTH.jet_f35!));
         } else if (droneKey !== undefined) {
+          warmTree(copy, 0.7);
           droneTemplates.set(droneKey, centreFlying(fitModel(copy, entry, entry.length ?? DRONE_LENGTH[droneKey])));
         } else if (depotKind !== undefined) {
           depotTemplates.set(depotKind, copy);
         } else {
+          warmTree(copy, 0.7);
           const fitted = fitModel(copy, entry, entry.length ?? lengthOf(key));
           templates.set(key, { root: fitted, entry, side });
         }
@@ -762,6 +767,8 @@ export function glbInstance(key: string): GlbInstance | null {
   const kinds = groups ? patchAnimMaterials(root, uni) : 0;
   const soil: Soil = { value: new THREE.Vector3(0.12, 0, weather().wet) };
   dress(root, t.entry.file, Boolean(t.side.anim?.tracks), soil);
+  // re-apply after cloneTrackMaterials/patchAnimMaterials/dress since Material.clone resets defines
+  warmTree(root, 0.7);
   const n = t.entry.nodes ?? {};
   const named = (name: string | undefined) => (name ? byName(root, name) : null);
   const gun = named(n.gun) ?? findNode(root, ['gun', 'barrel', 'cannon', 'lufa'], ['gunner']);

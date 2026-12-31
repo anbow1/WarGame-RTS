@@ -150,6 +150,8 @@ export class Controls {
   onOrderMark: ((kind: Marker['kind']) => void) | null = null;
   /** go and look at what the last radio report was about */
   onLastReport: (() => void) | null = null;
+  /** toggle thermal view (F9) */
+  onHeat: (() => void) | null = null;
   private readonly keys = new Set<string>();
   private readonly hotkeys = new Map<number, number[]>();
   private lastHotkey = { n: -1, time: 0 };
@@ -839,6 +841,7 @@ export class Controls {
       case 'KeyR': if (this.can('rearm')) this.rearm(); break;
       case 'KeyT': this.setMode('rally'); break;
       case 'Home': this.centreOnSelection(); break;
+      case 'F9': e.preventDefault(); this.onHeat?.(); break;
       case 'Backspace': e.preventDefault(); this.onLastReport?.(); break;
       case 'Space': e.preventDefault(); this.onPause(); break;
       case 'Equal': case 'NumpadAdd': this.cam.zoom(-2, null); break;

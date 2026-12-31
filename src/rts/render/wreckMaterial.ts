@@ -1,9 +1,11 @@
 // Burnt-out hulls: soot, rust where the paint burned off, and pale ash on the upper faces.
 
 import * as THREE from 'three';
+import { isHeatInstalled } from './heat';
 
 export function createWreckMaterial(): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+  const withHeat = isHeatInstalled();
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = `varying vec3 vWreckPos;\nvarying float vWreckUp;\n${shader.vertexShader}`.replace(
       '#include <fog_vertex>',
@@ -23,6 +25,9 @@ export function createWreckMaterial(): THREE.MeshStandardMaterial {
           mix(mix(wreckHash(i + vec3(0,0,1)), wreckHash(i + vec3(1,0,1)), f.x), mix(wreckHash(i + vec3(0,1,1)), wreckHash(i + vec3(1,1,1)), f.x), f.y), f.z);
       }
       ${shader.fragmentShader}`.replace(
+      '#include <clipping_planes_fragment>',
+      withHeat ? '#include <clipping_planes_fragment>\n      float tkWreckHeat = 0.0;' : '#include <clipping_planes_fragment>',
+    ).replace(
       '#include <map_fragment>',
       `#include <map_fragment>
       {
@@ -34,9 +39,15 @@ export function createWreckMaterial(): THREE.MeshStandardMaterial {
         vec3 ash = vec3(0.27, 0.255, 0.235) * (0.75 + 0.4 * fine);
         float r = smoothstep(0.42, 0.66, big * 0.6 + mid * 0.4);
         float a = smoothstep(0.35, 0.95, vWreckUp) * smoothstep(0.40, 0.72, mid * 0.55 + big * 0.25 + fine * 0.2);
-        diffuseColor.rgb = mix(mix(soot, rust, r * 0.85), ash, a * 0.7);
+        diffuseColor.rgb = mix(mix(soot, rust, r * 0.85), ash, a * 0.7);${withHeat ? '\n        tkWreckHeat = r;' : ''}
       }`,
     );
+    if (withHeat) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <fog_fragment>',
+        '#include <fog_fragment>\n      if (tkHeat.x > 0.5) gl_FragColor.rgb = vec3(0.30 + 0.15 * tkWreckHeat + 0.12 * max(normal.z, 0.0));',
+      );
+    }
   };
   m.customProgramCacheKey = () => 'wreck';
   return m;

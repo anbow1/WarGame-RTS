@@ -16,6 +16,7 @@ import { alphaCoveragePatch, FOLIAGE, lodWindowPatch, translucencyPatch, windPat
 import { broadleafGeometry, coniferGeometry, makeBarkTexture, makeLeafTexture, makeNeedleTexture } from './treeModels';
 import { bakeAtlas, impostorGeometry, type TreeKind } from './treeImpostor';
 import { addPatch, addThermalConst } from '../../render/shaderPatch';
+import { foliage } from './heat';
 import { SUN_DIR } from './scene';
 import { weather } from './weather';
 
@@ -131,6 +132,7 @@ export class ForestView {
       addPatch(crown, { key: 'rtsFoliageNormal', apply: (s) => s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);') });
       addThermalConst(crown, 0.05);
       addThermalConst(trunk, 0.07);
+      foliage(crown);
       return { crown, trunk, crownDepth, trunkDepth, win };
     };
     const win = (): THREE.IUniform<THREE.Vector4> => ({ value: new THREE.Vector4() });
@@ -162,6 +164,7 @@ export class ForestView {
     addPatch(this.farMat, translucencyPatch(0.35));
     addPatch(this.farMat, { key: 'rtsFoliageNormal', apply: (s) => s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);') });
     addThermalConst(this.farMat, 0.05);
+    foliage(this.farMat);
 
     this.treeCount = this.scatter(map);
     this.buildFar();

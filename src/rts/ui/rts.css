@@ -214,6 +214,9 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
 #btn-menu { position: fixed; top: 8px; right: 8px; font-size: 18px; line-height: 1; padding: 6px 11px; }
 #btn-pause { position: fixed; top: 8px; right: 56px; font-size: 18px; line-height: 1; padding: 6px 11px; min-width: 42px; }
 #btn-pause.active { color: #ffe38a; border-color: #ffe38a; }
+#btn-heat { position: fixed; top: 8px; right: 106px; font-size: 18px; line-height: 1; padding: 6px 11px; min-width: 42px; display: inline-flex; align-items: center; justify-content: center; }
+#btn-heat[hidden] { display: none; }
+#btn-heat.active { color: #ffe38a; border-color: #ffe38a; }
 .shop-toggle { cursor: pointer; user-select: none; display: flex; justify-content: space-between; }
 #shop.collapsed #shop-body { display: none; }
 #shop.collapsed .shop-toggle { margin: 0; }
@@ -229,6 +232,7 @@ details td:first-child { white-space: nowrap; color: #ffe38a; }
   #commands kbd, #shop kbd { display: none; }
   #btn-menu { padding: 9px 14px; }
   #btn-pause { padding: 9px 14px; right: 66px; }
+  #btn-heat { padding: 9px 14px; right: 124px; }
   #training-panel button { min-height: 42px; padding: 8px 14px; font-size: 13px; }
   .camp-actions button, .refit-unit-btns button, .refit-shop-item button, #btn-refit-rearm-all, .refit-actions button, .briefing-actions button, #end-actions button { min-height: 42px; padding: 8px 14px; font-size: 14px; }
 }

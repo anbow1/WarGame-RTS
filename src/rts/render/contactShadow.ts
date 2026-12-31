@@ -2,6 +2,7 @@
 // it floats. One texture, one material; vehicles share a single instanced mesh.
 
 import * as THREE from 'three';
+import { isHeatInstalled } from './heat';
 
 let material: THREE.MeshBasicMaterial | null = null;
 
@@ -25,6 +26,15 @@ export function blobMaterial(): THREE.MeshBasicMaterial {
     color: 0x000000, map, transparent: true, opacity: 0.62, depthWrite: false,
     polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6,
   });
+  if (isHeatInstalled()) {
+    material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <fog_fragment>',
+        '#include <fog_fragment>\n  if (tkHeat.x > 0.5) discard;',
+      );
+    };
+    material.customProgramCacheKey = () => 'blob-heat';
+  }
   return material;
 }
 
