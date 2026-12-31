@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { Rng } from '../../core/rng';
 import { addPatch, addThermalConst } from '../../render/shaderPatch';
+import { foliage } from './heat';
 import { MAP_HALF_M, MAP_SIZE_M } from '../config';
 import type { GameMap } from '../map/gameMap';
 import { type BushSite, bushSites } from '../map/bushPlacement';
@@ -144,6 +145,7 @@ export class BushView {
     addPatch(m, translucencyPatch(0.4));
     addPatch(m, { key: 'rtsFoliageNormal', apply: (s) => (s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')) });
     addThermalConst(m, 0.05);
+    foliage(m);
     return m;
   }
 

@@ -10,6 +10,7 @@ import type { HouseStuff } from '../map/housePlacement';
 import { BREAK_GLSL, ruinHeight, type RuinSite, type RuinView } from './ruinView';
 import type { QualityPreset } from './textureBudget';
 import { soak } from './wetLook';
+import { isHeatInstalled } from './heat';
 
 export interface HouseDetail {
   /** most pieces along one side of a falling house */
@@ -73,7 +74,7 @@ const WOOD_FRONT = /* glsl */ `
       }`;
 
 const HURT_HOLES = (holes: number, wood: boolean) => /* glsl */ `#include <clipping_planes_fragment>
-  float hurtBare = 0.0, hurtSoot = 0.0, hurtChar = 0.0, hurtHot = 0.0;
+  float hurtBare = 0.0, hurtSoot = 0.0, hurtChar = 0.0, hurtHot = 0.0${wood ? ', hurtGlow = 0.0' : ''};
   {
     vec2 face = vec2(vRuin.x + vRuin.z, vRuin.y);
     float rag = hurtNoise(face * 2.3) * 0.6 + hurtNoise(face * 6.1) * 0.4 - 0.5;${wood ? '\n    float front = uBurnt * 9.0;\n    float board = hurtNoise(vec2(face.x * 0.45, floor(vRuin.y / 0.24) * 3.7));' : ''}
@@ -112,7 +113,8 @@ const HURT_EMBERS = /* glsl */ `#include <emissivemap_fragment>
   {
     vec2 face = vec2(vRuin.x + vRuin.z, vRuin.y);
     float crack = (1.0 - smoothstep(0.0, 0.07, abs(hurtNoise(face * vec2(2.2, 7.0) + 7.0) - 0.5))) * smoothstep(0.5, 0.75, hurtNoise(face * 0.55 + 2.0)) * hurtChar;
-    totalEmissiveRadiance += vec3(1.0, 0.17, 0.02) * uEmber * (hurtHot * 1.3 * smoothstep(0.25, 0.7, hurtNoise(face * 1.3 + 11.0)) * smoothstep(0.2, 0.75, hurtNoise(face * vec2(5.0, 13.0) + 5.0)) + crack * 0.4) * (0.3 + 0.9 * hurtNoise(face * 2.2));
+    hurtGlow = uEmber * (hurtHot * 1.3 * smoothstep(0.25, 0.7, hurtNoise(face * 1.3 + 11.0)) * smoothstep(0.2, 0.75, hurtNoise(face * vec2(5.0, 13.0) + 5.0)) + crack * 0.4) * (0.3 + 0.9 * hurtNoise(face * 2.2));
+    totalEmissiveRadiance += vec3(1.0, 0.17, 0.02) * hurtGlow;
   }`;
 
 const OWN_METRES = /* glsl */ `#include <begin_vertex>
@@ -433,7 +435,15 @@ export class HouseDamage {
       shader.fragmentShader = `${HURT_HEAD(n, wood)}\n${shader.fragmentShader}`
         .replace('#include <clipping_planes_fragment>', HURT_HOLES(n, wood))
         .replace('#include <map_fragment>', HURT_COLOUR(wood));
-      if (wood) shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', HURT_EMBERS);
+      if (wood) {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', HURT_EMBERS);
+        if (isHeatInstalled()) {
+          shader.fragmentShader = shader.fragmentShader.replace(
+            '#include <fog_fragment>',
+            '#include <fog_fragment>\n  if (tkHeat.x > 0.5 && hurtGlow > 0.02) gl_FragColor.rgb = vec3(max(gl_FragColor.rgb.r, clamp(0.55 + hurtGlow * 0.55, 0.0, 1.0)));',
+          );
+        }
+      }
     };
     m.customProgramCacheKey = () => `house-hurt${n}${wood ? '-wood' : ''}`;
     soak(m);
@@ -565,7 +575,15 @@ function pieceMaterial(m: THREE.Material, uniforms: Record<string, THREE.IUnifor
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = `attribute vec3 aPiece;\nuniform vec3 uScale;\nuniform vec2 uSeed;\nvarying vec3 vRuin;\nvarying vec2 vRuinSeed;\nvarying vec3 vPiece;\n${shader.vertexShader.replace('#include <begin_vertex>', PIECE_VERTEX)}`;
     shader.fragmentShader = `${BREAK_GLSL}\nuniform vec3 uLow;\nuniform vec3 uCell;\nuniform vec3 uGrid;\nuniform float uGlow;\nvarying vec3 vPiece;\n${shader.fragmentShader}`.replace('#include <clipping_planes_fragment>', PIECE_CUT);
-    if (colour) shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', PIECE_COLOUR(wood)).replace('#include <emissivemap_fragment>', PIECE_GLOW);
+    if (colour) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', PIECE_COLOUR(wood)).replace('#include <emissivemap_fragment>', PIECE_GLOW);
+      if (isHeatInstalled()) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <fog_fragment>',
+          '#include <fog_fragment>\n  if (tkHeat.x > 0.5 && !gl_FrontFacing && uGlow > 0.02) gl_FragColor.rgb = vec3(max(gl_FragColor.rgb.r, clamp(0.55 + uGlow * 0.55, 0.0, 1.0)));',
+        );
+      }
+    }
   };
   m.customProgramCacheKey = () => (colour ? `house-piece${wood ? '-wood' : ''}` : 'house-piece-depth');
   if (colour) soak(m);

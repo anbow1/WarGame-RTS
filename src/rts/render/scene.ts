@@ -3,9 +3,10 @@
 
 import * as THREE from 'three';
 import { applyAtmosphere, driftClouds, installAtmosphere, makeSky, thinFog } from './atmosphere';
+import { setHeat as setHeatUniform, setHeatTime } from './heat';
 import { type DeviceInfo, detectDeviceInfo, isIosDevice, isRich, type QualityPreset } from './textureBudget';
 import { HDR_OUTPUT, PostProcess } from './post';
-import type { WaterMirror } from './waterMirror';
+import { MIRROR, type WaterMirror } from './waterMirror';
 import { weather } from './weather';
 
 export interface RtsQuality {
@@ -220,6 +221,7 @@ const SHADOW_NEAR = 10;
 const SHADOW_FAR = 6000;
 /** size of the ultra preset's wide map */
 const FAR_SHADOW_MAP = 4096;
+const HEAT_BG = new THREE.Color(0x050505);
 
 /**
  * Shadow offsets for a given texel size (m). They must follow the texel: too large and a vehicle's
@@ -256,12 +258,18 @@ export class RtsScene {
   private frame = 0;
   /** the river's mirror image, on the ultra preset (set by main.ts) */
   mirror: WaterMirror | null = null;
+  /** rain lines hidden while thermal view is active (set by main.ts) */
+  rain: THREE.Object3D | null = null;
 
   onContextLost?: () => void;
   onContextRestored?: () => void;
 
   private readonly isIos = isIosDevice(detectDeviceInfo());
   private post: PostProcess | null = null;
+  private heat = false;
+  private savedShadows = false;
+  private savedRainVisible = true;
+  private savedBg: THREE.Color | THREE.Texture | null = null;
   private contextLost = false;
   private lastViewportW = 0;
   private lastViewportH = 0;
@@ -283,9 +291,11 @@ export class RtsScene {
     canvas.style.height = '';
 
     // patches three's shader chunks, so it must come before the first material compiles
-    installAtmosphere(this.quality.ground === 'full' ? 3 : this.quality.ground === 'lite' ? 2 : 1, this.poolSlots, this.quality.farShadows);
+    const usePost = Boolean(this.quality.post && !this.isIos);
+    setHeatUniform(false);
+    installAtmosphere(this.quality.ground === 'full' ? 3 : this.quality.ground === 'lite' ? 2 : 1, this.poolSlots, this.quality.farShadows, usePost);
     applyAtmosphere(this.weather, this.sunDir);
-    if (this.quality.post && !this.isIos) this.post = new PostProcess(this.quality.farShadows === true);
+    if (usePost) this.post = new PostProcess(this.quality.farShadows === true);
     // with post-processing the scene target is the multisampled one
     const antialias = !this.post && (this.quality.antialias ?? this.quality.shadows);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
@@ -315,8 +325,9 @@ export class RtsScene {
       this.scene.environment = this.makeEnvironment();
       oldEnv?.dispose();
       this.renderer.shadowMap.enabled = this.quality.shadows;
-      this.renderer.shadowMap.autoUpdate = this.quality.shadows;
-      this.renderer.shadowMap.needsUpdate = this.quality.shadows;
+      this.savedShadows = this.quality.shadows;
+      this.renderer.shadowMap.autoUpdate = this.heat ? false : this.quality.shadows;
+      this.renderer.shadowMap.needsUpdate = this.heat ? false : this.quality.shadows;
       this.resize();
     });
 
@@ -350,7 +361,8 @@ export class RtsScene {
     const capped = capIosQuality(q, this.isIos);
     this.quality = capped;
     this.renderer.shadowMap.enabled = capped.shadows;
-    this.renderer.shadowMap.autoUpdate = capped.shadows;
+    this.savedShadows = capped.shadows;
+    this.renderer.shadowMap.autoUpdate = this.heat ? false : capped.shadows;
     this.sun.castShadow = capped.shadows;
     if (capped.shadows) {
       this.sun.shadow.mapSize.set(capped.shadowMapSize, capped.shadowMapSize);
@@ -380,6 +392,7 @@ export class RtsScene {
   /** Places the shadow box around the point the camera looks at. */
   followTarget(x: number, y: number, z: number, viewDist: number): void {
     thinFog(this.weather, viewDist);
+    if (this.heat) return;
     if (!this.quality.shadows) {
       this.sun.castShadow = false;
       return;
@@ -443,9 +456,40 @@ export class RtsScene {
     return this.post !== null;
   }
 
+  /** True while thermal view is active. */
+  get heatOn(): boolean {
+    return this.heat;
+  }
+
+  /** Switches thermal view on or off; returns false when post-processing is unavailable. */
+  setHeat(on: boolean): boolean {
+    if (on && !this.post) return false;
+    if (on === this.heat) return this.heat;
+    this.heat = on;
+    setHeatUniform(on);
+    if (on) {
+      this.savedShadows = this.renderer.shadowMap.autoUpdate;
+      this.renderer.shadowMap.autoUpdate = false;
+      this.savedBg = this.scene.background;
+      this.scene.background = HEAT_BG;
+      if (this.rain) {
+        this.savedRainVisible = this.rain.visible;
+        this.rain.visible = false;
+      }
+      MIRROR.on.value = 0;
+    } else {
+      this.renderer.shadowMap.autoUpdate = this.savedShadows;
+      this.scene.background = this.savedBg;
+      this.savedBg = null;
+      if (this.rain) this.rain.visible = this.savedRainVisible;
+    }
+    return this.heat;
+  }
+
   /** Falls back to drawing straight to the screen (materials compile once more). */
   dropPost(): void {
     if (!this.post) return;
+    this.setHeat(false);
     this.post.dispose();
     this.post = null;
     HDR_OUTPUT.value = 0;
@@ -457,6 +501,7 @@ export class RtsScene {
     this.renderer.setRenderTarget(this.post?.scene ?? null);
     this.renderer.compile(part, this.camera, this.scene);
     this.renderer.setRenderTarget(null);
+    if (part === this.scene) this.post?.compile(this.renderer);
   }
 
   render(): void {
@@ -473,10 +518,12 @@ export class RtsScene {
     ) {
       this.resize();
     }
-    driftClouds(performance.now() / 1000);
+    const nowSec = performance.now() / 1000;
+    driftClouds(nowSec);
+    if (this.heat) setHeatTime(nowSec);
     this.renderer.info.reset();
-    this.mirror?.render(this.renderer, this.scene, this.camera);
-    if (this.post) this.post.render(this.renderer, this.scene, this.camera);
+    if (!this.heat) this.mirror?.render(this.renderer, this.scene, this.camera);
+    if (this.post) this.post.render(this.renderer, this.scene, this.camera, this.heat);
     else this.renderer.render(this.scene, this.camera);
   }
 

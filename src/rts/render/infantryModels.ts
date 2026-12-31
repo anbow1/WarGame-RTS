@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { soak } from './wetLook';
+import { warm } from './heat';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
@@ -255,6 +256,7 @@ async function loadFile(
     const speeds = { ...Object.fromEntries(Object.entries(MORE_SPEED).filter(([c]) => c in clips)), ...measured };
     const material = pick(sm);
     patch(material, tex, blend, true, 'inf-std');
+    warm(material, 0.9);
     const depthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
     patch(depthMaterial, tex, blend, false, 'inf-depth');
     // all men share the skeleton and the material, so they read the same bone texture
@@ -266,7 +268,10 @@ async function loadFile(
     let lod: InfantryModel['lod'] = null;
     if (lm) {
       const lodMaterial = pick(lm);
-      if (lodMaterial !== material) patch(lodMaterial, tex, blend, true, 'inf-std');
+      if (lodMaterial !== material) {
+        patch(lodMaterial, tex, blend, true, 'inf-std');
+        warm(lodMaterial, 0.9);
+      }
       lod = { geometry: own(lm), material: lodMaterial };
     }
     const at = am ? own(am) : null;

@@ -7,6 +7,7 @@
 // but typed arrays are copied by reference, so one write here reaches every material.
 
 import * as THREE from 'three';
+import { HEAT_FRAGMENT, HEAT_PARS_FRAGMENT, HEAT_UNIFORM, isHeatInstalled, markHeatInstalled } from './heat';
 import type { Weather } from './weather';
 
 const ATMO = {
@@ -62,7 +63,7 @@ const UNIFORMS = {
 
 /** Uniform entries for custom ShaderMaterials that use GLSL_CLOUDS. */
 export function atmosphereUniforms(): Record<string, THREE.IUniform> {
-  return { ...UNIFORMS };
+  return isHeatInstalled() ? { ...UNIFORMS, tkHeat: HEAT_UNIFORM } : { ...UNIFORMS };
 }
 
 /**
@@ -220,15 +221,16 @@ function twoShadowMaps(C: Record<string, string>): void {
 let installed = false;
 
 /** Patches three's shader chunks. Must run before the first material compiles. */
-export function installAtmosphere(octaves: number, pools = 0, farShadows = false): void {
+export function installAtmosphere(octaves: number, pools = 0, farShadows = false, heat = false): void {
   if (installed) return;
   installed = true;
   poolSlots = pools;
+  markHeatInstalled(heat);
   const C = THREE.ShaderChunk as Record<string, string>;
   C.fog_pars_vertex = FOG_PARS_VERTEX;
   C.fog_vertex = FOG_VERTEX;
-  C.fog_pars_fragment = FOG_PARS_FRAGMENT;
-  C.fog_fragment = FOG_FRAGMENT;
+  C.fog_pars_fragment = heat ? `${FOG_PARS_FRAGMENT}\n${HEAT_PARS_FRAGMENT}` : FOG_PARS_FRAGMENT;
+  C.fog_fragment = heat ? `${FOG_FRAGMENT}\n${HEAT_FRAGMENT}` : FOG_FRAGMENT;
 
   // cloud shadow on the sun (the only directional light): computed once per fragment
   C.lights_pars_begin = `${C.lights_pars_begin}\n${cloudGlsl(octaves)}\n${pools > 0 ? POOL_DECL() : ''}`;
@@ -243,8 +245,9 @@ ${block}`)
     .replace(anchor, `${anchor}\n\t\tdirectLight.color *= tkCloudSh;`);
   if (farShadows) twoShadowMaps(C);
 
+  const extra = heat ? { ...UNIFORMS, tkHeat: HEAT_UNIFORM } : UNIFORMS;
   for (const lib of Object.values(THREE.ShaderLib)) {
-    if ('fogColor' in lib.uniforms || 'directionalLights' in lib.uniforms) Object.assign(lib.uniforms, UNIFORMS);
+    if ('fogColor' in lib.uniforms || 'directionalLights' in lib.uniforms) Object.assign(lib.uniforms, extra);
   }
 }
 
@@ -339,9 +342,15 @@ void main() {
 
 /** Sky dome; `clouds` off for the environment map, which is built once. */
 export function makeSky(w: Weather, sunDir: THREE.Vector3, clouds: boolean): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> {
+  const withHeat = clouds && isHeatInstalled();
+  const fragmentShader = withHeat
+    ? SKY_FRAG
+        .replace('varying vec3 vDir;', 'varying vec3 vDir;\nuniform vec4 tkHeat;')
+        .replace('#include <tonemapping_fragment>', 'if (tkHeat.x > 0.5) { gl_FragColor = vec4(vec3(0.02), 1.0); return; }\n  #include <tonemapping_fragment>')
+    : SKY_FRAG;
   const mat = new THREE.ShaderMaterial({
     vertexShader: SKY_VERT,
-    fragmentShader: SKY_FRAG,
+    fragmentShader,
     uniforms: {
       uSun: { value: sunDir.clone() },
       uZenith: { value: new THREE.Color(w.zenith) },

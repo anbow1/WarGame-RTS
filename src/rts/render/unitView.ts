@@ -14,6 +14,7 @@ import { isIndirectWeapon } from '../config';
 import type { Effects } from './effects';
 import { TRACK_MARK_STEP_M } from './decals';
 import { createWreckMaterial } from './wreckMaterial';
+import { warm } from './heat';
 import { burnGlb, type GlbInstance, glbDrone, glbInstance, glbJet, hasGlbF35, poseTurret, turnNode } from './glbModels';
 import {
   ANIM_RANGE_M, bankTarget, heliPitchTarget, KIND_RAMP, recoilFor, recoilOffset, rotorSpunUp, stepRotor, trackShiftUv, VehiclePose,
@@ -85,7 +86,7 @@ export class UnitView {
   readonly group = new THREE.Group();
   private readonly views = new Map<number, View>();
   private readonly droneViews = new Map<number, DroneView>();
-  private readonly material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.1 });
+  private readonly material = warm(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.1 }), 0.7);
   private readonly wreckMaterial = createWreckMaterial();
   private readonly jets: THREE.Object3D[] = [];
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');

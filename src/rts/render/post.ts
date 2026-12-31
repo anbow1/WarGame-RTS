@@ -4,6 +4,7 @@
 // together, tone-maps and writes to the screen. No second scene render.
 
 import * as THREE from 'three';
+import { HEAT_UNIFORM } from './heat';
 
 /**
  * 1 while the scene is drawn into the HDR target. Particles write finished screen colours, so
@@ -97,6 +98,25 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+/** Thermal output pass: writes display values directly, with no tone mapping, occlusion or bloom. */
+export const HEAT_OUT_FRAG = /* glsl */ `
+varying vec2 vUv; uniform sampler2D tMap; uniform vec4 uHeat; uniform float uLines;
+float tk_hrnd(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+void main() {
+  float g = clamp(texture2D(tMap, vUv).r, 0.0, 1.0);
+  // gentle S-curve for crisper separation between cool surroundings and warm targets
+  g = mix(g, g * g * (3.0 - 2.0 * g), 0.35);
+  float t = uHeat.y;
+  g += (tk_hrnd(vUv * vec2(917.0, 613.0) + fract(t * 7.31) * 91.0) - 0.5) * 0.04;
+  g += (tk_hrnd(vec2(floor(vUv.y * uLines), floor(t * 24.0))) - 0.5) * 0.012;
+  g = clamp(g, 0.0, 1.0);
+  vec2 q = vUv - 0.5;
+  g *= 1.0 - 0.35 * dot(q, q);
+  gl_FragColor = vec4(g * 0.97, g, g * 0.96, 1.0);
+}`;
+
 function pass(fragmentShader: string, uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false });
 }
@@ -124,6 +144,7 @@ export class PostProcess {
   private readonly brightMat: THREE.ShaderMaterial;
   private readonly blurMat: THREE.ShaderMaterial;
   private readonly outMat: THREE.ShaderMaterial;
+  private readonly heatMat: THREE.ShaderMaterial;
 
   /** `fine`: occlusion at full size with more samples, for the ultra preset */
   constructor(private readonly fine = false) {
@@ -136,8 +157,17 @@ export class PostProcess {
       tMap: { value: this.scene.texture }, tAo: { value: this.aoBlur.texture },
       tBloomA: { value: this.half[0].texture }, tBloomB: { value: this.quarter[0].texture },
     });
+    this.heatMat = pass(HEAT_OUT_FRAG, { tMap: { value: this.scene.texture }, uHeat: HEAT_UNIFORM, uLines: { value: 720 } });
     this.quad.frustumCulled = false;
     this.quadScene.add(this.quad);
+  }
+
+  /** Pre-compiles the thermal output pass so toggling it on causes no hitch. */
+  compile(r: THREE.WebGLRenderer): void {
+    const prev = this.quad.material;
+    this.quad.material = this.heatMat;
+    r.compile(this.quadScene, this.quadCam);
+    this.quad.material = prev;
   }
 
   setSize(w: number, h: number): void {
@@ -150,6 +180,7 @@ export class PostProcess {
     for (const t of [this.bright, ...this.half]) t.setSize(...s(4));
     for (const t of this.quarter) t.setSize(...s(8));
     (this.brightMat.uniforms.uTexel!.value as THREE.Vector2).set(1 / w, 1 / h);
+    this.heatMat.uniforms.uLines!.value = Math.max(1, h);
   }
 
   private draw(r: THREE.WebGLRenderer, mat: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null): void {
@@ -169,27 +200,31 @@ export class PostProcess {
     this.draw(r, this.blurMat, pair[0]);
   }
 
-  render(r: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+  render(r: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, heat = false): void {
     r.setRenderTarget(this.scene);
     r.render(scene, camera);
     // the full-screen passes have no shadows to update
     const shadows = r.shadowMap.autoUpdate;
     r.shadowMap.autoUpdate = false;
-    this.invProj.value.copy(camera.projectionMatrixInverse);
-    this.projY.value = camera.projectionMatrix.elements[5]! * 0.5;
-    this.draw(r, this.aoMat, this.ao);
-    this.draw(r, this.aoBlurMat, this.aoBlur);
-    this.draw(r, this.brightMat, this.bright);
-    this.blur(r, this.bright.texture, this.half);
-    this.blur(r, this.half[0].texture, this.quarter);
-    this.draw(r, this.outMat, null);
+    if (heat) {
+      this.draw(r, this.heatMat, null);
+    } else {
+      this.invProj.value.copy(camera.projectionMatrixInverse);
+      this.projY.value = camera.projectionMatrix.elements[5]! * 0.5;
+      this.draw(r, this.aoMat, this.ao);
+      this.draw(r, this.aoBlurMat, this.aoBlur);
+      this.draw(r, this.brightMat, this.bright);
+      this.blur(r, this.bright.texture, this.half);
+      this.blur(r, this.half[0].texture, this.quarter);
+      this.draw(r, this.outMat, null);
+    }
     r.shadowMap.autoUpdate = shadows;
   }
 
   dispose(): void {
     this.scene.depthTexture?.dispose();
     for (const t of [this.scene, this.ao, this.aoBlur, this.bright, ...this.half, ...this.quarter]) t.dispose();
-    for (const m of [this.aoMat, this.aoBlurMat, this.brightMat, this.blurMat, this.outMat]) m.dispose();
+    for (const m of [this.aoMat, this.aoBlurMat, this.brightMat, this.blurMat, this.outMat, this.heatMat]) m.dispose();
     this.quad.geometry.dispose();
   }
 }

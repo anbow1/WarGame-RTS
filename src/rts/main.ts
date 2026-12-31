@@ -676,6 +676,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   if (view.poolSlots > 0) effects.pools = new LightPools(view.poolSlots);
   const rain = weather().rain ? new Rain(preset === 'ultra' ? 9000 : preset === 'high' ? 5000 : preset === 'low' ? 2800 : 1400, weather().smokeLight) : null;
   if (rain) view.scene.add(rain.lines);
+  view.rain = rain?.lines ?? null;
   const collapsed: [number, number, HouseStuff][] = [];
   world.onCollapse = (x, z, stuff) => collapsed.push([x, z, stuff]);
   world.onRubble = (x, y, z, w, d, h, stuff) => effects.collapse(x, y, z, w, d, h, stuff);
@@ -751,6 +752,16 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   let menuOpen = false;
   let speedIdx = DEFAULT_SPEED_IDX;
   const pauseBtn = $('btn-pause');
+  const heatBtn = $('btn-heat');
+  heatBtn.hidden = !view.postOn;
+  heatBtn.classList.toggle('active', view.heatOn);
+  const toggleHeat = () => {
+    if (!view.postOn) return;
+    const on = view.setHeat(!view.heatOn);
+    heatBtn.classList.toggle('active', on);
+  };
+  heatBtn.onclick = toggleHeat;
+  controls.onHeat = toggleHeat;
   const speedBtns = [...document.querySelectorAll<HTMLButtonElement>('#ingame .ig-speed button[data-speed]')];
   const setSpeed = (i: number) => {
     speedIdx = i;
@@ -979,7 +990,11 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
         view.easeUltra();
         ultraWatch = null;
         hud.log('Grafika ultra jest za ciężka dla tego komputera: gra wyłączyła odbicia i ostrzejszy obraz. W menu głównym możesz wybrać „wysoka”.');
-      } else if (postWatch.add(frameMs)) view.dropPost();
+      } else if (postWatch.add(frameMs)) {
+        view.dropPost();
+        heatBtn.hidden = true;
+        heatBtn.classList.remove('active');
+      }
     }
 
     screen.update(sim, view.camera, alpha);

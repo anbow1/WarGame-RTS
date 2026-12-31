@@ -12,6 +12,7 @@ import { G } from '../../render/shaderPatch';
 import { CELL_M, GRID_N, MAP_HALF_M, MAP_SIZE_M } from '../config';
 import { COVER, type GameMap } from '../map/gameMap';
 import { poolGlsl, atmosphereUniforms, cloudGlsl } from './atmosphere';
+import { isHeatInstalled } from './heat';
 import { WASH, WASH_GLSL } from './downwash';
 import { ROAD_MAX_D } from './groundRoads';
 import { SUN_DIR } from './scene';
@@ -241,9 +242,25 @@ export class GrassField {
       const outer = q.radius * ring.to;
       const inner = q.radius * ring.from;
       const band = q.radius * BAND;
+      const baseFrag = poolGlsl() ? FRAG.replace('//POOLS', poolGlsl()).replace('//POOLSUM', 'light += tk_pools(vWorld, n) * 0.3183;') : FRAG;
+      const fragmentShader = isHeatInstalled()
+        ? baseFrag
+            .replace('uniform vec3 uAmbient;', 'uniform vec3 uAmbient;\nuniform vec4 tkHeat;')
+            .replace(
+              '#include <tonemapping_fragment>',
+              `if (tkHeat.x > 0.5) {
+                float tkLum = dot(vCol, vec3(0.2126, 0.7152, 0.0722));
+                float tkG = 0.05 + 0.50 * clamp(pow(max(tkLum, 1e-4), 0.55), 0.0, 1.0);
+                tkG *= mix(0.75, 1.08, vT);
+                gl_FragColor = vec4(vec3(tkG), 1.0);
+                return;
+              }
+              #include <tonemapping_fragment>`,
+            )
+        : baseFrag;
       const mat = new THREE.ShaderMaterial({
         vertexShader: VERT,
-        fragmentShader: poolGlsl() ? FRAG.replace('//POOLS', poolGlsl()).replace('//POOLSUM', 'light += tk_pools(vWorld, n) * 0.3183;') : FRAG,
+        fragmentShader,
         side: THREE.DoubleSide,
         uniforms: {
           uHeight: { value: height },
