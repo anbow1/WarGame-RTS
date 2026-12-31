@@ -2,12 +2,14 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { missionPackages } from '../src/rts/campaign/mission';
+import { describeSave } from '../src/rts/campaign/screens';
 import { ALLIED_START, packagesFor, type Side, SIM_DT, START_FORCE } from '../src/rts/config';
 import { GameMap } from '../src/rts/map/gameMap';
 import { RemoteBattle } from '../src/rts/most/battle';
-import { type Begin, MSG, type StartCommand } from '../src/rts/most/protocol';
+import { type Begin, MSG, type StartCommand, type UnitCard } from '../src/rts/most/protocol';
+import { matchUnitKeys } from '../src/rts/render/glbModels';
 import { AiCommander } from '../src/rts/sim/ai';
-import { allyOf, packagesOf, resolveAlly, startForceOf } from '../src/rts/sim/armies';
+import { allyOf, armyOf, packagesOf, parseWestChoice, resolveAlly, sideName, sideShort, startForceOf } from '../src/rts/sim/armies';
 import { buyPackage } from '../src/rts/sim/battle';
 import { updateHauls } from '../src/rts/sim/haul';
 import { saveMeta, skirmish } from '../src/rts/sim/launch';
@@ -225,5 +227,153 @@ describe('western coalition (ally)', () => {
     const beginSolo = parse<Begin>(bSolo.take().find((m) => m[0] === MSG.BEGIN)![1]);
     expect('ally' in beginSolo).toBe(false);
     expect(beginSolo.shop.every((p) => p.id.startsWith('p-'))).toBe(true);
+  });
+
+  it('identifies unit army with and without ally, including shared keys and both orders', () => {
+    const plNato = new Sim(map, 1, ['pl', 'ru']);
+    plNato.ally = 'nato';
+    expect(armyOf(plNato, 0, 'usInf')).toBe('nato');
+    expect(armyOf(plNato, 0, 'usAaInf')).toBe('nato');
+    expect(armyOf(plNato, 0, 'usSap')).toBe('nato');
+    expect(armyOf(plNato, 0, 'plInf')).toBe('pl');
+    expect(armyOf(plNato, 0, 'plAaInf')).toBe('pl');
+    expect(armyOf(plNato, 0, 'plSap')).toBe('pl');
+    expect(armyOf(plNato, 0, 'ah64')).toBe('pl');
+    expect(armyOf(plNato, 0, 't90m')).toBe('pl');
+    expect(armyOf(plNato, 1, 'usInf')).toBe('ru');
+
+    const natoPl = new Sim(map, 1, ['nato', 'ru']);
+    natoPl.ally = 'pl';
+    expect(armyOf(natoPl, 0, 'usInf')).toBe('nato');
+    expect(armyOf(natoPl, 0, 'plInf')).toBe('pl');
+    expect(armyOf(natoPl, 0, 'ah64')).toBe('nato');
+    expect(armyOf(natoPl, 0, 't90m')).toBe('nato');
+
+    const solo = new Sim(map, 1, ['pl', 'ru']);
+    expect(armyOf(solo, 0, 'usInf')).toBe('pl');
+    expect(armyOf(solo, 0, 'ah64')).toBe('pl');
+  });
+
+  it('parses menu choice and formats coalition names and save descriptions', () => {
+    expect(parseWestChoice('pl')).toEqual({ main: 'pl', ally: null });
+    expect(parseWestChoice('nato')).toEqual({ main: 'nato', ally: null });
+    expect(parseWestChoice('pl+nato')).toEqual({ main: 'pl', ally: 'nato' });
+
+    expect(sideName('pl', 'nato')).toBe('Polska i NATO');
+    expect(sideName('nato', 'pl')).toBe('Polska i NATO');
+    expect(sideName('pl', null)).toBe('Polska');
+    expect(sideName('nato', 'nato')).toBe('NATO');
+    expect(sideName('ru', 'pl')).toBe('Rosja');
+
+    expect(sideShort('pl', 'nato')).toBe('PL+NATO');
+    expect(sideShort('nato', 'pl')).toBe('PL+NATO');
+    expect(sideShort('pl')).toBe('PL');
+    expect(sideShort('nato')).toBe('NATO');
+    expect(sideShort('ru')).toBe('RU');
+
+    const coalition = skirmish(map, { seed: 2025, side: 0, factions: ['pl', 'ru'], ally: 'nato', difficulty: 1, kind: 'meeting', bases: false, weather: 'fair' });
+    const cMeta = saveMeta(coalition.sim, 0, 2025, 1, 'normal', undefined, { tx: 0, tz: 0, dist: 900, yaw: 0, tilt: 0 }, 123);
+    expect(describeSave(saveGame(coalition.sim, coalition.ai, cMeta))).toContain('Polska i NATO');
+
+    const ruVsCoalition = skirmish(map, { seed: 2025, side: 1, factions: ['pl', 'ru'], ally: 'nato', difficulty: 1, kind: 'meeting', bases: false, weather: 'fair' });
+    const rMeta = saveMeta(ruVsCoalition.sim, 1, 2025, 1, 'normal', undefined, { tx: 0, tz: 0, dist: 900, yaw: 0, tilt: 0 }, 123);
+    expect(describeSave(saveGame(ruVsCoalition.sim, ruVsCoalition.ai, rMeta))).toContain('Rosja');
+    expect(describeSave(saveGame(ruVsCoalition.sim, ruVsCoalition.ai, rMeta))).not.toContain('Polska i NATO');
+
+    const solo = skirmish(map, { seed: 2025, side: 0, factions: ['pl', 'ru'], difficulty: 1, kind: 'meeting', bases: false, weather: 'fair' });
+    const sMeta = saveMeta(solo.sim, 0, 2025, 1, 'normal', undefined, { tx: 0, tz: 0, dist: 900, yaw: 0, tilt: 0 }, 123);
+    expect(describeSave(saveGame(solo.sim, solo.ai, sMeta))).not.toContain('Polska i NATO');
+    expect(describeSave(saveGame(solo.sim, solo.ai, sMeta))).toContain('Polska');
+  });
+
+  it('includes both armies in matchUnitKeys without changing single-army results', () => {
+    const both = new Set(matchUnitKeys(['pl', 'ru', 'nato']));
+    for (const pkg of [...ALLIED_START, ...packagesFor('pl'), ...packagesFor('nato')]) {
+      for (const k of [...pkg.units, ...pkg.passengers]) expect(both.has(k), k).toBe(true);
+    }
+    expect(both.has('jet_west')).toBe(true);
+    expect(both.has('jet_east')).toBe(true);
+
+    const plOnly = matchUnitKeys(['pl', 'ru']);
+    const expectedPl = new Set<string>(['jet_west', 'jet_east', 'drone_fpv', 'drone_orlan']);
+    for (const f of ['pl', 'ru'] as const) {
+      for (const pkg of [...packagesFor(f), ...START_FORCE[f]]) {
+        for (const k of [...pkg.units, ...pkg.passengers]) expectedPl.add(k);
+      }
+    }
+    expect(new Set(plOnly)).toEqual(expectedPl);
+    expect(plOnly.includes('m1a2')).toBe(false);
+    expect(plOnly.includes('usInf')).toBe(false);
+  });
+
+  it('picks order ack clips from the speaking unit army in both coalition orders', () => {
+    const ackClips = (b: RemoteBattle, unitId: number): readonly string[] => {
+      b.take();
+      b.command({ k: 'click', ids: [unitId], unit: -1, o: [0, 500, 0], d: [0, -1, 0] });
+      const msg = b.take().find((m) => m[0] === MSG.MARK);
+      expect(msg).toBeDefined();
+      return parse<{ ack: { clips: string[] } | null }>(msg![1]).ack!.clips;
+    };
+
+    const plNato = new RemoteBattle({ k: 'start', player: 'pl', enemy: 'ru', ally: 'nato', seed: 2025, difficulty: 1, bases: false }, map);
+    const begin1 = parse<Begin>(plNato.take().find((m) => m[0] === MSG.BEGIN)![1]);
+    expect(begin1.news[0]).toContain('Dowodzisz siłami: Polska i NATO.');
+    const us1 = plNato.sim.unitList.find((u) => u.side === 0 && u.key === 'usInf')!;
+    const pl1 = plNato.sim.unitList.find((u) => u.side === 0 && u.key === 'plInf')!;
+    expect(ackClips(plNato, us1.id).length).toBeGreaterThan(0);
+    expect(ackClips(plNato, us1.id).every((c) => c.startsWith('us_'))).toBe(true);
+    expect(ackClips(plNato, pl1.id)).toEqual([]);
+
+    const natoPl = new RemoteBattle({ k: 'start', player: 'nato', enemy: 'ru', ally: 'pl', seed: 2025, difficulty: 1, bases: false }, map);
+    const begin2 = parse<Begin>(natoPl.take().find((m) => m[0] === MSG.BEGIN)![1]);
+    expect(begin2.news[0]).toContain('Dowodzisz siłami: Polska i NATO.');
+    const us2 = natoPl.sim.unitList.find((u) => u.side === 0 && u.key === 'usInf')!;
+    const pl2 = natoPl.sim.unitList.find((u) => u.side === 0 && u.key === 'plInf')!;
+    expect(ackClips(natoPl, us2.id).length).toBeGreaterThan(0);
+    expect(ackClips(natoPl, us2.id).every((c) => c.startsWith('us_'))).toBe(true);
+    expect(ackClips(natoPl, pl2.id)).toEqual([]);
+
+    const natoSolo = new RemoteBattle({ k: 'start', player: 'nato', enemy: 'ru', seed: 2025, difficulty: 1, bases: false }, map);
+    const usSolo = natoSolo.sim.unitList.find((u) => u.side === 0 && u.key === 'usInf')!;
+    expect(ackClips(natoSolo, usSolo.id).length).toBeGreaterThan(0);
+    expect(ackClips(natoSolo, usSolo.id).every((c) => c.startsWith('us_'))).toBe(true);
+  });
+
+  it('sends army on infantry cards and shop items only when a side has an ally', () => {
+    const plNato = new RemoteBattle({ k: 'start', player: 'pl', enemy: 'ru', ally: 'nato', seed: 2025, difficulty: 1, bases: false }, map);
+    const msgs1 = plNato.take();
+    const begin1 = parse<Begin>(msgs1.find((m) => m[0] === MSG.BEGIN)![1]);
+    const cards1 = msgs1.filter((m) => m[0] === MSG.CARDS).flatMap((m) => parse<UnitCard[]>(m[1]));
+    expect(cards1.find((c) => c.key === 'usInf')?.army).toBe('nato');
+    expect(cards1.find((c) => c.key === 'plInf')?.army).toBe('pl');
+    expect(cards1.filter((c) => c.cls !== 'infantry').every((c) => !('army' in c))).toBe(true);
+    expect(begin1.shop.length).toBe(packagesFor('pl').length + packagesFor('nato').length);
+    expect(begin1.shop.slice(0, packagesFor('pl').length).every((p) => p.army === 'pl')).toBe(true);
+    expect(begin1.shop.slice(packagesFor('pl').length).every((p) => p.army === 'nato')).toBe(true);
+
+    const natoPl = new RemoteBattle({ k: 'start', player: 'nato', enemy: 'ru', ally: 'pl', seed: 2025, difficulty: 1, bases: false }, map);
+    const msgs2 = natoPl.take();
+    const begin2 = parse<Begin>(msgs2.find((m) => m[0] === MSG.BEGIN)![1]);
+    const cards2 = msgs2.filter((m) => m[0] === MSG.CARDS).flatMap((m) => parse<UnitCard[]>(m[1]));
+    expect(cards2.find((c) => c.key === 'usInf')?.army).toBe('nato');
+    expect(cards2.find((c) => c.key === 'plInf')?.army).toBe('pl');
+    expect(begin2.shop.length).toBe(packagesFor('nato').length + packagesFor('pl').length);
+    expect(begin2.shop.slice(0, packagesFor('nato').length).every((p) => p.army === 'nato')).toBe(true);
+    expect(begin2.shop.slice(packagesFor('nato').length).every((p) => p.army === 'pl')).toBe(true);
+
+    const solo = new RemoteBattle({ k: 'start', player: 'pl', enemy: 'ru', seed: 2025, difficulty: 1, bases: false }, map);
+    const msgsSolo = solo.take();
+    const beginSolo = parse<Begin>(msgsSolo.find((m) => m[0] === MSG.BEGIN)![1]);
+    const cardsSolo = msgsSolo.filter((m) => m[0] === MSG.CARDS).flatMap((m) => parse<UnitCard[]>(m[1]));
+    expect(cardsSolo.length).toBeGreaterThan(0);
+    expect(cardsSolo.every((c) => !('army' in c))).toBe(true);
+    expect(beginSolo.shop.every((p) => !('army' in p))).toBe(true);
+
+    const ruVs = new RemoteBattle({ k: 'start', player: 'ru', enemy: 'pl', ally: 'nato', seed: 2025, difficulty: 1, bases: false }, map);
+    const msgsRu = ruVs.take();
+    const beginRu = parse<Begin>(msgsRu.find((m) => m[0] === MSG.BEGIN)![1]);
+    const cardsRu = msgsRu.filter((m) => m[0] === MSG.CARDS).flatMap((m) => parse<UnitCard[]>(m[1]));
+    expect(cardsRu.every((c) => !('army' in c))).toBe(true);
+    expect(beginRu.shop.every((p) => !('army' in p))).toBe(true);
   });
 });

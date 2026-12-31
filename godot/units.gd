@@ -5,8 +5,9 @@ class_name Units extends Node3D
 var battle: Battle
 var land: Land
 var effects: Effects
-## what the west fights as: "pl" or "nato"
+## what the west fights as: "pl" or "nato", and optional second western army
 var west := "pl"
+var ally := ""
 var vehicles := Vehicles.new()
 var men := Men.new()
 var _drones := {}
@@ -14,7 +15,7 @@ var _jets := {}
 
 func build(clips: Array) -> void:
 	vehicles.battle = battle; vehicles.land = land; vehicles.effects = effects; men.battle = battle; men.land = land
-	add_child(vehicles); add_child(men); men.build(west, clips)
+	add_child(vehicles); add_child(men); men.build(west, clips, ally)
 
 func update(dt: float, eye: Camera3D) -> void: vehicles.update(dt, eye); men.update(dt, eye); _fliers()
 

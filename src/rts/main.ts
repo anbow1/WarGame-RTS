@@ -13,7 +13,7 @@ import {
 import { Training } from './campaign/training';
 import { TRAINING } from './campaign/trainingMission';
 import type { CampaignDifficulty, CampaignId, CampaignSave, MissionDef, WestFaction } from './campaign/types';
-import { type Faction, FACTION_NAME, factionSide, type Side, SIM_DT, SPEC, type UnitKey } from './config';
+import { type Faction, type Side, SIM_DT, SPEC, type UnitKey } from './config';
 import type { HouseStuff } from './map/housePlacement';
 import { GameMap } from './map/gameMap';
 import { Effects } from './render/effects';
@@ -50,6 +50,7 @@ import { unitModel } from './render/unitModels';
 import { WorldView } from './render/worldView';
 import { nudgeViewport, ViewportGuard } from './ui/viewportGuard';
 import type { AiCommander } from './sim/ai';
+import { allyOf, armyOf, parseWestChoice, resolveAlly, sideName } from './sim/armies';
 import { missionFight, openingView, saveMeta, skirmish } from './sim/launch';
 import { BASES_INFO, BATTLE_KIND_INFO, parseBattleKind } from './sim/siege';
 import { loadGame, mapForSave, readSave, type SaveData, saveGame, storeSave } from './sim/save';
@@ -584,18 +585,24 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
 
   let side: Side;
   let factions: [Faction, Faction];
+  let ally: Faction | null = null;
   if (saved) {
     side = saved.meta.side;
     factions = saved.meta.factions;
+    ally = saved.meta.mission ? null : resolveAlly(factions[0], saved.meta.ally);
   } else if (missionOpt && missionDef) {
     side = missionDef.playerSide;
     factions = [factionOnSide(0, missionOpt.faction), factionOnSide(1, missionOpt.faction)];
+  } else if (factionSel.value === 'ru') {
+    const west = parseWestChoice(enemyFactionSel.value);
+    side = 1;
+    factions = [west.main, 'ru'];
+    ally = west.ally;
   } else {
-    const playerFaction = factionSel.value as Faction;
-    side = factionSide(playerFaction);
-    factions = playerFaction === 'ru'
-      ? [enemyFactionSel.value === 'nato' ? 'nato' : 'pl', 'ru']
-      : [playerFaction, 'ru'];
+    const west = parseWestChoice(factionSel.value);
+    side = 0;
+    factions = [west.main, 'ru'];
+    ally = west.ally;
   }
   const difficulty = saved
     ? saved.meta.difficulty
@@ -650,14 +657,15 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
     const floorRes = applyMissionFloor(missionDef, activeCamp.survivors, missionFaction);
     for (const cu of floorRes.units) extraKeys.add(cu.key);
   }
-  const keys = missionDef ? missionUnitKeys(missionDef, missionFaction, extraKeys) : matchUnitKeys(factions, extraKeys);
+  const modelFactions = ally ? [...new Set([...factions, ally])] : [...new Set(factions)];
+  const keys = missionDef ? missionUnitKeys(missionDef, missionFaction, extraKeys) : matchUnitKeys(modelFactions, extraKeys);
   const models = await loadUnitModels(view.renderer, (k) => {
     const g = unitModel(k as UnitKey, SPEC[k as UnitKey].side).hull;
     g.computeBoundingBox();
     return g.boundingBox!.max.z - g.boundingBox!.min.z;
   }, keys, view.scene, budget);
   if (models > 0) console.info(`modele glTF: ${models}`);
-  await loadInfantryModels(view.renderer, view.scene, isRich(preset), [...new Set(factions)], budget);
+  await loadInfantryModels(view.renderer, view.scene, isRich(preset), modelFactions, budget);
   const terrain = new TerrainView(map, ground, quality.ground, field);
   const world = new WorldView(map, quality, budget);
   // 3D grass needs the terrain's splat map, so it exists only on the photo-ground presets
@@ -704,7 +712,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
     activeDifficulty = missionOpt.difficulty;
     ({ sim, ai } = missionFight(map, missionDef, missionOpt, missionOpt.campaign ? currentCampaign(missionDef) : null));
   } else {
-    ({ sim, ai } = skirmish(map, { seed, side, factions, difficulty, kind: parseBattleKind(kindSel.value), bases: basesSel.value === '1', weather: weatherId }));
+    ({ sim, ai } = skirmish(map, { seed, side, factions, ...(ally ? { ally } : {}), difficulty, kind: parseBattleKind(kindSel.value), bases: basesSel.value === '1', weather: weatherId }));
   }
   const bases = sim.bases ? new BaseView(map, preset, quality.shadows, decals, [farm, cars]) : null;
   if (bases) {
@@ -820,8 +828,9 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   window.addEventListener('pointerdown', () => radioSound.prime(), { once: true });
   controls.onOrderMark = (mark) => {
     if (radioSound.mode === 'off') return;
-    const a = acknowledge(mark, controls.selection()[0]?.spec.cls);
-    if (a) radioSound.ack(a.kind, a.speech);
+    const first = controls.selection()[0];
+    const a = acknowledge(mark, first?.spec.cls);
+    if (a) radioSound.ack(a.kind, a.speech, first ? armyOf(sim, first.side, first.key) : undefined);
   };
   controls.onLastReport = () => hud.goToLastReport();
   controls.onSpeed = (d) => setSpeed(stepSpeedIdx(speedIdx, d));
@@ -892,7 +901,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
   if (missionDef) {
     if (!training) hud.log(`${missionDef.title}. Wykonaj cele misji.`);
   } else {
-    hud.log(`Dowodzisz siłami: ${FACTION_NAME[factions[side]]}.${sim.siege ? '' : ' Zdobądź i utrzymaj punkty kontrolne.'}`);
+    hud.log(`Dowodzisz siłami: ${sideName(factions[side], allyOf(sim, side))}.${sim.siege ? '' : ' Zdobądź i utrzymaj punkty kontrolne.'}`);
     if (sim.wx.hint) hud.log(sim.wx.hint);
   }
 
@@ -932,7 +941,7 @@ async function start(saved: SaveData | null, missionOpt?: MissionStart): Promise
     const report = radio.update(sim, now / 1000);
     if (report && radioSound.mode !== 'off') {
       if (report.text) hud.log(report.text, report);
-      radioSound.report(report.kind, report.speech);
+      radioSound.report(report.kind, report.speech, report.army);
     }
     const ear = { x: cam.tx, z: cam.tz, h: view.camera.position.y - cam.ty };
     const [rightX, rightZ] = cam.right();

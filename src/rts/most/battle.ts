@@ -6,7 +6,7 @@ import { missionPackages } from '../campaign/mission';
 import { Training } from '../campaign/training';
 import { TRAINING } from '../campaign/trainingMission';
 import type { CampaignDifficulty, MissionDef } from '../campaign/types';
-import { FACTION_NAME, factionSide, FLARE, type Side, SIM_DT, SMOKE } from '../config';
+import { type Faction, factionSide, FLARE, type Side, SIM_DT, SMOKE } from '../config';
 import { GameMap } from '../map/gameMap';
 import { type HouseHit, HouseHits } from '../map/houseHits';
 import { CHURCH_H, type HousePlacement, houseStuff, placeHouses } from '../map/housePlacement';
@@ -18,7 +18,7 @@ import { type Clips, type ManState, newMan, SquadNow } from '../render/squadMen'
 import { rotorSpunUp, VehiclePose } from '../render/vehicleMotion';
 import { isRocketRound } from '../render/rocketRound';
 import type { AiCommander } from '../sim/ai';
-import { allyOf } from '../sim/armies';
+import { allyOf, armyOf, sideName } from '../sim/armies';
 import { startStage } from '../sim/base';
 import { buyPackage } from '../sim/battle';
 import { type ClickTarget, contextOrder } from '../sim/contextOrder';
@@ -154,11 +154,12 @@ export class RemoteBattle {
     const { sim, side, job } = this;
     const { def, camera: c } = job;
     const news = def ? (this.training ? [] : [`${def.title}. Wykonaj cele misji.`])
-      : [`Dowodzisz siłami: ${FACTION_NAME[sim.factions[side]]}.${sim.siege ? '' : ' Zdobądź i utrzymaj punkty kontrolne.'}`, ...(sim.wx.hint ? [sim.wx.hint] : [])];
+      : [`Dowodzisz siłami: ${sideName(sim.factions[side], allyOf(sim, side))}.${sim.siege ? '' : ' Zdobądź i utrzymaj punkty kontrolne.'}`, ...(sim.wx.hint ? [sim.wx.hint] : [])];
     const ally = allyOf(sim, 0);
+    const myAlly = allyOf(sim, side);
     return {
       side, factions: [sim.factions[0], sim.factions[1]], ...(ally ? { ally } : {}), weather: sim.weather, news, area: sim.area,
-      shop: missionPackages(sim, side).map(({ id, label, cost }) => ({ id, label, cost })),
+      shop: missionPackages(sim, side).map(({ id, label, cost, faction }) => (myAlly ? { id, label, cost, army: faction } : { id, label, cost })),
       // Godot counts the angle from where the camera stands, the browser from where it looks
       view: { x: c.x, z: c.z, dist: c.dist, yaw: c.yaw + Math.PI, tilt: c.tilt ?? 0 },
       mission: sim.mission && def ? { id: def.id, faction: sim.mission.playerFaction, difficulty: job.level, campaign: sim.mission.campaign === true } : null,
@@ -412,8 +413,9 @@ export class RemoteBattle {
 
   /** What the first of the units answers to an order; null when it says nothing. */
   private ack(mark: string, ids: number[]): Ack | null {
-    const a = acknowledge(mark, this.own(ids)[0]?.spec.cls);
-    return a && { speech: a.speech, clips: this.voices(a.kind) };
+    const first = this.own(ids)[0];
+    const a = acknowledge(mark, first?.spec.cls);
+    return a && { speech: a.speech, clips: this.voices(a.kind, first ? armyOf(this.sim, first.side, first.key) : undefined) };
   }
 
   /** The player's living units among the ids: nobody else's can be ordered about. */
@@ -512,7 +514,8 @@ export class RemoteBattle {
       if (this.carded.has(u.id)) continue;
       this.carded.add(u.id);
       const { l, w, h } = u.spec.size;
-      cards.push({ id: u.id, key: u.key, name: u.spec.name, short: u.spec.short, cls: u.spec.cls, side: u.side, size: [l, w, h], tracked: u.spec.mobility === 'tracked', amphibious: !!u.spec.amphibious, launcher: u.isInfantry && hasLauncherWeapon(u.weapons) });
+      const army = u.isInfantry && allyOf(sim, u.side) ? armyOf(sim, u.side, u.key) : undefined;
+      cards.push({ id: u.id, key: u.key, name: u.spec.name, short: u.spec.short, cls: u.spec.cls, side: u.side, ...(army ? { army } : {}), size: [l, w, h], tracked: u.spec.mobility === 'tracked', amphibious: !!u.spec.amphibious, launcher: u.isInfantry && hasLauncherWeapon(u.weapons) });
     }
     if (cards.length > 0) this.out.push([MSG.CARDS, json(cards)]);
     this.out.push([MSG.STATE, this.state(units)]);
@@ -555,14 +558,14 @@ export class RemoteBattle {
       if (heard.cue) more.push({ t: 'jet', x: heard.cue.x, z: heard.cue.z, cues: cues([heard.cue]) });
     }
     const r = this.radio.update(sim, this.real);
-    if (r) more.push({ t: 'radio', text: r.text, speech: r.speech, clips: this.voices(r.kind), x: r.x, z: r.z });
+    if (r) more.push({ t: 'radio', text: r.text, speech: r.speech, clips: this.voices(r.kind, r.army), x: r.x, z: r.z });
     sim.events.length = 0;
     return [...out, ...more];
   }
 
-  /** Recorded voices of the player's army for a report. */
-  private voices(kind: RadioKind): readonly string[] {
-    return RADIO_CLIPS[this.sim.factions[this.side]]?.[kind] ?? [];
+  /** Recorded voices of the speaking unit's army (or the player's main army) for a report. */
+  private voices(kind: RadioKind, army?: Faction): readonly string[] {
+    return RADIO_CLIPS[army ?? this.sim.factions[this.side]]?.[kind] ?? [];
   }
 
   /** Houses struck since the last call, and those that came down. */

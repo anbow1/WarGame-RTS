@@ -122,4 +122,39 @@ describe('radio sound', () => {
     expect(acknowledge('attack', 'artillery')?.kind).toBe('ackFire');
     expect(acknowledge('rally', 'tank')).toBeNull();
   });
+
+  it('tags radio reports with the speaking unit army in a coalition and omits it for sim messages or Rozpoznanie', () => {
+    const sim = new Sim(map, 5, ['pl', 'ru']);
+    sim.ally = 'nato';
+    const us = sim.spawn('usInf', 0, -4000, 3000, 0);
+    const pl = sim.spawn('plInf', 0, -4000, 3400, 0);
+    const net = new RadioNet(0);
+    listen(net, sim, 0, 1);
+
+    // US squad reports a nearby contact
+    const foe = sim.spawn('t72b3m', 1, us.x + 200, us.z, 0);
+    foe.visibleTo = [true, true];
+    const contact = listen(net, sim, 10, 6);
+    expect(contact[0]?.kind).toBe('contact');
+    expect(contact[0]?.army).toBe('nato');
+
+    // Polish squad reports its own casualties/ammo
+    for (const w of pl.weapons) w.ammo = 0;
+    const ammo = listen(net, sim, 20, 6);
+    expect(ammo[0]?.kind).toBe('ammo');
+    expect(ammo[0]?.army).toBe('pl');
+
+    // Sim message has no speaking unit
+    sim.emit({ t: 'message', side: 0, text: 'Stracono: K2' });
+    const msg = listen(net, sim, 30, 5);
+    expect(msg[0]?.kind).toBe('loss');
+    expect(msg[0]?.army).toBeUndefined();
+
+    // Far contact (> 3500 m) is reported by Rozpoznanie with no army
+    const farFoe = sim.spawn('t72b3m', 1, us.x + 5000, us.z, 0);
+    farFoe.visibleTo = [true, true];
+    const far = listen(net, sim, 40, 6);
+    expect(far[0]?.text.startsWith('Rozpoznanie:')).toBe(true);
+    expect(far[0]?.army).toBeUndefined();
+  });
 });

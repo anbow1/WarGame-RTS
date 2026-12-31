@@ -518,5 +518,18 @@ Przy okazji balansu na trudnym poziomie:
 - Wspólne funkcje w `src/rts/sim/armies.ts`: `resolveAlly`, `allyOf`, `packagesOf` i `startForceOf`. Wspólna lista startowa `ALLIED_START` jest w `src/rts/config.ts` (ta sama dla `pl+nato` i `nato+pl`).
 - W oblężeniu (`sim/siege.ts`) obrona i fale mieszają obie armie (ciężarówki na zmianę, moździerz z głównej, saperzy z sojusznika). Dowóz (`sim/haul.ts`) puszcza `jelczS` i `hemtt` na zmianę według kolejności budynków `supply`/`outpost` strony 0.
 - `VERSION` zapisu i `PROTOCOL` mostu nie zostały podniesione; pole `ally` jest opcjonalne i omijane, gdy sojusznika nie ma.
-- Menu, sklep z nagłówkami, modele, mundury i głosy to następne zadanie (zadanie 9).
+- Przeglądarka (menu, sklep, modele, mundury, głosy, napisy):
+  - W `#set-faction` i `#set-enemy-faction` dodano wybór `pl+nato` (`Polska i NATO`); parsowanie w `parseWestChoice` (`src/rts/sim/armies.ts`). Zapisy wczytują sojusznika z `meta.ally` (tylko poza misją). Kampania bez zmian.
+  - Nowe funkcje pomocnicze w `armies.ts`: `armyOf` (tablica kluczy budowana raz przy starcie modułu; `ah64` i klucze spoza obu sklepów należą do głównej armii), `sideName`, `sideShort`.
+  - Modele pojazdów (`matchUnitKeys`) i piechoty (`loadInfantryModels`) dostają obie armie przy koalicji bez podwójnego wczytywania; `infantryView.ts` dobiera mundur przez `armyOf` (odrzutowce i drony zostają przy głównej armii).
+  - Sklep (`hud.ts`, `rts.css`) dzieli koalicję na nagłówki `Polska` i `NATO` (główna armia pierwsza) i przewija się wewnątrz panelu; bez sojusznika DOM jak wcześniej.
+  - Głosy radia (`radio.ts`, `radioSound.ts`, `main.ts`, `most/battle.ts`): każdy meldunek i potwierdzenie rozkazu używa armii mówiącej jednostki (`RadioReport.army`), więc polskie oddziały nie odtwarzają amerykańskich nagrań; raporty bez jednostki zostają przy głównej armii.
+  - Nazwy ekranowe (`Dowodzisz siłami: ...`, pasek punktów z `PL+NATO` i `describeSave`) używają `sideName` / `sideShort`.
+- Godot (menu, sklep, mundury, test CI):
+  - `godot/menu.gd` i `godot/main.gd`: opcja `Polska i NATO` (`pl+nato`) dodana tylko w potyczce (Strona i Przeciwnik, kampania bez zmian) oraz w argumencie wiersza poleceń `start=pl+nato,ru,42` i `start=ru,pl+nato,42`, przez wspólną funkcję `Menu.split_side`.
+  - `src/rts/most/protocol.ts` i `src/rts/most/battle.ts`: opcjonalne pole `army` na kartach piechoty (`UnitCard`) i elementach `Begin.shop` (tylko gdy strona ma sojusznika, bez podnoszenia `PROTOCOL`).
+  - `godot/men.gd`, `godot/units.gd` i `godot/main.gd`: trzecia armia żołnierzy dokładana tylko dla sojusznika; wybór munduru po `card.army`.
+  - `godot/shop.gd`: nagłówki `Polska` i `NATO` oraz `ScrollContainer` z pionowym przewijaniem tylko przy koalicji; kółko myszy nad tą listą nie przybliża mapy.
+  - `godot/tests/play.gd` i `.github/workflows/godot.yml`: dodane uruchomienie `play.gd start=pl+nato,ru,42` z osobnym plikiem logu oraz sprawdzenie trzech armii żołnierzy i obu nagłówków sklepu.
+  - Uwaga: nie było jeszcze uruchamiane w Godocie lokalnie (decyzja użytkownika: na razie bez Godota na tym komputerze); sprawdzi to dopiero budowa na GitHubie.
 - Pomiar balansu: `npx vite-node tools/balans/bitwy.ts 7,pl+nato,meeting,1 7,nato+pl,attack,1` (pierwsza armia jest główną, w wyniku `wygrywa pl+nato` albo `wygrywa nato+pl`). Wynik: 22 z 48 na mapach 101-124 (46%), szczegóły w `docs/POMIAR-BITWY.md`. Mierzyć na tych mapach, nie na 2025, 42, 7 i 11.
